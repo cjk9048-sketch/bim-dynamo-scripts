@@ -28,7 +28,15 @@ public sealed class SheetSet
     public List<(double X, double Y)> Origins { get; } = new();
     /// <summary>종단: 장마다의 측점 구간.</summary>
     public List<(double A, double B)> Ranges { get; } = new();
+    /// <summary>종단: 장마다 «측점 s 의 모형 x = s + 이 값»(그린 자리 기준).</summary>
+    public List<double> StaShift { get; } = new();
+    /// <summary>종단: 평면 띠의 아래 · 위(장 왼쪽 아래에서 잰 종이 mm) — 종단 그림 위의 빈 자리. 배치탭이 여기에 직선화 평면을 놓는다.</summary>
+    public double PlanB { get; set; }
+    public double PlanT { get; set; }
     public List<string> Notes { get; } = new();
+
+    /// <summary>종단 k번 장에서 측점 s 가 놓인 가로 자리(장 왼쪽 아래에서 잰 종이 mm).</summary>
+    public double StaPaperX(int k, double s) => (s + StaShift[k] - Origins[k].X) * 1000.0 / Scale;
 }
 
 /// <summary>

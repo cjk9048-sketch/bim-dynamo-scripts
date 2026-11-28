@@ -80,7 +80,7 @@ public sealed class PipeApp : IExtensionApplication
                 Btn("종단\n도면", "DHPIPEPROFSHEET", "2D 종단면도를 그립니다(밴드 · 구간 치수선 · 지장물 · 부속).", "profsheet"));
             Panel(tab, "④ 공법 · 횡단",
                 Btn("구간\n공법", "DHPIPEMETHOD", "두 점을 찍고 터파기 방식을 고릅니다:\n자연 터파기 · 조립식 · 조절식 · H파일 · 시트파일 · 하천 횡단 · 추진", "method"),
-                Btn("지층", "DHPIPEBORE", "시추공 · 층 · 지하수위를 넣는 지층 구성 창을 엽니다(부지정지).\n만든 지층면이 단면 · 종단 · 토적표에 반영됩니다.", "strata"),
+                Btn("지층", "DHPIPEBORE", "지층 창을 엽니다: 보링공 · 층 · 지하수위.\n넣은 값이 단면 · 종단도면 · 토적표에 반영됩니다.", "strata"),
                 Btn("땅속\n값", "DHPIPESTRATA", "지층면이 없을 때: 시추 자리의 토사 · 풍화암 두께 · 지하수위를 넣습니다.", "strata"),
                 Btn("횡단도", "DHPIPEXSEC", "측점마다 단면과 토적표를 A1 장에 그립니다.", "xsec"));
             Panel(tab, "⑥ 수량 · 3D",

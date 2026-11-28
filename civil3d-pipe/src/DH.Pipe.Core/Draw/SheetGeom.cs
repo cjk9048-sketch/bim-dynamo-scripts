@@ -22,6 +22,10 @@ public static class SheetGeom
     public const double ModelGap = 60;
     /// <summary>그림과 그림 자리 테두리 사이(mm).</summary>
     public const double Pad = 3;
+    /// <summary>«평면 및 종단면도» 한 장에서 아래 종단과 위 평면 띠 사이(mm).</summary>
+    public const double PlanGap = 8;
+    /// <summary>평면 띠가 이보다 낮아지면(mm) 알린다 — 종단이 높아 평면 자리가 모자란 것(세로 축척을 키워야 한다).</summary>
+    public const double PlanMin = 140;
 
     /// <summary>모형 공간의 i번 장 왼쪽 아래(m). f = 종이 1 mm 의 모형 길이(축척 ÷ 1000).</summary>
     public static double OriginX(int i, double f) => i * (PaperW + ModelGap) * f;
@@ -41,17 +45,7 @@ public static class SheetGeom
     }
 }
 
-/// <summary>평면도 한 장이 보는 곳.</summary>
-/// <param name="StaFrom">이 장의 시작 측점.</param>
-/// <param name="StaTo">끝 측점.</param>
-/// <param name="Cx">보는 곳 가운데(세계 좌표).</param>
-/// <param name="Cy">보는 곳 가운데(세계 좌표).</param>
-/// <param name="RotRad">종이에서 반시계로 돌릴 각(라디안) — 이 구간의 시작 → 끝이 왼쪽 → 오른쪽이 되게.</param>
-/// <param name="WidthM">돌린 뒤 노선이 차지하는 가로(m).</param>
-/// <param name="HeightM">돌린 뒤 노선이 차지하는 세로(m).</param>
-public sealed record PlanWindow(double StaFrom, double StaTo, double Cx, double Cy, double RotRad, double WidthM, double HeightM);
-
-/// <summary>평면도 · 종단면도의 장 나눔(둘이 같은 측점 구간을 쓴다 — 평면 k번 장 = 종단 k번 장).</summary>
+/// <summary>«평면 및 종단면도»의 장 나눔 — 한 장 = 측점 구간 하나(위 평면과 아래 종단이 같은 구간).</summary>
 public static class PlanSheets
 {
     /// <summary>
@@ -60,7 +54,7 @@ public static class PlanSheets
     public static double SheetLength(double hScale, double interval)
     {
         double f = Math.Max(1, hScale) / 1000.0;
-        double room = (SheetGeom.ContentW - 24 - 4 - 2 * SheetGeom.Pad) * f;
+        double room = (SheetGeom.ContentW - ProfileDrawing.BandHeadMm - ProfileDrawing.BandTailMm - 2 * SheetGeom.Pad) * f;
         if (interval <= 0) return room;
         double n = Math.Floor(room / interval + 1e-9);
         return n >= 1 ? n * interval : room;
@@ -80,41 +74,6 @@ public static class PlanSheets
             if (s1 - b < TailMin) b = s1;
             res.Add((a, b));
             if (b >= s1 - 1e-9) break;
-        }
-        return res;
-    }
-
-    /// <summary>
-    /// 장마다 보는 곳: 그 구간의 시작 → 끝 방향이 종이에서 왼쪽 → 오른쪽이 되게 돌리고, 돌린 좌표에서 노선이 차지하는 네모의 가운데를 본다
-    /// (굽은 노선도 장 가운데에 오게).
-    /// </summary>
-    public static List<PlanWindow> Windows(PlanLine plan, IReadOnlyList<(double A, double B)> ranges)
-    {
-        var res = new List<PlanWindow>();
-        foreach (var (a, b) in ranges)
-        {
-            var pa = plan.PointAt(a); var pb = plan.PointAt(b);
-            double th = Math.Atan2(pb.Y - pa.Y, pb.X - pa.X);
-            if (Math.Abs(pb.X - pa.X) + Math.Abs(pb.Y - pa.Y) < 1e-9) th = 0;
-            double c = Math.Cos(-th), s = Math.Sin(-th);
-            double u0 = double.MaxValue, u1 = double.MinValue, v0 = double.MaxValue, v1 = double.MinValue;
-            void Take(P2 p)
-            {
-                double u = p.X * c - p.Y * s, v = p.X * s + p.Y * c;
-                u0 = Math.Min(u0, u); u1 = Math.Max(u1, u); v0 = Math.Min(v0, v); v1 = Math.Max(v1, v);
-            }
-            Take(pa);
-            Take(pb);
-            double acc = 0;
-            for (int i = 0; i < plan.Pts.Count; i++)
-            {
-                if (i > 0) acc += Math.Sqrt(Math.Pow(plan.Pts[i].X - plan.Pts[i - 1].X, 2) + Math.Pow(plan.Pts[i].Y - plan.Pts[i - 1].Y, 2));
-                if (acc > a + 1e-9 && acc < b - 1e-9) Take(plan.Pts[i]);
-            }
-            double um = 0.5 * (u0 + u1), vm = 0.5 * (v0 + v1);
-            // 돌린 좌표의 가운데를 세계 좌표로 되돌림(+th 회전)
-            double cx = um * Math.Cos(th) - vm * Math.Sin(th), cy = um * Math.Sin(th) + vm * Math.Cos(th);
-            res.Add(new PlanWindow(a, b, cx, cy, -th, u1 - u0, v1 - v0));
         }
         return res;
     }

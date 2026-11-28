@@ -15,6 +15,11 @@ public static class ProfileDrawing
 {
     private static string F2(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
 
+    /// <summary>밴드 제목 칸의 폭(종이 mm) — 첫 측점의 왼쪽.</summary>
+    public const double BandHeadMm = 24;
+    /// <summary>끝 측점 오른쪽의 여백(종이 mm).</summary>
+    public const double BandTailMm = 4;
+
     public sealed class Input
     {
         public string Title { get; set; } = "관로";
@@ -27,6 +32,11 @@ public static class ProfileDrawing
         public List<PipeQty> Pipes { get; set; } = new();
         /// <summary>지층선(노선 따라 뜬 층 윗면 — 층 이름 · 토막들). 없으면 «땅속 값»으로 그린다.</summary>
         public List<(string Name, List<Pl> Runs)> Strata { get; set; } = new();
+        /// <summary>
+        /// 층을 지층 자료(보링공 · 지층면)로 셈했는가. 그렇다면 그릴 지층선이 없어도(전부 토사 · 선을 숨긴 층) «땅속 값»의 암선을 그리지 않는다 —
+        /// 수량은 지층 자료로 세고 그림은 땅속 값으로 그리면 둘이 달라진다(1128 검토 높음).
+        /// </summary>
+        public bool StrataGiven { get; set; }
         /// <summary>지하수위선(지하수위 면에서 뜬 토막들). 없으면 «땅속 값»으로.</summary>
         public List<Pl> Water { get; set; } = new();
         /// <summary>이 측점 구간만 그린다(여러 장으로 나눌 때). null = 전체.</summary>
@@ -38,39 +48,64 @@ public static class ProfileDrawing
 
     /// <summary>
     /// 종단도면을 A1 장으로 나눠 모형 공간에 왼쪽 → 오른쪽으로 놓는다. 장마다 측점 구간 하나 — 표고 막대 · 밴드 제목 칸이 장마다 있다.
-    /// 장의 그림 자리는 배치탭 뷰포트가 보는 곳과 같다(<see cref="SheetGeom"/>).
+    /// «평면 및 종단면도» 한 장의 아래쪽이다: 종단을 그림 자리(<see cref="SheetGeom"/>)의 아래에 붙여 그리고, 그 위 빈 자리가 평면 띠
+    /// (<see cref="SheetSet.PlanB"/> ~ <see cref="SheetSet.PlanT"/>)다 — 배치탭이 거기에 같은 측점 구간의 직선화 평면을 놓는다.
+    /// 평면 띠의 높이는 모든 장이 같다(가장 높은 종단에 맞춘다).
     /// </summary>
     public static SheetSet Sheets(Input a)
     {
         var std = a.Route.Std;
         double hs = Math.Max(1, std.ProfileHScale), vs = Math.Max(1, std.ProfileVScale), f = hs / 1000.0;
         var set = new SheetSet { SheetW = SheetGeom.PaperW * f, SheetH = SheetGeom.PaperH * f, Scale = hs };
+        set.PlanT = SheetGeom.ContentT - SheetGeom.Pad;
+        set.PlanB = SheetGeom.DrawB + SheetGeom.Pad;
         if (a.Line.IsEmpty) return set;
         double s0 = Math.Max(a.Line.S0, a.Ground.X0), s1 = Math.Min(a.Line.S1, a.Ground.X1);
         var ranges = PlanSheets.Ranges(s0, s1, PlanSheets.SheetLength(hs, std.StationInterval));
         set.Sheets = ranges.Count;
         string scaleText = Math.Abs(hs - vs) < 1e-9 ? $"S = 1:{hs:0}" : $"S ( H = 1:{hs:0}  V = 1:{vs:0} )";
-        for (int k = 0; k < ranges.Count; k++)
+        var strips = new List<DrawList>();
+        double tallest = 0;
+        foreach (var (ra, rb) in ranges)
         {
-            var (ra, rb) = ranges[k];
             var strip = Draw(new Input
             {
                 Title = a.Title, Ground = a.Ground, Line = a.Line, Route = a.Route, Stations = a.Stations, Spans = a.Spans, Pipes = a.Pipes,
-                Strata = a.Strata, Water = a.Water, From = ra, To = rb, ShowTitle = false,
+                Strata = a.Strata, StrataGiven = a.StrataGiven, Water = a.Water, From = ra, To = rb, ShowTitle = false,
             });
+            strips.Add(strip);
+            if (strip.Items.Count == 0) continue;
+            var (_, y0, _, y1) = strip.Bounds();
+            tallest = Math.Max(tallest, y1 - y0);
+        }
+        // 평면 띠 = 가장 높은 종단 위 ~ 그림 자리 위
+        set.PlanB = SheetGeom.DrawB + SheetGeom.Pad + tallest / f + SheetGeom.PlanGap;
+        double band = set.PlanT - set.PlanB;
+        if (band < SheetGeom.PlanMin - 1e-6)
+            set.Notes.Add(band < 20 ? $"종단이 용지보다 높음 → 세로 축척 1:{vs:0} 을 키울 것" : $"종단이 높아 평면 자리 {band:0} mm → 세로 축척 1:{vs:0} 을 키울 것");
+        for (int k = 0; k < ranges.Count; k++)
+        {
+            var (ra, rb) = ranges[k];
+            var strip = strips[k];
             double ox = SheetGeom.OriginX(k, f);
             set.Origins.Add((ox, 0));
             set.Ranges.Add((ra, rb));
-            SheetGeom.Decorate(set.Draw, ox, 0, f, $"{a.Title} 종단면도", scaleText, k, ranges.Count);
-            if (strip.Items.Count == 0) continue;
-            var (bx0, by0, bx1, by1) = strip.Bounds();
-            double roomW = (SheetGeom.ContentW - 2 * SheetGeom.Pad) * f, roomH = (SheetGeom.ContentH - 2 * SheetGeom.Pad) * f;
+            SheetGeom.Decorate(set.Draw, ox, 0, f, $"{a.Title} 평면 및 종단면도", scaleText, k, ranges.Count);
+            if (strip.Items.Count == 0) { set.StaShift.Add(ox + (SheetGeom.DrawL + SheetGeom.Pad + BandHeadMm) * f - ra); continue; }
+            var (bx0, by0, bx1, _) = strip.Bounds();
+            double roomW = (SheetGeom.ContentW - 2 * SheetGeom.Pad) * f;
             if (bx1 - bx0 > roomW + 1e-6) set.Notes.Add($"종단 {k + 1}장: 가로가 용지보다 큼");
-            if (by1 - by0 > roomH + 1e-6 && !set.Notes.Any(n => n.StartsWith("종단이 용지보다 높음"))) set.Notes.Add($"종단이 용지보다 높음 → 세로 축척 1:{vs:0} 을 키울 것");
-            // 왼쪽 맞춤(밴드 제목 칸이 그림 자리 왼쪽 끝) · 위아래는 가운데
+            // 왼쪽 맞춤(밴드 제목 칸이 그림 자리 왼쪽 끝) · 아래 맞춤(위는 평면 띠)
             double dx = ox + (SheetGeom.DrawL + SheetGeom.Pad) * f - bx0;
-            double dy = (SheetGeom.DrawB + SheetGeom.Pad) * f + Math.Max(0, (roomH - (by1 - by0)) * 0.5) - by0;
+            double dy = (SheetGeom.DrawB + SheetGeom.Pad) * f - by0;
+            set.StaShift.Add(dx);
             set.Draw.Add(strip, dx, dy);
+            // 평면 자리 표시(모형에서만 보인다 — 배치탭의 종단 뷰포트는 이 아래만 본다)
+            if (band > 20)
+            {
+                set.Draw.Rect(Lay.Depth, ra + dx, set.PlanB * f, rb + dx, set.PlanT * f);      // 도곽 레이어가 아니다(장 찾기가 도곽 레이어의 841 : 594 네모를 장으로 센다)
+                set.Draw.Text(Lay.Title, 0.5 * (ra + rb) + dx, 0.5 * (set.PlanB + set.PlanT) * f, 4 * f, "평면도 자리 — 배치탭(도면화)에서 채움", 1, 0, 1);
+            }
         }
         return set;
     }
@@ -176,7 +211,7 @@ public static class ProfileDrawing
                 foreach (var run in runs)
                     StrataRun(name, run.Points());
         }
-        else if (route.Strata.Any(p => p.SoilThk.HasValue))
+        else if (!a.StrataGiven && route.Strata.Any(p => p.SoilThk.HasValue))
         {
             var top1 = new List<(double, double)>(); var top2 = new List<(double, double)>();
             foreach (double s in a.Stations)
@@ -308,9 +343,12 @@ public static class ProfileDrawing
             if (g > 0.005) d.Line(Lay.Band, sa, ya, sb, yb2);
             else if (g < -0.005) d.Line(Lay.Band, sa, yb2, sb, ya);
         }
-        // 값 줄: 측점마다 세로 글 · 너무 붙으면 건너뜀
+        // 값 줄: 측점마다 세로 글 · 너무 붙으면 건너뜀.
+        // 장이 바뀌는 측점(이 구간의 양 끝 = 매치라인)은 수량 측점이 아니어도 적는다 — 바로 옆(0.5 m 안)에 꺾인 점이 있으면 간격 측점이 빠지므로
+        // 장의 첫 칸이 비어 보인다(1128 PDF 에서 봄).
         double lastX = double.NegativeInfinity, prevS = s0;
-        foreach (double s in a.Stations.OrderBy(x => x))
+        var bandStas = a.Stations.Where(s => s > s0 + 1e-6 && s < s1 - 1e-6).Append(s0).Append(s1).OrderBy(x => x).ToList();
+        foreach (double s in bandStas)
         {
             if (s < s0 - 1e-6 || s > s1 + 1e-6) continue;
             d.Line(Lay.Leader, s, by - bh, s, by - bh + 1.5 * f);

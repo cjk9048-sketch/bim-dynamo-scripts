@@ -110,6 +110,33 @@ public class SheetTests
         // 한 장짜리(전체)는 지금처럼 제목이 붙는다
         var whole = ProfileDrawing.Draw(input);
         Assert.Contains(whole.Items, i => i.Kind == DrawKind.Text && i.Text == "시험 종단면도");
+
+        // «평면 및 종단면도» 한 장의 짜임: 종단은 그림 자리의 아래에 붙고 그 위가 평면 띠(모든 장이 같은 높이)
+        Assert.Equal(3, set.StaShift.Count);
+        Assert.Equal(SheetGeom.ContentT - SheetGeom.Pad, set.PlanT, 9);
+        Assert.True(set.PlanT - set.PlanB >= SheetGeom.PlanMin, $"평면 띠 {set.PlanT - set.PlanB:0.0} mm");
+        double profTop = (set.PlanB - SheetGeom.PlanGap) * 1.0;          // 1:1000 → 종이 1 mm = 1 m
+        foreach (var it in set.Draw.Items)
+        {
+            if (it.Layer is Lay.Frame or Lay.Title or Lay.Depth) continue;                  // Depth = 모형 장의 «평면도 자리» 네모(종단 그림은 이 레이어를 안 쓴다)
+            Assert.All(it.Pts, p => Assert.True(p.Y <= profTop + 1e-6, $"{it.Layer} 가 평면 띠를 침범(y {p.Y:0.0} > {profTop:0.0})"));
+        }
+        // «평면도 자리» 네모는 도곽 레이어가 아니다 — 장 찾기(도곽 레이어의 841 : 594 네모)가 장으로 세지 않게
+        Assert.Equal(3, set.Draw.Items.Count(i => i.Layer == Lay.Depth && i.Closed && i.Pts.Count == 4));
+        Assert.DoesNotContain(set.Draw.Items, i => i.Layer == Lay.Frame && i.Closed && Math.Abs(i.Pts.Max(p => p.Y) - set.PlanT) < 1e-6);
+        Assert.Contains(set.Draw.Items, i => i.Kind == DrawKind.Text && Math.Abs(i.Pts[0].Y - (SheetGeom.DrawB + SheetGeom.Pad)) < 12);   // 아래에 붙음(밴드 글이 그림 자리 바닥 가까이)
+        // 측점의 가로 자리: 장마다 첫 측점이 밴드 제목 칸 바로 오른쪽 · 한 장 안에서는 1 m = 1 mm(1:1000) · 끝 측점이 그림 자리 안
+        for (int k = 0; k < 3; k++)
+        {
+            var (ra, rb) = set.Ranges[k];
+            double x0 = set.StaPaperX(k, ra), x1 = set.StaPaperX(k, rb);
+            Assert.InRange(x0, SheetGeom.DrawL + SheetGeom.Pad + ProfileDrawing.BandHeadMm - 1e-6, SheetGeom.DrawL + SheetGeom.Pad + ProfileDrawing.BandHeadMm + 12);
+            Assert.Equal(rb - ra, x1 - x0, 6);
+            Assert.True(x1 <= SheetGeom.DrawR - SheetGeom.Pad + 1e-6);
+        }
+        Assert.Equal(set.StaPaperX(0, 0), set.StaPaperX(1, 760), 6);      // 장마다 같은 자리에서 시작
+        // 모형의 장에는 평면 자리를 알리는 네모 · 글이 있다(배치탭의 종단 뷰포트는 그 아래만 본다)
+        Assert.Equal(3, set.Draw.Items.Count(i => i.Kind == DrawKind.Text && i.Text.StartsWith("평면도 자리")));
     }
 
     [Fact]
@@ -126,38 +153,5 @@ public class SheetTests
         Assert.Equal(new[] { (0.0, 760.03) }, tail.ToArray());
         Assert.Equal(2, PlanSheets.Ranges(0, 760.06, 760).Count);
         Assert.Equal(new[] { (0.0, 760.0), (760.0, 1520.02) }, PlanSheets.Ranges(0, 1520.02, 760).ToArray());
-    }
-
-    [Fact]
-    public void 평면_장은_노선이_왼쪽에서_오른쪽으로_가게_돌린다()
-    {
-        // 동쪽으로 곧은 노선: 안 돌림 · 가운데 = 구간 가운데
-        var east = new PlanLine(new[] { new P2(0, 0), new P2(2000, 0) });
-        var we = PlanSheets.Windows(east, PlanSheets.Ranges(0, 2000, 760));
-        Assert.Equal(3, we.Count);
-        Assert.All(we, w => Assert.Equal(0.0, w.RotRad, 9));
-        Assert.Equal(new[] { 380.0, 1140.0, 1760.0 }, we.Select(w => Math.Round(w.Cx, 6)).ToArray());
-        Assert.Equal(480.0, we[2].WidthM, 6);
-
-        // 북쪽으로 가는 노선: 시계 방향으로 90° 돌려야(−π/2) 왼쪽 → 오른쪽
-        var north = new PlanLine(new[] { new P2(0, 0), new P2(0, 1000) });
-        var wn = Assert.Single(PlanSheets.Windows(north, new[] { (0.0, 760.0) }));
-        Assert.Equal(-Math.PI / 2, wn.RotRad, 9);
-        Assert.Equal(0.0, wn.Cx, 6);
-        Assert.Equal(380.0, wn.Cy, 6);
-        Assert.Equal(760.0, wn.WidthM, 6);
-        Assert.Equal(0.0, wn.HeightM, 6);
-
-        // 꺾인 노선: 시작 → 끝 현이 가로 · 꺾인 점까지 담는 네모의 가운데를 본다
-        var bent = new PlanLine(new[] { new P2(0, 0), new P2(500, 0), new P2(500, 500) });
-        var wb = Assert.Single(PlanSheets.Windows(bent, new[] { (0.0, 760.0) }));
-        double chord = Math.Sqrt(500 * 500 + 260 * 260);
-        Assert.Equal(-Math.Atan2(260, 500), wb.RotRad, 9);
-        Assert.Equal(chord, wb.WidthM, 6);
-        Assert.Equal(500.0 * 260 / chord, wb.HeightM, 6);                  // 꺾인 점이 현에서 떨어진 거리
-        // 가운데는 현의 가운데에서 꺾인 점 쪽으로 그 거리의 절반
-        double mx = 250, my = 130, nx = 260 / chord, ny = -500 / chord;      // 현의 오른쪽(꺾인 점 쪽) 직각
-        Assert.Equal(mx + nx * wb.HeightM / 2, wb.Cx, 6);
-        Assert.Equal(my + ny * wb.HeightM / 2, wb.Cy, 6);
     }
 }

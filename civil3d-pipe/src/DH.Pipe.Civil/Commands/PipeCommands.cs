@@ -153,6 +153,7 @@ public sealed class PipeCommands
         if (surf.IsNull || surfs.All(s => s.Id != surf)) surf = surfs.Count == 1 ? surfs[0].Id : ObjectId.Null;
         var log = new StringBuilder();
         var route = Ops.CreateRoute(doc, per.ObjectId, surf, psr.Status == PromptStatus.OK ? psr.StringResult : "관로", log);
+        try { Ops.DrawMarks(doc, route); } catch { }        // 측점 눈금 · 이름
         route.Runs[0].Pipe = PipeCatalog.Make(mat == "S" ? "SP" : "DCIP", dr.Status == PromptStatus.OK ? dr.Value : 300);
         PipeStore.Save(db, route);
         Say(log.ToString().TrimEnd() + $" · {route.Runs[0].Pipe.Name}" + (surf.IsNull ? " · 원지반 여럿 → [지표면 고르기]" : ""));
@@ -175,6 +176,7 @@ public sealed class PipeCommands
         var pipe = PipeCatalog.Make(mat == "S" ? "SP" : "DCIP", dr.Status == PromptStatus.OK ? dr.Value : 300);
         Ops.SetRun(route, a ?? 0, e ?? len, pipe, len);
         PipeStore.Save(db, route);
+        try { Ops.DrawMarks(doc, route); } catch { }
         Say($"{Sta(route, a ?? 0)} ~ {Sta(route, e ?? len)} = {pipe.Name} (외경 {pipe.Od * 1000:0} mm)");
     });
 
@@ -459,6 +461,7 @@ public sealed class PipeCommands
         }
         Ops.SetMethod(route, a.Value, e.Value, m);
         PipeStore.Save(db, route);
+        try { Ops.DrawMarks(doc, route); } catch { }
         bool level = m.IsLevel && !CivilUtil.FromHandle(db, route.PipeProfileHandle).IsNull;
         Say($"{Sta(route, Math.Min(a.Value, e.Value))} ~ {Sta(route, Math.Max(a.Value, e.Value))} = {MethodSpan.NameOf(m.Kind)} · 구간 {route.Methods.Count}개"
             + (level ? " · 종단을 이 구간 높이에 맞추려면 [처음 종단]을 다시" : ""));
@@ -476,6 +479,7 @@ public sealed class PipeCommands
         var hit = route.Methods.FirstOrDefault(m => s.Value >= m.StaFrom && s.Value <= m.StaTo) ?? throw new InvalidOperationException("그 자리에 구간 없음");
         route.Methods.Remove(hit);
         PipeStore.Save(db, route);
+        try { Ops.DrawMarks(doc, route); } catch { }
         Say($"{MethodSpan.NameOf(hit.Kind)} 구간 지움 → 자연 터파기 · 남은 구간 {route.Methods.Count}");
     });
 
@@ -582,12 +586,46 @@ public sealed class PipeCommands
         doc.SendStringToExecute(cmd + " ", true, false, true);
     });
 
-    [CommandMethod("DH_PIPE", "DHPIPEBORE", CommandFlags.Modal)]
+    /// <summary>지층 창에서 [평면에서 찍기] — 찍는 대로 도면에 저장하고 표식을 그린다(Enter 로 끝).</summary>
+    [CommandMethod("DH_PIPE", "DHPIPEBOREPICK", CommandFlags.Modal)]
+    public void PickBore() => Run("보링공 찍기", doc =>
+    {
+        var db = doc.Database;
+        int n = 0, total = 0;
+        // 찍는 동안에는 창을 잠근다(창과 명령이 서로의 값을 덮어쓰지 않게). 잠글 때 창의 안 쓴 값이 저장될 수 있으므로 «잠근 뒤에» 도면에서 읽는다
+        PipeStrataPalette.Picking(true);
+        try
+        {
+            var d = PipeBore.Load(db);
+            var route = PipeStore.Current(db);
+            var (ground, gname, gok) = PipeBore.Ground(db, route);
+            if (!gok) Say(gname + " — 지반고는 원지반이 생기면 읽음");
+            double hs = route?.Std.ProfileHScale ?? 1000;
+            while (true)
+            {
+                var ppr = doc.Editor.GetPoint(new PromptPointOptions($"\n보링공 자리 찍기({d.NextName()}) <끝>: ") { AllowNone = true });
+                if (ppr.Status != PromptStatus.OK) break;
+                var w = ppr.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+                var h = new BoreHole { Name = d.NextName(), X = Math.Round(w.X, 3), Y = Math.Round(w.Y, 3) };
+                d.Holes.Add(h);
+                PipeBore.Save(db, d);
+                PipeBore.DrawMarks(db, d, hs);
+                double? gl = ground(h.X, h.Y);
+                Say($"{h.Name} — 지반고 {(gl == null ? "못 읽음(원지반 밖)" : gl.Value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture))}");
+                n++;
+            }
+            total = d.Holes.Count;
+        }
+        finally { PipeStrataPalette.Picking(false); }        // 창을 풀고 도면의 값을 다시 읽는다
+        if (n > 0) Say($"보링공 {n}개 더함 · 모두 {total}개 → 표에 값 넣기");
+    });
+
+    [CommandMethod("DH_PIPE", "DHPIPEBORE", CommandFlags.Session)]
     public void Boreholes() => Run("지층", doc =>
     {
-        // 지층(시추공 · 층 · 지하수위)은 부지정지의 «지층 구성» 창에서 넣는다 — 거기서 만든 지층면을 관로가 그대로 읽는다(자료 한 벌)
-        if (!GradingLoaded()) throw new InvalidOperationException("부지정지 애드인 없음 → [땅속 값]으로 넣기");
-        doc.SendStringToExecute("DHSTRATA ", true, false, true);
+        // 관로의 지층 창(JACK 1128 «관로에 지층 창은 따로 둬») — 보링공 값을 도면에 저장하고 계산할 때 바로 쓴다.
+        // 부지정지가 만든 지층면이 도면에 있으면, 관로 지층 창에 값을 넣기 전까지는 그 면을 그대로 읽는다.
+        PipeStrataPalette.Show();
     });
 
     [CommandMethod("DH_PIPE", "DHPIPESHEET", CommandFlags.Modal)]

@@ -74,7 +74,9 @@ internal sealed class DrawCanvas : FrameworkElement
                 g.BeginFigure(P(it.Pts[0].X, it.Pts[0].Y), true, true);
                 for (int i = 1; i < it.Pts.Count; i++) g.LineTo(P(it.Pts[i].X, it.Pts[i].Y), true, false);
             }
-            Brush br = it.Pattern switch
+            Brush br = it.Pattern.StartsWith('#') && it.Pattern.Length == 7 && int.TryParse(it.Pattern.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb)
+                ? new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb))     // «#RRGGBB» = 그 색(지층 창의 층 띠)
+                : it.Pattern switch
             {
                 "SOLID" => new SolidColorBrush(Color.FromRgb(0x8C, 0x8C, 0x8C)),
                 "GRAVEL" => new SolidColorBrush(Color.FromRgb(0xDC, 0xD2, 0xB8)),

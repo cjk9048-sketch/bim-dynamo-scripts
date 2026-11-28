@@ -55,7 +55,11 @@ internal static class Ops
         var c = new Calc { B = b };
         double s0 = Math.Max(b.S0, b.Ctx.Profile.S0), s1 = Math.Min(b.S1, b.Ctx.Profile.S1);
         if (s1 - s0 < 0.5) throw new InvalidOperationException("종단이 노선과 안 겹침 → [처음 종단]");
+        b.Ctx.Bore?.ResetCount();
         c.Rows = RouteEngine.BuildRows(b.Ctx, s0, s1);
+        // 암선이 위층을 뚫고 올라온 자리는 눌러 내렸다 — 그 자리 수량은 덜 믿어야 한다(부지정지와 같은 알림)
+        if (b.Ctx.Bore is { Fixed: > 0 } bore && !b.Notes.Any(n => n.StartsWith("지층 역전", StringComparison.Ordinal)))
+            b.Notes.Add($"지층 역전 눌러 내림(최대 {bore.FixedMax:0.00} m) — 보링공 값 확인");
         int outside = c.Rows.Count(r => r.After.Messages.Contains(RouteEngine.OutsideStrata) || r.Before.Messages.Contains(RouteEngine.OutsideStrata));
         if (outside > 0) b.Notes.Add($"지층면 밖 측점 {outside}곳 — " + (route.Strata.Count > 0 ? "땅속 값으로 셈" : "토사로 셈"));
         c.Earth = EarthTable.Build(c.Rows, route.Std.DepthLimit);
@@ -77,6 +81,39 @@ internal static class Ops
         }
     }
 
+    /// <summary>
+    /// 선형의 라벨 묶음 = 라벨이 없는 것(«_없음» · «None» …) · 없으면 빈 묶음 «DHP 라벨 없음»을 만든다.
+    /// 측점 눈금 · 이름은 평면 표시(<see cref="DrawMarks"/>)가 종단의 측점과 같은 이름으로 그린다 — Civil 라벨까지 붙으면 글이 겹친다.
+    /// </summary>
+    private static ObjectId NoLabelSet(Database db, CivilApp.CivilDocument cdoc)
+    {
+        var coll = cdoc.Styles.LabelSetStyles.AlignmentLabelSetStyles;
+        const string Ours = "DHP 라벨 없음";
+        try
+        {
+            ObjectId none = ObjectId.Null, ours = ObjectId.Null;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                foreach (ObjectId id in coll)
+                {
+                    if (tr.GetObject(id, OpenMode.ForRead) is not CivilStyles.StyleBase sb) continue;
+                    string nm = (sb.Name ?? "").Trim();
+                    if (nm == Ours) ours = id;
+                    else if (none.IsNull && (nm.Contains("없음") || nm.Equals("None", StringComparison.OrdinalIgnoreCase) || nm.IndexOf("No Label", StringComparison.OrdinalIgnoreCase) >= 0)) none = id;
+                }
+                tr.Commit();
+            }
+            if (!ours.IsNull) return ours;
+            if (!none.IsNull) return none;
+            return coll.Add(Ours);
+        }
+        catch (System.Exception ex)
+        {
+            PipeLog.Line("[스타일] 라벨 없는 묶음 못 만듦 — " + ex.Message + " → 있는 묶음을 씀");
+            return StyleOrNew(db, coll, "DHP", "_없음", "None", "표준", "Standard");
+        }
+    }
+
     // ================================================================ ② 노선
     /// <summary>폴리선 → Civil 선형 + 노선 자료. 원본 폴리선은 그대로 둔다.</summary>
     internal static RouteData CreateRoute(Document doc, ObjectId plineId, ObjectId surfId, string? name, StringBuilder log)
@@ -94,7 +131,7 @@ internal static class Ops
                 new CivilDb.PolylineOptions { PlineId = flat, EraseExistingEntities = true, AddCurvesBetweenTangents = false },
                 nm, ObjectId.Null, lay,
                 StyleOrNew(db, cdoc.Styles.AlignmentStyles, "DHP", "기본", "Standard", "Basic"),
-                StyleOrNew(db, cdoc.Styles.LabelSetStyles.AlignmentLabelSetStyles, "DHP", "_없음", "None", "표준", "Standard"));
+                NoLabelSet(db, cdoc));
         }
         catch
         {
@@ -305,7 +342,13 @@ internal static class Ops
         return msg;
     }
 
-    internal static string DrawProfileSheet(Document doc, RouteData route, Point3d at)
+    internal static string DrawProfileSheet(Document doc, RouteData route, Point3d at) => DrawProfileSheetSet(doc, route, at).Msg;
+
+    /// <summary>
+    /// 종단 장을 모형 공간에 그리고(옛 것은 지움) 그 장 묶음(측점 구간 · 측점의 가로 자리 · 평면 띠)과 평면 노선을 돌려준다 —
+    /// 도면화가 이 묶음으로 «평면 및 종단면도»의 위 평면을 아래 종단에 맞춘다.
+    /// </summary>
+    internal static (string Msg, SheetSet Set, PlanLine Plan) DrawProfileSheetSet(Document doc, RouteData route, Point3d at)
     {
         var db = doc.Database;
         var c = Compute(db, route);
@@ -314,10 +357,28 @@ internal static class Ops
             Title = route.Name, Ground = c.B.Ground, Line = c.B.Ctx.Profile, Route = route,
             Stations = c.Rows.Select(r => r.Sta).ToList(), Spans = c.Sum.Spans, Pipes = c.Sum.Pipes,
         };
-        // 지층면 · 지하수위 면이 있으면 노선을 따라 떠서 지층선 · 수위선으로(없으면 «땅속 값»으로 그린다)
-        foreach (var ly in c.B.Ctx.Strata.Where(x => x.Show)) input.Strata.Add((ly.Name, RouteEngine.SurfaceAlong(c.B.Ctx.Plan, ly.Tin)));
-        if (c.B.Ctx.WaterTin != null) input.Water = RouteEngine.SurfaceAlong(c.B.Ctx.Plan, c.B.Ctx.WaterTin);
-        // 장마다 측점 구간 하나(A1 그림 자리에 맞춤 — 도면화가 이 장을 그대로 본다)
+        // 지층선 · 수위선 — 셈(RouteEngine.InputAt)과 같은 차례로 고른다(그림과 수량이 달라지지 않게):
+        //   층 = 관로 지층 창의 보링공(층 값이 있을 때) → 지층면(노선을 따라 뜬다) → 없으면 «땅속 값»으로 그린다
+        //   수위 = 보링공의 수위(값이 있을 때) → 지하수위 면 → 없으면 «땅속 값»의 수위로 그린다
+        string strataNote = "";
+        var bore = c.B.Ctx.Bore;
+        Pl? boreWater = null;
+        if (bore != null)
+        {
+            var (layers, water) = bore.Along(c.B.Ctx.Plan, c.B.Ground);
+            if (bore.HasLayers) foreach (var ly in layers.Where(x => x.Show)) input.Strata.Add((ly.Name, new List<Pl> { ly.Top }));
+            boreWater = water;
+            strataNote = $" · 보링공 {bore.Holes}";
+        }
+        if (bore == null || !bore.HasLayers)
+        {
+            foreach (var ly in c.B.Ctx.Strata.Where(x => x.Show)) input.Strata.Add((ly.Name, RouteEngine.SurfaceAlong(c.B.Ctx.Plan, ly.Tin)));
+            if (c.B.Ctx.Strata.Count > 0) strataNote += $" · 지층면 {c.B.Ctx.Strata.Count}";
+        }
+        input.StrataGiven = (bore != null && bore.HasLayers) || c.B.Ctx.Strata.Count > 0;
+        if (boreWater != null) input.Water = new List<Pl> { boreWater };
+        else if (c.B.Ctx.WaterTin != null) input.Water = RouteEngine.SurfaceAlong(c.B.Ctx.Plan, c.B.Ctx.WaterTin);
+        // 장마다 측점 구간 하나(A1 그림 자리의 아래에 붙임 · 위는 평면 자리 — 도면화가 이 장을 그대로 본다)
         var set = ProfileDrawing.Sheets(input);
         using var tr = db.TransactionManager.StartTransaction();
         string g = CivilUtil.GroupName("PROF", route.AlignHandle);
@@ -326,9 +387,9 @@ internal static class Ops
         CivilUtil.MakeGroup(db, tr, g, ids, route.Name + " 종단면도");
         tr.Commit();
         string msg = $"종단도면 {set.Sheets}장 · 측점 {c.Rows.Count} · PVI {c.B.Ctx.Profile.Pvi.Count}"
-            + (c.B.Ctx.Strata.Count > 0 ? $" · 지층면 {c.B.Ctx.Strata.Count}" : "") + (set.Notes.Count > 0 ? " · " + string.Join(" · ", set.Notes) : "");
+            + strataNote + (set.Notes.Count > 0 ? " · " + string.Join(" · ", set.Notes) : "");
         PipeLog.Line($"[종단도면] «{route.Name}» {msg} · 객체 {ids.Count}(옛 것 {old} 지움)");
-        return msg;
+        return (msg, set, c.B.Ctx.Plan);
     }
 
     // ================================================================ ⑥ 수량 · 3D
@@ -384,7 +445,7 @@ internal static class Ops
         string g = CivilUtil.GroupName("MARK", route.AlignHandle);
         CivilUtil.EraseGroup(db, tr, g);
         var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
-        ObjectId lay = CivilUtil.EnsureLayer(db, tr, PipeLayers.Mark, 6);
+        ObjectId lay = CivilUtil.EnsureLayer(db, tr, PipeLayers.MarkOf(route), 6);       // 노선마다 따로(옆 노선의 도면에서는 얼린다)
         ObjectId style = CivilUtil.EnsureTextStyle(db, tr);
         var ids = new ObjectIdCollection();
         void Put(Entity e) { e.LayerId = lay; ids.Add(ms.AppendEntity(e)); tr.AddNewlyCreatedDBObject(e, true); }
@@ -392,14 +453,19 @@ internal static class Ops
         double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
         var plan = b.Ctx.Plan;
         // 노선 방향으로 눕힌 글(거꾸로 서지 않게 뒤집음). side: 왼쪽(+) · 오른쪽(−)으로 띄울 거리
-        void Along(double sta, double side, double h, string text)
+        // 글은 노선의 진행 방향으로 눕힌다 — 세계 좌표 기준으로 «거꾸로 서지 않게» 뒤집지 않는다.
+        // «평면 및 종단면도»의 직선화 평면은 조각마다 진행 방향이 종이 오른쪽이라, 진행 방향으로 쓴 글은 어느 조각에서나 바로 선다.
+        // 뒤집어 두면 서쪽으로 가는 구간의 글이 도면에서 거꾸로 선다(1128 검토 보통). 모형에서는 노선을 따라 읽는다.
+        // toward: 0 = 그 자리에 가운데 · +1 = 그 자리에서 뒤(진행 방향)로 적음 · −1 = 앞으로 적음 — 시점 · 종점의 글이 노선 밖으로 반쯤 나가지 않게
+        // lead = 진행 방향으로 띄울 거리 · side = 왼쪽(+) · 오른쪽(−)으로 띄울 거리
+        void Along(double sta, double side, double h, string text, int toward = 0, double lead = 0)
         {
             var p = plan.PointAt(sta);
             var r = plan.RightAt(sta);
             double ang = Math.Atan2(r.X, -r.Y);          // 진행 방향 = 오른쪽 직각을 왼쪽으로 90° 돌린 것
-            var q = new Point3d(p.X - r.X * side, p.Y - r.Y * side, 0);
-            if (ang > Math.PI / 2 + 1e-9 || ang < -Math.PI / 2 - 1e-9) ang += Math.PI;
-            var t = new DBText { TextString = text, Height = h, TextStyleId = style, Rotation = ang, Position = q, HorizontalMode = TextHorizontalMode.TextCenter, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = q };
+            var q = new Point3d(p.X - r.X * side - r.Y * lead, p.Y - r.Y * side + r.X * lead, 0);
+            var mode = toward > 0 ? TextHorizontalMode.TextLeft : toward < 0 ? TextHorizontalMode.TextRight : TextHorizontalMode.TextCenter;
+            var t = new DBText { TextString = text, Height = h, TextStyleId = style, Rotation = ang, Position = q, HorizontalMode = mode, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = q };
             Put(t);
             try { t.AdjustAlignment(db); } catch { }
         }
@@ -409,6 +475,22 @@ internal static class Ops
             var r = plan.RightAt(sta);
             Put(new Line(new Point3d(p.X - r.X * half, p.Y - r.Y * half, 0), new Point3d(p.X + r.X * half, p.Y + r.Y * half, 0)));
         }
+        // 측점 눈금 · 이름(간격 측점 + 시점 · 종점) — «평면 및 종단면도»에서 위 평면의 측점이 아래 종단의 측점 바로 위에 오는지 보는 눈금이다.
+        // 이름은 종이에서 9 mm 보다 촘촘하면 건너뛴다(눈금은 다 긋는다).
+        double iv = route.Std.StationInterval > 0 ? route.Std.StationInterval : 20;
+        int nameEvery = Math.Max(1, (int)Math.Ceiling(9 * f / iv - 1e-9));
+        Tick(b.S0, 2.5 * f);
+        Along(b.S0 + 0.8 * f, -3.2 * f, 1.8 * f, "No." + StationPlan.Name(b.S0, iv), +1);
+        for (long k = (long)Math.Floor(b.S0 / iv + 1e-9) + 1; k * iv < b.S1 - 0.3 * iv; k++)
+        {
+            double s = k * iv;
+            if (s - b.S0 < 0.3 * iv) continue;
+            Tick(s, 1.5 * f);
+            // 시점 · 종점 이름(글이 길다)에서 종이 14 mm 안의 이름은 건너뛴다
+            if (k % nameEvery == 0 && s - b.S0 > 14 * f && b.S1 - s > 14 * f) Along(s, -3.2 * f, 1.8 * f, $"No.{k}");
+        }
+        Tick(b.S1, 2.5 * f);
+        Along(b.S1 - 0.8 * f, -3.2 * f, 1.8 * f, "No." + StationPlan.Name(b.S1, iv), -1);
         // 공법 구간(왼쪽) · 관(오른쪽) 이름표
         foreach (var m in route.Methods)
         {
@@ -422,13 +504,13 @@ internal static class Ops
         {
             double a0 = Math.Max(b.S0, run.StaFrom), a1 = Math.Min(b.S1, run.StaTo);
             if (a1 - a0 < 1e-6) continue;
-            Along(a0 + 0.25 * (a1 - a0), -6 * f, 2.2 * f, $"{run.Pipe.Name} L={a1 - a0:0.0}m");
+            Along(a0 + 0.25 * (a1 - a0), -7.5 * f, 2.2 * f, $"{run.Pipe.Name} L={a1 - a0:0.0}m");
         }
         foreach (var o in route.Obstacles)
         {
             var p = plan.PointAt(o.Sta);
             Put(new Circle(new Point3d(p.X, p.Y, 0), Vector3d.ZAxis, Math.Max(1.0 * f, o.Width * 0.5)));
-            Put(new DBText { Position = new Point3d(p.X + 1.6 * f, p.Y + 1.6 * f, 0), Height = 2.0 * f, TextString = o.Kind, TextStyleId = style });
+            Along(o.Sta, 2.6 * f, 2.0 * f, o.Kind, +1, Math.Max(1.0 * f, o.Width * 0.5) + 0.6 * f);
         }
         foreach (var a in route.Appts)
         {
@@ -438,9 +520,7 @@ internal static class Ops
             var q = new Point3d(p.X - r.X * 12 * f, p.Y - r.Y * 12 * f, 0);
             Put(new Line(new Point3d(p.X, p.Y, 0), q));
             Put(new Circle(q, Vector3d.ZAxis, 2.2 * f));
-            var t = new DBText { TextString = tag, Height = 1.8 * f, TextStyleId = style, Position = q, HorizontalMode = TextHorizontalMode.TextCenter, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = q };
-            Put(t);
-            try { t.AdjustAlignment(db); } catch { }
+            Along(a.Sta, 12 * f, 1.8 * f, tag);          // 원 안의 글도 진행 방향으로
         }
         CivilUtil.MakeGroup(db, tr, g, ids, route.Name + " 표시");
         tr.Commit();

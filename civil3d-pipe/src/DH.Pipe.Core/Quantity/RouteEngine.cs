@@ -16,6 +16,8 @@ public sealed class PlanLine
     public const double KinkDeg = 0.2;
 
     public IReadOnlyList<P2> Pts => _p;
+    /// <summary>꼭짓점마다의 측점(시점에서 잰 거리) — <see cref="Pts"/> 와 같은 차례.</summary>
+    public IReadOnlyList<double> Cum => _cum;
     public double Length => _cum[^1];
 
     /// <param name="pts">꼭짓점(차례대로).</param>
@@ -327,6 +329,12 @@ public sealed class RouteContext
     public List<StrataSurface> Strata { get; set; } = new();
     /// <summary>지하수위 면. 있으면 «땅속 값»의 지하수위보다 먼저 쓴다.</summary>
     public TinIndex? WaterTin { get; set; }
+    /// <summary>
+    /// 관로 지층 창의 보링공에서 만든 지층 모델. 층 값이 있으면 층을(지층면 <see cref="Strata"/> · «땅속 값»보다 먼저),
+    /// 지하수위 값이 있으면 수위를(지하수위 면 · «땅속 값»의 수위보다 먼저) 갈음한다 — 층과 수위는 따로 정한다.
+    /// 층을 쓰는 차례: 관로 지층 창 → 부지정지가 만든 지층면 → 땅속 값 → 전부 토사.
+    /// </summary>
+    public BoreStrata? Bore { get; set; }
 }
 
 /// <summary>노선 · 지형 · 종단 · 공법을 엮어 측점마다 단면을 만든다.</summary>
@@ -456,11 +464,20 @@ public static class RouteEngine
 
         var a = new P2(center.X - right.X * half, center.Y - right.Y * half);
         var b = new P2(center.X + right.X * half, center.Y + right.Y * half);
+        // 관로 지층 창의 보링공: 단면 선의 점마다 바로 잰다(어디서나 값이 나온다 — 덮는 범위를 따질 것이 없다).
+        // 층 값이 있으면 층을, 지하수위 값이 있으면 수위를 갈음한다 — 따로따로(수위만 넣은 보링공이 지층면 · 땅속 값의 층을 가리지 않게).
+        bool boreLayers = c.Bore != null && c.Bore.HasLayers;
+        if (c.Bore != null)
+        {
+            var (layers, water) = c.Bore.Section(a, b, half, ground);
+            input.Layers.AddRange(layers);
+            input.WaterLine = water;
+        }
         // 지층면 · 지하수위 면: 단면 선을 따라 뜬다(면이 이 자리를 안 덮으면 그 층은 «땅속 값»으로 물러난다)
         // 면이 단면 가운데 절반(중심 ± 반폭의 절반)을 덮어야 쓴다 — 귀퉁이만 걸친 면의 끝값을 트렌치 한가운데까지 늘려 쓰지 않게(검토 높음).
         // 그 밖(바깥 사분의 일)은 끝값으로 이어 준다.
         bool Covers(List<(double D, double Z)>? run) => run != null && run.Count >= 2 && run[0].D <= half * 0.5 + 1e-6 && run[^1].D >= half * 1.5 - 1e-6;
-        foreach (var ly in c.Strata)
+        foreach (var ly in boreLayers ? new List<StrataSurface>() : c.Strata)
         {
             var lr = ly.Tin.ProfileAround(a.X, a.Y, b.X, b.Y, half);
             if (!Covers(lr))
@@ -472,8 +489,8 @@ public static class RouteEngine
             input.Layers.Add(new StrataLine { Name = ly.Name, Rock = ly.Rock, Show = ly.Show, Top = Pl.From(lr!.Select(q => (q.D - half, q.Z))) });
         }
         // 지층면이 있는데 이 자리를 안 덮는다 — 말없이 토사로 세지 않게 알린다(«땅속 값»이 있으면 그것으로, 없으면 전부 토사)
-        if (c.Strata.Count > 0 && input.Layers.Count == 0) input.Notes.Add(OutsideStrata);
-        if (c.WaterTin != null)
+        if (!boreLayers && c.Strata.Count > 0 && input.Layers.Count == 0) input.Notes.Add(OutsideStrata);
+        if (input.WaterLine == null && c.WaterTin != null)
         {
             var wr = c.WaterTin.ProfileAround(a.X, a.Y, b.X, b.Y, half);
             if (Covers(wr)) input.WaterLine = Pl.From(wr!.Select(q => (q.D - half, q.Z)));

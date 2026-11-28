@@ -16,18 +16,16 @@ internal sealed class SheetInput
 {
     /// <summary>공사명(표제란).</summary>
     public string Project { get; set; } = "";
-    /// <summary>도면명 앞말(예 «○○ 송수관로») — 뒤에 «평면도» · «종단면도» · «횡단면도»가 붙는다. 비면 노선 이름.</summary>
+    /// <summary>도면명 앞말(예 «○○ 송수관로») — 뒤에 «평면 및 종단면도» · «횡단면도»가 붙는다. 비면 노선 이름.</summary>
     public string Prefix { get; set; } = "";
     /// <summary>도면번호 앞말(예 «C-»).</summary>
     public string NoPrefix { get; set; } = "C-";
     public int NoStart { get; set; } = 1;
     /// <summary>날짜 — 비면 오늘.</summary>
     public string Date { get; set; } = "";
-    public bool Plan { get; set; } = true;
-    public bool Prof { get; set; } = true;
+    /// <summary>평면 및 종단면도(한 장에 위 평면 · 아래 종단).</summary>
+    public bool PlanProf { get; set; } = true;
     public bool Xsec { get; set; } = true;
-    /// <summary>평면 축척의 분모. 0 = 종단 가로 축척과 같게(평면 k번 장 = 종단 k번 장).</summary>
-    public double PlanScale { get; set; }
 
     internal const string Key = "SHEET";
     internal static SheetInput Load(Database db) => PipeJson.Load<SheetInput>(PipeStore.GetText(db, Key)) ?? new SheetInput();
@@ -35,15 +33,18 @@ internal sealed class SheetInput
 }
 
 /// <summary>
-/// 도면화 — 배치탭에 납품 도면 꼴로(부지정지 도면화와 같은 방식): 종류(평면도 · 종단면도 · 횡단면도)마다 탭 하나 · 장은 왼쪽 → 오른쪽으로 맞붙임 ·
+/// 도면화 — 배치탭에 납품 도면 꼴로(부지정지 도면화와 같은 방식): 종류(평면 및 종단면도 · 횡단면도)마다 탭 하나 · 장은 왼쪽 → 오른쪽으로 맞붙임 ·
 /// 장마다 도곽 블록 + 뷰포트 + 표제란 글 + 위 제목 · 장마다 페이지 설정 둘(A1 1:1 · A3 맞춤).
-/// 횡단 · 종단은 모형 공간에 그려 둔 장을 그대로 본다(모형 장의 그림 자리 = 뷰포트가 보는 자리 — <see cref="SheetGeom"/>).
-/// 평면은 노선을 장 길이로 나눠 장마다 노선이 왼쪽 → 오른쪽으로 가게 돌려 본다.
+/// «평면 및 종단면도»(JACK 1128): 한 장에 위 = 평면 · 아래 = 종단. 아래는 모형 공간에 그려 둔 종단 장(측점 구간마다 한 장)을 그대로 보고,
+/// 위는 그 장의 측점 구간을 매치라인으로 끊어 조각마다 곧게 돌린 «직선화 평면»이다 — 조각의 폭을 아래 종단의 그 측점 구간에 맞춰
+/// (굽은 만큼 조금 키워) 평면의 측점이 종단의 측점 바로 위에 온다. 매치라인에는 측점(과 이어지는 도면번호)을 적는다(<see cref="PlanStrip"/>).
+/// 횡단은 모형 공간에 그려 둔 장을 그대로 본다(모형 장의 그림 자리 = 뷰포트가 보는 자리 — <see cref="SheetGeom"/>).
 /// 도곽은 부지정지와 같은 보관함(이 PC 에 저장한 도곽 → 기본 K-water → 코드로 그리는 단순 도곽)을 쓴다.
 /// </summary>
 internal static class PipeSheets
 {
-    internal enum Kind { Plan, Prof, Xsec }
+    /// <summary>탭의 종류. 옛 평면도 · 종단면도(v0.2.0 — 따로 된 탭)는 알아보기만 한다: «평면 및 종단면도»를 만들면 갈음해 지운다.</summary>
+    internal enum Kind { PlanProf, Xsec, OldPlan, OldProf }
 
     /// <summary>우리 탭 · 페이지 설정의 표식(부지정지의 «DH_SHEETBOOK» 과 다른 이름 — 서로의 탭을 지우지 않게).</summary>
     internal const string TabTag = "DH_PIPESHEET";
@@ -52,15 +53,22 @@ internal static class PipeSheets
     internal const string Device = "DWG To PDF.pc3";
     internal const string NorthBlock = "DH_방위표";
 
-    internal static string Code(Kind k) => k switch { Kind.Plan => "PLAN", Kind.Prof => "PROF", _ => "XSEC" };
-    internal static Kind? FromCode(string? c) => c switch { "PLAN" => Kind.Plan, "PROF" => Kind.Prof, "XSEC" => Kind.Xsec, _ => null };
-    internal static string KindName(Kind k) => k switch { Kind.Plan => "평면도", Kind.Prof => "종단면도", _ => "횡단면도" };
+    internal static string Code(Kind k) => k switch { Kind.PlanProf => "PP", Kind.OldPlan => "PLAN", Kind.OldProf => "PROF", _ => "XSEC" };
+    internal static Kind? FromCode(string? c) => c switch { "PP" => Kind.PlanProf, "PLAN" => Kind.OldPlan, "PROF" => Kind.OldProf, "XSEC" => Kind.Xsec, _ => null };
+    internal static string KindName(Kind k) => k switch { Kind.PlanProf => "평면 및 종단면도", Kind.OldPlan => "평면도", Kind.OldProf => "종단면도", _ => "횡단면도" };
 
     internal sealed class Result
     {
         public bool Ok;
         public string Line = "";
         public int Tabs, Sheets;
+        /// <summary>직선화 평면: 조각(뷰포트) 수 · 매치라인 수 · 폭 맞춤으로 가장 크게 키운 비율 · 조각 안에 남은 가장 큰 측점 어긋남(종이 mm).</summary>
+        public int PlanPieces, MatchLines, BoreNames;
+        public double MaxStretch, MaxErrMm;
+        /// <summary>시험이 되짚어 보는 값: 뷰포트를 만든 조각들(장 번호와 함께) · 종단 장 묶음 · 종단 첫 장의 왼쪽 아래.</summary>
+        public List<(int Sheet, StripPiece Piece)> Pieces = new();
+        public SheetSet? Set;
+        public double AnchorX, AnchorY;
         public List<string> Warns = new();
         public StringBuilder Log = new();
         public List<string> TabNames = new();
@@ -497,16 +505,64 @@ internal static class PipeSheets
     private sealed class Job
     {
         public Kind Kind;
-        public List<ModelSheet> Sheets = new();          // 종단 · 횡단
-        public List<PlanWindow> Windows = new();         // 평면
-        public double Scale;                             // 평면 축척 · 종단 가로 · 횡단
-        public int Count => Kind == Kind.Plan ? Windows.Count : Sheets.Count;
+        /// <summary>모형 공간의 장(종단 · 횡단).</summary>
+        public List<ModelSheet> Sheets = new();
+        public double Scale;
+        /// <summary>평면 및 종단: 종단 장 묶음(측점 구간 · 측점의 가로 자리 · 평면 띠).</summary>
+        public SheetSet? Set;
+        /// <summary>평면 및 종단: 장마다 직선화 평면의 조각들(매치라인과 매치라인 사이).</summary>
+        public List<List<StripPiece>> Pieces = new();
+        public int Count => Sheets.Count;
+    }
+
+    /// <summary>노선의 선형에 Civil 측점 라벨이 붙어 있는가(v0.2.0 까지 만든 노선 — 지금은 라벨 없는 묶음으로 만든다).</summary>
+    private static bool HasCivilLabels(Database db, RouteData route)
+    {
+        try
+        {
+            var id = CivilUtil.FromHandle(db, route.AlignHandle);
+            if (id.IsNull) return false;
+            using var tr = db.TransactionManager.StartTransaction();
+            var al = (Autodesk.Civil.DatabaseServices.Alignment)tr.GetObject(id, OpenMode.ForRead);
+            int n = al.GetAlignmentLabelGroupIds().Count;
+            tr.Commit();
+            return n > 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>
+    /// 종단 장을 놓을 자리(첫 장 왼쪽 아래): 이미 그려 둔 종단도면이 있으면 그 자리 · 없으면 모형에 그려진 것 전체의 오른쪽 바깥(겹치지 않게).
+    /// </summary>
+    internal static Point3d ProfileAnchor(Database db, string routeHandle, double hScale)
+    {
+        var ms = ModelSheets(db, CivilUtil.GroupName("PROF", routeHandle), Lay.Name("종단", Lay.Frame));
+        if (ms.Count > 0) return new Point3d(ms[0].X0, ms[0].Y0, 0);
+        double f = Math.Max(1, hScale) / 1000.0, maxX = double.MinValue, minY = double.MaxValue;
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            foreach (ObjectId id in (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead))
+            {
+                try
+                {
+                    if (tr.GetObject(id, OpenMode.ForRead) is not Entity e) continue;
+                    var x = e.GeometricExtents;
+                    if (Math.Abs(x.MaxPoint.X) > 1e11 || Math.Abs(x.MinPoint.Y) > 1e11) continue;      // 끝없는 선 따위
+                    if (x.MaxPoint.X > maxX) maxX = x.MaxPoint.X;
+                    if (x.MinPoint.Y < minY) minY = x.MinPoint.Y;
+                }
+                catch { }
+            }
+            tr.Commit();
+        }
+        if (maxX == double.MinValue) return Point3d.Origin;
+        return new Point3d(Math.Ceiling((maxX + 100 * f) / 10) * 10, Math.Floor(minY / 10) * 10, 0);
     }
 
     /// <summary>
     /// 도면화 [작성하기]. 명령 안(문서가 지금 문서 · 잠금)에서 부른다.
-    /// 차례: 모형 장 찾기 → 도곽 들이기 → 종류마다 임시 탭에 짓기 → 뷰포트 켜기 → 옛 탭과 바꿔치기 → 페이지 설정 · 탭 차례.
-    /// 짓다가 실패하면 임시 탭만 지우고 옛 탭은 그대로 둔다.
+    /// 차례: 묻기 → (평면 및 종단) 종단 장을 다시 그리고 평면을 끊음 · (횡단) 모형 장 찾기 → 도곽 들이기 → 종류마다 임시 탭에 짓기 →
+    /// 뷰포트 켜기 → 옛 탭과 바꿔치기 → 페이지 설정 · 탭 차례. 짓다가 실패하면 임시 탭만 지우고 옛 탭은 그대로 둔다.
     /// </summary>
     internal static Result Make(Document doc, RouteData route, SheetInput inp)
     {
@@ -521,26 +577,43 @@ internal static class PipeSheets
         // ⓪ 지난 실패의 임시 탭 쓸기
         foreach (var t in OurTabs(db).Where(t => t.Temp)) if (DeleteLayout(t.Name, log)) log.AppendLine($"  지난 임시 탭 «{t.Name}» 쓸어 냄");
 
-        // ① 무엇을 만들 수 있나
+        // ① 바꿀 탭에 사람이 직접 그린 것이 있으면 먼저 묻는다(모형을 건드리기 전에)
+        bool Wants(Kind k) => k == Kind.Xsec ? inp.Xsec : inp.PlanProf;                  // 옛 평면도 · 종단면도 탭은 «평면 및 종단면도»가 갈음한다
+        if (!ConfirmLoss(doc, OurTabs(db).Where(t => !t.Temp && t.Route == h && Wants(t.Kind)).Select(t => t.Name))) { R.Line = "취소 — 탭에 직접 그린 것이 있음(그대로 둠)"; return R; }
+
+        // ② 무엇을 만들 수 있나
         var std = route.Std;
         var jobs = new List<Job>();
-        var built = RouteBuilder.Build(db, route, needProfile: false);
         double hs = Math.Max(1, std.ProfileHScale), vs = Math.Max(1, std.ProfileVScale);
-        if (inp.Plan)
+        double routeS0 = 0, routeS1 = 0;
+        if (inp.PlanProf)
         {
-            double ps = inp.PlanScale > 0 ? inp.PlanScale : hs;
-            double s0 = built.S0, s1 = built.S1;
-            if (!built.Ctx.Profile.IsEmpty) { s0 = Math.Max(s0, built.Ctx.Profile.S0); s1 = Math.Min(s1, built.Ctx.Profile.S1); }
-            var ranges = PlanSheets.Ranges(s0, s1, PlanSheets.SheetLength(ps, std.StationInterval));
-            var wins = PlanSheets.Windows(built.Ctx.Plan, ranges);
-            if (wins.Count == 0) R.Warns.Add("평면도 — 노선 범위 없음");
-            else jobs.Add(new Job { Kind = Kind.Plan, Windows = wins, Scale = ps });
-        }
-        if (inp.Prof)
-        {
-            var ms = ModelSheets(db, CivilUtil.GroupName("PROF", h), Lay.Name("종단", Lay.Frame));
-            if (ms.Count == 0) R.Warns.Add("종단면도 — 모형에 없음 → [종단도면] 먼저");
-            else jobs.Add(new Job { Kind = Kind.Prof, Sheets = ms, Scale = ms[0].Scale });
+            // 평면과 종단의 측점 자리를 맞추려면 둘이 같은 계산에서 나와야 한다 → 모형의 종단 장을 지금 노선 · 종단으로 다시 그리고(있던 자리에),
+            // 그 장 나눔(측점 구간 · 측점의 가로 자리 · 평면 띠)으로 평면을 끊는다. 평면의 측점 눈금 · 이름표도 지금 것으로 다시 그린다.
+            try
+            {
+                var at = ProfileAnchor(db, h, hs);
+                var (msg, set, plan) = Ops.DrawProfileSheetSet(doc, route, at);
+                log.AppendLine($"  종단 장 다시 그림({at.X:0.#}, {at.Y:0.#}) — {msg}");
+                foreach (string note in set.Notes) R.Warns.Add(note);
+                try { Ops.DrawMarks(doc, route); } catch (System.Exception ex) { log.AppendLine("  평면 표시 실패 — " + ex.Message); }
+                if (HasCivilLabels(db, route)) R.Warns.Add("선형에 Civil 측점 라벨 있음 — 평면의 측점 글과 겹침 → 선형 라벨 지우기");
+                if (set.Sheets == 0) R.Warns.Add("평면 및 종단면도 — 종단 범위 없음");
+                else
+                {
+                    var job = new Job { Kind = Kind.PlanProf, Scale = hs, Set = set };
+                    R.Set = set; R.AnchorX = at.X; R.AnchorY = at.Y;
+                    double band = set.PlanT - set.PlanB;
+                    for (int k = 0; k < set.Sheets; k++)
+                    {
+                        job.Sheets.Add(new ModelSheet(at.X + set.Origins[k].X, at.Y + set.Origins[k].Y, hs));
+                        job.Pieces.Add(band >= 20 ? PlanStrip.Cut(plan, set.Ranges[k].A, set.Ranges[k].B, hs, band) : new List<StripPiece>());
+                    }
+                    routeS0 = set.Ranges[0].A; routeS1 = set.Ranges[^1].B;
+                    jobs.Add(job);
+                }
+            }
+            catch (InvalidOperationException ex) { R.Warns.Add("평면 및 종단면도 — " + ex.Message); }
         }
         if (inp.Xsec)
         {
@@ -550,18 +623,19 @@ internal static class PipeSheets
         }
         if (jobs.Count == 0) { R.Line = "만들 것 없음 — " + (R.Warns.Count > 0 ? string.Join(" · ", R.Warns) : "종류를 고를 것"); return R; }
 
-        // ② 지금 배치가 바꿀 탭이면 모형으로
-        var old = OurTabs(db).Where(t => !t.Temp && t.Route == h && jobs.Any(j => j.Kind == t.Kind)).ToList();
-        if (!ConfirmLoss(doc, old.Select(t => t.Name))) { R.Line = "취소 — 탭에 직접 그린 것이 있음(그대로 둠)"; return R; }
+        // ③ 지금 배치가 바꿀 탭이면 모형으로
+        bool hasPP = jobs.Any(j => j.Kind == Kind.PlanProf);
+        bool Replaces(Kind k) => jobs.Any(j => j.Kind == k) || (hasPP && (k == Kind.OldPlan || k == Kind.OldProf));
+        var old = OurTabs(db).Where(t => !t.Temp && t.Route == h && Replaces(t.Kind)).ToList();
         try { if (old.Any(t => string.Equals(t.Name, lm.CurrentLayout, StringComparison.OrdinalIgnoreCase))) lm.CurrentLayout = "Model"; } catch { }
 
-        // ③ 도곽 · 출력 스타일 · 주석 축척
+        // ④ 도곽 · 출력 스타일 · 주석 축척
         var frame = FrameLibrary.Resolve();
         if (frame.Warn.Length > 0) R.Warns.Add(frame.Warn);
         var def = frame.Def;
-        // 모형의 장은 그림 자리 796 × 524 mm 에 맞춰 그렸다 → 도곽의 그림 자리가 그보다 작으면 종단 · 횡단 장의 가장자리가 잘린다(검토 보통)
-        if (def.DrawAreaSmall && jobs.Any(j => j.Kind != Kind.Plan))
-            R.Warns.Add($"도곽의 그림 자리가 작음({def.DrawArea[2] - def.DrawArea[0]:0}×{def.DrawArea[3] - def.DrawArea[1]:0} mm < 796×524) — 종단 · 횡단 장의 가장자리가 잘릴 수 있음");
+        // 모형의 장은 그림 자리 796 × 524 mm 에 맞춰 그렸다 → 도곽의 그림 자리가 그보다 작으면 장의 가장자리가 잘린다(검토 보통)
+        if (def.DrawAreaSmall)
+            R.Warns.Add($"도곽의 그림 자리가 작음({def.DrawArea[2] - def.DrawArea[0]:0}×{def.DrawArea[3] - def.DrawArea[1]:0} mm < 796×524) — 장의 가장자리가 잘릴 수 있음");
         string? ctb = null;
         try
         {
@@ -571,9 +645,9 @@ internal static class PipeSheets
             if (ctb == null) R.Warns.Add($"{want} 없음 — 출력 스타일 비움");
         }
         catch { R.Warns.Add("출력 스타일 목록을 못 읽음 — 비움"); }
-        AnnotationScale? planAnno = null;
-        var planJob = jobs.FirstOrDefault(j => j.Kind == Kind.Plan);
-        if (planJob != null) planAnno = EnsureAnno(db, planJob.Scale, log, R.Warns);
+        AnnotationScale? planAnno = hasPP ? EnsureAnno(db, hs, log, R.Warns) : null;
+        BoreData bores;
+        try { bores = PipeBore.Load(db); } catch { bores = new BoreData(); }
 
         string label = SafeName(route.Name);
         string titleBase = inp.Prefix.Trim().Length > 0 ? inp.Prefix.Trim() : route.Name;
@@ -596,7 +670,10 @@ internal static class PipeSheets
             // 종단 · 횡단 장 자리(모형 공간의 네모들)
             List<(double X0, double Y0, double X1, double Y1)> Rects(Kind k) => jobs.Where(j => j.Kind == k).SelectMany(j => j.Sheets)
                 .Select(s => (s.X0, s.Y0, s.X0 + SheetGeom.PaperW * s.Scale / 1000.0, s.Y0 + SheetGeom.PaperH * s.Scale / 1000.0)).ToList();
-            var profRects = Rects(Kind.Prof); var xsecRects = Rects(Kind.Xsec);
+            var profRects = Rects(Kind.PlanProf); var xsecRects = Rects(Kind.Xsec);
+            // 종단 장을 다시 그리면서 장 수가 늘면 옆의 횡단 장 위로 뻗을 수 있다 — 도면(배치탭)에는 서로 안 비치지만 모형에서 겹쳐 보인다
+            if (profRects.Any(p => xsecRects.Any(x => p.X1 > x.X0 && p.X0 < x.X1 && p.Y1 > x.Y0 && p.Y0 < x.Y1)))
+                R.Warns.Add("모형에서 종단 장과 횡단 장이 겹침(도면에는 따로 나옴) → 한쪽을 옮긴 뒤 다시");
             using (var tr = db.TransactionManager.StartTransaction())
             {
                 var vsd = (DBDictionary)tr.GetObject(db.VisualStyleDictionaryId, OpenMode.ForRead);
@@ -612,7 +689,11 @@ internal static class PipeSheets
                     var l = (LayerTableRecord)tr.GetObject(lid, OpenMode.ForRead);
                     bool xsecLay = l.Name.StartsWith("DHP-횡단-", StringComparison.Ordinal), profLay = l.Name.StartsWith("DHP-종단-", StringComparison.Ordinal);
                     bool view3d = l.Name == PipeLayers.View || l.Name.StartsWith(PipeLayers.Mesh, StringComparison.Ordinal);
-                    if (xsecLay || profLay || view3d) freezeInPlan.Add(lid);
+                    // 옆 노선의 평면 표시(측점 이름 …)는 이 노선의 평면에서 숨긴다 — 선형 · 관은 그대로 보인다
+                    bool otherMark = l.Name.StartsWith(PipeLayers.Mark + "-", StringComparison.Ordinal) && !string.Equals(l.Name, PipeLayers.MarkOf(route), StringComparison.OrdinalIgnoreCase);
+                    // 보링공 이름 글: 조각마다 돌려 보는 평면에서는 기울거나 거꾸로 선다 → 얼리고 종이에 바로 적는다(표식은 그대로 보인다)
+                    bool boreName = string.Equals(l.Name, PipeBore.NameLayer, StringComparison.OrdinalIgnoreCase);
+                    if (xsecLay || profLay || view3d || otherMark || boreName) freezeInPlan.Add(lid);
                     // 종단 · 횡단: 서로의 그림 · Civil 종단뷰 · 3D 는 늘 얼림
                     if (xsecLay || view3d) freezeInProf.Add(lid);
                     if (profLay || view3d) freezeInXsec.Add(lid);
@@ -650,7 +731,7 @@ internal static class PipeSheets
                 tr.Commit();
             }
 
-            // ④ 종류마다 임시 탭에 짓기
+            // ⑤ 종류마다 임시 탭에 짓기
             foreach (var job in jobs.OrderBy(j => (int)j.Kind))
             {
                 building = KindName(job.Kind);
@@ -663,7 +744,7 @@ internal static class PipeSheets
                     WriteXr(tr, lo, TabTag, Code(job.Kind), h, PipeSettings.Version, "1", now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), lo.Handle.ToString());
                     tr.Commit();
                 }
-                int n = job.Count;
+                int n = job.Count, nVp = 0;
                 log.AppendLine($"■ {KindName(job.Kind)} — 장 {n} · 임시 탭 «{temp}»");
                 using (var tr = db.TransactionManager.StartTransaction())
                 {
@@ -681,48 +762,31 @@ internal static class PipeSheets
                             ov.ViewHeight = PaperH * 1.1;
                         }
                     var layFrame = EnsureLayer(db, tr, LayFrame); var layTitle = EnsureLayer(db, tr, LayTitle); var layVp = EnsureLayer(db, tr, LayVp, plot: false);
-                    ObjectId north = job.Kind == Kind.Plan ? EnsureNorth(db, tr, textStyle) : ObjectId.Null;
+                    ObjectId north = job.Kind == Kind.PlanProf ? EnsureNorth(db, tr, textStyle) : ObjectId.Null;
                     var da = def.DrawArea;
                     double vw = Math.Min(da[2] - da[0], SheetGeom.ContentW), vh = Math.Min(da[3] - da[1], SheetGeom.DrawT - SheetGeom.DrawB) - SheetGeom.TitleBand;
-                    for (int i = 0; i < n; i++)
+                    // 모형 장의 그림 자리 가운데(장 왼쪽 아래에서 잰 mm) — 종이에서는 도곽의 그림 자리 가운데에 맞춘다
+                    double mcx = SheetGeom.DrawL + SheetGeom.ContentW / 2, mcy = SheetGeom.DrawB + SheetGeom.ContentH / 2;
+                    int noBase = noCounter;
+                    bool freezeWarned = false;
+
+                    void Put(Entity e, ObjectId lay) { e.LayerId = lay; ps.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true); }
+                    Viewport NewVp(double cx, double cy, double w, double hgt)
                     {
-                        double X0 = ox + i * PaperW, Y0 = oy;
-                        // 도곽
-                        double k = def.K, fox = def.Origin.Length >= 2 ? def.Origin[0] : 0, foy = def.Origin.Length >= 2 ? def.Origin[1] : 0;
-                        var br = new BlockReference(new Point3d(X0 - fox * k, Y0 - foy * k, 0), frameBlock) { ScaleFactors = new Scale3d(k), LayerId = layFrame };
-                        ps.AppendEntity(br); tr.AddNewlyCreatedDBObject(br, true);
-                        // 뷰포트
                         var vp = new Viewport();
                         ps.AppendEntity(vp); tr.AddNewlyCreatedDBObject(vp, true);
                         vp.LayerId = layVp;
-                        vp.CenterPoint = new Point3d(X0 + (da[0] + da[2]) / 2, Y0 + (da[1] + da[3] - SheetGeom.TitleBand) / 2, 0);
-                        vp.Width = vw; vp.Height = vh;
+                        vp.CenterPoint = new Point3d(cx, cy, 0);
+                        vp.Width = w; vp.Height = hgt;
                         vp.ViewDirection = Vector3d.ZAxis;
-                        double cs = 1000.0 / job.Scale;
-                        string scaleText, rangeText = "";
-                        if (job.Kind == Kind.Plan)
-                        {
-                            var w = job.Windows[i];
-                            // 보는 곳 = 그 구간 가운데를 ViewTarget 으로(돌려도 가운데 그대로) · 돌림 = TwistAngle(종이에서 반시계 +)
-                            vp.ViewTarget = new Point3d(w.Cx, w.Cy, 0); vp.TwistAngle = w.RotRad; vp.ViewCenter = new Point2d(0, 0);
-                            if (planAnno != null) vp.AnnotationScale = planAnno;
-                            scaleText = $"1:{N(job.Scale)}";
-                            rangeText = $"No.{StationPlan.Name(w.StaFrom, std.StationInterval)} ~ No.{StationPlan.Name(w.StaTo, std.StationInterval)}";
-                            if (w.HeightM * cs > vh - 20) R.Warns.Add($"평면 {i + 1}장: 굽은 노선이 장 높이를 넘음 → 평면 축척을 키울 것");
-                        }
-                        else
-                        {
-                            var s = job.Sheets[i];
-                            double f = s.Scale / 1000.0;
-                            vp.ViewTarget = Point3d.Origin; vp.TwistAngle = 0;
-                            vp.ViewCenter = new Point2d(s.X0 + (SheetGeom.DrawL + SheetGeom.ContentW / 2) * f, s.Y0 + (SheetGeom.DrawB + SheetGeom.ContentH / 2) * f);
-                            cs = 1000.0 / s.Scale;
-                            scaleText = job.Kind == Kind.Prof && Math.Abs(hs - vs) > 1e-6 && Math.Abs(s.Scale - hs) < 1e-3 ? $"H=1:{N(hs)}, V=1:{N(vs)}" : $"1:{N(s.Scale)}";
-                        }
+                        nVp++;
+                        return vp;
+                    }
+                    void FinishVp(Viewport vp, double cs, List<ObjectId> freeze)
+                    {
                         if (!wire2d.IsNull) try { vp.VisualStyleId = wire2d; } catch { }
                         vp.CustomScale = cs;
                         vp.Locked = true;
-                        var freeze = job.Kind == Kind.Plan ? freezeInPlan : job.Kind == Kind.Prof ? freezeInProf : freezeInXsec;
                         if (freeze.Count > 0)
                         {
                             try { vp.FreezeLayersInViewport(freeze.GetEnumerator()); }
@@ -731,10 +795,172 @@ internal static class PipeSheets
                                 // 한꺼번에 못 얼리면(지금 레이어 등) 하나씩 — 못 얼린 것만 남는다
                                 int bad = 0;
                                 foreach (var lid in freeze) try { vp.FreezeLayersInViewport(new List<ObjectId> { lid }.GetEnumerator()); } catch { bad++; }
-                                if (bad > 0 && i == 0) R.Warns.Add($"{KindName(job.Kind)}: 뷰포트에서 못 숨긴 레이어 {bad}개 — {exF.Message}");
+                                if (bad > 0 && !freezeWarned) { freezeWarned = true; R.Warns.Add($"{KindName(job.Kind)}: 뷰포트에서 못 숨긴 레이어 {bad}개 — {exF.Message}"); }
                             }
                         }
-                        if (Math.Abs(vp.CustomScale - cs) > 1e-9) throw new InvalidOperationException($"뷰포트 축척 되읽기 {vp.CustomScale} ≠ {cs}");
+                        if (Math.Abs(vp.CustomScale - cs) > 1e-9 * Math.Max(1, cs)) throw new InvalidOperationException($"뷰포트 축척 되읽기 {vp.CustomScale} ≠ {cs}");
+                    }
+                    void Txt(double x, double y, double hgt, string text, double rot = 0, bool right = false)
+                    {
+                        var t = new DBText { TextString = text, Height = hgt, Rotation = rot };
+                        if (!textStyle.IsNull) t.TextStyleId = textStyle;
+                        if (right) { t.HorizontalMode = TextHorizontalMode.TextRight; t.AlignmentPoint = new Point3d(x, y, 0); }
+                        else t.Position = new Point3d(x, y, 0);
+                        Put(t, layTitle);
+                        if (right) try { t.AdjustAlignment(db); } catch { }
+                    }
+
+                    for (int i = 0; i < n; i++)
+                    {
+                        double X0 = ox + i * PaperW, Y0 = oy;
+                        // 도곽
+                        double k = def.K, fox = def.Origin.Length >= 2 ? def.Origin[0] : 0, foy = def.Origin.Length >= 2 ? def.Origin[1] : 0;
+                        var br = new BlockReference(new Point3d(X0 - fox * k, Y0 - foy * k, 0), frameBlock) { ScaleFactors = new Scale3d(k), LayerId = layFrame };
+                        ps.AppendEntity(br); tr.AddNewlyCreatedDBObject(br, true);
+                        // 종이의 그림 자리(제목 띠 아래) 가운데 · 보이는 한계
+                        double pcx = X0 + (da[0] + da[2]) / 2, pcy = Y0 + (da[1] + da[3] - SheetGeom.TitleBand) / 2;
+                        double cl = pcx - vw / 2, cr = pcx + vw / 2, cb = pcy - vh / 2, ct = pcy + vh / 2;
+                        var s = job.Sheets[i];
+                        double f = s.Scale / 1000.0;
+                        // 모형 장의 가로 띠 [my0, my1](장 왼쪽 아래에서 잰 mm)를 보는 뷰포트 — 가로는 그림 자리 전체
+                        void SheetVp(double my0, double my1, List<ObjectId> freeze)
+                        {
+                            double py0 = Math.Max(pcy + my0 - mcy, cb), py1 = Math.Min(pcy + my1 - mcy, ct);
+                            if (py1 - py0 < 1) return;
+                            var vp = NewVp(pcx, (py0 + py1) / 2, vw, py1 - py0);
+                            vp.ViewTarget = Point3d.Origin; vp.TwistAngle = 0;
+                            vp.ViewCenter = new Point2d(s.X0 + mcx * f, s.Y0 + (mcy + (py0 + py1) / 2 - pcy) * f);
+                            FinishVp(vp, 1000.0 / s.Scale, freeze);
+                        }
+
+                        string scaleText, topScale, rangeText = "";
+                        if (job.Kind == Kind.PlanProf)
+                        {
+                            var set = job.Set!;
+                            var (ra, rb) = set.Ranges[i];
+                            string profScale = Math.Abs(hs - vs) > 1e-6 ? $"H=1:{N(hs)}, V=1:{N(vs)}" : $"1:{N(hs)}";
+                            scaleText = profScale;
+                            topScale = $"평면 1:{N(hs)} · 종단 {profScale}";
+                            string Sta(double sv) => "No." + StationPlan.Name(sv, std.StationInterval);
+                            rangeText = $"{Sta(ra)} ~ {Sta(rb)}";
+                            // 아래 = 종단(모형 장의 종단 그림만 본다 — 그 위 «평면 자리»는 안 본다)
+                            SheetVp(SheetGeom.DrawB, set.PlanB - SheetGeom.PlanGap / 2, freezeInProf);
+                            // 위 = 직선화 평면: 조각마다 뷰포트 하나 — 조각의 시작 → 끝을 가로로 돌리고 폭을 아래 종단의 그 측점 구간에 맞춘다
+                            double qy0 = pcy + set.PlanB - mcy, qy1 = pcy + set.PlanT - mcy;
+                            double py0 = Math.Max(qy0, cb), py1 = Math.Min(qy1, ct);
+                            var pieces = job.Pieces[i];
+                            if (py1 - py0 < 20 || pieces.Count == 0)
+                            {
+                                string whyNo = qy1 - qy0 < 20 ? $"종단이 높아 평면 자리 없음 → 세로 축척 1:{N(vs)} 을 키울 것"
+                                    : pieces.Count == 0 ? $"평면 {i + 1}장: 노선 구간 없음" : "도곽의 그림 자리가 낮아 평면 자리 없음";
+                                if (!R.Warns.Contains(whyNo)) R.Warns.Add(whyNo);
+                            }
+                            else
+                            {
+                                double PX(double sta) => pcx + set.StaPaperX(i, sta) - mcx;
+                                double bx0 = Math.Max(PX(ra), cl), bx1 = Math.Min(PX(rb), cr);
+                                void North(double xLeft, double rot)
+                                    => Put(new BlockReference(new Point3d(xLeft + 11, py1 - 13, 0), north) { Rotation = rot, ScaleFactors = new Scale3d(0.7) }, layTitle);
+                                bool lowBand = py1 - py0 < 62;        // 매치라인 글(45 mm 안팎)이 띠보다 길다 → 측점만 적는다
+                                int widest = -1, norths = 0, badPieces = 0;
+                                double widestW = 0, widestX = 0, worstErr = 0, worstOff = 0;
+                                for (int q = 0; q < pieces.Count; q++)
+                                {
+                                    var pc = pieces[q];
+                                    double qx0 = PX(pc.StaFrom), qx1 = PX(pc.StaTo);
+                                    double px0 = Math.Max(qx0, cl), px1 = Math.Min(qx1, cr);
+                                    if (px1 - px0 < 2 || qx1 - qx0 < 1e-6) continue;
+                                    // 되돌아오는 노선의 조각(현이 측점 길이의 2/3 도 안 된다)은 곧게 펼 수 없다 — 억지로 키워 그리지 않고 알린다
+                                    if (pc.ChordM < 1e-3 || pc.Stretch > 1.5) { badPieces++; continue; }
+                                    double pcs = (qx1 - qx0) / pc.ChordM;                 // 종이 mm ÷ 모형 m — 폭 맞춤(굽은 만큼 조금 크다)
+                                    var vp = NewVp((px0 + px1) / 2, (py0 + py1) / 2, px1 - px0, py1 - py0);
+                                    // 보는 곳 = 조각의 현 가운데(돌려도 그대로) · 돌림 = TwistAngle(종이에서 반시계 +) · 도곽에 잘린 만큼 보는 가운데를 옮김
+                                    vp.ViewTarget = new Point3d(pc.Cx, pc.Cy, 0); vp.TwistAngle = pc.RotRad;
+                                    vp.ViewCenter = new Point2d(((px0 + px1) - (qx0 + qx1)) / 2 / pcs, ((py0 + py1) - (qy0 + qy1)) / 2 / pcs);
+                                    if (planAnno != null) vp.AnnotationScale = planAnno;
+                                    FinishVp(vp, pcs, freezeInPlan);
+                                    // 이 조각에 보이는 보링공의 이름을 종이에 바로 적는다(모형 점 → 종이: 보는 곳에서 잰 거리를 돌린 각만큼 돌리고 축척을 곱한다)
+                                    double vcx = vp.ViewCenter.X, vcy = vp.ViewCenter.Y, cosT = Math.Cos(pc.RotRad), sinT = Math.Sin(pc.RotRad);
+                                    foreach (var bh in bores.Holes)
+                                    {
+                                        double dx0 = bh.X - pc.Cx, dy0 = bh.Y - pc.Cy;
+                                        double bx = (px0 + px1) / 2 + (dx0 * cosT - dy0 * sinT - vcx) * pcs, by = (py0 + py1) / 2 + (dx0 * sinT + dy0 * cosT - vcy) * pcs;
+                                        if (bx < px0 || bx >= px1 || by < py0 + 1 || by > py1 - 4) continue;       // 조각의 왼쪽 변은 넣고 오른쪽 변은 뺀다(옆 조각과 겹쳐 두 번 적지 않게)
+                                        double br0 = 2.0 * Math.Clamp(bores.MarkScale, 0.2, 5.0);                  // 표식 반지름(종이 mm)
+                                        Txt(bx + br0 * 1.25, by + br0 * 0.6, 2.3, bh.Name);
+                                        R.BoreNames++;
+                                    }
+                                    R.PlanPieces++;
+                                    R.Pieces.Add((i, pc));
+                                    R.MaxStretch = Math.Max(R.MaxStretch, pc.Stretch - 1);
+                                    worstErr = Math.Max(worstErr, pc.ErrM * 1000.0 / hs);
+                                    worstOff = Math.Max(worstOff, Math.Max(-pc.OffMinM, pc.OffMaxM) * pcs);
+                                    if (px1 - px0 > widestW) { widestW = px1 - px0; widest = q; widestX = px0; }
+                                    // 방위표는 조각마다(조각마다 돌린 각이 다르다) — 좁은 조각은 건너뛴다
+                                    if (px1 - px0 >= 34 && py1 - py0 >= 45) { North(px0, pc.RotRad); norths++; }
+                                }
+                                if (norths == 0 && widest >= 0 && py1 - py0 >= 30) North(widestX, pieces[widest].RotRad);
+                                if (badPieces > 0) R.Warns.Add($"평면 {i + 1}장: 되돌아오는 노선 — 조각 {badPieces}개 못 그림");
+                                R.MaxErrMm = Math.Max(R.MaxErrMm, worstErr);
+                                if (worstErr > 1.5) R.Warns.Add($"평면 {i + 1}장: 굽이에서 측점 어긋남 {worstErr:0.0} mm");
+                                // 노선(조각의 현)은 자르기 전 띠의 가운데 높이에 온다 → 거기서 잘린 띠의 위 · 아래까지 남은 높이와 견준다
+                                double yMid = (qy0 + qy1) / 2;
+                                if (worstOff > Math.Min(py1 - yMid, yMid - py0) - 5) R.Warns.Add($"평면 {i + 1}장: 굽은 노선이 평면 띠를 벗어남");
+                                // 띠 테두리
+                                var box = new Polyline(4);
+                                box.AddVertexAt(0, new Point2d(bx0, py0), 0, 0, 0); box.AddVertexAt(1, new Point2d(bx1, py0), 0, 0, 0);
+                                box.AddVertexAt(2, new Point2d(bx1, py1), 0, 0, 0); box.AddVertexAt(3, new Point2d(bx0, py1), 0, 0, 0);
+                                box.Closed = true;
+                                Put(box, layTitle);
+                                // 매치라인(굵은 일점쇄선) + 측점 — 조각과 조각 사이 · 앞뒤 장과 이어지는 곳(이어지는 도면번호도)
+                                double lastMatchX = double.NegativeInfinity;
+                                void Match(double x, double sv, string? sheetNo)
+                                {
+                                    x = Math.Clamp(x, cl, cr);        // 도곽의 그림 자리가 좁아 잘렸으면 잘린 변에 적는다(이어지는 도면번호가 빠지지 않게)
+                                    const double dash = 9, gap = 1.6, dot = 0.9;
+                                    void Seg(double ya, double yb)
+                                    {
+                                        var pl = new Polyline(2);
+                                        pl.AddVertexAt(0, new Point2d(x, ya), 0, 0, 0); pl.AddVertexAt(1, new Point2d(x, yb), 0, 0, 0);
+                                        pl.ConstantWidth = 0.4;
+                                        Put(pl, layTitle);
+                                    }
+                                    for (double y = py0; y < py1 - 1e-6;)
+                                    {
+                                        double a = Math.Min(py1, y + dash);
+                                        Seg(y, a);
+                                        y = a + gap;
+                                        if (y >= py1 - 1e-6) break;
+                                        double b = Math.Min(py1, y + dot);
+                                        Seg(y, b);
+                                        y = b + gap;
+                                    }
+                                    // 바로 옆(4 mm 안)에 매치라인이 또 있으면 글이 겹친다 → 글은 앞의 것만
+                                    if (x - lastMatchX >= 4)
+                                        Txt(x - 1.2, py1 - 2.5, 2.5, (lowBand ? Sta(sv) : $"매치라인 {Sta(sv)}") + (sheetNo != null ? $" ({sheetNo})" : ""), Math.PI / 2, right: true);
+                                    lastMatchX = x;
+                                    R.MatchLines++;
+                                }
+                                if (ra > routeS0 + 1e-6) Match(PX(ra), ra, DrawingNo(inp.NoPrefix, inp.NoStart, noBase + i - 1));
+                                for (int q = 1; q < pieces.Count; q++) Match(PX(pieces[q].StaFrom), pieces[q].StaFrom, null);
+                                if (rb < routeS1 - 1e-6) Match(PX(rb), rb, DrawingNo(inp.NoPrefix, inp.NoStart, noBase + i + 1));
+                                // 띠 왼쪽 빈 자리(표고 막대 위): 작은 제목 · 축척 · 측점 구간
+                                if (bx0 - cl >= 20)
+                                {
+                                    double lx = cl + SheetGeom.Pad, ly = (py0 + py1) / 2;
+                                    Txt(lx, ly + 8, 3.5, "평 면 도");
+                                    Txt(lx, ly + 2.5, 2.5, $"S = 1:{N(hs)}");
+                                    Txt(lx, ly - 4.5, 2.2, Sta(ra));
+                                    Txt(lx, ly - 8.5, 2.2, "~ " + Sta(rb));
+                                }
+                            }
+                        }
+                        else
+                        {
+                            SheetVp(SheetGeom.DrawB, SheetGeom.ContentT, freezeInXsec);
+                            scaleText = topScale = $"1:{N(s.Scale)}";
+                        }
+
                         // 표제란 · 위 제목
                         var vals = new Dictionary<string, string>
                         {
@@ -745,20 +971,12 @@ internal static class PipeSheets
                             ["공사명"] = inp.Project.Trim(),
                         };
                         TitleTexts(db, tr, ps, def, frameBlock, br, layTitle, textStyle, X0, Y0, vals);
-                        TopTitle(db, tr, ps, layTitle, textStyle, X0 + da[0], X0 + da[2], Y0 + da[3] - SheetGeom.TitleBand, Y0 + da[3], vals["도면명"], scaleText);
-                        if (job.Kind == Kind.Plan)
-                        {
-                            // 방위표(그림 자리 오른쪽 위 · 북이 돌아간 만큼) · 측점 구간 글(왼쪽 위)
-                            var nb = new BlockReference(new Point3d(X0 + da[2] - 22, Y0 + da[3] - SheetGeom.TitleBand - 24, 0), north) { LayerId = layTitle, Rotation = job.Windows[i].RotRad };
-                            ps.AppendEntity(nb); tr.AddNewlyCreatedDBObject(nb, true);
-                            var rt = new DBText { TextString = rangeText, Height = 3.5, LayerId = layTitle, Position = new Point3d(X0 + da[0] + 6, Y0 + da[3] - SheetGeom.TitleBand - 8, 0) };
-                            if (!textStyle.IsNull) rt.TextStyleId = textStyle;
-                            ps.AppendEntity(rt); tr.AddNewlyCreatedDBObject(rt, true);
-                        }
-                        if (i == 0 || i == n - 1) log.AppendLine($"  장 {i + 1}/{n}: «{vals["도면명"]}» · {vals["도면번호"]} · {vals["축척"]}" + (rangeText.Length > 0 ? " · " + rangeText : ""));
+                        TopTitle(db, tr, ps, layTitle, textStyle, X0 + da[0], X0 + da[2], Y0 + da[3] - SheetGeom.TitleBand, Y0 + da[3], vals["도면명"], topScale);
+                        if (i == 0 || i == n - 1) log.AppendLine($"  장 {i + 1}/{n}: «{vals["도면명"]}» · {vals["도면번호"]} · {vals["축척"]}" + (rangeText.Length > 0 ? " · " + rangeText : "")
+                            + (job.Kind == Kind.PlanProf ? $" · 평면 조각 {job.Pieces[i].Count}" : ""));
                     }
                     R.Sheets += n;
-                    if (n > 63) R.Warns.Add($"{KindName(job.Kind)} 한 탭 장 {n} — 화면에 일부 뷰포트가 비어 보일 수 있음(출력은 정상)");
+                    if (nVp > 63) R.Warns.Add($"{KindName(job.Kind)} 한 탭 뷰포트 {nVp} — 화면에 일부가 비어 보일 수 있음(출력은 정상)");
                     tr.Commit();
                 }
             }
@@ -781,15 +999,15 @@ internal static class PipeSheets
             try { if (temps.Any(t => t.Name == lm.CurrentLayout)) lm.CurrentLayout = "Model"; } catch { }
             foreach (var (_, t) in temps) DeleteLayout(t, log);
             if (frameNew) try { FrameLibrary.PurgeUnused(db, log); } catch { }
-            R.Line = $"도면화 실패 — {building}: {ex.Message} · 옛 탭 그대로";
+            R.Line = $"도면화 실패 — {building}: {ex.Message} · 옛 탭 그대로" + (hasPP ? " · 모형의 종단 장은 다시 그려짐 → 다시 [작성하기]" : "");
             log.AppendLine("  " + R.Line + "\n  " + ex);
             PipeLog.Append(log.ToString());
             return R;
         }
 
-        // ⑤ 바꿔치기 — 옛 탭 · 옛 페이지 설정 지움 → 임시 탭 이름 바꿈 · 표식 임시 = 0
+        // ⑥ 바꿔치기 — 옛 탭 · 옛 페이지 설정 지움 → 임시 탭 이름 바꿈 · 표식 임시 = 0
         foreach (var t in old) DeleteLayout(t.Name, log);
-        EraseSetups(db, h, k => jobs.Any(j => j.Kind == k), log);
+        EraseSetups(db, h, Replaces, log);
         var finals = new List<(Job Job, string Name)>();
         foreach (var (job, temp) in temps)
         {
@@ -810,7 +1028,7 @@ internal static class PipeSheets
             R.TabNames.Add(name);
         }
 
-        // ⑥ 페이지 설정 · 탭 차례 · 안 쓰는 도곽 블록
+        // ⑦ 페이지 설정 · 탭 차례 · 안 쓰는 도곽 블록
         int nSetups = 0;
         foreach (var (job, name) in finals)
         {
@@ -830,7 +1048,9 @@ internal static class PipeSheets
         if (!PipeLog.Headless && finals.Count > 0) try { lm.CurrentLayout = finals[0].Name; } catch { }
 
         R.Ok = true; R.Tabs = finals.Count;
-        R.Line = $"도면화 — 탭 {R.Tabs} · 장 {R.Sheets} · 도곽 {frame.Label}" + (R.Warns.Count > 0 ? " · " + string.Join(" · ", R.Warns) : "");
+        R.Line = $"도면화 — 탭 {R.Tabs} · 장 {R.Sheets}"
+            + (R.PlanPieces > 0 ? $" · 평면 조각 {R.PlanPieces}(매치라인 {R.MatchLines} · 폭 맞춤 최대 +{R.MaxStretch * 100:0.0#} %)" : "")
+            + $" · 도곽 {frame.Label}" + (R.Warns.Count > 0 ? " · " + string.Join(" · ", R.Warns) : "");
         log.AppendLine($"  끝 — 탭 {string.Join(" · ", finals.Select(f => f.Name))} · 페이지 설정 {nSetups} · {sw.ElapsedMilliseconds} ms");
         PipeLog.Append(log.ToString());
         return R;
@@ -859,11 +1079,22 @@ internal static class PipeSheets
         catch (System.Exception ex) { log.AppendLine("  탭 차례 실패 — " + ex.Message); }
     }
 
-    /// <summary>시험용: 탭 하나의 (도곽 블록 수 · 켜진 우리 뷰포트 수 · 뷰포트 축척들).</summary>
-    internal static (int Frames, int Viewports, List<double> Scales, List<double> Twists) Inspect(Database db, string tabName)
+    /// <summary>시험용: 우리 뷰포트 하나의 자리(종이) · 보는 곳(모형).</summary>
+    internal sealed record VpInfo(double Cx, double Cy, double W, double H, double Tx, double Ty, double Vx, double Vy, double Twist, double Scale, bool On)
     {
-        int frames = 0, vps = 0;
-        var scales = new List<double>(); var twists = new List<double>();
+        /// <summary>모형의 점이 종이에서 놓이는 자리 — 보는 곳(ViewTarget)에서 잰 거리를 돌린 각만큼 돌리고 축척을 곱한다.</summary>
+        internal (double X, double Y) ToPaper(double mx, double my)
+        {
+            double dx = mx - Tx, dy = my - Ty, c = Math.Cos(Twist), s = Math.Sin(Twist);
+            return (Cx + (dx * c - dy * s - Vx) * Scale, Cy + (dx * s + dy * c - Vy) * Scale);
+        }
+    }
+
+    /// <summary>시험용: 탭 하나의 (도곽 블록 수 · 우리 뷰포트들 · 종이 위 글 · 방위표 수).</summary>
+    internal static (int Frames, List<VpInfo> Vps, List<string> Texts, int Norths) Inspect(Database db, string tabName)
+    {
+        int frames = 0, norths = 0;
+        var vps = new List<VpInfo>(); var texts = new List<string>();
         using var tr = db.TransactionManager.StartTransaction();
         var d = (DBDictionary)tr.GetObject(db.LayoutDictionaryId, OpenMode.ForRead);
         if (d.Contains(tabName))
@@ -873,10 +1104,13 @@ internal static class PipeSheets
             {
                 var e = tr.GetObject(id, OpenMode.ForRead);
                 if (e is BlockReference br && br.Layer == LayFrame) frames++;
-                else if (e is Viewport v && v.Layer == LayVp) { vps++; scales.Add(v.CustomScale); twists.Add(v.TwistAngle); }
+                else if (e is BlockReference nb && nb.Name == NorthBlock) norths++;
+                else if (e is Viewport v && v.Layer == LayVp)
+                    vps.Add(new VpInfo(v.CenterPoint.X, v.CenterPoint.Y, v.Width, v.Height, v.ViewTarget.X, v.ViewTarget.Y, v.ViewCenter.X, v.ViewCenter.Y, v.TwistAngle, v.CustomScale, v.On));
+                else if (e is DBText t && t.Layer == LayTitle) texts.Add(t.TextString);
             }
         }
         tr.Commit();
-        return (frames, vps, scales, twists);
+        return (frames, vps, texts, norths);
     }
 }

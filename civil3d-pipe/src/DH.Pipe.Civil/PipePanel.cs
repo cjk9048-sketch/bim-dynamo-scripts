@@ -25,9 +25,8 @@ internal sealed class PipePanel : UserControl
     // 도면화 칸
     private readonly Dictionary<string, TextBox> _sh = new();
     private readonly ComboBox _frame = new() { Height = 26, MinWidth = 150 };
-    private readonly CheckBox _shPlan = new() { Content = "평면도", Margin = new Thickness(0, 4, 12, 0) };
-    private readonly CheckBox _shProf = new() { Content = "종단면도", Margin = new Thickness(0, 4, 12, 0) };
-    private readonly CheckBox _shXsec = new() { Content = "횡단면도", Margin = new Thickness(0, 4, 0, 0) };
+    private readonly CheckBox _shPP = new() { Content = "평면 및 종단면도", Margin = new Thickness(0, 4, 12, 0), ToolTip = "한 장에 위 평면 · 아래 종단 — 평면은 아래 종단과 같은 측점 구간 · 매치라인으로 끊어 곧게" };
+    private readonly CheckBox _shXsec = new() { Content = "횡단면도", Margin = new Thickness(0, 4, 0, 0), ToolTip = "[횡단도]로 그려 둔 장" };
     private List<(string Id, string Label)> _frames = new();
     /// <summary>도면화 칸을 사용자가 고쳤는지(고친 값은 새로 고침이 덮지 않는다).</summary>
     private bool _sheetDirty;
@@ -84,7 +83,7 @@ internal sealed class PipePanel : UserControl
             B("지장물 지우기", "DHPIPEOBSTDEL", ""),
             B("가이드안", "DHPIPEGUIDE", "지장물 회피 · 공기밸브 · 이토밸브 · 제수밸브 · 소화전 자리"),
             B("검사", "DHPIPECHECK", "토피 · 이격 · 경사"),
-            B("종단도면", "DHPIPEPROFSHEET", "2D 종단면도")));
+            B("종단도면", "DHPIPEPROFSHEET", "2D 종단면도(측점 구간마다 한 장 · 위는 평면 자리) — 도면화가 다시 그려 맞춘다")));
 
         // ④ 구간 공법 + 단면 미리보기
         var prev = new Button { Content = "◀", Width = 30, Height = 26, Padding = new Thickness(0), ToolTip = "앞 측점" };
@@ -110,8 +109,8 @@ internal sealed class PipePanel : UserControl
         stack.Children.Add(Card("④", "구간 공법 · 횡단", body4,
             B("구간 더하기", "DHPIPEMETHOD", "두 점을 찍고 방식 고르기: 자연 터파기 · 가시설 · 하천 횡단 · 추진"),
             B("구간 지우기", "DHPIPEMETHODDEL", "그 구간을 자연 터파기로"),
-            B("지층", "DHPIPEBORE", "시추공 · 층 · 지하수위(부지정지의 지층 구성 창) — 만든 지층면이 단면 · 종단 · 토적표에 반영"),
-            B("땅속 값", "DHPIPESTRATA", "지층면이 없을 때: 시추 자리의 토사 · 풍화암 두께 · 지하수위")));
+            B("지층", "DHPIPEBORE", "지층 창: 보링공 · 층 · 지하수위 → 단면 · 종단 · 토적표에 반영"),
+            B("땅속 값", "DHPIPESTRATA", "보링공 없이 어림으로: 측점의 토사 · 풍화암 두께 · 지하수위")));
 
         stack.Children.Add(Card("⑤", "도면", _draw,
             B("횡단도", "DHPIPEXSEC", "측점마다 단면 + 토적표 · A1 장 나눔")));
@@ -192,9 +191,9 @@ internal sealed class PipePanel : UserControl
 
     private static readonly (string Key, string Label, string Tip)[] SheetFields =
     {
-        ("Project", "공사명", "표제란의 공사명"), ("Prefix", "도면명 앞말", "비우면 노선 이름 — 뒤에 «평면도» · «종단면도» · «횡단면도»"),
-        ("NoPrefix", "도면번호 앞말", "예: C-"), ("NoStart", "시작 번호", "평면 → 종단 → 횡단 차례로 이어 매김"),
-        ("Date", "날짜", "비우면 오늘"), ("PlanScale", "평면 축척 1:", "비우면 종단 가로 축척과 같게(평면 장 = 종단 장)"),
+        ("Project", "공사명", "표제란의 공사명"), ("Prefix", "도면명 앞말", "비우면 노선 이름 — 뒤에 «평면 및 종단면도» · «횡단면도»"),
+        ("NoPrefix", "도면번호 앞말", "예: C-"), ("NoStart", "시작 번호", "평면 및 종단 → 횡단 차례로 이어 매김"),
+        ("Date", "날짜", "비우면 오늘"),
     };
 
     /// <summary>⑦ 도면화 — 배치탭에 도곽 · 뷰포트 · 표제란까지(부지정지 도면화와 같은 방식).</summary>
@@ -236,13 +235,13 @@ internal sealed class PipePanel : UserControl
         fr.Children.Add(_frame);
         body.Children.Add(fr);
         var checks = new WrapPanel();
-        foreach (var cb in new[] { _shPlan, _shProf, _shXsec })
+        foreach (var cb in new[] { _shPP, _shXsec })
         {
             cb.Click += (_, _) => _sheetDirty = true;
             checks.Children.Add(cb);
         }
         body.Children.Add(checks);
-        var make = new Button { Content = "작성하기", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 6, 6), ToolTip = "배치탭에 도면 만들기(DHPIPESHEET) — 종단도면 · 횡단도를 먼저 그려 둘 것" };
+        var make = new Button { Content = "작성하기", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 6, 6), ToolTip = "배치탭에 도면 만들기(DHPIPESHEET) — 평면 및 종단면도는 종단 장을 다시 그려 맞춤 · 횡단면도는 [횡단도] 먼저" };
         make.Click += (_, _) => { if (SaveSheet()) Send("DHPIPESHEET"); };
         var del = new Button { Content = "지우기", Height = 28, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 0, 6, 6), ToolTip = "이 노선의 도면화 탭 지우기(DHPIPESHEETDEL)" };
         del.Click += (_, _) => Send("DHPIPESHEETDEL");
@@ -254,11 +253,10 @@ internal sealed class PipePanel : UserControl
     {
         string T(string k) => _sh[k].Text.Trim();
         int.TryParse(T("NoStart"), out int no);
-        double.TryParse(T("PlanScale").Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double ps);
         return new SheetInput
         {
-            Project = T("Project"), Prefix = T("Prefix"), NoPrefix = _sh["NoPrefix"].Text, NoStart = Math.Max(0, no), Date = T("Date"), PlanScale = Math.Max(0, ps),
-            Plan = _shPlan.IsChecked == true, Prof = _shProf.IsChecked == true, Xsec = _shXsec.IsChecked == true,
+            Project = T("Project"), Prefix = T("Prefix"), NoPrefix = _sh["NoPrefix"].Text, NoStart = Math.Max(0, no), Date = T("Date"),
+            PlanProf = _shPP.IsChecked == true, Xsec = _shXsec.IsChecked == true,
         };
     }
 
@@ -302,9 +300,7 @@ internal sealed class PipePanel : UserControl
             _sh["NoPrefix"].Text = v.NoPrefix;
             _sh["NoStart"].Text = v.NoStart.ToString(CultureInfo.InvariantCulture);
             _sh["Date"].Text = v.Date;
-            _sh["PlanScale"].Text = v.PlanScale > 0 ? v.PlanScale.ToString("0.##", CultureInfo.InvariantCulture) : "";
-            _shPlan.IsChecked = v.Plan;
-            _shProf.IsChecked = v.Prof;
+            _shPP.IsChecked = v.PlanProf;
             _shXsec.IsChecked = v.Xsec;
         }
         finally { _filling = false; }
@@ -464,7 +460,14 @@ internal sealed class PipePanel : UserControl
         catch (InvalidOperationException ex) { d.RouteText = $"«{route.Name}» · {ex.Message}"; }
         if (b == null) return d;
         d.SetRoute(route, b.Ctx.Plan.Length, b.Ctx.Plan.Deflections().Count, b.Ctx.Zones.Count, b.Notes);
-        d.SetStrata(route, b.Ctx.Strata.Select(x => x.Name + "=" + Q.RockName[Math.Clamp(x.Rock, 0, Q.RockCount - 1)]).ToList(), b.Ctx.WaterTin != null);
+        if (b.Ctx.Bore is { HasLayers: true } bore)
+            d.StrataText = $"지층 = 보링공 {bore.Holes}: {string.Join(" · ", bore.Names.Where((_, k) => bore.Has[k]))}" + (bore.HasWater ? " · 지하수위" : b.Ctx.WaterTin != null ? " · 지하수위 면" : "");
+        else
+        {
+            // 보링공에 수위만 있으면: 층은 지층면 · 땅속 값 그대로, 수위만 보링공의 것
+            d.SetStrata(route, b.Ctx.Strata.Select(x => x.Name + "=" + Q.RockName[Math.Clamp(x.Rock, 0, Q.RockCount - 1)]).ToList(), b.Ctx.Bore == null && b.Ctx.WaterTin != null);
+            if (b.Ctx.Bore is { HasWater: true } wb) d.StrataText += $" · 지하수위 = 보링공 {wb.Holes}";
+        }
         try
         {
             d.Sheet = SheetInput.Load(db);
@@ -589,7 +592,7 @@ internal sealed class PanelData
     /// <summary>지층 한 줄: 지층면(부지정지)이 먼저 · 없으면 «땅속 값» · 둘 다 없으면 전부 토사.</summary>
     public void SetStrata(RouteData route, IReadOnlyList<string> layers, bool water)
     {
-        if (layers.Count > 0) StrataText = $"지층면 {layers.Count}: {string.Join(" · ", layers)}" + (water ? " · 지하수위 면" : "");
+        if (layers.Count > 0) StrataText = $"지층면(부지정지) {layers.Count}: {string.Join(" · ", layers)}" + (water ? " · 지하수위 면" : "");
         else if (route.Strata.Count > 0) StrataText = $"땅속 값 {route.Strata.Count}곳(지층면 없음)";
         else StrataText = "지층 없음 = 전부 토사 → [지층]";
     }

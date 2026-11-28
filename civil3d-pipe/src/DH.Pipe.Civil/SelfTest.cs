@@ -306,41 +306,140 @@ public sealed class SelfTest
             Check("⑦ 종단도면에 지층선 · 수위선", nStrata >= 3 && nWater >= 1 && pm.Contains("지층면 4"), $"{pm} · 지층선 객체 {nStrata} · 수위선 객체 {nWater}");
         });
 
+        // ---------------------------------------------------------------- 관로 지층 창(보링공 값을 도면에 저장 → 계산할 때 바로 잰다)
+        Step("⑦ 지층 창", () =>
+        {
+            // 층별 GL값 · 공 셋: 풍화암 상단 = 지반 − 3.0 · 연암 상단 = 지반 − 4.0 · 지하수위 표고 = 지반 − 1.5 (보통암 · 경암은 비움)
+            var d = new BoreData { ByThickness = false, Layers = BoreData.Seed(false) };
+            foreach (var (x, y) in new[] { (50.0, 5.0), (300.0, 55.0), (560.0, 25.0) })
+            {
+                double gl = DemoTerrain.Z(x, y);
+                d.Holes.Add(new BoreHole { Name = d.NextName(), X = x, Y = y, Water = gl - 1.5, V = new List<double?> { gl - 3.0, gl - 4.0, null, null } });
+            }
+            PipeBore.Save(db, d);
+            int marks = PipeBore.DrawMarks(db, d, route.Std.ProfileHScale);
+            var back = PipeBore.Load(db);
+            Check("⑦ 보링공 값 저장 · 표식", back.Holes.Count == 3 && back.Holes[1].V[1].HasValue && Math.Abs(back.Holes[1].V[1]!.Value - (DemoTerrain.Z(300, 55) - 4.0)) < 1e-9
+                && !back.Holes[0].V[2].HasValue && marks == 3 && CivilUtil.GroupCount(db, PipeBore.Group) == 18,
+                $"되읽은 공 {back.Holes.Count} · 표식 {marks}(객체 {CivilUtil.GroupCount(db, PipeBore.Group)})");
+            var c = Ops.Compute(db, route);
+            var bore = c.B.Ctx.Bore;
+            Check("⑦ 보링공이 지층면보다 먼저", bore != null && bore.Holes == 3 && c.B.Ctx.Strata.Count == 0 && bore.Names.SequenceEqual(new[] { "토사", "풍화암", "연암", "보통암", "경암" })
+                && bore.Has.SequenceEqual(new[] { true, true, true, false, false }) && bore.HasWater,
+                bore == null ? "보링공 모델 없음 · " + string.Join(" · ", c.Notes) : $"보링공 {bore.Holes} · 층 {string.Join(" · ", bore.Names.Where((_, k) => bore.Has[k]))} · 지층면 {c.B.Ctx.Strata.Count}");
+            if (bore == null) return;
+            // 공 자리에서는 넣은 값 그대로 · 공 사이도 지반에서 3.0 ~ 3.6 아래(공마다 깊이가 같으니 표고로 이어도 그 둘레)
+            var tops = new double[5];
+            bore.TopsAt(300, 55, DemoTerrain.Z(300, 55), tops, out double w);
+            bool atHole = Math.Abs(tops[1] - (DemoTerrain.Z(300, 55) - 3.0)) < 1e-6 && Math.Abs(tops[2] - (DemoTerrain.Z(300, 55) - 4.0)) < 1e-6 && Math.Abs(w - (DemoTerrain.Z(300, 55) - 1.5)) < 1e-6;
+            // 단면: 얕은 자연 터파기(깊이 2.2 m)는 풍화암(지반 − 3.0)에 못 미쳐 전부 토사 — 지층면(풍화암이 지반 − 2.0)일 때는 풍화암이 있었다.
+            //       깊은 하천 횡단(깊이 4.8 m)에는 풍화암 · 연암 선이 나온다. 경암은 없다(보링공에 안 넣었다)
+            var open = c.Rows.First(r => r.After.Ok && r.After.Method == MethodKind.Open && r.Sta > 20 && r.Sta < 100).After;
+            var river = c.Rows.First(r => r.After.Ok && r.After.Method == MethodKind.RiverOpen).After;
+            bool hard = c.Earth.AreaKeys.Any(k => k.EndsWith(".HR", StringComparison.Ordinal));
+            double wrOpen = open.A(DH.Pipe.Core.Section.Q.Exc(false, false, 1)) + open.A(DH.Pipe.Core.Section.Q.Exc(true, false, 1));
+            var names = river.Lines.Where(l => l.Key == "LAYER").Select(l => l.Label).ToList();
+            Check("⑦ 단면이 보링공을 따름", atHole && !hard && wrOpen < 1e-6 && names.Contains("풍화암") && names.Contains("연암") && !open.Messages.Contains(RouteEngine.OutsideStrata),
+                $"BH2 자리 풍화암 {tops[1]:0.00} · 연암 {tops[2]:0.00} · 수위 {w:0.00}(지반 {DemoTerrain.Z(300, 55):0.00}) · No.{open.Label} 풍화암 {wrOpen:0.00} ㎡ · 하천 횡단 No.{river.Label} 층 선 {string.Join("/", names)} · 경암 {(hard ? "있음" : "없음")}");
+            string pm = Ops.DrawProfileSheet(doc, route, new Point3d(0, -900, 0));
+            int nStrata = CountOnLayer(db, CivilUtil.GroupName("PROF", route.AlignHandle), DH.Pipe.Core.Draw.Lay.Name("종단", DH.Pipe.Core.Draw.Lay.Strata));
+            int nWater = CountOnLayer(db, CivilUtil.GroupName("PROF", route.AlignHandle), DH.Pipe.Core.Draw.Lay.Name("종단", DH.Pipe.Core.Draw.Lay.Water));
+            Check("⑦ 종단도면에 보링공 지층선 · 수위선", pm.Contains("보링공 3") && nStrata >= 2 && nWater >= 1, $"{pm} · 지층선 객체 {nStrata} · 수위선 객체 {nWater}");
+            // 값을 비우면 다시 부지정지 지층면으로 · 원지반 밖의 공만 있으면 못 쓴다고 알린다
+            PipeBore.Save(db, new BoreData());
+            var c2 = Ops.Compute(db, route);
+            var far = new BoreData { Layers = BoreData.Seed(false) };
+            far.Holes.Add(new BoreHole { Name = "BH1", X = 5000, Y = 5000, V = new List<double?> { 10 } });
+            PipeBore.Save(db, far);
+            var c3 = Ops.Compute(db, route);
+            Check("⑦ 값이 없으면 지층면으로 · 못 쓰면 알림", c2.B.Ctx.Bore == null && c2.B.Ctx.Strata.Count == 4 && c3.B.Ctx.Bore == null && c3.B.Ctx.Strata.Count == 4 && c3.Notes.Any(n => n.StartsWith("지층(보링공) 못 씀", StringComparison.Ordinal)),
+                $"비운 뒤 지층면 {c2.B.Ctx.Strata.Count} · 밖의 공만 있을 때 알림 «{c3.Notes.FirstOrDefault(n => n.StartsWith("지층(보링공)", StringComparison.Ordinal))}»");
+            // 지하수위만 넣은 보링공: 층은 부지정지 지층면 그대로(가리지 않는다 — 1128 검토 높음) · 수위만 보링공의 것
+            var onlyW = new BoreData { Layers = BoreData.Seed(false) };
+            onlyW.Holes.Add(new BoreHole { Name = "BH1", X = 300, Y = 55, Water = DemoTerrain.Z(300, 55) - 0.5 });
+            PipeBore.Save(db, onlyW);
+            var c4 = Ops.Compute(db, route);
+            bool hard4 = c4.Earth.AreaKeys.Any(k => k.EndsWith(".HR", StringComparison.Ordinal));
+            double wet4 = c4.Earth.AreaKeys.Where(k => k.StartsWith("EXC.WET", StringComparison.Ordinal)).Sum(k => c4.Rows.Sum(r => r.After.A(k)));
+            double wet2 = c2.Earth.AreaKeys.Where(k => k.StartsWith("EXC.WET", StringComparison.Ordinal)).Sum(k => c2.Rows.Sum(r => r.After.A(k)));
+            Check("⑦ 수위만 넣은 보링공은 층을 가리지 않음", c4.B.Ctx.Bore is { HasLayers: false, HasWater: true } && c4.B.Ctx.Strata.Count == 4 && hard4 && wet4 > wet2 + 1.0,
+                $"지층면 {c4.B.Ctx.Strata.Count} · 경암 {(hard4 ? "있음" : "없음")} · 용수 터파기 단면 합 {wet2:0.0} → {wet4:0.0} ㎡(수위 지반 − 2.5 → − 0.5)");
+            // 뒤의 도면화(PDF)에 보링공 지층선 · 평면의 보링공 표식이 나오게 값을 다시 넣어 둔다
+            PipeBore.Save(db, d);
+            PipeBore.DrawMarks(db, d, route.Std.ProfileHScale);
+            Ops.DrawXsec(doc, route, new Point3d(0, -1500, 0));
+        });
+
         // ---------------------------------------------------------------- 도면화(배치탭)
         Step("⑧ 도면화", () =>
         {
+            string gProf = CivilUtil.GroupName("PROF", route.AlignHandle), gXsec = CivilUtil.GroupName("XSEC", route.AlignHandle);
+            string frameProf = DH.Pipe.Core.Draw.Lay.Name("종단", DH.Pipe.Core.Draw.Lay.Frame), frameXsec = DH.Pipe.Core.Draw.Lay.Name("횡단", DH.Pipe.Core.Draw.Lay.Frame);
             new SheetInput { Project = "시험 공사", NoPrefix = "C-", NoStart = 101 }.Save(db);
             var r = PipeSheets.Make(doc, route, SheetInput.Load(db));
-            Check("⑧ 도면화 작성", r.Ok && r.Tabs == 3, r.Line);
+            Check("⑧ 도면화 작성(평면 및 종단면도 · 횡단면도)", r.Ok && r.Tabs == 2 && r.TabNames.Count == 2 && r.TabNames[0].EndsWith("평면 및 종단면도", StringComparison.Ordinal), r.Line);
             if (!r.Ok) return;
-            int xs = PipeSheets.ModelSheets(db, CivilUtil.GroupName("XSEC", route.AlignHandle), DH.Pipe.Core.Draw.Lay.Name("횡단", DH.Pipe.Core.Draw.Lay.Frame)).Count;
-            int pf = PipeSheets.ModelSheets(db, CivilUtil.GroupName("PROF", route.AlignHandle), DH.Pipe.Core.Draw.Lay.Name("종단", DH.Pipe.Core.Draw.Lay.Frame)).Count;
-            var plan = PipeSheets.Inspect(db, r.TabNames[0]);
-            var prof = PipeSheets.Inspect(db, r.TabNames[1]);
-            var xsec = PipeSheets.Inspect(db, r.TabNames[2]);
-            Check("⑧ 장마다 도곽 · 뷰포트", plan.Frames == 1 && plan.Viewports == 1 && prof.Frames == pf && prof.Viewports == pf && xsec.Frames == xs && xsec.Viewports == xs && pf >= 1 && xs >= 1,
-                $"평면 {plan.Frames}/{plan.Viewports} · 종단 {prof.Frames}/{prof.Viewports}(모형 {pf}) · 횡단 {xsec.Frames}/{xsec.Viewports}(모형 {xs})");
-            Check("⑧ 뷰포트 축척", plan.Scales.All(v => Math.Abs(v - 1.0) < 1e-9) && prof.Scales.All(v => Math.Abs(v - 1.0) < 1e-9) && xsec.Scales.All(v => Math.Abs(v - 10.0) < 1e-9),
-                $"평면 {string.Join(",", plan.Scales.Select(v => v.ToString("0.###")))} · 종단 {string.Join(",", prof.Scales.Select(v => v.ToString("0.###")))} · 횡단 {xsec.Scales.FirstOrDefault():0.###}");
-            // 평면: 시작 → 끝 현이 가로가 되게 돌림(노선 (0,0) → (600,20))
-            double want = -Math.Atan2(20, 600);
-            Check("⑧ 평면 돌림", plan.Twists.Count == 1 && Math.Abs(plan.Twists[0] - want) < 1e-6, $"돌림 {plan.Twists.FirstOrDefault() * 180 / Math.PI:0.###}° (바라는 값 {want * 180 / Math.PI:0.###}°)");
+            int xs = PipeSheets.ModelSheets(db, gXsec, frameXsec).Count;
+            int pf = PipeSheets.ModelSheets(db, gProf, frameProf).Count;
+            var pp = PipeSheets.Inspect(db, r.TabNames[0]);
+            var xsec = PipeSheets.Inspect(db, r.TabNames[1]);
+            // 평면 및 종단: 장마다 도곽 하나 · 종단 뷰포트 하나 + 평면 조각마다 뷰포트 하나
+            Check("⑧ 장마다 도곽 · 뷰포트", pp.Frames == pf && pp.Vps.Count == pf + r.PlanPieces && r.PlanPieces >= 2 && xsec.Frames == xs && xsec.Vps.Count == xs && pf >= 1 && xs >= 1,
+                $"평면 및 종단 도곽 {pp.Frames} · 뷰포트 {pp.Vps.Count}(종단 {pf} + 평면 조각 {r.PlanPieces}) · 횡단 {xsec.Frames}/{xsec.Vps.Count}(모형 {xs})");
+            Check("⑧ 한 장에 위 평면 · 아래 종단", SheetLayoutOk(pp, r, out string lay) && xsec.Vps.All(v => Math.Abs(v.Scale - 10.0) < 1e-9), lay);
+            // 직선화 평면 = 엔진이 매치라인으로 끊은 조각 그대로 · 매치라인마다 측점 글 · 방위표
+            var planVps = PlanVps(pp);
+            int wantMatch = r.PlanPieces + pf - 2;      // 장 안에서는 조각 사이마다 · 장과 장 사이는 양쪽 장에 하나씩
+            var matchTexts = pp.Texts.Where(t => t.StartsWith("매치라인 No.", StringComparison.Ordinal)).ToList();
+            Check("⑧ 평면을 매치라인으로 끊어 곧게", planVps.Count == r.Pieces.Count
+                && r.Pieces.All(p => planVps.Any(v => Math.Abs(v.Tx - p.Piece.Cx) < 1e-6 && Math.Abs(v.Ty - p.Piece.Cy) < 1e-6 && Math.Abs(v.Twist - p.Piece.RotRad) < 1e-9))
+                && planVps.Select(v => Math.Round(v.Twist, 6)).Distinct().Count() >= 2 && r.MatchLines == wantMatch && matchTexts.Count == wantMatch && pp.Norths >= pf,
+                $"조각 {r.Pieces.Count} · 돌림 {string.Join(" / ", r.Pieces.Select(p => (p.Piece.RotRad * 180 / Math.PI).ToString("0.##") + "°"))} · 매치라인 {r.MatchLines}({string.Join(" · ", matchTexts)}) · 방위표 {pp.Norths}");
+            // ★ 평면의 측점이 종단의 측점 바로 위에 오는가(JACK 1128) — 조각마다 양 끝과 그 사이를 평면 뷰포트로 종이에 옮긴 가로 자리와
+            //   같은 측점을 종단 뷰포트로 옮긴 가로 자리를 견준다. 양 끝(매치라인) = 꼭 맞음 · 그 사이 = 0.5 mm 안
+            var bb = RouteBuilder.Build(db, route);
+            var (endErr, midErr, yErr) = AlignErr(pp, r, bb.Ctx.Plan);
+            Check("⑧ 평면 측점 = 종단 측점(위아래로 맞음)", endErr < 1e-6 && midErr <= 0.5 + 0.011 && yErr < 1e-6 && Math.Abs(midErr - r.MaxErrMm) < 0.05,
+                $"매치라인에서 {endErr:0.######} mm · 조각 안 가장 큰 어긋남 {midErr:0.###} mm(엔진이 말한 값 {r.MaxErrMm:0.###}) · 매치라인에서 노선 높이 차 {yErr:0.######} mm · 폭 맞춤 최대 +{r.MaxStretch * 100:0.###} %");
+            // 보링공 이름은 종이에 바로 적는다(조각마다 돌려 보는 평면에서 모형의 글은 기운다) — 모형의 이름 글 레이어는 평면 뷰포트에서 얼림
+            Check("⑧ 보링공 이름은 종이에", r.BoreNames == 3 && new[] { "BH1", "BH2", "BH3" }.All(nm => pp.Texts.Count(t => t == nm) == 1), $"종이의 보링공 이름 {r.BoreNames} · {string.Join(" ", pp.Texts.Where(t => t.StartsWith("BH", StringComparison.Ordinal)))}");
             int setups = CountSetups(db);
-            Check("⑧ 페이지 설정(A1 · A3)", setups == 2 * (1 + pf + xs), $"페이지 설정 {setups} (장 {1 + pf + xs} × 2)");
-            // 다시 만들면 바꿔치기(탭이 늘지 않음) · 지우면 0
+            Check("⑧ 페이지 설정(A1 · A3)", setups == 2 * (pf + xs), $"페이지 설정 {setups} (장 {pf + xs} × 2)");
+            // 다시 만들면 바꿔치기(탭이 늘지 않음 · 종단 장도 제자리에 다시)
+            var at1 = PipeSheets.ProfileAnchor(db, route.AlignHandle, route.Std.ProfileHScale);
             var r2 = PipeSheets.Make(doc, route, SheetInput.Load(db));
             int tabs2 = CountTabs(db);
-            Check("⑧ 다시 만들면 바꿔치기", r2.Ok && tabs2 == 3 && CountSetups(db) == setups, $"탭 {tabs2} · 페이지 설정 {CountSetups(db)}");
-            // 평면 축척을 1:500 으로 — 한 장 380 m → 노선 629 m 가 두 장 · 꺾인 노선이라 장마다 돌림이 다르다
-            var rp = PipeSheets.Make(doc, route, new SheetInput { Plan = true, Prof = false, Xsec = false, PlanScale = 500 });
-            var plan2 = rp.Ok ? PipeSheets.Inspect(db, rp.TabNames[0]) : default;
-            var bb = RouteBuilder.Build(db, route);
-            var wins = DH.Pipe.Core.Draw.PlanSheets.Windows(bb.Ctx.Plan, DH.Pipe.Core.Draw.PlanSheets.Ranges(Math.Max(bb.S0, bb.Ctx.Profile.S0), Math.Min(bb.S1, bb.Ctx.Profile.S1), 380));
-            Check("⑧ 평면 여러 장(1:500)", rp.Ok && plan2.Frames == 2 && plan2.Viewports == 2 && plan2.Scales.All(v => Math.Abs(v - 2.0) < 1e-9) && wins.Count == 2
-                && Math.Abs(plan2.Twists[0] - wins[0].RotRad) < 1e-6 && Math.Abs(plan2.Twists[1] - wins[1].RotRad) < 1e-6 && Math.Abs(wins[0].RotRad - wins[1].RotRad) > 0.05 && CountTabs(db) == 3,
-                rp.Ok ? $"장 {plan2.Frames} · 축척 {string.Join(",", plan2.Scales.Select(v => v.ToString("0.#")))} · 돌림 {string.Join(" / ", plan2.Twists.Select(v => (v * 180 / Math.PI).ToString("0.##") + "°"))} · 탭 {CountTabs(db)}" : rp.Line);
+            var at2 = PipeSheets.ProfileAnchor(db, route.AlignHandle, route.Std.ProfileHScale);
+            Check("⑧ 다시 만들면 바꿔치기", r2.Ok && tabs2 == 2 && CountSetups(db) == setups && at1.DistanceTo(at2) < 1e-6 && PipeSheets.ModelSheets(db, gProf, frameProf).Count == pf,
+                $"탭 {tabs2} · 페이지 설정 {CountSetups(db)} · 종단 장 자리 ({at1.X:0.#}, {at1.Y:0.#}) → ({at2.X:0.#}, {at2.Y:0.#})");
+            // 옛 판(v0.2.0)의 따로 된 «평면도» 탭이 남아 있으면 «평면 및 종단면도»가 갈음해 지운다
+            string oldTab = "옛 평면도 탭";
+            MakeOldTab(db, oldTab, "PLAN", route.AlignHandle);
+            int tabsOld = CountTabs(db);
+            var r2b = PipeSheets.Make(doc, route, SheetInput.Load(db));
+            Check("⑧ 옛 평면도 탭은 갈음", tabsOld == 3 && r2b.Ok && CountTabs(db) == 2 && !LayoutManager.Current.LayoutExists(oldTab), $"옛 탭 넣은 뒤 {tabsOld} → 다시 작성 뒤 {CountTabs(db)}");
+            // 가로 축척 1:500 — 한 장 380 m → 노선 629 m 가 두 장 · 장과 장 사이 매치라인에 이어지는 도면번호
+            double hs0 = route.Std.ProfileHScale;
+            route.Std.ProfileHScale = 500;
+            try
+            {
+                var rp = PipeSheets.Make(doc, route, new SheetInput { PlanProf = true, Xsec = false, NoPrefix = "C-", NoStart = 101 });
+                var pp2 = rp.Ok ? PipeSheets.Inspect(db, rp.TabNames[0]) : default;
+                string lay2 = "";
+                var (e2, m2, y2) = rp.Ok ? AlignErr(pp2, rp, bb.Ctx.Plan) : (9, 9, 9);
+                var mt2 = rp.Ok ? pp2.Texts.Where(t => t.StartsWith("매치라인 No.", StringComparison.Ordinal)).ToList() : new List<string>();
+                Check("⑧ 여러 장(1:500) — 장 사이 매치라인", rp.Ok && pp2.Frames == 2 && SheetLayoutOk(pp2, rp, out lay2) && rp.MatchLines == rp.PlanPieces && mt2.Count == rp.MatchLines
+                    && mt2.Count(t => t.EndsWith("(C-102)", StringComparison.Ordinal)) == 1 && mt2.Count(t => t.EndsWith("(C-101)", StringComparison.Ordinal)) == 1
+                    && e2 < 1e-6 && m2 <= 0.5 + 0.011 && y2 < 1e-6 && CountTabs(db) == 2,
+                    rp.Ok ? $"장 {pp2.Frames} · {lay2} · 매치라인 {string.Join(" · ", mt2)} · 어긋남 끝 {e2:0.######} · 안 {m2:0.###} mm · 탭 {CountTabs(db)}" : rp.Line);
+                if (rp.Ok)
+                    for (int k = 1; k <= 2; k++)
+                        try { _out.AppendLine($"      PDF 1:500 {k}장 — " + PlotFirstSheet(doc, rp.TabNames[0], Path.Combine(dir, $"sheet_pp500_{k}.pdf"), k)); }
+                        catch (System.Exception ex) { _out.AppendLine($"      PDF 1:500 {k}장 못 뽑음 — {ex.GetType().Name}: {ex.Message}"); }
+            }
+            finally { route.Std.ProfileHScale = hs0; }
             int erased = PipeSheets.Erase(db, route, new StringBuilder());
-            Check("⑧ 지우기", erased == 3 && CountTabs(db) == 0 && CountSetups(db) == 0, $"지운 탭 {erased} · 남은 탭 {CountTabs(db)} · 페이지 설정 {CountSetups(db)}");
+            Check("⑧ 지우기", erased == 2 && CountTabs(db) == 0 && CountSetups(db) == 0, $"지운 탭 {erased} · 남은 탭 {CountTabs(db)} · 페이지 설정 {CountSetups(db)}");
             var r3 = PipeSheets.Make(doc, route, SheetInput.Load(db));
             // 눈으로 볼 PDF(첫 장씩) — 못 뽑아도 시험은 안 떨어뜨림(화면 없는 Civil 의 출력 장치 사정)
             foreach (var tab in r3.TabNames)
@@ -355,7 +454,155 @@ public sealed class SelfTest
             }
         });
 
+        // ---------------------------------------------------------------- 서쪽으로 가는 노선(직선화 평면이 조각을 거의 180° 돌린다)
+        Step("⑨ 서쪽으로 가는 노선", () =>
+        {
+            // 같은 길을 거꾸로(동 → 서) 가는 노선. 평면 표시의 글을 세계 좌표 기준으로 «거꾸로 서지 않게» 뒤집어 두면
+            // 180° 돌린 조각에서 도면의 글이 거꾸로 선다(1128 검토 보통) → 글은 진행 방향으로 쓴다. 여기서 잰다.
+            ObjectId wid;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var pl = new Polyline();
+                int n = DemoTerrain.Plan.Length;
+                for (int i = 0; i < n; i++) pl.AddVertexAt(i, new Point2d(DemoTerrain.Plan[n - 1 - i].X, DemoTerrain.Plan[n - 1 - i].Y - 30), 0, 0, 0);
+                wid = ms.AppendEntity(pl);
+                tr.AddNewlyCreatedDBObject(pl, true);
+                tr.Commit();
+            }
+            var log = new StringBuilder();
+            var west = Ops.CreateRoute(doc, wid, surfId, "서쪽관로", log);
+            Ops.MakeProfile(doc, west, avoid: false, viewAt: null, log);
+            PipeStore.Save(db, west);
+            var rw = PipeSheets.Make(doc, west, new SheetInput { PlanProf = true, Xsec = false, NoPrefix = "W-", NoStart = 1 });
+            if (!rw.Ok) { Check("⑨ 서쪽으로 가는 노선 도면화", false, rw.Line); return; }
+            var tab = PipeSheets.Inspect(db, rw.TabNames[0]);
+            var bw = RouteBuilder.Build(db, west);
+            var (e9, m9, y9) = AlignErr(tab, rw, bw.Ctx.Plan);
+            bool turned = rw.Pieces.Any(p => Math.Abs(Math.Abs(p.Piece.RotRad) - Math.PI) < 0.5);
+            // 조각마다: 그 조각 구간(끝에서 2 m 안쪽)에 놓인 평면 표시 글의 돌림 + 조각의 돌림 = 종이에서의 글 기울기 → ±90° 안이어야 바로 선다
+            int texts = 0, upside = 0;
+            double worstTilt = 0;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var gd = (DBDictionary)tr.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+                string g = CivilUtil.GroupName("MARK", west.AlignHandle);
+                if (gd.Contains(g))
+                    foreach (ObjectId id in ((Group)tr.GetObject(gd.GetAt(g), OpenMode.ForRead)).GetAllEntityIds())
+                    {
+                        if (id.IsErased || tr.GetObject(id, OpenMode.ForRead) is not DBText t) continue;
+                        var at = t.HorizontalMode == TextHorizontalMode.TextLeft && t.VerticalMode == TextVerticalMode.TextBase ? t.Position : t.AlignmentPoint;
+                        double s = bw.Ctx.Plan.Project(new DH.Pipe.Core.Geom.P2(at.X, at.Y)).S;
+                        foreach (var (_, pc) in rw.Pieces)
+                        {
+                            if (s < pc.StaFrom + 2 || s > pc.StaTo - 2) continue;
+                            double tilt = Math.IEEERemainder(t.Rotation + pc.RotRad, 2 * Math.PI);
+                            texts++;
+                            worstTilt = Math.Max(worstTilt, Math.Abs(tilt));
+                            if (Math.Abs(tilt) > Math.PI / 2) upside++;
+                        }
+                    }
+                tr.Commit();
+            }
+            // 옆 노선(시험관로)의 평면 표시는 이 노선의 평면 뷰포트에서 얼려 있다(측점 이름이 섞이지 않게) · 제 것은 보인다
+            int vpAll = 0, vpHidOther = 0, vpShowMine = 0;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+                string mine = PipeLayers.MarkOf(west), other = PipeLayers.MarkOf(route);
+                var ld = (DBDictionary)tr.GetObject(db.LayoutDictionaryId, OpenMode.ForRead);
+                var lo = (Layout)tr.GetObject(ld.GetAt(rw.TabNames[0]), OpenMode.ForRead);
+                if (lt.Has(mine) && lt.Has(other))
+                    foreach (ObjectId id in (BlockTableRecord)tr.GetObject(lo.BlockTableRecordId, OpenMode.ForRead))
+                    {
+                        if (tr.GetObject(id, OpenMode.ForRead) is not Viewport v || v.Layer != PipeSheets.LayVp || Math.Abs(v.ViewTarget.X) + Math.Abs(v.ViewTarget.Y) < 1e-9) continue;
+                        vpAll++;
+                        if (v.IsLayerFrozenInViewport(lt[other])) vpHidOther++;
+                        if (!v.IsLayerFrozenInViewport(lt[mine])) vpShowMine++;
+                    }
+                tr.Commit();
+            }
+            Check("⑨ 옆 노선의 평면 표시는 숨김", vpAll == rw.Pieces.Count && vpHidOther == vpAll && vpShowMine == vpAll, $"평면 뷰포트 {vpAll} · 옆 노선 표시 얼림 {vpHidOther} · 제 표시 보임 {vpShowMine}");
+            Check("⑨ 서쪽으로 가는 노선 — 평면 글이 바로 섬 · 측점이 맞음", turned && texts > 20 && upside == 0 && e9 < 1e-6 && m9 <= 0.5 + 0.011 && y9 < 1e-6,
+                $"조각 {rw.Pieces.Count} · 돌림 {string.Join(" / ", rw.Pieces.Select(p => (p.Piece.RotRad * 180 / Math.PI).ToString("0.#") + "°"))} · 글 {texts}개 가운데 거꾸로 {upside} · 가장 기운 글 {worstTilt * 180 / Math.PI:0.#}° · 어긋남 끝 {e9:0.######} · 안 {m9:0.###} mm · {rw.Line}");
+            try { _out.AppendLine("      PDF 서쪽 노선 — " + PlotFirstSheet(doc, rw.TabNames[0], Path.Combine(dir, "sheet_west.pdf"))); }
+            catch (System.Exception ex) { _out.AppendLine($"      PDF 서쪽 노선 못 뽑음 — {ex.GetType().Name}: {ex.Message}"); }
+        });
+
         Finish(dir);
+    }
+
+    /// <summary>평면 조각 뷰포트 = 보는 곳(ViewTarget)이 원점이 아닌 것(종단 · 횡단 뷰포트는 원점을 기준으로 본다).</summary>
+    private static List<PipeSheets.VpInfo> PlanVps((int Frames, List<PipeSheets.VpInfo> Vps, List<string> Texts, int Norths) tab)
+        => tab.Vps.Where(v => Math.Abs(v.Tx) + Math.Abs(v.Ty) > 1e-9).ToList();
+
+    /// <summary>
+    /// «평면 및 종단면도» 한 장의 짜임: 종단 뷰포트는 장마다 하나 · 축척 = 가로 축척 · 그림 자리의 아래쪽 /
+    /// 평면 조각은 모두 종단 뷰포트 위 · 서로 맞붙어 한 띠 · 축척은 가로 축척에서 폭 맞춤(3 % 안)만큼만 큼.
+    /// </summary>
+    private static bool SheetLayoutOk((int Frames, List<PipeSheets.VpInfo> Vps, List<string> Texts, int Norths) tab, PipeSheets.Result r, out string text)
+    {
+        var plan = PlanVps(tab);
+        var prof = tab.Vps.Except(plan).ToList();
+        double cs = 1000.0 / r.Set!.Scale;
+        bool ok = prof.Count == r.Set.Sheets && prof.All(v => Math.Abs(v.Scale - cs) < 1e-9 && Math.Abs(v.Twist) < 1e-12) && plan.All(v => v.Scale >= cs * (1 - 1e-9) && v.Scale <= cs * 1.03 + 1e-9);
+        double gapMax = 0, bandH = 0;
+        for (int k = 0; k < prof.Count && ok; k++)
+        {
+            double x0 = prof[k].Cx - prof[k].W / 2, x1 = prof[k].Cx + prof[k].W / 2, top = prof[k].Cy + prof[k].H / 2;
+            var mine = plan.Where(v => v.Cx > x0 && v.Cx < x1).OrderBy(v => v.Cx).ToList();
+            if (mine.Count == 0) { ok = false; break; }
+            // 위에 있다 · 같은 높이 · 서로 맞붙음
+            ok &= mine.All(v => v.Cy - v.H / 2 >= top - 1e-6 && Math.Abs(v.H - mine[0].H) < 1e-6 && Math.Abs(v.Cy - mine[0].Cy) < 1e-6);
+            for (int i = 0; i + 1 < mine.Count; i++) gapMax = Math.Max(gapMax, Math.Abs((mine[i].Cx + mine[i].W / 2) - (mine[i + 1].Cx - mine[i + 1].W / 2)));
+            bandH = mine[0].H;
+        }
+        ok &= gapMax < 1e-6 && bandH >= DH.Pipe.Core.Draw.SheetGeom.PlanMin;
+        text = $"종단 뷰포트 {prof.Count}(축척 {string.Join(",", prof.Select(v => v.Scale.ToString("0.###")))} · 높이 {prof.FirstOrDefault()?.H:0.#} mm) · 평면 띠 높이 {bandH:0.#} mm · 조각 축척 {string.Join(",", plan.Select(v => v.Scale.ToString("0.####")))} · 조각 사이 틈 {gapMax:0.######} mm";
+        return ok;
+    }
+
+    /// <summary>
+    /// 평면 측점과 종단 측점의 가로 어긋남(종이 mm): 조각 양 끝에서 가장 큰 값 · 조각 안(20 등분 + 꼭짓점)에서 가장 큰 값 ·
+    /// 조각 양 끝에서 노선이 띠의 가운데 높이에서 벗어난 값(매치라인에서 노선이 이어져 보이는지).
+    /// </summary>
+    private static (double End, double Mid, double Y) AlignErr((int Frames, List<PipeSheets.VpInfo> Vps, List<string> Texts, int Norths) tab, PipeSheets.Result r, DH.Pipe.Core.Quantity.PlanLine line)
+    {
+        var plan = PlanVps(tab);
+        var prof = tab.Vps.Except(plan).OrderBy(v => v.Cx).ToList();
+        double end = 0, mid = 0, yv = 0;
+        foreach (var (sheet, pc) in r.Pieces)
+        {
+            var vp = plan.FirstOrDefault(v => Math.Abs(v.Tx - pc.Cx) < 1e-6 && Math.Abs(v.Ty - pc.Cy) < 1e-6 && Math.Abs(v.Twist - pc.RotRad) < 1e-9);
+            if (vp == null || sheet >= prof.Count) return (99, 99, 99);
+            double f = r.Set!.Scale / 1000.0;
+            // 종단: 측점 s 의 모형 가로 = 종단 첫 장의 왼쪽 + s + 그 장의 밀림
+            double ProfX(double s) => prof[sheet].ToPaper(r.AnchorX + s + r.Set.StaShift[sheet], r.AnchorY + 100 * f).X;
+            double PlanX(double s, out double y) { var q = line.PointAt(s); var w = vp.ToPaper(q.X, q.Y); y = w.Y; return w.X; }
+            foreach (double s in new[] { pc.StaFrom, pc.StaTo })
+            {
+                end = Math.Max(end, Math.Abs(PlanX(s, out double y) - ProfX(s)));
+                yv = Math.Max(yv, Math.Abs(y - vp.Cy));
+            }
+            var inner = Enumerable.Range(1, 19).Select(i => pc.StaFrom + pc.LengthM * i / 20.0).ToList();
+            for (int i = 0; i < line.Pts.Count; i++) if (line.Cum[i] > pc.StaFrom + 1e-6 && line.Cum[i] < pc.StaTo - 1e-6) inner.Add(line.Cum[i]);
+            foreach (double s in inner) mid = Math.Max(mid, Math.Abs(PlanX(s, out _) - ProfX(s)));
+        }
+        return (end, mid, yv);
+    }
+
+    /// <summary>옛 판(v0.2.0)이 만든 것 같은 탭 하나 — 표식의 종류를 옛 글자(PLAN · PROF)로.</summary>
+    private static void MakeOldTab(Database db, string name, string code, string routeHandle)
+    {
+        var id = LayoutManager.Current.CreateLayout(name);
+        using var tr = db.TransactionManager.StartTransaction();
+        var lo = (Layout)tr.GetObject(id, OpenMode.ForWrite);
+        if (lo.ExtensionDictionary.IsNull) lo.CreateExtensionDictionary();
+        var xd = (DBDictionary)tr.GetObject(lo.ExtensionDictionary, OpenMode.ForWrite);
+        var xr = new Xrecord { Data = new ResultBuffer(new[] { code, routeHandle, "v0.2.0", "0", "2026-11-27 21:00", lo.Handle.ToString() }.Select(v => new TypedValue((int)DxfCode.Text, v)).ToArray()) };
+        xd.SetAt(PipeSheets.TabTag, xr);
+        tr.AddNewlyCreatedDBObject(xr, true);
+        tr.Commit();
     }
 
     private static int CountOnLayer(Database db, string group, string layer)
@@ -402,8 +649,8 @@ public sealed class SelfTest
         return n;
     }
 
-    /// <summary>그 탭의 첫 장을 A3 페이지 설정으로 PDF 로 뽑는다(눈 확인용).</summary>
-    private static string PlotFirstSheet(Document doc, string tab, string pdf)
+    /// <summary>그 탭의 한 장(기본 = 첫 장)을 A3 페이지 설정으로 PDF 로 뽑는다(눈 확인용).</summary>
+    private static string PlotFirstSheet(Document doc, string tab, string pdf, int sheetNo = 1)
     {
         var db = doc.Database;
         try { File.Delete(pdf); } catch { }
@@ -418,7 +665,7 @@ public sealed class SelfTest
             {
                 var ps0 = tr.GetObject(de.Value, OpenMode.ForRead);
                 var t = TagOf(tr, ps0);
-                if (t.Length >= 4 && t[0] == kind[0] && t[2] == "1" && t[3] == "A3") { named = (PlotSettings)ps0; break; }
+                if (t.Length >= 4 && t[0] == kind[0] && t[2] == sheetNo.ToString(System.Globalization.CultureInfo.InvariantCulture) && t[3] == "A3") { named = (PlotSettings)ps0; break; }
             }
             if (named == null) return "A3 페이지 설정 없음";
             using var ps = new PlotSettings(false);

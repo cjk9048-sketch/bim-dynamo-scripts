@@ -66,6 +66,35 @@ internal static class Program
         empty.Fill(new PanelData { SurfText = "원지반 없음 → [원지반 만들기]", RouteText = "노선 없음 → [노선 만들기]" });
         Shot(empty, PipePanel.PanelWidth, 780, Path.Combine(outDir, "panel_empty.png"));
 
+        // ---------------------------------------------------------------- ①-2 지층 창(보링공 표 · 기둥 미리보기)
+        double Gz(double x, double y) => DemoTerrain.Z(x, y);
+        BoreHole Bh(string name, double x, double y, double? water, params double?[] v) => new() { Name = name, X = x, Y = y, Water = water, V = v.ToList() };
+        var byGl = new BoreData { ByThickness = false, Layers = BoreData.Seed(false) };
+        byGl.Holes.Add(Bh("BH1", 50, 5, Gz(50, 5) - 1.5, Gz(50, 5) - 3.0, Gz(50, 5) - 4.2));
+        byGl.Holes.Add(Bh("BH2", 300, 60, Gz(300, 60) - 0.8, Gz(300, 60) - 1.6, Gz(300, 60) - 3.1, Gz(300, 60) - 6.0));
+        byGl.Holes.Add(Bh("BH3", 560, 28, null, Gz(560, 28) - 4.4));
+        byGl.Holes.Add(Bh("BH4", 900, 28, null));                                   // 원지반 밖
+        var strata = new PipeStrataPanel { Offline = true };
+        strata.Fill(byGl, (x, y) => x < 700 ? Gz(x, y) : null, "시험 지형");
+        Shot(strata, PipeStrataPanel.PanelWidth, null, Path.Combine(outDir, "strata_gl.png"));
+        var byTh = new BoreData { ByThickness = true, Layers = BoreData.Seed(true) };
+        byTh.Holes.Add(Bh("BH1", 50, 5, 2.5, 1.0, 2.0, 1.5));
+        byTh.Holes.Add(Bh("BH2", 300, 60, 1.2, 0.5, 1.1, 2.4, 3.0));
+        strata.Fill(byTh, (x, y) => Gz(x, y), "시험 지형");
+        Shot(strata, PipeStrataPanel.PanelWidth, null, Path.Combine(outDir, "strata_thk.png"));
+        var strataEmpty = new PipeStrataPanel { Offline = true };
+        strataEmpty.Fill(new BoreData(), (_, _) => null, "원지반 없음 → 원지반 먼저", groundOk: false);
+        Shot(strataEmpty, PipeStrataPanel.PanelWidth, 600, Path.Combine(outDir, "strata_empty.png"));
+        // 엑셀에서 붙여넣기(탭 = 열 · 줄바꿈 = 행): 빈 표에 X · Y · 지하수위 · 풍화암 · 연암 다섯 열 세 줄 → 공 셋이 생기고 값이 제 칸에(가운데 빈 칸은 그대로 빈 칸)
+        var paste = new PipeStrataPanel { Offline = true };
+        paste.Fill(new BoreData(), (x, y) => Gz(x, y), "시험 지형");
+        paste.PasteText(string.Join("\r\n", "50\t5\t20.8\t19.3\t18.1", "300\t60\t\t22.1\t20.6", "560\t28\t25.4\t\t21.0", ""));
+        // 이름 칸부터 붙이는 표(이름 · X · Y · 지하수위 · 풍화암): 이름은 건너뛰고 X 가 X 칸에 간다(지반고 칸이 값을 먹지 않는다)
+        paste.PasteText("A1\t51\t6\t20.9\t19.4", row: 0, col: 0);
+        foreach (var h in paste.Data.Holes)
+            Console.WriteLine($"붙여넣기 {h.Name}: X {h.X} · Y {h.Y} · 수위 {(h.Water?.ToString("0.##") ?? "-")} · 층 [{string.Join(", ", h.V.Select(v => v?.ToString("0.##") ?? "-"))}]");
+        Shot(paste, PipeStrataPanel.PanelWidth, null, Path.Combine(outDir, "strata_paste.png"));
+
         // ---------------------------------------------------------------- ② 리본 단추 그림
         Icons(Path.Combine(outDir, "icons.png"));
         Console.WriteLine("끝 → " + outDir);

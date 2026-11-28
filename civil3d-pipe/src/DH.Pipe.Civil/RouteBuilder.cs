@@ -23,6 +23,18 @@ internal static class PipeLayers
     internal const string Curb = "DHP-연석";
     internal const string Obst = "DHP-지장물";
     internal const string Mark = "DHP-표시";
+    /// <summary>
+    /// 그 노선의 평면 표시(측점 눈금 · 이름 · 공법 · 관 이름표 …) 레이어 = «DHP-표시-노선이름».
+    /// 노선마다 따로 두어, 한 노선의 «평면 및 종단면도»에 옆 노선의 측점 이름이 섞여 보이지 않게 뷰포트에서 얼린다
+    /// (반대로 가는 옆 노선의 글은 거꾸로 서기까지 한다 — 1128 서쪽 노선 PDF 에서 봄).
+    /// </summary>
+    internal static string MarkOf(RouteData r)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (char c in r.Name ?? "") sb.Append("<>/\\\":;?*|,=`".IndexOf(c) >= 0 ? '_' : c);
+        string n = sb.ToString().Trim();
+        return Mark + "-" + (n.Length == 0 ? "관로" : n);
+    }
     internal const string Mesh = "DHP-3D-";
 
     internal static string ZoneLayer(SurfaceKind k) => k switch
@@ -412,7 +424,16 @@ internal static class RouteBuilder
         if (!b.Ctx.Profile.IsEmpty && (b.Ctx.Profile.S0 > b.S0 + 0.5 || b.Ctx.Profile.S1 < b.S1 - 0.5))
             b.Notes.Add($"종단이 노선보다 짧음({b.Ctx.Profile.S0:0.0} ~ {b.Ctx.Profile.S1:0.0}) — 그 범위만 셈");
         ReadZones(db, b.Ctx);
-        ReadStrata(db, b.Ctx, b.SurfId, b.Notes);
+        // 층을 쓰는 차례: 관로 지층 창의 보링공(층 값이 있을 때) → 부지정지가 만든 지층면 → 땅속 값 → 전부 토사.
+        // 지하수위는 따로: 보링공의 수위(값이 있을 때) → 지하수위 면 → 땅속 값의 수위.
+        // (수위만 넣은 보링공이 지층면의 층까지 가리지 않게 — 1128 검토 높음)
+        try { b.Ctx.Bore = PipeBore.Model(PipeBore.Load(db), (x, y) => tin.TryElevation(x, y, out double z) ? z : null, b.Notes); }
+        catch (System.Exception ex) { b.Notes.Add("지층(보링공) 못 읽음 — " + ex.Message); PipeLog.Line("[지층] 보링공 읽기 실패 — " + ex); }
+        bool boreLayers = b.Ctx.Bore != null && b.Ctx.Bore.HasLayers;
+        var surfNotes = new List<string>();
+        ReadStrata(db, b.Ctx, b.SurfId, surfNotes);
+        if (boreLayers) b.Ctx.Strata.Clear();              // 층은 보링공이 정한다(지하수위 면은 보링공에 수위가 없을 때 쓰이므로 남긴다)
+        else b.Notes.AddRange(surfNotes);
         // 관 구간이 비었으면 기본 관으로 전체
         if (route.Runs.Count == 0) route.Runs.Add(new PipeRun { StaFrom = 0, StaTo = plan.Length, Pipe = PipeCatalog.Make("DCIP", 300) });
         return b;
