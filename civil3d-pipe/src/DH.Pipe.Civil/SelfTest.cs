@@ -156,6 +156,28 @@ public sealed class SelfTest
                 Check("③ 종단 곡관 라벨(수평 · 수직) — 다시 그려도 겹쳐 쌓이지 않음",
                     pm.Count > 0 && drawn == pm.Count && lines >= stems + drawn + (b.Ctx.Profile.Pvi.Count - 1) && txt == stems + 2 * drawn && bandLines > 20 && bandTexts > 30 && again == drawn && CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE") == lines,
                     $"곡관 {pm.Count}(수평 {pm.Count(x => !x.Vertical)} · 수직 {pm.Count(x => x.Vertical)}) · 그린 것 {drawn} · 지시선 {stems} · 선 {lines}(관 한 줄 포함 — PVI 선과 겹치는 줄은 안 그림) · 글 {txt} · 띠 표 선 {bandLines} 글 {bandTexts} · 예 " + string.Join(" | ", pm.Take(3).Select(x => x.Title + " " + x.Text)));
+
+                // ★[JACK 1130 «찍은 자리 · 주황 가이드 도곽 안 · 축척으로 도면 분리»] 가로 축척을 줄이면 종단도가 여러 장(장마다 종단뷰 · 주황 가이드)으로 나뉜다
+                double hs0 = route.Std.ProfileHScale;
+                int guides1 = CivilUtil.GroupCount(db, ProfileMarks.BandGroup(route), "LWPOLYLINE");
+                route.Std.ProfileHScale = 200;
+                Ops.EraseProfileView(db, route);
+                var log2 = new StringBuilder();
+                var at2 = new Point3d(5000, -3000, 0);
+                int made = Ops.MakeViews(db, route, b, b.Ctx.Profile, at2, log2);
+                int drawn2 = ProfileMarks.Draw(doc, route);
+                int polys = CivilUtil.GroupCount(db, ProfileMarks.BandGroup(route), "LWPOLYLINE");
+                var ext = Ops.ProfileViewExtents(db, route);
+                int wantSheets = Ops.ProfileSheetRanges(route, Math.Max(b.S0, b.Ctx.Profile.S0), Math.Min(b.S1, b.Ctx.Profile.S1)).Count;
+                bool atSpot = ext.HasValue && Math.Abs(ext.Value.MinPoint.X - at2.X) < 0.01 && Math.Abs(ext.Value.MinPoint.Y - at2.Y) < 0.01;
+                Check("③ 종단도 — 찍은 자리에 · 축척에 따라 여러 장(장마다 주황 가이드) · 곡관 라벨은 한 번씩",
+                    guides1 == 2 && made >= 2 && made == wantSheets && Ops.ProfileViews(db, route).Count == made && polys == 2 * made && drawn2 == pm.Count && atSpot,
+                    $"1:{hs0:0} 가이드+띠 테두리 {guides1} → 1:200 종단뷰 {made}장(셈 {wantSheets}) · 가이드+띠 테두리 {polys} · 라벨 {drawn2}/{pm.Count} · 자리 " + (ext.HasValue ? $"({ext.Value.MinPoint.X:0.##}, {ext.Value.MinPoint.Y:0.##})" : "모름") + " " + log2.ToString().Trim());
+                // 원래 축척 · 자리로 되돌린다(뒤 시험은 한 장 기준)
+                route.Std.ProfileHScale = hs0;
+                Ops.EraseProfileView(db, route);
+                Ops.MakeViews(db, route, b, b.Ctx.Profile, new Point3d(0, -400, 0), log2);
+                ProfileMarks.Draw(doc, route);
             }
             else Note("종단뷰 못 만듦(이 도면에 종단뷰 스타일이 없을 수 있음) — " + log.ToString().Trim());
             {

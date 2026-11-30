@@ -432,6 +432,10 @@ public sealed class RouteData
     public string GroundProfileHandle { get; set; } = "";
     public string PipeProfileHandle { get; set; } = "";
     public string ProfileViewHandle { get; set; } = "";
+    /// <summary>종단뷰가 여러 장일 때 모든 장의 손잡이(왼쪽부터). 비어 있으면 <see cref="ProfileViewHandle"/> 하나.</summary>
+    public List<string> ProfileViewHandles { get; set; } = new();
+    /// <summary>종단도를 놓은 자리(첫 장 주황 가이드의 왼쪽 아래 — X · Y). 없으면 null.</summary>
+    public double[]? ProfileSheetAt { get; set; }
 
     public Standards Std { get; set; } = new();
     public List<PipeRun> Runs { get; set; } = new();

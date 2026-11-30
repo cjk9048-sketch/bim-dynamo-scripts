@@ -51,6 +51,7 @@ internal sealed class PipeDemoView : Border
         ["pref"] = (4.0, "PVI 선 — 끌어 고치는 선이 관 하단 · 중심 · 상단 가운데 어디인지(관은 제자리)"),
         ["pvalve"] = (4.0, "밸브 — 종단뷰에서 찍음 · 높은 곳 공기밸브 · 낮은 곳 이토밸브"),
         ["psheet"] = (4.2, "종평면도 — 위 평면 · 아래 종단 · 맨 아래 띠 표를 한 장에"),
+        ["pplace"] = (4.6, "자리 · 축척 — 찍은 곳에 주황 가이드(A1) · 축척이 작으면 여러 장으로 나뉨"),
     };
 
     public PipeDemoView(string idle = "단추에 마우스를 올리면 예시 표시")
@@ -366,6 +367,23 @@ internal sealed class PipeDemoView : Border
                     Dot(new Point(150, 130), 6, Fz(0xE0, 0x7B, 0x1A, 0.18), Orange, 1.6, Seg(t, 1.6, 2.2));
                     Tx(160, 150, "큰 꺾임 = 곡관", 9.5, Orange, true, Seg(t, 1.6, 2.4));
                 }
+                break;
+            }
+            case "pplace":
+            {
+                _cv.Children.Clear();
+                _cv.Children.Add(new Rectangle { Width = W, Height = H, Fill = DhBrand.Card });
+                double one = 1 - Seg(t, 2.0, 2.5), two = Seg(t, 2.4, 3.0);
+                // 한 장(1:1000)
+                Pl(new[] { new Point(70, 40), new Point(330, 40), new Point(330, 180), new Point(70, 180), new Point(70, 40) }, Orange, 2, Seg(t, 0.3, 0.9) * one);
+                Pl(new[] { new Point(90, 112), new Point(170, 100), new Point(240, 120), new Point(310, 108) }, Teal, 2.2, Seg(t, 0.8, 1.5) * one);
+                Tx(74, 22, "1:1000 — 한 장", 10.5, Orange, true, Seg(t, 0.3, 0.9) * one);
+                // 두 장(1:500)
+                Pl(new[] { new Point(24, 54), new Point(194, 54), new Point(194, 170), new Point(24, 170), new Point(24, 54) }, Orange, 2, two);
+                Pl(new[] { new Point(208, 54), new Point(378, 54), new Point(378, 170), new Point(208, 170), new Point(208, 54) }, Orange, 2, two);
+                Pl(new[] { new Point(40, 118), new Point(110, 100), new Point(180, 112) }, Teal, 2.2, two);
+                Pl(new[] { new Point(224, 112), new Point(290, 130), new Point(362, 114) }, Teal, 2.2, two);
+                Tx(28, 34, "1:500 — 두 장으로", 10.5, Orange, true, two);
                 break;
             }
             case "psheet":

@@ -16,7 +16,11 @@ namespace DH.Pipe.Civil;
 /// </summary>
 internal static class ProfileMarks
 {
-    internal const string LineLayer = "DHP-종단-지시선", TextLayer = "DHP-종단-지시글", PipeLayer = "DHP-종단-관";
+    internal const string LineLayer = "DHP-종단-지시선", TextLayer = "DHP-종단-지시글", PipeLayer = "DHP-종단-관", GuideLayer = "DHP-종단-도곽범위";
+    /// <summary>주황 가이드(A1 종이) 왼쪽 끝에서 종단뷰의 구간 시작까지(종이 mm) = 그림 자리 왼쪽 + 띄움 + 띠 표 제목 칸.</summary>
+    internal const double HeadMm = DH.Pipe.Core.Draw.SheetGeom.DrawL + DH.Pipe.Core.Draw.SheetGeom.Pad + 24;
+    /// <summary>주황 가이드 아래 끝에서 종단뷰의 바닥(가장 낮은 표고)까지(종이 mm) = 표제란 자리 50 + 띠 표 109 + 여유.</summary>
+    internal const double BaseMm = 168;
     internal static string Group(RouteData route) => CivilUtil.GroupName("PMARK", route.AlignHandle);
     internal static string BandGroup(RouteData route) => CivilUtil.GroupName("PBAND", route.AlignHandle);
 
@@ -34,10 +38,11 @@ internal static class ProfileMarks
             using var tr = db.TransactionManager.StartTransaction();
             CivilUtil.EraseGroup(db, tr, Group(route));
             CivilUtil.EraseGroup(db, tr, BandGroup(route));
-            ObjectId vid = CivilUtil.FromHandle(db, route.ProfileViewHandle);
-            if (vid.IsNull || b.Ctx.Profile.IsEmpty) { tr.Commit(); return 0; }
-            var pv = (CivilDb.ProfileView)tr.GetObject(vid, OpenMode.ForRead);
-            var ms = (BlockTableRecord)tr.GetObject(pv.OwnerId, OpenMode.ForWrite);
+            var viewIds = Ops.ProfileViews(db, route);
+            if (viewIds.Count == 0 || b.Ctx.Profile.IsEmpty) { tr.Commit(); return 0; }
+            var views = viewIds.Select(id => (CivilDb.ProfileView)tr.GetObject(id, OpenMode.ForRead)).OrderBy(v => v.StationStart).ToList();
+            var ms = (BlockTableRecord)tr.GetObject(views[0].OwnerId, OpenMode.ForWrite);
+            ObjectId guideLay = CivilUtil.EnsureLayer(db, tr, GuideLayer, 30);
             ObjectId lineLay = CivilUtil.EnsureLayer(db, tr, LineLayer, 1), textLay = CivilUtil.EnsureLayer(db, tr, TextLayer, 7), pipeLay = CivilUtil.EnsureLayer(db, tr, PipeLayer, 4);
             ObjectId style = CivilUtil.EnsureTextStyle(db, tr);
             var ids = new ObjectIdCollection();
@@ -66,12 +71,26 @@ internal static class ProfileMarks
             // 관 선 → 그 노선의 설계 종단(PVI 선): 관을 누르면 종단선이 대신 선택되게 적어 둔다
             ObjectId pipeProfile = CivilUtil.FromHandle(db, route.PipeProfileHandle);
             foreach (var old in _pipeOf.Where(kv => kv.Value == pipeProfile || kv.Key.IsErased).Select(kv => kv.Key).ToList()) _pipeOf.Remove(old);
+            int total = 0;
+            // ★[JACK 1130 «주황색 가이드 도곽 안에 · 축척으로 도면 분리»] 장(종단뷰)마다 그 측점 구간의 것만 그린다
+            for (int vi = 0; vi < views.Count; vi++)
+            {
+            var pv = views[vi];
+            cur = ids;
+            double va = pv.StationStart - b.StaBase, vb = pv.StationEnd - b.StaBase;
+            bool lastView = vi == views.Count - 1;
+            bool InView(double sv) => sv >= va - 1e-6 && (lastView ? sv <= vb + 1e-6 : sv < vb - 1e-6);
             for (int i = 0; i + 1 < pl.Count; i++)
             {
                 double od = route.PipeAt((pl[i].S + pl[i + 1].S) / 2).Od;
                 double x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0, x4 = 0, y4 = 0;
-                if (!pv.FindXYAtStationAndElevation(b.StaBase + pl[i].S, pl[i].Z, ref x1, ref y1) || !pv.FindXYAtStationAndElevation(b.StaBase + pl[i + 1].S, pl[i + 1].Z, ref x2, ref y2)) continue;
-                if (!pv.FindXYAtStationAndElevation(b.StaBase + pl[i].S, pl[i].Z + od, ref x3, ref y3) || !pv.FindXYAtStationAndElevation(b.StaBase + pl[i + 1].S, pl[i + 1].Z + od, ref x4, ref y4)) continue;
+                // 이 장의 구간으로 자른다
+                double ca = Math.Max(pl[i].S, va), cb = Math.Min(pl[i + 1].S, vb);
+                if (cb - ca < 1e-6) continue;
+                double dS = pl[i + 1].S - pl[i].S;
+                double za = pl[i].Z + (pl[i + 1].Z - pl[i].Z) * (ca - pl[i].S) / dS, zb = pl[i].Z + (pl[i + 1].Z - pl[i].Z) * (cb - pl[i].S) / dS;
+                if (!pv.FindXYAtStationAndElevation(b.StaBase + ca, za, ref x1, ref y1) || !pv.FindXYAtStationAndElevation(b.StaBase + cb, zb, ref x2, ref y2)) continue;
+                if (!pv.FindXYAtStationAndElevation(b.StaBase + ca, za + od, ref x3, ref y3) || !pv.FindXYAtStationAndElevation(b.StaBase + cb, zb + od, ref x4, ref y4)) continue;
                 // PVI 선(Civil 종단 — 끌어 고치는 설계선)과 겹치는 줄은 그리지 않는다. 겹쳐 그리면 찍을 때 이 선이 잡혀 PVI 를 못 건드린다(JACK 1130 스샷).
                 //   PVI 선 = 관 하단이면 상단만 · 관 상단이면 하단만 · 관 중심이면 둘 다
                 if (route.Std.ProfileRef != 0) { Put(new Line(new Point3d(x1, y1, 0), new Point3d(x2, y2, 0)), pipeLay); if (!pipeProfile.IsNull) _pipeOf[cur[cur.Count - 1]] = pipeProfile; }
@@ -83,6 +102,7 @@ internal static class ProfileMarks
             var groups = new List<List<BendMark>>();
             foreach (var m in marks)
             {
+                if (!InView(Math.Clamp(m.Sta, b.S0, b.S1))) continue;
                 if (groups.Count > 0 && Math.Abs(groups[^1][0].Sta - m.Sta) < 0.5) groups[^1].Add(m);
                 else groups.Add(new List<BendMark> { m });
             }
@@ -226,10 +246,21 @@ internal static class ProfileMarks
                     Put(frame, lineLay, 4);
                     for (int r = 0; r < rows.Length; r++) Text(new Point3d(xL - titleW / 2, top - (r + 0.5) * rowH, 0), rows[r], 0, TextHorizontalMode.TextCenter, 256, 3.5);
                     Text(new Point3d(xL - titleW, bot - 4 * f, 0), $"H = {route.Std.ProfileHScale:0}   V = {route.Std.ProfileVScale:0}", 0, TextHorizontalMode.TextLeft, 256, 2.5);
+                    // 주황 가이드 = 이 장의 종이(A1 · 가로 축척) — 종단 · 라벨 · 띠 표가 이 안에 들어와야 한 장에 찍힌다(부지정지의 도곽범위와 같은 꼴)
+                    {
+                        double gx = xL - HeadMm * f, gy = yB - BaseMm * f, gw = DH.Pipe.Core.Draw.SheetGeom.PaperW * f, gh = DH.Pipe.Core.Draw.SheetGeom.PaperH * f;
+                        var guide = new Polyline();
+                        guide.AddVertexAt(0, new Point2d(gx, gy), 0, 0, 0); guide.AddVertexAt(1, new Point2d(gx + gw, gy), 0, 0, 0);
+                        guide.AddVertexAt(2, new Point2d(gx + gw, gy + gh), 0, 0, 0); guide.AddVertexAt(3, new Point2d(gx, gy + gh), 0, 0, 0);
+                        guide.Closed = true;
+                        Put(guide, guideLay);
+                        var gt = new DBText { TextString = $"{route.Name} 종단면도 {vi + 1} / {views.Count}   H = 1:{route.Std.ProfileHScale:0}  V = 1:{route.Std.ProfileVScale:0}", Height = 5 * f, TextStyleId = style, Position = new Point3d(gx + 6 * f, gy + gh + 3 * f, 0) };
+                        Put(gt, guideLay);
+                    }
 
                     // 칸: 시점 · 종점 · 간격 측점 · PVI · 곡관 자리 — 글이 겹칠 만큼 가까우면(3.6) 건너뛴다
                     var prof = b.Ctx.Profile;
-                    double a0 = Math.Max(b.S0, prof.S0), a1 = Math.Min(b.S1, prof.S1);
+                    double a0 = Math.Max(Math.Max(b.S0, prof.S0), va), a1 = Math.Min(Math.Min(b.S1, prof.S1), vb);
                     var want = new SortedSet<double> { a0, a1 };
                     for (long k = (long)Math.Ceiling(a0 / iv - 1e-9); k * iv <= a1 + 1e-9; k++) want.Add(k * iv);
                     foreach (var p in prof.Pvi) if (p.S > a0 && p.S < a1) want.Add(p.S);
@@ -278,10 +309,12 @@ internal static class ProfileMarks
             }
             catch (System.Exception ex) { PipeLog.Line("[종단 띠] " + ex.Message); }
             cur = ids;
+            total += n;
+            }
             if (bandIds.Count > 0) CivilUtil.MakeGroup(db, tr, BandGroup(route), bandIds, "DH 관로 종단 축 · 띠 표");
             if (ids.Count > 0) CivilUtil.MakeGroup(db, tr, Group(route), ids, "DH 관로 종단 곡관 라벨");
             tr.Commit();
-            return n;
+            return total;
         }
         finally { _busy = false; }
     }
@@ -356,7 +389,7 @@ internal static class ProfileMarks
         {
             using (doc.LockDocument())
                 foreach (var r in PipeStore.All(doc.Database))
-                    if (!CivilUtil.FromHandle(doc.Database, r.ProfileViewHandle).IsNull) Draw(doc, r);
+                    if (Ops.ProfileViews(doc.Database, r).Count > 0) Draw(doc, r);
             PipePalette.RefreshSoon();
         }
         catch (System.Exception ex) { PipeLog.Line("[종단 라벨] 다시 그리기 — " + ex.Message); }

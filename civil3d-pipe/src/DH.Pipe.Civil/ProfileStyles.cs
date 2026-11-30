@@ -72,8 +72,8 @@ internal static class ProfileStyles
         {
             ObjectId vs = View(db, route.Std.ProfileHScale, route.Std.ProfileVScale), gs = Line(db, GroundName, 8), ps = Line(db, PipeName, 4);
             using var tr = db.TransactionManager.StartTransaction();
-            ObjectId vid = CivilUtil.FromHandle(db, route.ProfileViewHandle), gid = CivilUtil.FromHandle(db, route.GroundProfileHandle), pid = CivilUtil.FromHandle(db, route.PipeProfileHandle);
-            if (!vid.IsNull && !vs.IsNull) ((CivilDb.ProfileView)tr.GetObject(vid, OpenMode.ForWrite)).StyleId = vs;
+            ObjectId gid = CivilUtil.FromHandle(db, route.GroundProfileHandle), pid = CivilUtil.FromHandle(db, route.PipeProfileHandle);
+            if (!vs.IsNull) foreach (ObjectId vid in Ops.ProfileViews(db, route)) ((CivilDb.ProfileView)tr.GetObject(vid, OpenMode.ForWrite)).StyleId = vs;
             if (!gid.IsNull && !gs.IsNull) ((CivilDb.Profile)tr.GetObject(gid, OpenMode.ForWrite)).StyleId = gs;
             if (!pid.IsNull && !ps.IsNull) ((CivilDb.Profile)tr.GetObject(pid, OpenMode.ForWrite)).StyleId = ps;
             tr.Commit();

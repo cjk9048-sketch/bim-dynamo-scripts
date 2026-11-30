@@ -206,27 +206,7 @@ internal static class Ops
         }
         else ReplacePvis(db, pid, pvi);
 
-        if (viewAt.HasValue && CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull)
-        {
-            try
-            {
-                // 띠(편경사 · 종단 기하 · 평면 기하 …)가 없는 빈 띠 묶음으로 만든다 — Civil 기본 띠는 관로 종단에 쓸모가 없고 화면만 어지럽다(JACK 1130 스샷)
-                ObjectId vid = ObjectId.Null;
-                try
-                {
-                    var bands = cdoc.Styles.ProfileViewBandSetStyles;
-                    ObjectId bandSet = bands.Contains("DHP-띠 없음") ? bands["DHP-띠 없음"] : bands.Add("DHP-띠 없음");
-                    vid = CivilDb.ProfileView.Create(cdoc, b.AlignName + "-종단뷰-" + (DateTime.Now.Ticks / 10000000 % 100000), bandSet, b.AlignId, viewAt.Value);
-                }
-                catch (System.Exception ex) { PipeLog.Line("[종단] 빈 띠 묶음으로 못 만듦 → 기본으로 — " + ex.Message); }
-                if (vid.IsNull) vid = CivilDb.ProfileView.Create(b.AlignId, viewAt.Value);
-                using var tr = db.TransactionManager.StartTransaction();
-                ((Entity)tr.GetObject(vid, OpenMode.ForWrite)).LayerId = CivilUtil.EnsureLayer(db, tr, PipeLayers.View, 7);
-                tr.Commit();
-                route.ProfileViewHandle = CivilUtil.Handle(vid);
-            }
-            catch (System.Exception ex) { log.AppendLine("종단뷰 못 만듦 — " + ex.Message); PipeLog.Line("[종단] 종단뷰 실패 — " + ex); }
-        }
+        if (viewAt.HasValue && ProfileViews(db, route).Count == 0) MakeViews(db, route, b, res.Line, viewAt.Value, log);
         PipeStore.Save(db, route);
         // 종단뷰 · 지반 · 설계 종단에 우리 스타일(샘플 양식)을 입힌다 — 이미 있던 것에도
         ProfileStyles.Apply(db, route);
@@ -282,9 +262,9 @@ internal static class Ops
             if (lo.X < hi.X && lo.Y < hi.Y && hi.Y - lo.Y < 1e7 && lo.Y < minY) minY = lo.Y;
         }
         catch { }
-        // 종단뷰의 키(세로 과장 10 배쯤) + 곡관 라벨이 설 자리
-        double height = (b.Ground.MaxY() - b.Ground.MinY() + 10) * Math.Max(1, route.Std.ProfileHScale / Math.Max(1, route.Std.ProfileVScale)) + 320;
-        return new Point3d(minX, minY - height - 100, 0);
+        // 주황 가이드(A1 종이) 한 장 높이 + 띄움
+        double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
+        return new Point3d(minX, minY - (SheetGeom.PaperH + SheetGeom.ModelGap) * f, 0);
     }
 
     /// <summary>
@@ -307,26 +287,164 @@ internal static class Ops
         return $"PVI 선 = {name}(관은 제자리 · PVI {pvi.Count}개 옮김)";
     }
 
-    /// <summary>종단뷰와 그 곡관 라벨을 지운다(다시 만들 때 — 종단 · PVI 는 그대로).</summary>
+    /// <summary>그 노선의 종단뷰들(장마다 하나 · 왼쪽부터). 지워진 것은 뺀다.</summary>
+    internal static List<ObjectId> ProfileViews(Database db, RouteData route)
+    {
+        var res = new List<ObjectId>();
+        IEnumerable<string> hs = route.ProfileViewHandles.Count > 0 ? route.ProfileViewHandles : new[] { route.ProfileViewHandle };
+        foreach (string h in hs)
+        {
+            ObjectId id = CivilUtil.FromHandle(db, h);
+            if (!id.IsNull && !id.IsErased && !res.Contains(id)) res.Add(id);
+        }
+        return res;
+    }
+
+    /// <summary>종단도 한 장에 담는 측점 구간들 — 가로 축척과 A1 가이드 폭으로 나눈다(종평면도의 장 나눔과 같은 규칙).</summary>
+    internal static List<(double A, double B)> ProfileSheetRanges(RouteData route, double s0, double s1)
+        => PlanSheets.Ranges(s0, s1, PlanSheets.SheetLength(Math.Max(1, route.Std.ProfileHScale), route.Std.StationInterval));
+
+    /// <summary>
+    /// ★[JACK 1130 «종단 만들기 하면 부지정지처럼 원하는 위치를 찍으면 나오게 · 주황색 가이드 도곽 안에 들어오게 · 축척으로 도면 분리»]
+    /// 찍은 자리(첫 장 주황 가이드의 왼쪽 아래)부터 왼쪽 → 오른쪽으로 장을 놓는다. 장 = A1 종이(841 × 594 mm × 가로 축척)이고,
+    /// 장마다 그 측점 구간만 보이는 Civil 종단뷰를 하나씩 만든다(설계 종단은 하나 — 어느 장에서든 PVI 를 끌 수 있다).
+    /// 주황 가이드 · 축 · 띠 표 · 곡관 라벨은 <see cref="ProfileMarks"/> 가 뷰 자리에 맞춰 그린다.
+    /// </summary>
+    internal static int MakeViews(Database db, RouteData route, Built b, ProfileLine line, Point3d at, StringBuilder log)
+    {
+        var cdoc = CivilApp.CivilDocument.GetCivilDocument(db);
+        double hs = Math.Max(1, route.Std.ProfileHScale), vs = Math.Max(1, route.Std.ProfileVScale), f = hs / 1000.0, ev = hs / vs;
+        double s0 = Math.Max(b.S0, line.S0), s1 = Math.Min(b.S1, line.S1);
+        var ranges = ProfileSheetRanges(route, s0, s1);
+        if (ranges.Count == 0) { log.AppendLine("종단뷰 못 만듦 — 종단 범위 없음"); return 0; }
+        var made = new List<ObjectId>();
+        try
+        {
+            ObjectId bandSet = ObjectId.Null;
+            try
+            {
+                // 띠(편경사 · 종단 기하 · 평면 기하 …)가 없는 빈 띠 묶음 — Civil 기본 띠는 관로 종단에 쓸모가 없다. 띠 표는 우리가 그린다
+                var bands = cdoc.Styles.ProfileViewBandSetStyles;
+                bandSet = bands.Contains("DHP-띠 없음") ? bands["DHP-띠 없음"] : bands.Add("DHP-띠 없음");
+            }
+            catch (System.Exception ex) { PipeLog.Line("[종단] 빈 띠 묶음 못 만듦 → 기본으로 — " + ex.Message); }
+            long stamp = DateTime.Now.Ticks / 10000000 % 100000;
+            double staMax = Math.Max(b.StaBase, b.StaEnd - 1e-4);
+            for (int k = 0; k < ranges.Count; k++)
+            {
+                var (ra, rb) = ranges[k];
+                // 이 장의 표고 범위(지반 · 관) — 1 m 여유 · 정수로
+                double zLo = double.MaxValue, zHi = double.MinValue;
+                void See(double sv)
+                {
+                    double g = b.Ground.At(sv), p = line.At(sv);
+                    zLo = Math.Min(zLo, Math.Min(g, p)); zHi = Math.Max(zHi, Math.Max(g, p + route.PipeAt(sv).Od));
+                }
+                See(ra); See(rb);
+                foreach (var p in b.Ground.Points()) if (p.X > ra && p.X < rb) See(p.X);
+                foreach (var p in line.Pvi) if (p.S > ra && p.S < rb) See(p.S);
+                zLo = Math.Floor(zLo - 1.0); zHi = Math.Ceiling(zHi + 1.0);
+                double ox = at.X + SheetGeom.OriginX(k, f), oy = at.Y;
+                var target = new Point3d(ox + ProfileMarks.HeadMm * f, oy + ProfileMarks.BaseMm * f, 0);
+                ObjectId vid = ObjectId.Null;
+                string name = $"{b.AlignName}-종단뷰-{stamp}-{k + 1}";
+                if (!bandSet.IsNull) try { vid = CivilDb.ProfileView.Create(cdoc, name, bandSet, b.AlignId, target); } catch (System.Exception ex) { PipeLog.Line("[종단] 빈 띠 묶음으로 못 만듦 → 기본으로 — " + ex.Message); }
+                if (vid.IsNull) vid = CivilDb.ProfileView.Create(b.AlignId, target);
+                made.Add(vid);
+                using var tr = db.TransactionManager.StartTransaction();
+                var pv = (CivilDb.ProfileView)tr.GetObject(vid, OpenMode.ForWrite);
+                pv.LayerId = CivilUtil.EnsureLayer(db, tr, PipeLayers.View, 7);
+                try
+                {
+                    pv.StationRangeMode = CivilDb.StationRangeType.UserSpecified;
+                    double a = Math.Clamp(b.StaBase + ra, b.StaBase, staMax), e = Math.Clamp(b.StaBase + rb, b.StaBase, Math.Max(b.StaBase, b.StaEnd));
+                    if (a >= pv.StationEnd) { pv.StationEnd = e; pv.StationStart = a; } else { pv.StationStart = a; pv.StationEnd = e; }
+                }
+                catch (System.Exception ex) { log.AppendLine($"종단 {k + 1}장: 측점 구간 못 정함 — {ex.Message}"); }
+                try
+                {
+                    pv.ElevationRangeMode = CivilDb.ElevationRangeType.UserSpecified;
+                    if (zLo >= pv.ElevationMax) { pv.ElevationMax = zHi; pv.ElevationMin = zLo; } else { pv.ElevationMin = zLo; pv.ElevationMax = zHi; }
+                }
+                catch (System.Exception ex) { PipeLog.Line($"[종단] {k + 1}장 표고 범위 — {ex.Message}"); }
+                tr.Commit();
+                // 가이드보다 높으면 알린다(띠 표 위 ~ 그림 자리 위 · 곡관 라벨이 설 90 mm 쯤은 남겨야 한다)
+                double needMm = ProfileMarks.BaseMm + (zHi - zLo) * ev / f + 90;
+                if (needMm > SheetGeom.DrawT + 1e-6) log.AppendLine($"종단 {k + 1}장: 가이드보다 높음 → 세로 축척 1:{vs:0} 을 키울 것");
+            }
+            route.ProfileViewHandles = made.Select(CivilUtil.Handle).ToList();
+            route.ProfileViewHandle = route.ProfileViewHandles[0];
+            route.ProfileSheetAt = new[] { at.X, at.Y };
+            PipeStore.Save(db, route);
+            ProfileStyles.Apply(db, route);           // 세로 과장이 뷰의 크기를 정한다 → 먼저 입히고 자리를 맞춘다
+            // 뷰의 격자 왼쪽 아래(구간 시작 · 가장 낮은 표고)가 가이드 안의 정한 자리에 오게 옮긴다
+            for (int k = 0; k < made.Count; k++)
+            {
+                try
+                {
+                    using var tr = db.TransactionManager.StartTransaction();
+                    var pv = (CivilDb.ProfileView)tr.GetObject(made[k], OpenMode.ForWrite);
+                    double x = 0, y = 0;
+                    double tx = at.X + SheetGeom.OriginX(k, f) + ProfileMarks.HeadMm * f, ty = at.Y + ProfileMarks.BaseMm * f;
+                    if (pv.FindXYAtStationAndElevation(pv.StationStart, pv.ElevationMin, ref x, ref y) && (Math.Abs(tx - x) > 1e-6 || Math.Abs(ty - y) > 1e-6))
+                        pv.TransformBy(Matrix3d.Displacement(new Vector3d(tx - x, ty - y, 0)));
+                    tr.Commit();
+                }
+                catch (System.Exception ex) { PipeLog.Line($"[종단] {k + 1}장 자리 맞추기 — {ex.Message}"); }
+            }
+            PipeLog.Line($"[종단] «{route.Name}» 종단도 {made.Count}장 · H 1:{hs:0} V 1:{vs:0} · 자리 ({at.X:0.#}, {at.Y:0.#})");
+        }
+        catch (System.Exception ex)
+        {
+            log.AppendLine("종단뷰 못 만듦 — " + ex.Message); PipeLog.Line("[종단] 종단뷰 실패 — " + ex);
+            if (made.Count > 0 && route.ProfileViewHandles.Count == 0)
+            {
+                route.ProfileViewHandles = made.Select(CivilUtil.Handle).ToList();
+                route.ProfileViewHandle = route.ProfileViewHandles[0];
+                PipeStore.Save(db, route);
+            }
+        }
+        return made.Count;
+    }
+
+    /// <summary>종단뷰(모든 장)와 그 곡관 라벨 · 띠 표 · 가이드를 지운다(다시 만들 때 — 종단 · PVI 는 그대로).</summary>
     internal static void EraseProfileView(Database db, RouteData route)
     {
         using var tr = db.TransactionManager.StartTransaction();
         CivilUtil.EraseGroup(db, tr, ProfileMarks.Group(route));
         CivilUtil.EraseGroup(db, tr, ProfileMarks.BandGroup(route));
-        ObjectId vid = CivilUtil.FromHandle(db, route.ProfileViewHandle);
-        if (!vid.IsNull) tr.GetObject(vid, OpenMode.ForWrite).Erase();
+        foreach (ObjectId vid in ProfileViews(db, route)) tr.GetObject(vid, OpenMode.ForWrite).Erase();
         tr.Commit();
         route.ProfileViewHandle = "";
+        route.ProfileViewHandles = new List<string>();
         PipeStore.Save(db, route);
     }
 
-    /// <summary>종단뷰의 범위(화면을 그리로 옮길 때) — 없으면 null.</summary>
+    /// <summary>종단도(모든 장의 주황 가이드)의 범위(화면을 그리로 옮길 때) — 없으면 null.</summary>
     internal static Extents3d? ProfileViewExtents(Database db, RouteData route)
     {
-        ObjectId vid = CivilUtil.FromHandle(db, route.ProfileViewHandle);
-        if (vid.IsNull) return null;
+        var views = ProfileViews(db, route);
+        if (views.Count == 0) return null;
+        double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
         using var tr = db.TransactionManager.StartTransaction();
-        try { return ((Entity)tr.GetObject(vid, OpenMode.ForRead)).GeometricExtents; }
+        try
+        {
+            Extents3d? all = null;
+            foreach (ObjectId vid in views)
+            {
+                var pv = (CivilDb.ProfileView)tr.GetObject(vid, OpenMode.ForRead);
+                double x = 0, y = 0;
+                Extents3d e;
+                if (pv.FindXYAtStationAndElevation(pv.StationStart, pv.ElevationMin, ref x, ref y))
+                {
+                    double ox = x - ProfileMarks.HeadMm * f, oy = y - ProfileMarks.BaseMm * f;
+                    e = new Extents3d(new Point3d(ox, oy, 0), new Point3d(ox + SheetGeom.PaperW * f, oy + SheetGeom.PaperH * f, 0));
+                }
+                else e = pv.GeometricExtents;
+                if (all == null) all = e; else { var u = all.Value; u.AddExtents(e); all = u; }
+            }
+            return all;
+        }
         catch { return null; }
         finally { tr.Commit(); }
     }

@@ -187,8 +187,8 @@ internal static class PlanOps
             foreach (string kind in new[] { "MARK", "3D" })
                 CivilUtil.EraseGroup(db, tr, CivilUtil.GroupName(kind, route.AlignHandle));
             ObjectId aid = CivilUtil.FromHandle(db, route.AlignHandle);
-            ObjectId vid = CivilUtil.FromHandle(db, route.ProfileViewHandle);
-            if (!vid.IsNull) try { tr.GetObject(vid, OpenMode.ForWrite).Erase(); } catch { }
+            foreach (ObjectId vid in Ops.ProfileViews(db, route)) try { tr.GetObject(vid, OpenMode.ForWrite).Erase(); } catch { }
+            foreach (string kind in new[] { "PMARK", "PBAND" }) CivilUtil.EraseGroup(db, tr, CivilUtil.GroupName(kind, route.AlignHandle));
             if (!aid.IsNull) tr.GetObject(aid, OpenMode.ForWrite).Erase();
             tr.Commit();
         }

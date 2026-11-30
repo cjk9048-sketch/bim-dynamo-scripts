@@ -46,7 +46,7 @@ public sealed class PipeCommands
             {
                 if (!PipeLog.Headless) ProfileMarks.Watch(doc);
                 var cur = PipeStore.Current(doc.Database);
-                if (cur != null && !CivilUtil.FromHandle(doc.Database, cur.ProfileViewHandle).IsNull) ProfileMarks.Draw(doc, cur);
+                if (cur != null && Ops.ProfileViews(doc.Database, cur).Count > 0) ProfileMarks.Draw(doc, cur);
             }
             catch (System.Exception ex) { PipeLog.Line($"[{name}] 종단 라벨 — {ex.Message}"); }
         }
@@ -442,9 +442,17 @@ public sealed class PipeCommands
         if (ppr.Status != PromptStatus.OK) throw new Cancelled();
         var w = ppr.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
         using var tr = doc.Database.TransactionManager.StartTransaction();
-        var pv = (Autodesk.Civil.DatabaseServices.ProfileView)tr.GetObject(CivilUtil.FromHandle(doc.Database, route.ProfileViewHandle), OpenMode.ForRead);
         double sta = 0, elev = 0;
-        bool ok = pv.FindStationAndElevationAtXY(w.X, w.Y, ref sta, ref elev);
+        bool ok = false;
+        // 종단도가 여러 장이면 찍은 점이 든 장을 찾는다
+        foreach (ObjectId vid in Ops.ProfileViews(doc.Database, route))
+        {
+            var pv = (Autodesk.Civil.DatabaseServices.ProfileView)tr.GetObject(vid, OpenMode.ForRead);
+            double s1 = 0, e1 = 0;
+            if (!pv.FindStationAndElevationAtXY(w.X, w.Y, ref s1, ref e1) || s1 < pv.StationStart - 1e-6 || s1 > pv.StationEnd + 1e-6) continue;
+            sta = s1; elev = e1; ok = true;
+            break;
+        }
         tr.Commit();
         if (!ok) throw new InvalidOperationException("종단뷰 밖 → 종단뷰 안에서 찍기");
         return Math.Clamp(sta - b.StaBase, b.S0, b.S1);
@@ -466,7 +474,7 @@ public sealed class PipeCommands
         }
         string refMsg = "";
         if (Arg("ref") is string rf) refMsg = Ops.SetProfileRef(doc, route, rf == "T" ? 2 : rf == "C" ? 1 : 0) + " · ";
-        if (CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull) { if (refMsg.Length > 0) { Say(refMsg.TrimEnd(' ', '·')); return; } throw new InvalidOperationException("종단뷰 없음 → [종단 만들기]"); }
+        if (Ops.ProfileViews(db, route).Count == 0) { if (refMsg.Length > 0) { Say(refMsg.TrimEnd(' ', '·')); return; } throw new InvalidOperationException("종단뷰 없음 → [종단 만들기]"); }
         int n = ProfileMarks.Draw(doc, route);
         Say(refMsg + $"곡관 라벨 {n}개(수평 · 수직) · 이음 {DH.Pipe.Core.Fitting.FittingCatalog.JointName(route.Std.Joint)}");
     });
@@ -602,7 +610,7 @@ public sealed class PipeCommands
         if (k == null) return;
         var kind = k switch { "A" => ApptKind.AirValve, "D" => ApptKind.Drain, "H" => ApptKind.Hydrant, _ => ApptKind.GateValve };
         bool inProf = Arg("in") == "prof";
-        if (inProf && CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull) throw new InvalidOperationException("종단뷰 없음 → [종단 만들기]");
+        if (inProf && Ops.ProfileViews(db, route).Count == 0) throw new InvalidOperationException("종단뷰 없음 → [종단 만들기]");
         int n = 0;
         while (true)
         {
@@ -852,40 +860,75 @@ public sealed class PipeCommands
 
     // ================================================================ ③ 종단
     [CommandMethod("DH_PIPE", "DHPIPEPROFILE", CommandFlags.Modal)]
-    public void MakeProfile() => Run("처음 종단", doc =>
+    public void MakeProfile() => Run("처음 종단", doc => ProfileBody(doc, false));
+
+    /// <summary>PVI 는 그대로 두고 종단도의 자리 · 축척(장 나눔)만 다시.</summary>
+    [CommandMethod("DH_PIPE", "DHPIPEPROFPLACE", CommandFlags.Modal)]
+    public void PlaceProfile() => Run("종단도 자리 · 축척", doc => ProfileBody(doc, true));
+
+    /// <summary>
+    /// ★[JACK 1130 «종단 만들기 하면 부지정지처럼 원하는 위치를 찍으면 나오게 · 주황색 가이드 도곽 안에 · 만들 때 축척으로 도면 분리»]
+    /// 축척(가로 · 세로)을 받고 → 놓을 자리를 찍으면(주황 가이드가 커서를 따라온다) → 그 자리에 A1 가이드 장마다 종단뷰 하나씩.
+    /// </summary>
+    private static void ProfileBody(Document doc, bool keep)
     {
         var db = doc.Database;
         var route = NeedRoute(doc);
-        if (!CivilUtil.FromHandle(db, route.PipeProfileHandle).IsNull)
+        bool has = !CivilUtil.FromHandle(db, route.PipeProfileHandle).IsNull;
+        if (keep && !has) throw new InvalidOperationException("종단 없음 → [종단 만들기]");
+        if (has && !keep)
         {
             string? yn = Keyword(doc, "redo", "종단이 이미 있음 — PVI 를 새로 만들까요", "N", ("Y", "새로"), ("N", "그대로"));
             if (yn != "Y") return;
         }
-        double? band = Number(doc, "band", $"여유(토피 띠 두께 m — 크면 PVI 적음)", route.Std.SmoothBand, false);
-        if (band == null) return;
-        route.Std.SmoothBand = band.Value;
-        // 창에서 다시 만들 때는 종단뷰도 새로 — 띠 없는 꼴로 · 도면 아래쪽 빈 곳에(옛 판이 지도 위에 놓은 것을 치운다)
-        if (FromPanel && !CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull) Ops.EraseProfileView(db, route);
-        // ★[JACK 1130 «매개변수로 토피고 받아오기»] 창에서 온 토피 = 이 노선의 최소 토피
-        if (ArgNum("cover") is double cv && cv > 0) { route.Std.CoverSmall = cv; route.Std.CoverLarge = cv; }
-        Point3d? at = null;
-        if (CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull)
+        if (!keep)
         {
-            // 창에서 만들 때는 자리를 묻지 않는다 — 도면 아래쪽 빈 곳에 저절로 놓는다(옮기고 싶으면 종단뷰를 끌면 된다)
-            if (FromPanel) at = Ops.AutoViewSpot(db, route);
-            else
-            {
-                var ppr = doc.Editor.GetPoint(new PromptPointOptions("\n종단뷰 놓을 자리 <안 만듦>: ") { AllowNone = true });
-                if (ppr.Status == PromptStatus.OK) at = ppr.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
-                else if (ppr.Status != PromptStatus.None) return;
-            }
+            double? band = Number(doc, "band", $"여유(토피 띠 두께 m — 크면 PVI 적음)", route.Std.SmoothBand, false);
+            if (band == null) return;
+            route.Std.SmoothBand = band.Value;
+            // ★[JACK 1130 «매개변수로 토피고 받아오기»] 창에서 온 토피 = 이 노선의 최소 토피
+            if (ArgNum("cover") is double cv && cv > 0) { route.Std.CoverSmall = cv; route.Std.CoverLarge = cv; }
         }
+        if (FromPanel)
+        {
+            if (ArgNum("hs") is double h1 && h1 >= 1) route.Std.ProfileHScale = Math.Clamp(h1, 50, 20000);
+            if (ArgNum("vs") is double v1 && v1 >= 1) route.Std.ProfileVScale = Math.Clamp(v1, 10, 20000);
+        }
+        else
+        {
+            double? hs = Number(doc, "hs", "가로 축척 1:", route.Std.ProfileHScale, false);
+            double? vs = hs == null ? null : Number(doc, "vs", "세로 축척 1:", route.Std.ProfileVScale, false);
+            if (vs == null) return;
+            route.Std.ProfileHScale = Math.Clamp(hs!.Value, 50, 20000);
+            route.Std.ProfileVScale = Math.Clamp(vs.Value, 10, 20000);
+        }
+        // 놓을 자리 — 장 수만큼의 주황 가이드가 커서를 따라온다. Enter = 지난 자리(없으면 도면 아래 빈 곳)
+        var b0 = RouteBuilder.Build(db, route, needProfile: false);
+        int sheets = Math.Max(1, Ops.ProfileSheetRanges(route, b0.S0, b0.S1).Count);
+        Point3d? last = route.ProfileSheetAt is { Length: 2 } sp ? new Point3d(sp[0], sp[1], 0) : null;
+        double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
+        var (got, cancelled) = SheetJig.Ask(doc, sheets, f, $"종단도 놓을 자리(왼쪽 아래 · {sheets}장) <Enter = {(last != null ? "지난 자리" : "도면 아래 빈 곳")}>: ");
+        if (cancelled) return;
+        Point3d at = got ?? last ?? Ops.AutoViewSpot(db, route);
+        if (Ops.ProfileViews(db, route).Count > 0) Ops.EraseProfileView(db, route);
         var log = new StringBuilder();
-        string msg = Ops.MakeProfile(doc, route, false, at, log);
+        string msg;
+        if (keep)
+        {
+            var b = RouteBuilder.Build(db, route, needProfile: true);
+            int n = Ops.MakeViews(db, route, b, b.Ctx.Profile, at, log);
+            msg = $"종단도 {n}장 · H 1:{route.Std.ProfileHScale:0} V 1:{route.Std.ProfileVScale:0}(PVI 그대로)";
+        }
+        else
+        {
+            msg = Ops.MakeProfile(doc, route, false, at, log);
+            int n = Ops.ProfileViews(db, route).Count;
+            msg += $" · 종단도 {n}장(H 1:{route.Std.ProfileHScale:0} V 1:{route.Std.ProfileVScale:0})";
+        }
         try { ProfileMarks.Draw(doc, route); } catch { }
-        if (FromPanel) ZoomTo(doc, Ops.ProfileViewExtents(db, route));
+        ZoomTo(doc, Ops.ProfileViewExtents(db, route));
         Say(msg + (log.Length > 0 ? "\n" + log.ToString().TrimEnd() : ""));
-    });
+    }
 
     [CommandMethod("DH_PIPE", "DHPIPECHECK", CommandFlags.Modal)]
     public void Check() => Run("종단 검사", doc =>

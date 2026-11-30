@@ -368,20 +368,20 @@ internal sealed class PipePanel : UserControl
         // ══ 3 종평면도 — 종단(토피) · 곡관 라벨(수평 · 수직) · 밸브 자리 · 종평면도 · 매개변수 ══
         //   ★[JACK 1130] 평면에서 노선을 잡으면 여기서 바로 종단 — 토피는 매개변수 · 종단뷰 자리는 묻지 않는다(노선 아래쪽에 저절로).
         //   PVI 를 끌어 고치면 수평 · 수직곡관 라벨이 저절로 다시 그려진다.
-        _profBtn = A("종단 만들기", "DHPIPEPROFILE", "원지반에서 토피만큼 내린 관저고 종단(꺾임이 가장 적게) + 종단뷰 + 곡관 라벨 — 그 뒤 종단뷰에서 PVI 를 끌어 고침", null, null, primary: true, send: false, demo: "prof");
+        _profBtn = A("종단 만들기", "DHPIPEPROFILE", "원지반에서 토피만큼 내린 관저고 종단(꺾임이 가장 적게) — 놓을 자리를 찍으면 주황 가이드 안에 종단뷰 + 곡관 라벨 · 그 뒤 PVI 를 끌어 고침", null, null, primary: true, send: false, demo: "prof");
         DateTime profArmed = DateTime.MinValue;
         _profBtn.Click += (_, _) =>
         {
             // 종단이 이미 있으면 PVI 가 지워진다 → 한 번 더 눌러야 간다
             if (_hasProfile && (DateTime.UtcNow - profArmed).TotalSeconds > 5) { profArmed = DateTime.UtcNow; _profText.Text = "PVI 지워짐 — 한 번 더"; return; }
             profArmed = DateTime.MinValue;
-            Send("DHPIPEPROFILE", D(("redo", "Y"), ("cover", _pCover.Text), ("band", _pBand.Text)));
+            Send("DHPIPEPROFILE", D(("redo", "Y"), ("cover", _pCover.Text), ("band", _pBand.Text), ("hs", _hs.Text), ("vs", _vs.Text)));
         };
         _pCover.ToolTip = "최소 토피(m) — 지반에서 관 위까지. 종단을 만들 때 이 깊이를 지킨다";
         _pBand.ToolTip = "여유(m) — 토피보다 이만큼 더 깊어져도 됨. 크면 꺾임(PVI)이 적고, 작으면 지반을 바짝 따라감";
         HookDemo(_pCover, "cover"); HookDemo(_pBand, "band");
         var b3 = new StackPanel();
-        b3.Children.Add(new TextBlock { Text = "작업용 — 도면 아래 빈 곳에 종단뷰 · PVI 를 끌어 관 높이를 고침", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+        b3.Children.Add(new TextBlock { Text = "자리를 찍으면 주황 가이드(A1) 안에 종단 · 축척에 따라 여러 장", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
         b3.Children.Add(_prof);
         b3.Children.Add(Row(Lab("토피"), _pCover, Lab("m"), Lab("  여유"), _pBand, Lab("m")));
         _pRef.SelectedIndex = 0;
@@ -389,7 +389,12 @@ internal sealed class PipePanel : UserControl
         _pRef.SelectionChanged += (_, _) => { if (!_filling && _routeData != null) Send("DHPIPEPROFMARKS", D(("ref", "BCT"[Math.Max(0, _pRef.SelectedIndex)].ToString()))); };
         HookDemo(_pRef, "pref");
         b3.Children.Add(Row(Lab("PVI 선"), _pRef));
-        b3.Children.Add(Btns(_profBtn));
+        _hs.ToolTip = "가로 축척(샘플 1:1000) — 작게 하면(1:500 …) 한 장에 담는 길이가 줄어 종단도가 여러 장으로 나뉨";
+        _vs.ToolTip = "세로 축척(샘플 1:200) — 종단이 주황 가이드보다 높으면 키움";
+        HookDemo(_hs, "pplace"); HookDemo(_vs, "pplace");
+        b3.Children.Add(Row(Lab("축척 가로 1:"), _hs, Lab("세로 1:"), _vs));
+        b3.Children.Add(Btns(_profBtn,
+            A("자리 · 축척 바꾸기", "DHPIPEPROFPLACE", "PVI 는 그대로 두고 종단도의 자리와 축척(장 나눔)만 다시 — 놓을 자리를 찍음(Enter = 지난 자리)", () => D(("hs", _hs.Text), ("vs", _vs.Text)), "자리 찍기", demo: "pplace")));
         b3.Children.Add(Scroll(_issues, 90));
         Add(3, Card("① 종단 설계", b3));
 
@@ -415,9 +420,6 @@ internal sealed class PipePanel : UserControl
 
         var b3s = new StackPanel();
         b3s.Children.Add(new TextBlock { Text = "납품 도면 — 배치탭에 위 평면 · 아래 종단 · 매치라인마다 한 장", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
-        _hs.ToolTip = "종평면도의 가로 축척(샘플 1:1000)"; _vs.ToolTip = "종평면도의 세로 축척(샘플 1:200)";
-        HookDemo(_hs, "psheet"); HookDemo(_vs, "psheet");
-        b3s.Children.Add(Row(Lab("가로 1:"), _hs, Lab("세로 1:"), _vs));
         b3s.Children.Add(Btns(
             A("종평면도 만들기", "DHPIPESHEET", "지금 노선 · 종단으로 종평면도를 배치탭에 만듦 — 한 장에 다 안 들어가면 매치라인에서 끊어 여러 장 · 만든 탭을 바로 엶", () => D(("pp", "Y"), ("hs", _hs.Text), ("vs", _vs.Text)), null, primary: true, demo: "psheet"),
             A("종평면도 지우기", "DHPIPESHEETDEL", "이 노선의 종평면도 탭을 지움", null, null)));
