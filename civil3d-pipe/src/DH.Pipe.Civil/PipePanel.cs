@@ -57,6 +57,7 @@ internal sealed class PipePanel : UserControl
     private readonly TextBox _pCover = Txt("", 60), _pBand = Txt("", 60);
     private readonly ComboBox _pKind = Pick(96, "제수밸브", "공기밸브", "이토밸브", "소화전");
     private readonly StackPanel _pBends = new();
+    private readonly ComboBox _pRef = Pick(110, "관 하단(관저)", "관 중심", "관 상단");
     private readonly TextBlock _pBendSum = Status();
     private readonly CheckBox _allow90 = new() { Content = "나눌 때 90° 곡관도 후보에", Margin = new Thickness(0, 0, 0, 8), ToolTip = "기본은 90° 곡관을 저절로 안 씀(90° 꺾임 = 45° + 단관 + 45°) — 켜면 나누기 후보에 90° 곡관도 넣음" };
 
@@ -380,11 +381,17 @@ internal sealed class PipePanel : UserControl
         _pBand.ToolTip = "여유(m) — 토피보다 이만큼 더 깊어져도 됨. 크면 꺾임(PVI)이 적고, 작으면 지반을 바짝 따라감";
         HookDemo(_pCover, "cover"); HookDemo(_pBand, "band");
         var b3 = new StackPanel();
+        b3.Children.Add(new TextBlock { Text = "작업용 — 도면 아래 빈 곳에 종단뷰 · PVI 를 끌어 관 높이를 고침", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
         b3.Children.Add(_prof);
         b3.Children.Add(Row(Lab("토피"), _pCover, Lab("m"), Lab("  여유"), _pBand, Lab("m")));
+        _pRef.SelectedIndex = 0;
+        _pRef.ToolTip = "끌어 고치는 PVI 선이 관의 어디인지 — 관 하단(관저고) · 관 중심 · 관 상단. 바꿔도 관은 제자리이고 PVI 선만 그 높이로 옮겨짐";
+        _pRef.SelectionChanged += (_, _) => { if (!_filling && _routeData != null) Send("DHPIPEPROFMARKS", D(("ref", "BCT"[Math.Max(0, _pRef.SelectedIndex)].ToString()))); };
+        HookDemo(_pRef, "pref");
+        b3.Children.Add(Row(Lab("PVI 선"), _pRef));
         b3.Children.Add(Btns(_profBtn));
         b3.Children.Add(Scroll(_issues, 90));
-        Add(3, Card("종단", b3));
+        Add(3, Card("① 종단 설계", b3));
 
         var b3b = new StackPanel();
         b3b.Children.Add(_pBendSum);
@@ -395,7 +402,7 @@ internal sealed class PipePanel : UserControl
         HookDemo(_joint, "joint");
         if (!PipeStage.BendInPlan) b3b.Children.Add(Row(Lab("주철관 이음"), _joint));
         b3b.Children.Add(Btns(A("곡관 라벨 다시 그리기", "DHPIPEPROFMARKS", "종단뷰의 수평 · 수직곡관 지시선 라벨을 다시 그림 — 평소에는 PVI · 노선을 고치면 저절로 바뀜", null, null, demo: "blabel")));
-        var bendCard3 = Card("곡관 — 수평 · 수직", b3b);
+        var bendCard3 = Card("② 곡관 — 수평 · 수직", b3b);
         HookDemo(bendCard3, "pvi", only: _pBends);
         Add(3, bendCard3);
 
@@ -404,14 +411,17 @@ internal sealed class PipePanel : UserControl
         b3g.Children.Add(Btns(
             A("밸브 넣기 — 종단에서", "DHPIPEAPPT", "종류를 고르고 종단뷰에서 자리를 찍기(여러 곳 · Enter 로 끝) — 높은 곳 공기밸브 · 낮은 곳 이토밸브", () => D(("akind", "GADH"[Math.Max(0, _pKind.SelectedIndex)].ToString()), ("in", "prof")), "종단뷰 찍기", primary: true, demo: "pvalve"),
             A("밸브 자리 제안", "DHPIPEGUIDE", "공기밸브(높은 곳) · 이토밸브(낮은 곳) · 제수밸브 · 소화전 자리를 프로그램이 제안", () => D(("avoid", "N")), null, demo: "pvalve")));
-        Add(3, Card("밸브 자리", b3g));
+        Add(3, Card("③ 밸브 자리", b3g));
 
         var b3s = new StackPanel();
+        b3s.Children.Add(new TextBlock { Text = "납품 도면 — 배치탭에 위 평면 · 아래 종단 · 매치라인마다 한 장", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
         _hs.ToolTip = "종평면도의 가로 축척(샘플 1:1000)"; _vs.ToolTip = "종평면도의 세로 축척(샘플 1:200)";
         HookDemo(_hs, "psheet"); HookDemo(_vs, "psheet");
         b3s.Children.Add(Row(Lab("가로 1:"), _hs, Lab("세로 1:"), _vs));
-        b3s.Children.Add(Btns(A("종평면도 그리기", "DHPIPEPROFSHEET", "위 평면 · 아래 종단 · 띠 표를 한 장에(측점 구간마다 한 장) — 놓을 자리는 평면에서 찍기", () => D(("hs", _hs.Text), ("vs", _vs.Text)), "자리 찍기", primary: true, demo: "psheet")));
-        Add(3, Card("종평면도", b3s));
+        b3s.Children.Add(Btns(
+            A("종평면도 만들기", "DHPIPESHEET", "지금 노선 · 종단으로 종평면도를 배치탭에 만듦 — 한 장에 다 안 들어가면 매치라인에서 끊어 여러 장 · 만든 탭을 바로 엶", () => D(("pp", "Y"), ("hs", _hs.Text), ("vs", _vs.Text)), null, primary: true, demo: "psheet"),
+            A("종평면도 지우기", "DHPIPESHEETDEL", "이 노선의 종평면도 탭을 지움", null, null)));
+        Add(3, Card("④ 종평면도", b3s));
 
         // ══ 4 횡단 — 구간 공법 · 단면 미리보기 · 횡단도 ══
         _mKind.SelectionChanged += (_, _) => MethodShape();
@@ -1281,6 +1291,7 @@ internal sealed class PipePanel : UserControl
             foreach (var (key, tb) in _lbl) tb.Text = LabelFormat.Of(s.Labels, key);
             _snapOn.IsChecked = s.BendSnap; _snapOff.IsChecked = !s.BendSnap;
             _joint.SelectedIndex = s.Joint == JointKind.Tyton ? 1 : 0;
+            _pRef.SelectedIndex = Math.Clamp(s.ProfileRef, 0, 2);
             _pCover.Text = s.CoverSmall.ToString("0.##", CultureInfo.InvariantCulture);
             _pBand.Text = s.SmoothBand.ToString("0.##", CultureInfo.InvariantCulture);
             _allow90.IsChecked = s.Allow90InSplit;

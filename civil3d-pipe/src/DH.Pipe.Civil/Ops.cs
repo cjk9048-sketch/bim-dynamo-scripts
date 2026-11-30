@@ -180,7 +180,8 @@ internal static class Ops
 
         // Civil 은 선형 밖 측점의 PVI 를 거절한다 → 선형 범위 안으로(끝은 0.1 mm 안쪽)
         double staMax = Math.Max(b.StaBase, b.StaEnd - 1e-4);
-        var pvi = res.Line.Pvi.Select(p => (S: Math.Clamp(p.S + b.StaBase, b.StaBase, staMax), p.Z)).ToList();
+        // 도면의 PVI 선 = 관 하단 · 중심 · 상단 가운데 고른 것(셈은 관 하단) → 그만큼 올려 적는다
+        var pvi = res.Line.Pvi.Select(p => (S: Math.Clamp(p.S + b.StaBase, b.StaBase, staMax), Z: p.Z + route.Std.RefDrop(route.PipeAt(p.S)))).ToList();
         for (int i = pvi.Count - 1; i >= 1; i--) if (pvi[i].S - pvi[i - 1].S < 1e-6) pvi.RemoveAt(i - 1 == 0 ? i : i - 1);     // 잘라서 겹친 점
         if (pvi.Count < 2) throw new InvalidOperationException("종단 못 만듦(노선이 너무 짧음)");
         ObjectId pid = CivilUtil.FromHandle(db, route.PipeProfileHandle);
@@ -209,7 +210,16 @@ internal static class Ops
         {
             try
             {
-                ObjectId vid = CivilDb.ProfileView.Create(b.AlignId, viewAt.Value);
+                // 띠(편경사 · 종단 기하 · 평면 기하 …)가 없는 빈 띠 묶음으로 만든다 — Civil 기본 띠는 관로 종단에 쓸모가 없고 화면만 어지럽다(JACK 1130 스샷)
+                ObjectId vid = ObjectId.Null;
+                try
+                {
+                    var bands = cdoc.Styles.ProfileViewBandSetStyles;
+                    ObjectId bandSet = bands.Contains("DHP-띠 없음") ? bands["DHP-띠 없음"] : bands.Add("DHP-띠 없음");
+                    vid = CivilDb.ProfileView.Create(cdoc, b.AlignName + "-종단뷰-" + (DateTime.Now.Ticks / 10000000 % 100000), bandSet, b.AlignId, viewAt.Value);
+                }
+                catch (System.Exception ex) { PipeLog.Line("[종단] 빈 띠 묶음으로 못 만듦 → 기본으로 — " + ex.Message); }
+                if (vid.IsNull) vid = CivilDb.ProfileView.Create(b.AlignId, viewAt.Value);
                 using var tr = db.TransactionManager.StartTransaction();
                 ((Entity)tr.GetObject(vid, OpenMode.ForWrite)).LayerId = CivilUtil.EnsureLayer(db, tr, PipeLayers.View, 7);
                 tr.Commit();
@@ -252,15 +262,70 @@ internal static class Ops
     }
 
     /// <summary>가이드안(공기밸브 · 이토 · 제수밸브 · 소화전 자리). 손으로 넣은 부속은 남긴다.</summary>
-    /// <summary>종단뷰를 저절로 놓을 자리 — 노선의 아래쪽(창에서 만들 때는 자리를 묻지 않는다).</summary>
+    /// <summary>
+    /// 종단뷰를 저절로 놓을 자리 — 도면에 있는 모든 것(지도 · 원지반 · 노선)의 아래쪽 빈 곳.
+    /// 노선 바로 아래에 놓으면 지도 · 항공사진 위에 겹쳐 알아볼 수 없다(JACK 1130 스샷).
+    /// </summary>
     internal static Point3d AutoViewSpot(Database db, RouteData route)
     {
         var b = RouteBuilder.Build(db, route, needProfile: false);
         using var tr = db.TransactionManager.StartTransaction();
         var ext = ((Entity)tr.GetObject(b.AlignId, OpenMode.ForRead)).GeometricExtents;
         tr.Commit();
-        double drop = (b.Ground.MaxY() - b.Ground.MinY()) * 10 + 0.25 * (ext.MaxPoint.Y - ext.MinPoint.Y) + 150;
-        return new Point3d(ext.MinPoint.X, ext.MinPoint.Y - drop, 0);
+        double minX = ext.MinPoint.X, minY = ext.MinPoint.Y;
+        try
+        {
+            db.UpdateExt(true);
+            var lo = db.Extmin; var hi = db.Extmax;
+            if (lo.X < hi.X && lo.Y < hi.Y && hi.Y - lo.Y < 1e7 && lo.Y < minY) minY = lo.Y;
+        }
+        catch { }
+        // 종단뷰의 키(세로 과장 10 배쯤) + 곡관 라벨이 설 자리
+        double height = (b.Ground.MaxY() - b.Ground.MinY() + 10) * 10 + 200;
+        return new Point3d(minX, minY - height - 100, 0);
+    }
+
+    /// <summary>
+    /// PVI 선의 기준(관 하단 · 중심 · 상단)을 바꾼다 — 관은 제자리에 두고 PVI 선만 그 높이로 옮긴다.
+    /// </summary>
+    internal static string SetProfileRef(Document doc, RouteData route, int newRef)
+    {
+        var db = doc.Database;
+        newRef = Math.Clamp(newRef, 0, 2);
+        string name = newRef == 2 ? "관 상단" : newRef == 1 ? "관 중심" : "관 하단";
+        if (newRef == route.Std.ProfileRef) return "PVI 선 = " + name;
+        ObjectId pid = CivilUtil.FromHandle(db, route.PipeProfileHandle);
+        if (pid.IsNull) { route.Std.ProfileRef = newRef; PipeStore.Save(db, route); return "PVI 선 = " + name; }
+        var b = RouteBuilder.Build(db, route, needProfile: true);          // 관 하단 선(지금 기준으로 내린 것)
+        route.Std.ProfileRef = newRef;
+        double staMax = Math.Max(b.StaBase, b.StaEnd - 1e-4);
+        var pvi = b.Ctx.Profile.Pvi.Select(p => (S: Math.Clamp(p.S + b.StaBase, b.StaBase, staMax), Z: p.Z + route.Std.RefDrop(route.PipeAt(p.S)))).ToList();
+        ReplacePvis(db, pid, pvi);
+        PipeStore.Save(db, route);
+        return $"PVI 선 = {name}(관은 제자리 · PVI {pvi.Count}개 옮김)";
+    }
+
+    /// <summary>종단뷰와 그 곡관 라벨을 지운다(다시 만들 때 — 종단 · PVI 는 그대로).</summary>
+    internal static void EraseProfileView(Database db, RouteData route)
+    {
+        using var tr = db.TransactionManager.StartTransaction();
+        CivilUtil.EraseGroup(db, tr, ProfileMarks.Group(route));
+        ObjectId vid = CivilUtil.FromHandle(db, route.ProfileViewHandle);
+        if (!vid.IsNull) tr.GetObject(vid, OpenMode.ForWrite).Erase();
+        tr.Commit();
+        route.ProfileViewHandle = "";
+        PipeStore.Save(db, route);
+    }
+
+    /// <summary>종단뷰의 범위(화면을 그리로 옮길 때) — 없으면 null.</summary>
+    internal static Extents3d? ProfileViewExtents(Database db, RouteData route)
+    {
+        ObjectId vid = CivilUtil.FromHandle(db, route.ProfileViewHandle);
+        if (vid.IsNull) return null;
+        using var tr = db.TransactionManager.StartTransaction();
+        try { return ((Entity)tr.GetObject(vid, OpenMode.ForRead)).GeometricExtents; }
+        catch { return null; }
+        finally { tr.Commit(); }
     }
 
     internal static string MakeGuide(Document doc, RouteData route, StringBuilder log)

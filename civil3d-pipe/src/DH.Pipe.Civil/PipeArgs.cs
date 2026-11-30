@@ -71,7 +71,7 @@ internal static class PipeStage
     internal static readonly HashSet<string> Blocked = new(StringComparer.OrdinalIgnoreCase)
     {
         "DHPIPEMETHOD", "DHPIPEMETHODDEL", "DHPIPESTRATA", "DHPIPEXSEC", "DHPIPEQTY", "DHPIPE3D",
-        "DHPIPEBOREPICK", "DHPIPEBORE", "DHPIPESHEET", "DHPIPESHEETDEL", "DHPIPEFRAME",
+        "DHPIPEBOREPICK", "DHPIPEBORE",
     };
 
     /// <summary>도움말 애니메이션을 보일까(끄면 모든 관로 창에서 접힌다 · 이번 실행 동안).</summary>

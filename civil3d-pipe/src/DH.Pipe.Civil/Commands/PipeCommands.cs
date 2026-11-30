@@ -415,6 +415,25 @@ public sealed class PipeCommands
         Say(bp == null ? "그 굽은 점 없음 → [새로 고침]" : $"IP.{bp.Ip} = {bp.Verdict.Text}");
     });
 
+    /// <summary>화면을 그 범위로 옮긴다(모형 · 평면 보기).</summary>
+    private static void ZoomTo(Document doc, Extents3d? ext)
+    {
+        if (ext == null || PipeLog.Headless) return;
+        try
+        {
+            var e = ext.Value;
+            double w = e.MaxPoint.X - e.MinPoint.X, h = e.MaxPoint.Y - e.MinPoint.Y;
+            if (w <= 0 || h <= 0) return;
+            if (!string.Equals(LayoutManager.Current.CurrentLayout, "Model", StringComparison.OrdinalIgnoreCase)) LayoutManager.Current.CurrentLayout = "Model";
+            using var v = doc.Editor.GetCurrentView();
+            v.CenterPoint = new Point2d((e.MinPoint.X + e.MaxPoint.X) / 2, (e.MinPoint.Y + e.MaxPoint.Y) / 2 + 0.15 * h);
+            v.Height = h * 1.6;
+            v.Width = w * 1.25;
+            doc.Editor.SetCurrentView(v);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[화면] 옮기기 — " + ex.Message); }
+    }
+
     /// <summary>종단뷰 안의 한 점을 찍어 그 측점(우리 측점)을 받는다.</summary>
     private static double? PickStationInProfile(Document doc, RouteData route, Built b, string prompt)
     {
@@ -445,9 +464,11 @@ public sealed class PipeCommands
             route.Std.Joint = j == "T" ? DH.Pipe.Core.Fitting.JointKind.Tyton : DH.Pipe.Core.Fitting.JointKind.KpMechanical;
             PipeStore.Save(db, route);
         }
-        if (CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull) throw new InvalidOperationException("종단뷰 없음 → [종단 만들기]");
+        string refMsg = "";
+        if (Arg("ref") is string rf) refMsg = Ops.SetProfileRef(doc, route, rf == "T" ? 2 : rf == "C" ? 1 : 0) + " · ";
+        if (CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull) { if (refMsg.Length > 0) { Say(refMsg.TrimEnd(' ', '·')); return; } throw new InvalidOperationException("종단뷰 없음 → [종단 만들기]"); }
         int n = ProfileMarks.Draw(doc, route);
-        Say($"곡관 라벨 {n}개(수평 · 수직) · 이음 {DH.Pipe.Core.Fitting.FittingCatalog.JointName(route.Std.Joint)}");
+        Say(refMsg + $"곡관 라벨 {n}개(수평 · 수직) · 이음 {DH.Pipe.Core.Fitting.FittingCatalog.JointName(route.Std.Joint)}");
     });
 
     /// <summary>지금 노선을 통째로 지운다(선형 · 평면 표시 · 노선 자료).</summary>
@@ -843,12 +864,14 @@ public sealed class PipeCommands
         double? band = Number(doc, "band", $"여유(토피 띠 두께 m — 크면 PVI 적음)", route.Std.SmoothBand, false);
         if (band == null) return;
         route.Std.SmoothBand = band.Value;
+        // 창에서 다시 만들 때는 종단뷰도 새로 — 띠 없는 꼴로 · 도면 아래쪽 빈 곳에(옛 판이 지도 위에 놓은 것을 치운다)
+        if (FromPanel && !CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull) Ops.EraseProfileView(db, route);
         // ★[JACK 1130 «매개변수로 토피고 받아오기»] 창에서 온 토피 = 이 노선의 최소 토피
         if (ArgNum("cover") is double cv && cv > 0) { route.Std.CoverSmall = cv; route.Std.CoverLarge = cv; }
         Point3d? at = null;
         if (CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull)
         {
-            // 창에서 만들 때는 자리를 묻지 않는다 — 노선 아래쪽에 저절로 놓는다(옮기고 싶으면 종단뷰를 끌면 된다)
+            // 창에서 만들 때는 자리를 묻지 않는다 — 도면 아래쪽 빈 곳에 저절로 놓는다(옮기고 싶으면 종단뷰를 끌면 된다)
             if (FromPanel) at = Ops.AutoViewSpot(db, route);
             else
             {
@@ -859,6 +882,8 @@ public sealed class PipeCommands
         }
         var log = new StringBuilder();
         string msg = Ops.MakeProfile(doc, route, false, at, log);
+        try { ProfileMarks.Draw(doc, route); } catch { }
+        if (FromPanel) ZoomTo(doc, Ops.ProfileViewExtents(db, route));
         Say(msg + (log.Length > 0 ? "\n" + log.ToString().TrimEnd() : ""));
     });
 
@@ -1279,8 +1304,27 @@ public sealed class PipeCommands
     public void MakeSheets() => Run("도면화", doc =>
     {
         var route = NeedRoute(doc);
-        var r = PipeSheets.Make(doc, route, SheetInput.Load(doc.Database));
+        var inp = SheetInput.Load(doc.Database);
+        // ★[JACK 1130 «종평면도가 안 보여 · 매치라인까지 자동으로 끊어서 보여져야»] 종평면도 창의 [종평면도 만들기]:
+        //   축척은 창의 칸에서 · 평면 및 종단면도만 · 매치라인마다 한 장씩 배치탭에 만들고 그 탭을 바로 연다
+        if (Arg("pp") == "Y")
+        {
+            if (ArgNum("hs") is double hs && hs >= 1) route.Std.ProfileHScale = hs;
+            if (ArgNum("vs") is double vs && vs >= 1) route.Std.ProfileVScale = vs;
+            PipeStore.Save(doc.Database, route);
+            inp.PlanProf = true; inp.Xsec = false;
+        }
+        var r = PipeSheets.Make(doc, route, inp);
         Say(r.Line);
+        if (Arg("pp") == "Y" && !PipeLog.Headless)
+        {
+            try
+            {
+                var tabs = PipeSheets.TabNames(doc.Database, route.AlignHandle).ToList();
+                if (tabs.Count > 0) LayoutManager.Current.CurrentLayout = tabs[0];
+            }
+            catch (System.Exception ex) { PipeLog.Line("[도면화] 탭 열기 — " + ex.Message); }
+        }
     });
 
     [CommandMethod("DH_PIPE", "DHPIPESHEETDEL", CommandFlags.Modal)]

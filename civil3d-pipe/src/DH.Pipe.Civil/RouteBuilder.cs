@@ -418,6 +418,9 @@ internal static class RouteBuilder
         b.Ground = ground;
         b.Ctx = new RouteContext { Route = route, Plan = plan, Tin = tin };
         b.Ctx.Profile = ReadProfile(db, route.PipeProfileHandle, b.StaBase, out bool curved);
+        // PVI 선이 관 중심 · 관 상단이면 관 하단(관저고)으로 내려서 쓴다 — 셈은 늘 관 하단
+        if (route.Std.ProfileRef != 0 && !b.Ctx.Profile.IsEmpty)
+            b.Ctx.Profile = new ProfileLine(b.Ctx.Profile.Pvi.Select(p => (p.S, p.Z - route.Std.RefDrop(route.PipeAt(p.S)))));
         if (needProfile && b.Ctx.Profile.IsEmpty) throw new InvalidOperationException("종단 없음 → [처음 종단]");
         if (curved) b.Notes.Add("종단 곡선은 꺾은선(PVI)으로 봄");
         if (Math.Abs(b.StaBase) > 1e-6) b.Notes.Add($"선형 시작 측점 {b.StaBase:0.00} — 관로 측점은 시작 = 0 기준");

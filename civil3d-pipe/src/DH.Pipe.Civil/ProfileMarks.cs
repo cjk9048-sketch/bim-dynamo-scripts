@@ -16,7 +16,7 @@ namespace DH.Pipe.Civil;
 /// </summary>
 internal static class ProfileMarks
 {
-    internal const string LineLayer = "DHP-종단-지시선", TextLayer = "DHP-종단-지시글";
+    internal const string LineLayer = "DHP-종단-지시선", TextLayer = "DHP-종단-지시글", PipeLayer = "DHP-종단-관";
     internal static string Group(RouteData route) => CivilUtil.GroupName("PMARK", route.AlignHandle);
 
     /// <summary>그 노선의 종단뷰에 곡관 라벨을 다시 그린다. 돌려주는 값 = 라벨 수(종단뷰 · 종단이 없으면 0).</summary>
@@ -33,10 +33,10 @@ internal static class ProfileMarks
             using var tr = db.TransactionManager.StartTransaction();
             CivilUtil.EraseGroup(db, tr, Group(route));
             ObjectId vid = CivilUtil.FromHandle(db, route.ProfileViewHandle);
-            if (vid.IsNull || marks.Count == 0) { tr.Commit(); return 0; }
+            if (vid.IsNull || b.Ctx.Profile.IsEmpty) { tr.Commit(); return 0; }
             var pv = (CivilDb.ProfileView)tr.GetObject(vid, OpenMode.ForRead);
             var ms = (BlockTableRecord)tr.GetObject(pv.OwnerId, OpenMode.ForWrite);
-            ObjectId lineLay = CivilUtil.EnsureLayer(db, tr, LineLayer, 1), textLay = CivilUtil.EnsureLayer(db, tr, TextLayer, 7);
+            ObjectId lineLay = CivilUtil.EnsureLayer(db, tr, LineLayer, 1), textLay = CivilUtil.EnsureLayer(db, tr, TextLayer, 7), pipeLay = CivilUtil.EnsureLayer(db, tr, PipeLayer, 4);
             ObjectId style = CivilUtil.EnsureTextStyle(db, tr);
             var ids = new ObjectIdCollection();
             double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
@@ -55,33 +55,66 @@ internal static class ProfileMarks
                 Put(t, textLay, color);
                 try { t.AdjustAlignment(db); } catch { }
             }
-            var placed = new List<(double X, double Y)>();
-            int n = 0;
+
+            // ── 관 모양(JACK 1130 «관 모양인데 움직일 수 있는 PVI») — PVI 선(Civil 종단)은 그대로 끌어 고치고, 거기에 맞춰 관 하단 · 상단 두 줄을 그린다.
+            //    PVI 를 고치면 이 두 줄도 라벨과 함께 다시 그려진다. 샘플 양식: 청록 두 줄.
+            var pl = b.Ctx.Profile.Pvi;
+            for (int i = 0; i + 1 < pl.Count; i++)
+            {
+                double od = route.PipeAt((pl[i].S + pl[i + 1].S) / 2).Od;
+                double x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0, x4 = 0, y4 = 0;
+                if (!pv.FindXYAtStationAndElevation(b.StaBase + pl[i].S, pl[i].Z, ref x1, ref y1) || !pv.FindXYAtStationAndElevation(b.StaBase + pl[i + 1].S, pl[i + 1].Z, ref x2, ref y2)) continue;
+                if (!pv.FindXYAtStationAndElevation(b.StaBase + pl[i].S, pl[i].Z + od, ref x3, ref y3) || !pv.FindXYAtStationAndElevation(b.StaBase + pl[i + 1].S, pl[i + 1].Z + od, ref x4, ref y4)) continue;
+                Put(new Line(new Point3d(x1, y1, 0), new Point3d(x2, y2, 0)), pipeLay);
+                Put(new Line(new Point3d(x3, y3, 0), new Point3d(x4, y4, 0)), pipeLay);
+            }
+
+            // ── 곡관 라벨. 같은 자리(수평 · 수직이 한 측점)의 곡관은 지시선 하나에서 위아래로 갈라 적는다(JACK 1130 «1개 지시선에서 위아래로 분기»).
+            //    가까운 라벨끼리는 선반이 겹치지 않게 지시선을 한 단씩 더 높이 세운다(«겹치지 않게 알아서 간격을 위아래로»).
+            var groups = new List<List<BendMark>>();
             foreach (var m in marks)
             {
+                if (groups.Count > 0 && Math.Abs(groups[^1][0].Sta - m.Sta) < 0.5) groups[^1].Add(m);
+                else groups.Add(new List<BendMark> { m });
+            }
+            var placed = new List<(double X, double Y)>();
+            int n = 0;
+            const double Step = 9.0;                 // 선반 사이(글 두 줄 + 틈)
+            foreach (var grp in groups)
+            {
                 double x = 0, y = 0;
-                double s = Math.Clamp(m.Sta, b.S0, b.S1);
+                double s = Math.Clamp(grp[0].Sta, b.S0, b.S1);
                 if (!pv.FindXYAtStationAndElevation(b.StaBase + s, b.Ground.At(s), ref x, ref y)) continue;
-                // 선반은 서로 나란하다(30°) — 가까운 라벨과 선반 사이가 글 두 줄(7.5)보다 좁으면 한 단 더 높이 세운다
                 double top = y + 30 * f;
-                for (int level = 0; level < 14; level++)
+                for (int level = 0; level < 20; level++)
                 {
-                    top = y + (30 + 9 * level) * f;
-                    double tx = x, ty = top;
-                    if (placed.All(p => Math.Abs(tx - p.X) > 60 * f || Math.Abs(-s30 * (tx - p.X) + c30 * (ty - p.Y)) >= 7.5 * f)) break;
+                    top = y + (30 + Step * level) * f;
+                    bool clear = true;
+                    for (int k = 0; k < grp.Count && clear; k++)
+                    {
+                        double ty = top + Step * k * f;
+                        clear = placed.All(p => Math.Abs(x - p.X) > 70 * f || Math.Abs(-s30 * (x - p.X) + c30 * (ty - p.Y)) >= 7.8 * f);
+                    }
+                    if (clear) break;
                 }
-                placed.Add((x, top));
-                short color = (short)(m.Vertical ? 3 : 256);
-                double len = Math.Max(m.Pieces.Length > 1 ? 44 : 33, 0) * f;
-                Put(new Line(new Point3d(x, y, 0), new Point3d(x, top, 0)), lineLay);
-                Put(new Line(new Point3d(x, top, 0), new Point3d(x + len * c30, top + len * s30, 0)), lineLay);
-                // 측점: 세운 선의 왼쪽에 세로로 · 선 꼭대기에서 끝난다
-                Text(new Point3d(x - 2.0 * f, top - 0.5 * f, 0), "No." + DH.Pipe.Core.Quantity.StationPlan.Name(m.Sta, iv), Math.PI / 2, TextHorizontalMode.TextRight);
-                // 선반 위 = 종류(글자 사이를 띄운다) · 아래 = 규격
-                double ux = -s30, uy = c30;
-                Text(new Point3d(x + 4 * f * c30 + 2.3 * f * ux, top + 4 * f * s30 + 2.3 * f * uy, 0), string.Join(" ", m.Title.ToCharArray()), Math.PI / 6, TextHorizontalMode.TextLeft, color);
-                Text(new Point3d(x + 3 * f * c30 - 2.3 * f * ux, top + 3 * f * s30 - 2.3 * f * uy, 0), m.Text, Math.PI / 6, TextHorizontalMode.TextLeft, color);
-                n++;
+                double stemTop = top + Step * (grp.Count - 1) * f;
+                Put(new Line(new Point3d(x, y, 0), new Point3d(x, stemTop, 0)), lineLay);
+                // 측점: 세운 선의 왼쪽에 세로로 · 첫 선반 높이에서 끝난다
+                Text(new Point3d(x - 2.0 * f, top - 0.5 * f, 0), "No." + DH.Pipe.Core.Quantity.StationPlan.Name(grp[0].Sta, iv), Math.PI / 2, TextHorizontalMode.TextRight);
+                for (int k = 0; k < grp.Count; k++)
+                {
+                    var m = grp[k];
+                    double ty = top + Step * k * f;
+                    placed.Add((x, ty));
+                    short color = (short)(m.Vertical ? 3 : 256);
+                    double len = (m.Pieces.Length > 1 ? 44 : 33) * f;
+                    Put(new Line(new Point3d(x, ty, 0), new Point3d(x + len * c30, ty + len * s30, 0)), lineLay);
+                    // 선반 위 = 종류(글자 사이를 띄운다) · 아래 = 규격
+                    double ux = -s30, uy = c30;
+                    Text(new Point3d(x + 4 * f * c30 + 2.3 * f * ux, ty + 4 * f * s30 + 2.3 * f * uy, 0), string.Join(" ", m.Title.ToCharArray()), Math.PI / 6, TextHorizontalMode.TextLeft, color);
+                    Text(new Point3d(x + 3 * f * c30 - 2.3 * f * ux, ty + 3 * f * s30 - 2.3 * f * uy, 0), m.Text, Math.PI / 6, TextHorizontalMode.TextLeft, color);
+                    n++;
+                }
             }
             if (ids.Count > 0) CivilUtil.MakeGroup(db, tr, Group(route), ids, "DH 관로 종단 곡관 라벨");
             tr.Commit();

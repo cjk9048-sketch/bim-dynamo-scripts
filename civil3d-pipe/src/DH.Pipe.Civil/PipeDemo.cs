@@ -48,6 +48,7 @@ internal sealed class PipeDemoView : Border
         ["blabel"] = (4.2, "곡관 라벨 — 꺾인 곳마다 가장 가까운 규격 · 수평곡관(평면 꺾임) · 수직곡관(종단 꺾임)"),
         ["pvi"] = (4.6, "PVI 를 끌어 고치면 수직곡관 라벨이 저절로 바뀜"),
         ["joint"] = (4.0, "주철관 이음 — 작은 꺾임은 이음에서 받음(곡관 없음) · 넘으면 곡관"),
+        ["pref"] = (4.0, "PVI 선 — 끌어 고치는 선이 관 하단 · 중심 · 상단 가운데 어디인지(관은 제자리)"),
         ["pvalve"] = (4.0, "밸브 — 종단뷰에서 찍음 · 높은 곳 공기밸브 · 낮은 곳 이토밸브"),
         ["psheet"] = (4.2, "종평면도 — 위 평면 · 아래 종단 · 맨 아래 띠 표를 한 장에"),
     };
@@ -293,6 +294,21 @@ internal sealed class PipeDemoView : Border
             case "blabel":
             case "pvi":
             case "pvalve":
+            case "pref":
+            {
+                _cv.Children.Clear();
+                _cv.Children.Add(new Rectangle { Width = W, Height = H, Fill = DhBrand.Card });
+                Pl(new[] { new Point(30, 60), new Point(370, 100) }, Dim, 1.6);
+                Tx(34, 42, "지반", 9.5, Dim, false, 1);
+                Pl(new[] { new Point(30, 110), new Point(370, 150) }, Teal, 2.2);
+                Pl(new[] { new Point(30, 140), new Point(370, 180) }, Teal, 2.2);
+                int which = t < 1.3 ? 0 : t < 2.6 ? 1 : 2;
+                double dy = which == 0 ? 30 : which == 1 ? 15 : 0;
+                Pl(new[] { new Point(30, 110 + dy), new Point(370, 150 + dy) }, Orange, 1.6);
+                Dot(new Point(200, 130 + dy), 4.5, Brushes.White, Orange, 1.8);
+                Tx(210, 112 + dy, which == 0 ? "PVI = 관 하단" : which == 1 ? "PVI = 관 중심" : "PVI = 관 상단", 10.5, Orange, true, 1);
+                break;
+            }
             case "joint":
             {
                 // 종단 바탕: 지반선(회색) · 관(청록)

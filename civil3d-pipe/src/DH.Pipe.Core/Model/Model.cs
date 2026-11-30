@@ -387,6 +387,13 @@ public sealed class Standards
     public double XsecScale { get; set; } = 100;
     public double ProfileHScale { get; set; } = 1000;
     public double ProfileVScale { get; set; } = 200;
+    /// <summary>
+    /// 종단의 PVI 선이 관의 어디인가(JACK 1130 «관 상단 · 관 중심 · 관 하단을 고를 수 있어야») — 0 = 관 하단(관저고 · 처음 값) · 1 = 관 중심 · 2 = 관 상단.
+    /// 셈(토피 · 터파기 · 관저고)은 늘 관 하단으로 한다 — 도면의 PVI 높이에서 외경의 0 · ½ · 1 배를 뺀다.
+    /// </summary>
+    public int ProfileRef { get; set; }
+    /// <summary>PVI 선에서 관 하단까지 내려가는 깊이(m).</summary>
+    public double RefDrop(PipeSpec p) => ProfileRef == 2 ? p.Od : ProfileRef == 1 ? p.Od / 2 : 0;
     /// <summary>단면에서 지반을 읽는 반폭 최소(m).</summary>
     public double XsecHalfWidthMin { get; set; } = 6.0;
 
