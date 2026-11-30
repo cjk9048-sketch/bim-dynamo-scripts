@@ -56,12 +56,33 @@ internal static class Program
         var panel = new PipePanel();
         panel.Fill(d);
         // 단계마다 한 장(맨 위 드롭박스로 고른 모습)
-        for (int st = 0; st < 7; st++)
+        for (int st = 0; st < 8; st++)
         {
             panel.GoStage(st);
             Shot(panel, PipePanel.PanelWidth, null, Path.Combine(outDir, $"stage_{st}.png"));
         }
-        panel.GoStage(3);
+        panel.GoStage(4);
+        // 따로 뜨는 창: 평면 창 · 지장물 창(맨 위 도움말 애니메이션 포함)
+        route.Appts.Add(new Appurtenance { Sta = 120, Kind = ApptKind.GateValve, Auto = false });
+        route.ExtraStations.Add(233.5);
+        var planWin = new PipePanel(2);
+        planWin.Fill(d);
+        planWin.DemoAt("bend", 4.0);
+        Shot(planWin, PipePanel.PanelWidth, null, Path.Combine(outDir, "win_plan.png"));
+        var obstWin = new PipePanel(1);
+        obstWin.Fill(d);
+        obstWin.SetShp(@"C:\자료\하수관로.shp", new[] { "FTR_IDN", "관경", "심도", "재질" });
+        obstWin.DemoAt("shp", 4.6);
+        Shot(obstWin, PipePanel.PanelWidth, null, Path.Combine(outDir, "win_obst.png"));
+        // 도움말 장면마다 끝 그림 · 가운데 그림
+        var demo = new PipeDemoView();
+        foreach (string key in PipeDemoView.Keys)
+        {
+            demo.DrawAt(key, PipeDemoView.PeriodOf(key));
+            Shot(demo, 440, null, Path.Combine(outDir, $"demo_{key}_end.png"));
+            demo.DrawAt(key, PipeDemoView.PeriodOf(key) * 0.45);
+            Shot(demo, 440, null, Path.Combine(outDir, $"demo_{key}_mid.png"));
+        }
         // 실제 도킹 창 크기(첫 화면) · 전체 길이(스크롤 끝까지)
         Shot(panel, PipePanel.PanelWidth, 780, Path.Combine(outDir, "panel_first.png"));
         double full = Shot(panel, PipePanel.PanelWidth, null, Path.Combine(outDir, "panel_full.png"));

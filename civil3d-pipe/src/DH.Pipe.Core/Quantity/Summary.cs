@@ -100,10 +100,10 @@ public sealed class Summary
     /// <summary>이 각보다 작으면 곡관 없이 이음에서 조정하는 것으로 본다(도). 관종별 허용각은 확인 못 해 낮게 잡음.</summary>
     public const double JointAdjustDeg = 2.5;
 
-    public static string FittingOf(double deg)
+    public static string FittingOf(double deg, double jointAdjustDeg = JointAdjustDeg)
     {
         double a = Math.Abs(deg);
-        if (a < JointAdjustDeg) return "이음 조정";
+        if (a < jointAdjustDeg) return "이음 조정";
         int units = (int)Math.Round(a / 11.25, MidpointRounding.AwayFromZero);
         if (units < 1) units = 1;
         var parts = new List<string>();
@@ -112,6 +112,42 @@ public sealed class Summary
             while (units >= u) { parts.Add(name); units -= u; }
         }
         return string.Join(" + ", parts);
+    }
+
+    /// <summary>곡관을 어떻게 잡았나.</summary>
+    public enum FitKind { Joint, Standard, Fabricate, Over }
+
+    /// <summary>
+    /// 꺾임 하나의 곡관 제원(JACK 1130): 가장 가까운 규격 조합을 쓰고 남는 각은
+    /// 주철관 = 이음에서 흡수(한도 안이면 정상 · 넘으면 «초과» 알림) / 강관 = 한도 안이면 규격 · 넘으면 제작 곡관(허용했을 때 · 아니면 «초과»).
+    /// 평면 꺾임 · 종단 꺾임이 같은 규칙을 쓴다.
+    /// </summary>
+    public static (FitKind Kind, string Fitting, double Residual) Fit(double deg, PipeSpec pipe, Standards std)
+    {
+        double a = Math.Abs(deg);
+        if (a < std.JointAdjustDeg) return (FitKind.Joint, "이음 조정", a);
+        string std11 = FittingOf(deg, std.JointAdjustDeg);
+        int units = Math.Max(1, (int)Math.Round(a / 11.25, MidpointRounding.AwayFromZero));
+        double res = Math.Abs(a - units * 11.25);
+        bool steel = pipe.Material == "SP";
+        double limit = steel ? std.AbsorbDegSp : std.AbsorbDegDcip;
+        if (res <= limit + 1e-9) return (FitKind.Standard, std11, res);
+        if (steel && std.SpFabricate) return (FitKind.Fabricate, $"제작 {a:0.0}°", 0);
+        return (FitKind.Over, std11, res);
+    }
+
+    /// <summary>곡관 제원 한 줄 — 예 «45° (I.A=47.2° · 이음 2.2°)» · «제작 37.0°» · «45° (I.A=49.9° · 이음 4.9° 초과)».</summary>
+    public static string FitText(double deg, PipeSpec pipe, Standards std)
+    {
+        var (kind, fit, res) = Fit(deg, pipe, std);
+        double a = Math.Abs(deg);
+        return kind switch
+        {
+            FitKind.Joint => fit,
+            FitKind.Fabricate => fit,
+            FitKind.Standard => res < 0.05 ? $"{fit} (I.A={a:0.0}°)" : $"{fit} (I.A={a:0.0}° · {(pipe.Material == "SP" ? "차이" : "이음")} {res:0.0}°)",
+            _ => $"{fit} (I.A={a:0.0}° · {(pipe.Material == "SP" ? "차이" : "이음")} {res:0.0}° 초과)",
+        };
     }
 
     public static Summary Build(RouteContext c, IReadOnlyList<StationRow> rows, Pl ground)
@@ -280,14 +316,14 @@ public sealed class Summary
         {
             if (s < s0 - 1e-6 || s > s1 + 1e-6 || Math.Abs(deg) < 0.05) continue;
             // 곡선은 통째로 한 줄(교각) — 곡관으로 나눌지 이음에서 돌릴지는 설계자가 정한다
-            sum.Bends.Add(new BendQty { Sta = s, Deg = deg, Curve = curve, Fitting = curve ? "곡선(교각) — 이음 조정 또는 곡관 나눔" : FittingOf(deg) });
+            sum.Bends.Add(new BendQty { Sta = s, Deg = deg, Curve = curve, Fitting = curve ? "곡선(교각) — 이음 조정 또는 곡관 나눔" : FitText(deg, route.PipeAt(s), std) });
         }
         for (int i = 1; i + 1 < c.Profile.Pvi.Count; i++)
         {
             double g1 = c.Profile.GradePct(i - 1) / 100.0, g2 = c.Profile.GradePct(i) / 100.0;
             double deg = (Math.Atan(g2) - Math.Atan(g1)) * 180.0 / Math.PI;
             if (Math.Abs(deg) < 0.05) continue;
-            sum.Bends.Add(new BendQty { Sta = c.Profile.Pvi[i].S, Vertical = true, Deg = deg, Fitting = FittingOf(deg) });
+            sum.Bends.Add(new BendQty { Sta = c.Profile.Pvi[i].S, Vertical = true, Deg = deg, Fitting = FitText(deg, route.PipeAt(c.Profile.Pvi[i].S), std) });
         }
         sum.Bends.Sort((x, y) => x.Sta.CompareTo(y.Sta));
 

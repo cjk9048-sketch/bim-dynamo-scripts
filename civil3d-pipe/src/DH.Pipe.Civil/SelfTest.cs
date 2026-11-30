@@ -590,11 +590,91 @@ public sealed class SelfTest
                         if (!id.IsErased && tr.GetObject(id, OpenMode.ForRead) is DBText t) texts.Add(t.TextString);
                 tr.Commit();
             }
-            Check("⑩ 평면 표시 — 곡관 조합 · 분기", texts.Count(t => t.StartsWith("곡관 ", StringComparison.Ordinal)) == 2 && texts.Contains(tee.NameOn(300)),
-                "곡관 글 [" + string.Join(" | ", texts.Where(t => t.StartsWith("곡관", StringComparison.Ordinal))) + "] · 분기 글 " + (texts.Contains(tee.NameOn(300)) ? tee.NameOn(300) : "없음"));
+            Check("⑩ 평면 표시 — 곡관 조합 · 분기", texts.Count(t => t.Contains(" 곡관 ") && t.Contains("I.A=36.9°")) == 2 && texts.Count(t => t.StartsWith("IP.", StringComparison.Ordinal)) == 2 && texts.Contains(tee.NameOn(300)),
+                "곡관 라벨 [" + string.Join(" | ", texts.Where(t => t.Contains("곡관") || t.StartsWith("IP.", StringComparison.Ordinal))) + "] · 분기 글 " + (texts.Contains(tee.NameOn(300)) ? tee.NameOn(300) : "없음"));
+        });
+
+        // ---------------------------------------------------------------- 지장물 SHP · 곡관 규격 보정(JACK 1130) — 창이 값을 넘기는 길 그대로(PipeArgs → 명령)
+        Step("⑪ 지장물 SHP · 곡관 규격 보정", () =>
+        {
+            var all = PipeStore.All(db);
+            var r = all.First(x => x.Name.StartsWith("평면시험", StringComparison.Ordinal));
+            PipeStore.SetCurrent(db, r.AlignHandle);
+            int before = r.Obstacles.Count;
+            // 끝 직선(y = 0 · x 260 ~ 400)을 x = 300 에서 가로지르는 선 하나 + 멀리 떨어진 선 하나. 칸: 관경(mm) · 심도(m)
+            string shp = Path.Combine(dir, "obst_test.shp");
+            WriteTestShp(shp, new[] { new[] { (300.0, -50.0), (300.0, 50.0) }, new[] { (9000.0, 9000.0), (9100.0, 9000.0) } }, new[] { ("600", "1.8"), ("300", "1.0") });
+            PipeArgs.Set(new Dictionary<string, string> { ["path"] = shp, ["okind"] = "S", ["od"] = "250", ["odep"] = "1.2", ["fdia"] = "관경", ["fdep"] = "심도", ["diaunit"] = "mm" });
+            new Commands.PipeCommands().ObstaclesFromShp();
+            var r1 = PipeStore.Load(db, r.AlignHandle)!;
+            var b1 = RouteBuilder.Build(db, r1, needProfile: false);
+            var added = r1.Obstacles.Where(o => o.Kind == "하수" && Math.Abs(b1.Ctx.Plan.PointAt(o.Sta).X - 300) < 0.01).ToList();
+            int lines = 0;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                foreach (ObjectId id in ms)
+                    if (id.ObjectClass.DxfName == "LWPOLYLINE" && tr.GetObject(id, OpenMode.ForRead) is Polyline pl && pl.Layer == PipeLayers.Obst + "-하수") lines++;
+                tr.Commit();
+            }
+            Check("⑪ SHP 가져오기 — 노선과 만나는 곳이 지장물 · 관경 · 깊이는 SHP 칸에서 · 먼 선은 안 그림",
+                r1.Obstacles.Count == before + 1 && added.Count == 1 && Math.Abs(added[0].Width - 0.6) < 1e-9 && Math.Abs(added[0].Depth - 1.8) < 1e-9 && lines == 1,
+                $"지장물 {before} → {r1.Obstacles.Count} · x = 300 의 하수 {added.Count}개" + (added.Count == 1 ? $"(D{added[0].Width * 1000:0} · 깊이 {added[0].Depth:0.0})" : "") + $" · 그린 선 {lines}");
+
+            // 규격 보정: 36.87° 꺾임 둘 → 33.75°(22½° + 11¼°) 로 · 굽은 점은 허용폭(넉넉히 50 m) 안에서만 옮김
+            r1.Std.SnapTol = 50;
+            PipeStore.Save(db, r1);
+            PipeArgs.Set(new Dictionary<string, string> { ["snap"] = "Y" });
+            new Commands.PipeCommands().SnapBends();
+            var r2 = PipeStore.Load(db, r.AlignHandle)!;
+            var bends = RouteBuilder.Build(db, r2, needProfile: false).Ctx.Plan.Bends();
+            bool allStd = bends.Count == 2 && bends.All(x => Math.Abs(Math.Abs(x.Deg) - 33.75) < 1e-6);
+            // 허용폭 0.01 m 로 다시 그리면(그대로 모드에서 고친 뒤) 못 맞춘다 — 여기서는 보정된 노선이 그대로인지만 본다
+            Check("⑪ 곡관 규격 보정 — 꺾인 각이 규격 각", allStd && r2.Std.BendSnap,
+                "꺾인 각 " + string.Join(" · ", bends.Select(x => x.Deg.ToString("0.000") + "°")) + " · 제원 " + string.Join(" | ", bends.Select(x => Summary.FitText(x.Deg, r2.PipeAt(x.S), r2.Std))));
         });
 
         Finish(dir);
+    }
+
+    /// <summary>시험용 선 SHP(+ DBF: 관경 · 심도 두 칸)를 쓴다.</summary>
+    private static void WriteTestShp(string shp, (double X, double Y)[][] lines, (string Dia, string Dep)[] attr)
+    {
+        static int Be(int v) => System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(v);
+        using (var w = new BinaryWriter(File.Create(shp)))
+        {
+            w.Write(Be(9994)); for (int i = 0; i < 5; i++) w.Write(0); w.Write(Be(0)); w.Write(1000); w.Write(3);
+            for (int i = 0; i < 8; i++) w.Write(0.0);
+            int no = 1;
+            foreach (var ln in lines)
+            {
+                int bytes = 4 + 32 + 4 + 4 + 4 + 16 * ln.Length;
+                w.Write(Be(no++)); w.Write(Be(bytes / 2));
+                w.Write(3); for (int i = 0; i < 4; i++) w.Write(0.0);
+                w.Write(1); w.Write(ln.Length); w.Write(0);
+                foreach (var p in ln) { w.Write(p.X); w.Write(p.Y); }
+            }
+        }
+        System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+        var kr = System.Text.Encoding.GetEncoding(949);
+        using (var w = new BinaryWriter(File.Create(Path.ChangeExtension(shp, ".dbf"))))
+        {
+            (string Name, int Len)[] f = { ("관경", 8), ("심도", 8) };
+            int recLen = 1 + f.Sum(x => x.Len), headLen = 32 + 32 * f.Length + 1;
+            w.Write((byte)3); w.Write(new byte[3]); w.Write(attr.Length); w.Write((ushort)headLen); w.Write((ushort)recLen); w.Write(new byte[20]);
+            foreach (var (name, len) in f)
+            {
+                var nb = new byte[11]; var src = kr.GetBytes(name); Array.Copy(src, nb, Math.Min(src.Length, 10));
+                w.Write(nb); w.Write((byte)'C'); w.Write(new byte[4]); w.Write((byte)len); w.Write(new byte[15]);
+            }
+            w.Write((byte)0x0D);
+            foreach (var (dia, dep) in attr)
+            {
+                w.Write((byte)' ');
+                w.Write(kr.GetBytes(dia.PadRight(8)));
+                w.Write(kr.GetBytes(dep.PadRight(8)));
+            }
+        }
     }
 
     /// <summary>평면 조각 뷰포트 = 보는 곳(ViewTarget)이 원점이 아닌 것(종단 · 횡단 뷰포트는 원점을 기준으로 본다).</summary>

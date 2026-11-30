@@ -35,8 +35,12 @@ public sealed class PipeCommands
         catch (Cancelled) { }
         catch (InvalidOperationException ex) { Say(ex.Message); PipeLog.Line($"[{name}] 못 함 — {ex.Message}"); }
         catch (System.Exception ex) { Say("원인: " + ex.Message); PipeLog.Line($"[{name}] 오류 — {ex}"); }
-        finally { _args = null; try { PipePalette.RefreshSoon(); } catch { } }
+        finally { _args = null; if (!PipeLog.Headless) RefreshPanels(); }
     }
+
+    /// <summary>도킹 창 다시 읽기 — 화면 없는 Civil 에는 도킹 창 부품(AcWindows)이 없어 이 함수 자체를 안 부른다.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void RefreshPanels() { try { PipePalette.RefreshSoon(); } catch { } }
 
     /// <summary>
     /// 도킹 창이 넘긴 값(JACK 1130 «모든 기능이 도킹 창에») — 있으면 명령줄에서 묻지 않는다:
@@ -185,8 +189,21 @@ public sealed class PipeCommands
         var route = Ops.CreateRoute(doc, per.ObjectId, surf, name, log);
         try { Ops.DrawMarks(doc, route); } catch { }        // 측점 눈금 · 이름
         route.Runs[0].Pipe = PipeCatalog.Make(mat == "S" ? "SP" : "DCIP", dia);
+        route.Std.BendSnap = Arg("snap") == "Y";
         PipeStore.Save(db, route);
-        Say(log.ToString().TrimEnd() + $" · {route.Runs[0].Pipe.Name}" + (surf.IsNull ? " · 원지반 여럿 → [지표면 고르기]" : ""));
+        string snapMsg = "";
+        if (route.Std.BendSnap)
+        {
+            try
+            {
+                var raw = PlanOps.Vertices(db, route);
+                if (ArgNum("snaptol") is double tol0) route.Std.SnapTol = Math.Clamp(tol0, 0, 1000);
+                var fixedPts = BendSnap.Snap(raw, route.Std.JointAdjustDeg, route.Std.SnapTol, out _);
+                if (BendSnap.MaxShift(raw, fixedPts) > 1e-4) { PlanOps.SetVertices(doc, route, fixedPts); snapMsg = $" · 규격 보정(굽은 점 최대 {BendSnap.MaxShift(raw, fixedPts):0.00} m 옮김)"; }
+            }
+            catch (InvalidOperationException ex) { snapMsg = " · 규격 보정 못 함(" + ex.Message + ")"; }
+        }
+        Say(log.ToString().TrimEnd() + $" · {route.Runs[0].Pipe.Name}" + snapMsg + (surf.IsNull ? " · 원지반 여럿 → [지표면 고르기]" : ""));
     });
 
     [CommandMethod("DH_PIPE", "DHPIPERUN", CommandFlags.Modal)]
@@ -313,11 +330,44 @@ public sealed class PipeCommands
         ObjectId surf = CivilUtil.FromHandle(db, PipeStore.GetText(db, "SURFACE"));
         if (surf.IsNull || surfs.All(s => s.Id != surf)) surf = surfs.Count == 1 ? surfs[0].Id : ObjectId.Null;
         var log = new StringBuilder();
+        // 곡관 규격 보정(창에서 고름): 찍은 점을 꺾인 각이 규격 각(11¼° 의 배수)이 되게 고쳐서 노선으로
+        bool snap = Arg("snap") == "Y";
+        string snapMsg = "";
+        if (snap)
+        {
+            var raw = pts.Select(p => new P2(p.X, p.Y)).ToList();
+            var fixedPts = BendSnap.Snap(raw, Summary.JointAdjustDeg, ArgNum("snaptol") ?? 1.0, out int kept);
+            snapMsg = $" · 규격 보정(굽은 점 최대 {BendSnap.MaxShift(raw, fixedPts):0.00} m 옮김" + (kept > 0 ? $" · 허용폭 밖 {kept}곳은 그대로" : "") + ")";
+            pts = fixedPts.Select(p => new Point3d(p.X, p.Y, 0)).ToList();
+        }
         var route = PlanOps.DrawRoute(doc, pts, surf, name, log);
         route.Runs[0].Pipe = PipeCatalog.Make(mat == "S" ? "SP" : "DCIP", dia);
+        route.Std.BendSnap = snap;
+        if (ArgNum("snaptol") is double tolD) route.Std.SnapTol = Math.Clamp(tolD, 0, 1000);
         PipeStore.Save(db, route);
         try { Ops.DrawMarks(doc, route); } catch { }
-        Say(log.ToString().TrimEnd() + $" · {route.Runs[0].Pipe.Name}" + (surf.IsNull ? " · 원지반 여럿 → 지표면 고르기" : ""));
+        Say(log.ToString().TrimEnd() + $" · {route.Runs[0].Pipe.Name}" + snapMsg + (surf.IsNull ? " · 원지반 여럿 → 지표면 고르기" : ""));
+    });
+
+    /// <summary>
+    /// 곡관 방식을 바꾼다 — 규격 보정(Y): 지금 노선의 굽은 점을 꺾인 각이 규격 각이 되게 고치고 앞으로도 그렇게 / 그린 그대로(N): 노선은 두고 가장 가까운 규격으로 수량만.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHPIPESNAP", CommandFlags.Modal)]
+    public void SnapBends() => Run("곡관 방식", doc =>
+    {
+        var db = doc.Database;
+        var route = NeedRoute(doc);
+        string? k = Keyword(doc, "snap", "곡관", "Y", ("Y", "규격보정"), ("N", "그린그대로"));
+        if (k == null) return;
+        route.Std.BendSnap = k == "Y";
+        PipeStore.Save(db, route);
+        if (k != "Y") { Say("곡관 = 그린 그대로(가장 가까운 규격으로 수량)"); return; }
+        var pts = PlanOps.Vertices(db, route);
+        var fixedPts = BendSnap.Snap(pts, route.Std.JointAdjustDeg, route.Std.SnapTol, out int kept);
+        double shift = BendSnap.MaxShift(pts, fixedPts);
+        string keptMsg = kept > 0 ? $" · 허용폭({route.Std.SnapTol:0.##} m) 밖 {kept}곳은 그대로 → 허용폭 키우기 · 굽은 점 고치기" : "";
+        if (shift < 1e-4) { Say("곡관 = 규격 보정 · " + (kept > 0 ? "옮긴 점 없음" + keptMsg : "이미 규격 각")); return; }
+        Say("곡관 = 규격 보정 · " + PlanOps.SetVertices(doc, route, fixedPts) + $" · 굽은 점 최대 {shift:0.00} m 옮김" + keptMsg);
     });
 
     /// <summary>굽은 점 고치기 — 옮기기(M) · 더하기(A) · 빼기(D). 선형은 그대로 두고 꼭짓점만 바꾼다.</summary>
@@ -364,7 +414,8 @@ public sealed class PipeCommands
                 pts[i] = to.Value;
             }
         }
-        Say(PlanOps.SetVertices(doc, route, pts));
+        if (route.Std.BendSnap) pts = BendSnap.Snap(pts, route.Std.JointAdjustDeg, route.Std.SnapTol, out _);
+        Say(PlanOps.SetVertices(doc, route, pts) + (route.Std.BendSnap ? " · 규격 보정" : ""));
     });
 
     /// <summary>분기(T자) — 평면에서 자리를 찍는다(노선의 어느 쪽에 찍었는지가 분기 방향).</summary>
@@ -407,6 +458,225 @@ public sealed class PipeCommands
         PipeStore.Save(db, route);
         try { Ops.DrawMarks(doc, route); } catch { }
         Say($"분기 지움 · 남은 것 {route.Tees.Count}");
+    });
+
+    private static readonly (string Key, string Text)[] ApptKeys = { ("G", "제수밸브"), ("A", "공기밸브"), ("D", "이토밸브"), ("H", "소화전") };
+
+    /// <summary>밸브 · 소화전 자리를 평면에서 찍어 넣는다(가이드안이 만든 것과 달리 손으로 넣은 것 — 가이드안이 다시 만들어도 남는다).</summary>
+    [CommandMethod("DH_PIPE", "DHPIPEAPPT", CommandFlags.Modal)]
+    public void AddAppt() => Run("밸브 자리", doc =>
+    {
+        var db = doc.Database;
+        var route = NeedRoute(doc);
+        var b = RouteBuilder.Build(db, route, needProfile: false);
+        string? k = Keyword(doc, "akind", "종류", "G", ApptKeys);
+        if (k == null) return;
+        var kind = k switch { "A" => ApptKind.AirValve, "D" => ApptKind.Drain, "H" => ApptKind.Hydrant, _ => ApptKind.GateValve };
+        int n = 0;
+        while (true)
+        {
+            double? s = null;
+            try { s = PickStation(doc, b.Ctx.Plan, route, $"{Appurtenance.NameOf(kind)} 자리(평면에서 찍기) <끝>: ", b.S0, b.S1); }
+            catch (Cancelled) { break; }
+            if (s == null) break;
+            route.Appts.RemoveAll(x => x.Kind == kind && Math.Abs(x.Sta - s.Value) < 0.05);
+            route.Appts.Add(new Appurtenance { Sta = s.Value, Kind = kind, Auto = false, Reason = "평면에서 넣음" });
+            route.Appts = route.Appts.OrderBy(x => x.Sta).ToList();
+            PipeStore.Save(db, route);
+            try { Ops.DrawMarks(doc, route); } catch { }
+            n++;
+        }
+        if (n > 0) Say($"{Appurtenance.NameOf(kind)} {n}곳 넣음 · 부속 모두 {route.Appts.Count}");
+    });
+
+    [CommandMethod("DH_PIPE", "DHPIPEAPPTDEL", CommandFlags.Modal)]
+    public void DelAppt() => Run("밸브 지우기", doc =>
+    {
+        var db = doc.Database;
+        var route = NeedRoute(doc);
+        if (route.Appts.Count == 0) throw new InvalidOperationException("밸브 없음");
+        int ix;
+        if (ArgNum("i") is double ai) ix = (int)ai;
+        else
+        {
+            var b = RouteBuilder.Build(db, route, needProfile: false);
+            double? s = PickStation(doc, b.Ctx.Plan, route, "지울 밸브 가까이 찍기: ", b.S0, b.S1);
+            if (s == null) return;
+            ix = route.Appts.IndexOf(route.Appts.OrderBy(t => Math.Abs(t.Sta - s.Value)).First());
+        }
+        if (ix < 0 || ix >= route.Appts.Count) throw new InvalidOperationException("그 밸브 없음 → [새로 고침]");
+        route.Appts.RemoveAt(ix);
+        PipeStore.Save(db, route);
+        try { Ops.DrawMarks(doc, route); } catch { }
+        Say($"밸브 지움 · 남은 것 {route.Appts.Count}");
+    });
+
+    /// <summary>측점 더하기 — 간격 측점 말고 꼭 단면을 볼 자리(도로 횡단 · 구조물 앞 …).</summary>
+    [CommandMethod("DH_PIPE", "DHPIPESTA", CommandFlags.Modal)]
+    public void AddStation() => Run("측점", doc =>
+    {
+        var db = doc.Database;
+        var route = NeedRoute(doc);
+        if (ArgNum("i") is double si)
+        {
+            int ix = (int)si;
+            if (ix < 0 || ix >= route.ExtraStations.Count) throw new InvalidOperationException("그 측점 없음 → [새로 고침]");
+            route.ExtraStations.RemoveAt(ix);
+        }
+        else
+        {
+            var b = RouteBuilder.Build(db, route, needProfile: false);
+            double? s = PickStation(doc, b.Ctx.Plan, route, "더할 측점 자리(평면에서 찍기): ", b.S0, b.S1);
+            if (s == null) return;
+            if (!route.ExtraStations.Any(x => Math.Abs(x - s.Value) < 0.05)) route.ExtraStations.Add(Math.Round(s.Value, 2));
+            route.ExtraStations.Sort();
+        }
+        PipeStore.Save(db, route);
+        try { Ops.DrawMarks(doc, route); } catch { }
+        Say($"더한 측점 {route.ExtraStations.Count}곳");
+    });
+
+    /// <summary>평면 표시(측점 · 곡관 · 분기 · 밸브 · 이름표)를 다시 그린다 — 매개변수를 바꾼 뒤.</summary>
+    [CommandMethod("DH_PIPE", "DHPIPEMARKS", CommandFlags.Modal)]
+    public void RedrawMarks() => Run("평면 표시", doc => Say($"평면 표시 {Ops.DrawMarks(doc, NeedRoute(doc))}개 다시 그림"));
+
+    // ================================================================ 지장물(JACK 1130): SHP 가져오기 · 그리기
+    /// <summary>지장물 선의 레이어 — 종류마다.</summary>
+    private static (string Layer, short Color) ObstLayer(string kind) => (PipeLayers.Obst + "-" + kind, kind switch
+    {
+        "상수" => (short)5, "하수" => (short)30, "우수" => (short)4, "가스" => (short)2, "통신" => (short)3, "전력" => (short)1, _ => (short)8,
+    });
+
+    /// <summary>선(점 목록)이 노선과 만나는 곳마다 지장물을 더한다. 더한 수를 돌려준다.</summary>
+    private static int AddCrossings(RouteData route, Built b, IReadOnlyList<P2> pts, Obstacle proto, double? topElev)
+    {
+        int n = 0;
+        foreach (double s in b.Ctx.Plan.Crossings(pts))
+        {
+            if (s < b.S0 || s > b.S1) continue;
+            if (route.Obstacles.Any(o => Math.Abs(o.Sta - s) < 0.05 && o.Kind == proto.Kind)) continue;
+            route.Obstacles.Add(new Obstacle { Sta = s, Kind = proto.Kind, Width = proto.Width, Height = proto.Height, Round = proto.Round, Depth = proto.Depth, TopElev = topElev });
+            n++;
+        }
+        return n;
+    }
+
+    /// <summary>
+    /// 지하시설물 SHP(선) → 평면에 그 종류의 레이어로 그리고, 노선과 만나는 곳마다 지장물.
+    /// 관경 · 깊이는 SHP 의 칸에서(창에서 고른 칸) — 값이 없는 줄은 창의 값. 좌표는 파일 값 그대로(도면과 같은 좌표계여야 한다).
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHPIPEOBSTSHP", CommandFlags.Modal)]
+    public void ObstaclesFromShp() => Run("지장물 SHP", doc =>
+    {
+        var db = doc.Database;
+        var route = NeedRoute(doc);
+        var b = RouteBuilder.Build(db, route, needProfile: false);
+        string? path = Arg("path");
+        if (path == null)
+        {
+            var r = doc.Editor.GetFileNameForOpen(new PromptOpenFileOptions("\n지하시설물 SHP 고르기") { Filter = "SHP (*.shp)|*.shp" });
+            if (r.Status != PromptStatus.OK) return;
+            path = r.StringResult;
+        }
+        if (!File.Exists(path)) throw new InvalidOperationException("SHP 파일 없음");
+        var proto = AskObstacle(doc);
+        if (proto == null) return;
+        DH.Pipe.Core.Export.ShapeFile sf;
+        try { sf = DH.Pipe.Core.Export.ShapeFile.Read(path); }
+        catch (System.Exception ex) { throw new InvalidOperationException("SHP 못 읽음 — " + ex.Message); }
+        if (!sf.IsLine) throw new InvalidOperationException("선 SHP 아님(점 · 기타) → 관로 선 SHP");
+        string? fDia = Arg("fdia"), fDep = Arg("fdep");
+        double diaUnit = Arg("diaunit") == "m" ? 1.0 : 0.001;          // 관경 칸의 단위(기본 mm)
+        // 노선 둘레(테두리 + 200 m) 안의 선만 그린다 — 시 전체 SHP 를 통째로 도면에 넣지 않게
+        double x0 = b.Ctx.Plan.Pts.Min(p => p.X) - 200, x1 = b.Ctx.Plan.Pts.Max(p => p.X) + 200;
+        double y0 = b.Ctx.Plan.Pts.Min(p => p.Y) - 200, y1 = b.Ctx.Plan.Pts.Max(p => p.Y) + 200;
+        int drawn = 0, added = 0, withZ = 0;
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            var (layer, color) = ObstLayer(proto.Kind);
+            ObjectId lay = CivilUtil.EnsureLayer(db, tr, layer, color);
+            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+            foreach (var rec in sf.Records)
+            {
+                var one = new Obstacle { Kind = proto.Kind, Round = proto.Round, Width = proto.Width, Height = proto.Height, Depth = proto.Depth };
+                if (sf.Number(rec, fDia) is double d && d > 0) { one.Round = true; one.Width = one.Height = d * diaUnit; }
+                if (sf.Number(rec, fDep) is double dep && dep > 0) one.Depth = dep;
+                foreach (var part in rec.Parts)
+                {
+                    if (part.Count < 2 || !part.Any(p => p.X >= x0 && p.X <= x1 && p.Y >= y0 && p.Y <= y1)) continue;
+                    var pl = new Polyline { LayerId = lay };
+                    for (int i = 0; i < part.Count; i++) pl.AddVertexAt(i, new Point2d(part[i].X, part[i].Y), 0, 0, 0);
+                    // 높이(Z)가 든 SHP 면 그 높이를 윗면 표고로(0 은 «없음»으로 본다)
+                    double zAvg = rec.HasZ ? part.Average(p => p.Z) : 0;
+                    double? z = Math.Abs(zAvg) > 1e-6 ? zAvg : null;
+                    if (z.HasValue) pl.Elevation = z.Value;
+                    ms.AppendEntity(pl);
+                    tr.AddNewlyCreatedDBObject(pl, true);
+                    drawn++;
+                    int k = AddCrossings(route, b, part.Select(p => new P2(p.X, p.Y)).ToList(), one, z);
+                    added += k;
+                    if (z.HasValue) withZ += k;
+                }
+            }
+            tr.Commit();
+        }
+        route.Obstacles = route.Obstacles.OrderBy(x => x.Sta).ToList();
+        PipeStore.Save(db, route);
+        try { Ops.DrawMarks(doc, route); } catch { }
+        PipeLog.Line($"[지장물 SHP] {path} · 줄 {sf.Records.Count} · 그린 선 {drawn} · 지장물 {added} · 범위 {sf.MinX:0},{sf.MinY:0} ~ {sf.MaxX:0},{sf.MaxY:0}");
+        Say(drawn == 0
+            ? $"노선 둘레에 선 없음(SHP {sf.Records.Count}줄 · 범위 X {sf.MinX:0} ~ {sf.MaxX:0}) → 좌표계 확인"
+            : $"{proto.Kind} 선 {drawn}개 그림 · 지장물 {added}개 더함" + (withZ > 0 ? $"(높이를 윗면 표고로 {withZ})" : "") + $" · 모두 {route.Obstacles.Count}개");
+    });
+
+    /// <summary>지장물 선을 평면에 직접 그린다(점 찍기 · Enter 로 끝) — 그 종류의 레이어에 남고 노선과 만나는 곳마다 지장물.</summary>
+    [CommandMethod("DH_PIPE", "DHPIPEOBSTDRAW", CommandFlags.Modal)]
+    public void DrawObstacle() => Run("지장물 그리기", doc =>
+    {
+        var db = doc.Database;
+        var ed = doc.Editor;
+        var route = NeedRoute(doc);
+        var b = RouteBuilder.Build(db, route, needProfile: false);
+        var proto = AskObstacle(doc);
+        if (proto == null) return;
+        var ucs = ed.CurrentUserCoordinateSystem;
+        var pts = new List<Point3d>();
+        ObjectId plId = ObjectId.Null;
+        while (true)
+        {
+            var ppo = new PromptPointOptions(pts.Count == 0 ? $"\n{proto.Kind} 선 시작점: " : "\n다음 점 <끝>: ") { AllowNone = true };
+            if (pts.Count > 0) { ppo.UseBasePoint = true; ppo.BasePoint = pts[^1].TransformBy(ucs.Inverse()); }
+            var ppr = ed.GetPoint(ppo);
+            if (ppr.Status != PromptStatus.OK) break;
+            var w = ppr.Value.TransformBy(ucs);
+            pts.Add(new Point3d(w.X, w.Y, 0));
+            if (pts.Count < 2) continue;
+            // 찍는 대로 선이 자란다
+            using var tr = db.TransactionManager.StartTransaction();
+            var (layer, color) = ObstLayer(proto.Kind);
+            ObjectId lay = CivilUtil.EnsureLayer(db, tr, layer, color);
+            if (plId.IsNull)
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var pl = new Polyline { LayerId = lay };
+                pl.AddVertexAt(0, new Point2d(pts[0].X, pts[0].Y), 0, 0, 0);
+                pl.AddVertexAt(1, new Point2d(pts[1].X, pts[1].Y), 0, 0, 0);
+                plId = ms.AppendEntity(pl);
+                tr.AddNewlyCreatedDBObject(pl, true);
+            }
+            else
+            {
+                var pl = (Polyline)tr.GetObject(plId, OpenMode.ForWrite);
+                pl.AddVertexAt(pl.NumberOfVertices, new Point2d(pts[^1].X, pts[^1].Y), 0, 0, 0);
+            }
+            tr.Commit();
+        }
+        if (pts.Count < 2) { Say("점 2개 이상 필요"); return; }
+        int n = AddCrossings(route, b, pts.Select(p => new P2(p.X, p.Y)).ToList(), proto, null);
+        route.Obstacles = route.Obstacles.OrderBy(x => x.Sta).ToList();
+        PipeStore.Save(db, route);
+        try { Ops.DrawMarks(doc, route); } catch { }
+        Say(n > 0 ? $"{proto.Kind} 선 그림 · 지장물 {n}개 더함 · 모두 {route.Obstacles.Count}개" : $"{proto.Kind} 선 그림 · 노선과 안 만남(지장물 0)");
     });
 
     // ================================================================ ③ 종단

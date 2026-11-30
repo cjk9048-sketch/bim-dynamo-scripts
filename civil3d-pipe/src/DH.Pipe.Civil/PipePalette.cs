@@ -54,13 +54,61 @@ internal static class PipePalette
         RefreshSoon();
     }
 
+    /// <summary>따로 뜨는 창(평면 창 · 지장물 창 …) — 단계마다 하나.</summary>
+    private static readonly Dictionary<int, (PaletteSet Ps, PipePanel Panel)> _wins = new();
+
+    /// <summary>그 단계만 보이는 따로 뜨는 도킹 창을 연다(JACK 1130 «평면 창 · 지장물 창은 별도의 도킹 팝업창»).</summary>
+    internal static void ShowWindow(int stage)
+    {
+        if (PipeLog.Headless) return;
+        double k = Scale();
+        string title = "DH 관로 " + PipeStage.Short[stage];
+        if (!_wins.TryGetValue(stage, out var w))
+        {
+            var panel = new PipePanel(stage);
+            var ps = new PaletteSet(title)
+            {
+                Style = PaletteSetStyles.ShowPropertiesMenu | PaletteSetStyles.ShowAutoHideButton | PaletteSetStyles.ShowCloseButton,
+                DockEnabled = DockSides.Left | DockSides.Right,
+                MinimumSize = new System.Drawing.Size(PipePanel.PanelWidth - 40, 420),
+            };
+            ps.AddVisual(title, DockClose.Wrap(panel, () => ps));
+            try { ps.Size = new System.Drawing.Size((int)(PipePanel.PanelWidth * k), (int)(780 * k)); } catch { }
+            w = (ps, panel);
+            _wins[stage] = w;
+        }
+        if (!_hooked)
+        {
+            _hooked = true;
+            try { AcadApp.DocumentManager.DocumentActivated += (_, _) => RefreshSoon(); } catch { }
+        }
+        DhDock.ShowRight(w.Ps, title, (int)(PipePanel.PanelWidth * k));
+        RefreshSoon();
+    }
+
+    /// <summary>그 단계의 창을 연다 — 평면 · 지장물은 따로 뜨는 창 · 나머지는 «DH 관로» 창.</summary>
+    internal static void ShowFor(int stage)
+    {
+        if (stage == PipeStage.Plan || stage == PipeStage.Obst) ShowWindow(stage);
+        else Show();
+    }
+
     /// <summary>창의 그 이름 단추를 누른다(리본 단추가 부른다 — 값은 창의 칸에서 읽는다).</summary>
-    internal static void Fire(string name) { try { _panel?.Fire(name); } catch (System.Exception ex) { PipeLog.Line("[창] 단추 " + name + " — " + ex.Message); } }
+    internal static void Fire(string name, int stage = -1)
+    {
+        try
+        {
+            if (stage >= 0 && _wins.TryGetValue(stage, out var w)) w.Panel.Fire(name);
+            else _panel?.Fire(name);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[창] 단추 " + name + " — " + ex.Message); }
+    }
 
     /// <summary>명령이 끝난 뒤(다음 한가한 때) 창을 다시 읽는다.</summary>
     internal static void RefreshSoon()
     {
-        if (_ps == null || _panel == null || _pending) return;
+        if ((_ps == null || _panel == null) && _wins.Count == 0) return;
+        if (_pending) return;
         _pending = true;
         AcadApp.Idle += OnIdle;
     }
@@ -70,6 +118,8 @@ internal static class PipePalette
         AcadApp.Idle -= OnIdle;
         _pending = false;
         try { if (_ps != null && _ps.Visible) _panel?.Refresh(); } catch (System.Exception ex) { PipeLog.Line("[창] " + ex.Message); }
+        foreach (var (ps, panel) in _wins.Values)
+            try { if (ps.Visible) panel.Refresh(); } catch (System.Exception ex) { PipeLog.Line("[창] " + ex.Message); }
     }
 }
 

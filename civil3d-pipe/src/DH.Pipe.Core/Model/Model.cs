@@ -267,6 +267,18 @@ public sealed class Standards
     public double RoadPermitCover { get; set; }
     /// <summary>처음 종단의 여유(토피 띠 두께 m) — 내가 정함.</summary>
     public double SmoothBand { get; set; } = 0.8;
+    /// <summary>이 각(도)보다 작은 꺾임은 곡관 없이 이음에서 조정하는 것으로 본다 — 평면 창의 매개변수.</summary>
+    public double JointAdjustDeg { get; set; } = 2.5;
+    /// <summary>곡관 규격 보정 — 켜면 굽은 점의 꺾인 각을 규격 각(11¼° 의 배수)에 맞게 노선을 고친다 · 끄면 그린 그대로 두고 가장 가까운 규격으로 수량만.</summary>
+    public bool BendSnap { get; set; }
+    /// <summary>규격 보정 때 굽은 점(종단은 PVI 높이)을 옮겨도 되는 폭(m) — 넘어야 맞는 곳은 그대로 두고 알린다.</summary>
+    public double SnapTol { get; set; } = 1.0;
+    /// <summary>주철관: 규격 곡관과 실제 꺾인 각의 차이를 이음에서 흡수할 수 있는 한도(도). 내가 정한 기본값 — 관경 · 이음 형식의 허용 굴곡각으로 고칠 것.</summary>
+    public double AbsorbDegDcip { get; set; } = 3.0;
+    /// <summary>강관: 규격 곡관으로 볼 수 있는 각 차이 한도(도). 넘으면 제작 곡관(허용했을 때).</summary>
+    public double AbsorbDegSp { get; set; } = 1.0;
+    /// <summary>강관에서 규격으로 안 되는 곳은 제작 곡관(그린 각 그대로)으로 잡는다.</summary>
+    public bool SpFabricate { get; set; } = true;
     /// <summary>PVI 최소 간격(m) — 관 한 본.</summary>
     public double MinPviSpacing { get; set; } = 6.0;
     /// <summary>다른 매설물과의 이격(m). 0 = 용도에 따름(도 · 송수 0.5 · 배수 0.3).</summary>

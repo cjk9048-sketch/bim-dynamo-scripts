@@ -34,14 +34,26 @@ internal static class PipeStage
 {
     internal static readonly string[] Names =
     {
-        "준비 — 원지반 · 지층 · 지장물", "① 평면 — 노선 · 곡관 · 분기", "② 종단 — 관저고 · 밸브", "③ 횡단 — 구간 공법 · 단면",
+        "준비 — 원지반 · 지층", "지장물 — SHP · 그리기 · 고르기", "① 평면 — 계획노선 · 곡관 · 분기 · 밸브", "② 종단 — 관저고 · 밸브 제안", "③ 횡단 — 구간 공법 · 단면",
         "④ 수량 · 3D", "⑤ 도면화", "기준값",
     };
 
-    /// <summary>리본에 적는 짧은 이름.</summary>
-    internal static readonly string[] Short = { "준비", "① 평면", "② 종단", "③ 횡단", "④ 수량", "⑤ 도면화", "기준값" };
+    /// <summary>리본 · 창 머리에 적는 짧은 이름.</summary>
+    internal static readonly string[] Short = { "준비", "지장물", "① 평면", "② 종단", "③ 횡단", "④ 수량", "⑤ 도면화", "기준값" };
 
-    private static int _current = 1;
+    /// <summary>따로 뜨는 창의 머리 아래 한 줄.</summary>
+    internal static readonly string[] Hint =
+    {
+        "원지반 · 지층", "SHP · 그리기 · 고르기 → 지장물", "계획노선 · 측점 · 곡관 · 분기 · 밸브",
+        "관저고 종단 · 검사 · 밸브 자리 제안", "구간 공법 · 단면 · 횡단도", "토적표 · 3D", "배치탭 도면", "이 노선의 기준값",
+    };
+
+    internal const int Obst = 1, Plan = 2;
+
+    /// <summary>도움말 애니메이션을 보일까(끄면 모든 관로 창에서 접힌다 · 이번 실행 동안).</summary>
+    internal static bool HelpOn { get; set; } = true;
+
+    private static int _current = 2;
     internal static int Current => _current;
     internal static event Action? Changed;
 

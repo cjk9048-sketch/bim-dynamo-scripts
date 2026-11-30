@@ -67,19 +67,28 @@ public sealed class PipeApp : IExtensionApplication
             ("원지반\n가져오기", "원지반 가져오기", "ground", "부지정지의 원지반 가져오기 창을 엽니다."),
             ("수치지도", "수치지도", "ground", "부지정지 — 수치지도(DXF)로 원지반을 만듭니다."),
             ("지층 창", "지층 창", "strata", "보링공 · 층 · 지하수위를 넣는 지층 창을 엽니다."),
-            ("지장물\n찍기", "지장물 찍기", "obst", "창의 종류 · 크기 · 깊이로 지장물 자리를 평면에서 찍습니다."),
-            ("지장물\n선", "지장물 선 고르기", "obstsel", "지하시설물 선을 고르면 노선과 만나는 곳마다 지장물이 됩니다."),
         },
         new[]
         {
-            ("노선\n그리기", "노선 그리기", "route", "평면에 점을 찍어 노선을 바로 그립니다(Enter 로 끝). 이름 · 관은 창의 칸에서."),
+            ("지장물\n창", "", "panel", "지장물 창을 엽니다: SHP 가져오기 · 그리기 · 고르기 · 목록."),
+            ("SHP\n가져오기", "SHP 가져오기", "obstsel", "지하시설물 선(SHP)을 평면에 그리고 노선과 만나는 곳마다 지장물로. 파일 · 칸은 지장물 창에서 고릅니다."),
+            ("지장물\n그리기", "지장물 그리기", "obstsel", "평면에 지장물 선을 그립니다(점 찍기 · Enter 로 끝)."),
+            ("지장물\n고르기", "지장물 선 고르기", "obstsel", "도면의 지하시설물 선을 고르면 노선과 만나는 곳마다 지장물이 됩니다."),
+            ("지장물\n찍기", "지장물 찍기", "obst", "노선 위 한 자리를 찍어 지장물 하나를 넣습니다."),
+        },
+        new[]
+        {
+            ("평면\n창", "", "panel", "평면 창을 엽니다: 계획노선 · 측점 · 곡관 · 분기 · 밸브 · 포장 구역 · 매개변수."),
+            ("노선\n그리기", "노선 그리기", "route", "평면에 점을 찍어 계획노선을 바로 그립니다(Enter 로 끝). 이름 · 관 · 곡관 방식은 평면 창의 칸에서."),
             ("폴리선\n→ 노선", "폴리선으로 노선 만들기", "route", "그려 둔 폴리선을 고르면 노선(Civil 선형)이 됩니다."),
             ("관\n바꾸기", "관 바꾸기 — 구간", "pipe", "두 점을 찍은 구간의 관종 · 관경을 창의 값으로 바꿉니다."),
+            ("측점\n더하기", "측점 더하기", "check", "꼭 단면을 볼 자리를 측점으로 더합니다."),
             ("굽은 점\n옮기기", "굽은 점 옮기기", "pick", "굽은 점 가까이 찍고 새 자리를 찍습니다."),
             ("굽은 점\n더하기", "굽은 점 더하기", "pick", "새 굽은 점 자리를 찍습니다."),
             ("굽은 점\n빼기", "굽은 점 빼기", "del", "뺄 굽은 점 가까이 찍습니다."),
             ("분기\n넣기", "분기 넣기", "obstsel", "분기(T자) 자리를 찍습니다. 노선의 어느 쪽에 찍었는지가 분기 방향입니다."),
-            ("지표\n구역", "지표 구역 넣기", "zone", "닫힌 폴리선을 포장 구역으로, 선을 연석으로 정합니다."),
+            ("밸브\n넣기", "밸브 넣기", "guide", "창에서 고른 종류의 밸브 자리를 평면에서 찍습니다."),
+            ("포장\n구역", "포장 구역 넣기", "zone", "닫힌 폴리선을 포장 구역으로, 선을 연석으로 정합니다."),
         },
         new[]
         {
@@ -125,7 +134,7 @@ public sealed class PipeApp : IExtensionApplication
                 try
                 {
                     if (combo.Current is RibbonButton rb && rb.Tag is int st) PipeStage.Set(st);
-                    PipePalette.Show();
+                    PipePalette.ShowFor(PipeStage.Current);
                 }
                 catch (System.Exception ex) { PipeLog.Line("[리본] 단계 — " + ex.Message); }
             };
@@ -186,7 +195,7 @@ public sealed class PipeApp : IExtensionApplication
             Text = text, ShowText = true, ShowImage = true, LargeImage = PipeIcons.Glyph(glyph, 32), Image = PipeIcons.Glyph(glyph, 16),
             Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical,
             ToolTip = new RibbonToolTip { Title = text.Replace("\n", " "), Content = tip + "\n값은 «DH 관로» 창의 칸에서 읽습니다.", IsHelpEnabled = false },
-            CommandHandler = new FireRelay(fire), CommandParameter = fire,
+            CommandHandler = new FireRelay(fire), CommandParameter = text,
         };
 
     private sealed class FireRelay(string fire) : ICommand
@@ -195,7 +204,13 @@ public sealed class PipeApp : IExtensionApplication
         public bool CanExecute(object? parameter) => true;
         public void Execute(object? parameter)
         {
-            try { PipePalette.Show(); PipePalette.Fire(fire); }
+            // 평면 · 지장물 단계의 단추는 그 단계의 따로 뜨는 창을 열고 그 창의 단추를 누른다(이름이 비면 창만 연다)
+            try
+            {
+                int st = PipeStage.Current;
+                PipePalette.ShowFor(st);
+                if (fire.Length > 0) PipePalette.Fire(fire, st == PipeStage.Plan || st == PipeStage.Obst ? st : -1);
+            }
             catch (System.Exception ex) { PipeLog.Line("[리본] " + fire + " — " + ex.Message); }
         }
     }

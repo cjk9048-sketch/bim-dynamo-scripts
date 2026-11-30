@@ -491,6 +491,13 @@ internal static class Ops
         }
         Tick(b.S1, 2.5 * f);
         Along(b.S1 - 0.8 * f, -3.2 * f, 1.8 * f, "No." + StationPlan.Name(b.S1, iv), -1);
+        // 더한 측점(간격 측점 말고 꼭 단면을 볼 자리) — 눈금을 조금 길게 · 이름은 왼쪽에
+        foreach (double es in route.ExtraStations)
+        {
+            if (es < b.S0 + 1e-6 || es > b.S1 - 1e-6) continue;
+            Tick(es, 2.2 * f);
+            Along(es, 3.2 * f, 1.6 * f, "No." + StationPlan.Name(es, iv));
+        }
         // 공법 구간(왼쪽) · 관(오른쪽) 이름표
         foreach (var m in route.Methods)
         {
@@ -507,13 +514,46 @@ internal static class Ops
             Along(a0 + 0.25 * (a1 - a0), -7.5 * f, 2.2 * f, $"{run.Pipe.Name} L={a1 - a0:0.0}m");
         }
         // ★[JACK 1130 평면 단계] 곡관 — 굽은 점마다 꺾인 각에 맞는 곡관 조합(이음에서 조정할 작은 각 · 곡선은 안 적는다)
+        // ★[JACK 1130 «지시선이 일반 2D 도면처럼 나오면서 라벨로 곡관 제원»] 굽은 점에서 바깥쪽으로 지시선을 빼고
+        //   그 끝 가로줄 위 · 아래에 두 줄: «IP.n No.측점» / «관 곡관 조합 (I.A = 꺾인 각)». 종단 전이라 평면 꺾임의 제원이다.
+        int ip = 0;
         foreach (var (s, deg, curve) in plan.Bends())
         {
-            if (curve || s < b.S0 - 1e-6 || s > b.S1 + 1e-6) continue;
-            string fit = Summary.FittingOf(deg);
-            if (fit == "이음 조정") continue;
-            // 굽은 바깥쪽에 적는다(안쪽은 선이 모여 좁다) — 왼쪽으로 꺾이면(+) 오른쪽이 바깥
-            Along(s, (deg > 0 ? -1 : 1) * 12 * f, 2.0 * f, "곡관 " + fit);
+            if (curve) continue;
+            ip++;
+            if (s < b.S0 - 1e-6 || s > b.S1 + 1e-6) continue;
+            var pipeAt = route.PipeAt(s);
+            if (Summary.Fit(deg, pipeAt, route.Std).Kind == Summary.FitKind.Joint) continue;
+            string fit = Summary.FitText(deg, pipeAt, route.Std);
+            var p = plan.PointAt(s);
+            double eps = Math.Min(0.05, 0.25 * Math.Max(0.01, Math.Min(s - b.S0, b.S1 - s)));
+            var r1 = plan.RightAt(Math.Max(b.S0, s - eps)); var r2 = plan.RightAt(Math.Min(b.S1, s + eps));
+            // 바깥쪽 = 두 변의 오른쪽 직각의 가운데 방향(왼쪽으로 꺾이면 오른쪽이 바깥 · 오른쪽으로 꺾이면 왼쪽)
+            double ox = r1.X + r2.X, oy = r1.Y + r2.Y, ol = Math.Sqrt(ox * ox + oy * oy);
+            if (ol < 1e-9) continue;
+            double sg = deg > 0 ? 1 : -1;
+            ox = sg * ox / ol; oy = sg * oy / ol;
+            // 글 방향 = 바깥 방향에 직각 · 노선이 가는 쪽으로(직선화 평면에서 바로 선다)
+            double dx = -oy, dy = ox;
+            if (dx * -r2.Y + dy * r2.X < 0) { dx = -dx; dy = -dy; }
+            double ux = -dy, uy = dx;                                   // 글의 위쪽
+            double hText = 1.8 * f;
+            string l1 = $"IP.{ip}  No.{StationPlan.Name(s, iv)}";
+            string l2 = $"{pipeAt.Name} 곡관 {fit}";
+            double shelf = Math.Max(l1.Length, l2.Length) * hText * 0.72 + 2 * f;
+            var q = new Point3d(p.X + ox * 11 * f, p.Y + oy * 11 * f, 0);
+            Put(new Circle(new Point3d(p.X, p.Y, 0), Vector3d.ZAxis, 0.7 * f));
+            Put(new Line(new Point3d(p.X + ox * 0.7 * f, p.Y + oy * 0.7 * f, 0), q));
+            Put(new Line(q, new Point3d(q.X + dx * shelf, q.Y + dy * shelf, 0)));
+            void Label(string text, double up)
+            {
+                var at = new Point3d(q.X + dx * 1.0 * f + ux * up, q.Y + dy * 1.0 * f + uy * up, 0);
+                var t = new DBText { TextString = text, Height = hText, TextStyleId = style, Rotation = Math.Atan2(dy, dx), Position = at, HorizontalMode = TextHorizontalMode.TextLeft, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at };
+                Put(t);
+                try { t.AdjustAlignment(db); } catch { }
+            }
+            Label(l1, 1.5 * f);
+            Label(l2, -1.5 * f);
         }
         // 분기(T자) — 갈라지는 쪽으로 짧은 가지 + 이름
         foreach (var t in route.Tees)

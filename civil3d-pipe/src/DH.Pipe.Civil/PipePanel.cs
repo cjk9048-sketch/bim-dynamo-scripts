@@ -37,6 +37,26 @@ internal sealed class PipePanel : UserControl
     private readonly List<(int Stage, UIElement Card)> _cards = new();
     private readonly List<Button> _primary = new();
     private readonly Dictionary<string, Button> _byName = new();
+    private readonly int _fixed;
+    private readonly PipeDemoView _demo = new();
+    private readonly RadioButton _snapOff = new() { Content = "그린 그대로", IsChecked = true, GroupName = "곡관방식" + Guid.NewGuid().ToString("N"), Margin = new Thickness(0, 0, 12, 6), VerticalAlignment = VerticalAlignment.Center, ToolTip = "노선은 그린 그대로 두고 가장 가까운 규격 각으로 수량만 잡음(남는 각은 이음에서 조정)" };
+    private readonly RadioButton _snapOn = new() { Content = "규격 보정", Margin = new Thickness(0, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center, ToolTip = "굽은 점의 꺾인 각이 규격 각(11¼° 의 배수 = 90° · 45° · 22½° · 11¼° 조합)이 되게 노선을 고침" };
+    private readonly TextBlock _staText = Status();
+    private readonly StackPanel _staList = new(), _apptList = new();
+    private readonly ComboBox _aKind = Pick(96, "제수밸브", "공기밸브", "이토밸브", "소화전");
+    private readonly Dictionary<string, TextBox> _par = new();
+    private readonly CheckBox _spFab = new() { Content = "강관: 규격으로 안 되는 곳은 제작 곡관", IsChecked = true, Margin = new Thickness(0, 0, 0, 8), ToolTip = "강관에서 가장 가까운 규격과의 차이가 허용 차이를 넘는 굽은 점만 제작 곡관(그린 각 그대로)으로 잡음 — 끄면 ⚠" };
+    private string _shpPath = "";
+    private readonly TextBlock _shpName = new() { Text = "파일 없음", Foreground = DhBrand.Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+    private readonly ComboBox _shpDia = Pick(150), _shpDep = Pick(150), _shpUnit = Pick(56, "mm", "m");
+    private Button _shpGo = null!;
+    private static readonly (string Key, string Label, string Tip)[] ParFields =
+    {
+        ("StationInterval", "측점 간격(m)", "측점 눈금 · 이름을 이 간격마다"), ("ProfileHScale", "표시 축척 1:", "평면 표시(글 · 눈금 · 지시선)의 크기 — 평면도 축척"),
+        ("JointAdjustDeg", "이음 조정 각(°)", "이 각보다 작은 꺾임은 곡관 없이 이음에서 조정 — 곡관 제원에 안 적음"), ("PaveCutExtra", "포장 절단 여유(m)", "터파기 윗폭 바깥 한쪽"),
+        ("AbsorbDegDcip", "주철관 이음 흡수각(°)", "규격 곡관과 실제 꺾인 각의 차이를 이음에서 흡수할 수 있는 한도 — 넘으면 ⚠"), ("AbsorbDegSp", "강관 허용 차이(°)", "이 안이면 규격 곡관 · 넘으면 제작 곡관(아래 체크) 또는 ⚠"),
+        ("SnapTol", "규격 보정 허용폭(m)", "규격 보정 때 굽은 점을 옮겨도 되는 거리 — 넘어야 맞는 곳은 그대로 두고 알림"),
+    };
     private readonly StackPanel _bendList = new(), _teeList = new();
     private readonly ComboBox _tDn = DnPick("150");
     private readonly ComboBox _surfPick = Pick(150);
@@ -48,7 +68,7 @@ internal sealed class PipePanel : UserControl
     private readonly TextBlock _profText = new() { Text = "처음 종단", VerticalAlignment = VerticalAlignment.Center };
     private bool _hasProfile;
     private readonly ComboBox _oKind = Pick(74, "상수", "하수", "우수", "가스", "통신", "전력", "구조물", "기타");
-    private readonly TextBox _oDia = Txt("300", 48), _oW = Txt("1.0", 40), _oH = Txt("1.0", 40), _oDep = Txt("1.0", 40);
+    private readonly TextBox _oDia = Txt("300", 58), _oW = Txt("1.0", 40), _oH = Txt("1.0", 40), _oDep = Txt("1.0", 40);
     private readonly StackPanel _oRound = new() { Orientation = Orientation.Horizontal }, _oBox = new() { Orientation = Orientation.Horizontal };
     private readonly StackPanel _obstList = new(), _issues = new(), _strataList = new();
     private readonly CheckBox _avoid = new() { Content = "지장물 회피(종단 다시)", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6), ToolTip = "지장물을 피하게 종단을 다시 만든 뒤 자리 제안 — 지금 PVI 는 지워짐" };
@@ -94,29 +114,45 @@ internal sealed class PipePanel : UserControl
 
     private static TextBlock Status() => new() { TextWrapping = TextWrapping.Wrap, Foreground = DhBrand.Sub, Margin = new Thickness(0, 2, 0, 4) };
 
-    public PipePanel()
+    public PipePanel() : this(-1) { }
+
+    /// <param name="fixedStage">−1 = 큰 드롭박스로 단계를 고르는 창 · 0 이상 = 그 단계만 보이는 따로 뜨는 창(평면 창 · 지장물 창 …).</param>
+    public PipePanel(int fixedStage)
     {
-        // ★[JACK 1130] 맨 위 큰 드롭박스로 «단계»를 고르면 아래가 그 단계의 칸 · 단추만 보인다(리본의 드롭박스와 같이 움직인다).
-        //   고르는 것 · 넣는 값은 전부 이 창의 칸 — 단추는 그 값을 명령에 넘기고(PipeArgs) 명령줄은 묻지 않는다. 도면에서 찍는 것(점 · 선)만 마우스.
-        //   모양은 부지정지 창(머리띠 · 흰 카드 · 큰 동작 단추 DhAction)과 같게.
+        // ★[JACK 1130] 고르는 것 · 넣는 값은 전부 이 창의 칸 — 단추는 그 값을 명령에 넘기고(PipeArgs) 명령줄은 묻지 않는다. 도면에서 찍는 것(점 · 선)만 마우스.
+        //   모양은 부지정지 창과 같게: 머리띠 · 맨 위 도움말 애니메이션(단추에 마우스를 올리면 그 기능의 예시) · 흰 카드 · 큰 동작 단추(DhAction).
+        //   «DH 관로» 창 = 맨 위 큰 드롭박스로 단계를 고름 / 평면 창 · 지장물 창 = 그 단계만 보이는 따로 뜨는 창(같은 카드).
+        _fixed = fixedStage;
         var stack = new StackPanel { Margin = new Thickness(10, 6, 10, 4) };
         try
         {
-            var head = DhBrand.Header("DH 관로", "단계를 고르면 그 단계의 기능만 보입니다", drag: null, onClose: null, logoHeight: 17, titleSize: 13, pad: new Thickness(9, 4, 0, 4));
+            var head = DhBrand.Header(fixedStage < 0 ? "DH 관로" : "DH 관로 — " + PipeStage.Short[fixedStage],
+                fixedStage < 0 ? "단계를 고르면 그 단계의 기능만 보입니다" : PipeStage.Hint[fixedStage],
+                drag: null, onClose: null, logoHeight: 17, titleSize: 13, pad: new Thickness(9, 4, 0, 4));
             head.Background = Brushes.Transparent;
             head.Margin = new Thickness(0, 0, 0, 4);
             stack.Children.Add(head);
         }
         catch { }
-        foreach (string n in PipeStage.Names) _stage.Items.Add(n);
-        _stage.SelectedIndex = PipeStage.Current;
-        _stage.SelectionChanged += (_, _) => { if (_stage.SelectedIndex >= 0) PipeStage.Set(_stage.SelectedIndex); ShowStage(); };
-        PipeStage.Changed += () => { try { _stage.SelectedIndex = PipeStage.Current; ShowStage(); } catch { } };
-        stack.Children.Add(_stage);
+        if (fixedStage < 0)
+        {
+            foreach (string n in PipeStage.Names) _stage.Items.Add(n);
+            _stage.SelectedIndex = PipeStage.Current;
+            _stage.SelectionChanged += (_, _) => { if (_stage.SelectedIndex >= 0) PipeStage.Set(_stage.SelectedIndex); ShowStage(); };
+            PipeStage.Changed += () => { try { _stage.SelectedIndex = PipeStage.Current; ShowStage(); } catch { } };
+            stack.Children.Add(_stage);
+        }
+        // 도움말 애니메이션 — «도움말» 체크로 접는다(끈 채로 두면 다른 관로 창도 접힌 채)
+        var help = new CheckBox { Content = "도움말", IsChecked = PipeStage.HelpOn, FontSize = 11, Foreground = DhBrand.Sub, Margin = new Thickness(2, 0, 0, 4) };
+        _demo.Visibility = PipeStage.HelpOn ? Visibility.Visible : Visibility.Collapsed;
+        _demo.Margin = new Thickness(0, 0, 0, 8);
+        help.Click += (_, _) => { PipeStage.HelpOn = help.IsChecked == true; _demo.Visibility = PipeStage.HelpOn ? Visibility.Visible : Visibility.Collapsed; };
+        stack.Children.Add(help);
+        stack.Children.Add(_demo);
         stack.Children.Add(_stale);
         void Add(int stage, UIElement card) { _cards.Add((stage, card)); stack.Children.Add(card); }
 
-        // ══ 0 준비 — 원지반 · 지층 · 지장물(조사 자료) ══
+        // ══ 0 준비 — 원지반 · 지층 ══
         _surfPick.SelectionChanged += (_, _) =>
         {
             if (_filling || _surfPick.SelectedItem is not string nm) return;
@@ -143,52 +179,116 @@ internal sealed class PipePanel : UserControl
         b0s.Children.Add(Scroll(_strataList, 80));
         Add(0, Card("지층", b0s));
 
+        // ══ 1 지장물 — SHP 가져오기 · 그리기 · 고르기 · 찍기(따로 뜨는 창) ══
         _oKind.SelectionChanged += (_, _) => ObstShape();
         ObstShape();
         Dictionary<string, string> obstArgs() => D(("okind", "WSRGTEBX"[Math.Max(0, _oKind.SelectedIndex)].ToString()),
             ("od", _oDia.Text), ("ow", _oW.Text), ("oh", _oH.Text), ("odep", _oDep.Text));
         var b0o = new StackPanel();
-        b0o.Children.Add(Row(_oKind, _oRound, _oBox, Lab("윗면 깊이"), _oDep, Lab("m")));
-        b0o.Children.Add(Btns(
-            A("지장물 찍기", "DHPIPEOBST", "지장물 자리를 평면에서 찍기 — 위의 종류 · 크기 · 깊이로", obstArgs, "자리 찍기", primary: true),
-            A("지장물 선 고르기", "DHPIPEOBSTSEL", "지하시설물 선을 고르면 노선과 만나는 곳마다 — 위의 종류 · 크기 · 깊이로", obstArgs, "선 고르기")));
-        b0o.Children.Add(Scroll(_obstList, 130));
-        Add(0, Card("지장물", b0o));
+        b0o.Children.Add(Row(Lab("종류"), _oKind, _oRound, _oBox));
+        b0o.Children.Add(Row(Lab("윗면 깊이"), _oDep, Lab("m(지반 아래)")));
+        Add(1, Card("지장물 제원", b0o));
 
-        // ══ 1 평면 — 노선 · 굽은 점 · 곡관 · 분기 · 지표 구역 ══
-        Dictionary<string, string> pipeArgs() => D(("name", _rName.Text), ("mat", _rMat.SelectedIndex == 1 ? "S" : "D"), ("dn", _rDn.Text));
+        var pickShp = new Button { Content = "SHP 파일 고르기…", Height = 28, Padding = new Thickness(10, 0, 10, 0), Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Left };
+        pickShp.Click += (_, _) => PickShp();
+        Dictionary<string, string> shpArgs()
+        {
+            var a = obstArgs();
+            a["path"] = _shpPath;
+            a["fdia"] = _shpDia.SelectedIndex > 0 ? (string)_shpDia.SelectedItem : "";
+            a["fdep"] = _shpDep.SelectedIndex > 0 ? (string)_shpDep.SelectedItem : "";
+            a["diaunit"] = _shpUnit.SelectedIndex == 1 ? "m" : "mm";
+            return a;
+        }
+        var bShp = new StackPanel();
+        bShp.Children.Add(pickShp);
+        bShp.Children.Add(_shpName);
+        bShp.Children.Add(Row(Lab("관경 칸"), _shpDia, _shpUnit));
+        bShp.Children.Add(Row(Lab("깊이 칸"), _shpDep, Lab("m")));
+        _shpGo = A("SHP 가져오기", "DHPIPEOBSTSHP", "지하시설물 선(SHP)을 평면에 그리고 노선과 만나는 곳마다 지장물 — 관경 · 깊이 칸이 없는 줄은 위 제원의 값 · 좌표는 도면과 같은 좌표계", shpArgs, null, primary: true, demo: "shp");
+        _shpGo.IsEnabled = false;
+        bShp.Children.Add(Btns(_shpGo));
+        Add(1, Card("SHP 가져오기", bShp));
+
+        Add(1, Card("그리기 · 고르기 · 찍기", new StackPanel(),
+            A("지장물 그리기", "DHPIPEOBSTDRAW", "평면에 지장물 선을 그리기(점 찍기 · Enter 로 끝) — 노선과 만나는 곳마다 지장물", obstArgs, "점 찍기", primary: true, demo: "odraw"),
+            A("지장물 선 고르기", "DHPIPEOBSTSEL", "도면의 지하시설물 선을 고르면 노선과 만나는 곳마다 지장물", obstArgs, "선 고르기", primary: true, demo: "opick"),
+            A("지장물 찍기", "DHPIPEOBST", "노선 위 한 자리를 찍어 지장물 하나", obstArgs, "자리 찍기", demo: "opoint")));
+        Add(1, Card("지장물 목록", Scroll(_obstList, 260)));
+
+        // ══ 2 평면 — 계획노선 · 측점 · 굽은 점 · 곡관 · 분기 · 밸브 자리 · 포장 구역 · 매개변수(따로 뜨는 창) ══
+        Dictionary<string, string> pipeArgs() => D(("name", _rName.Text), ("mat", _rMat.SelectedIndex == 1 ? "S" : "D"), ("dn", _rDn.Text), ("snap", _snapOn.IsChecked == true ? "Y" : "N"), ("snaptol", _par.TryGetValue("SnapTol", out var stb) ? stb.Text : ""));
+        _snapOn.Click += (_, _) => { if (_routeData != null) Send("DHPIPESNAP", D(("snap", "Y"))); };
+        _snapOff.Click += (_, _) => { if (_routeData != null) Send("DHPIPESNAP", D(("snap", "N"))); };
+        HookDemo(_snapOn, "bend"); HookDemo(_snapOff, "bend");
         var b2 = new StackPanel();
         b2.Children.Add(_route);
         b2.Children.Add(Row(Lab("이름"), _rName, Lab("관"), _rMat, _rDn, Lab("mm")));
+        b2.Children.Add(Row(Lab("곡관"), _snapOff, _snapOn));
         b2.Children.Add(Btns(
-            A("노선 그리기", "DHPIPEDRAW", "평면에 점을 찍어 노선을 바로 그리기(Enter 로 끝) — 위의 이름 · 관으로", pipeArgs, "점 찍기", primary: true),
-            A("폴리선으로 노선 만들기", "DHPIPEROUTE", "그려 둔 폴리선을 고르면 그 선이 노선(Civil 선형) — 위의 이름 · 관으로", pipeArgs, "폴리선 고르기", primary: true),
-            A("관 바꾸기 — 전체", "DHPIPERUN", "노선 전체를 위의 관으로", () => { var a = pipeArgs(); a["range"] = "all"; return a; }),
-            A("관 바꾸기 — 구간", "DHPIPERUN", "평면에서 두 점을 찍은 구간만 위의 관으로", pipeArgs, "두 점 찍기"),
+            A("노선 그리기", "DHPIPEDRAW", "평면에 점을 찍어 계획노선을 바로 그리기(Enter 로 끝) — 위의 이름 · 관 · 곡관 방식으로", pipeArgs, "점 찍기", primary: true, demo: "route"),
+            A("폴리선으로 노선 만들기", "DHPIPEROUTE", "그려 둔 폴리선을 고르면 그 선이 노선(Civil 선형) — 위의 이름 · 관 · 곡관 방식으로", pipeArgs, "폴리선 고르기", primary: true, demo: "poly"),
+            A("관 바꾸기 — 전체", "DHPIPERUN", "노선 전체를 위의 관으로", () => { var a = pipeArgs(); a["range"] = "all"; return a; }, null, demo: "run"),
+            A("관 바꾸기 — 구간", "DHPIPERUN", "평면에서 두 점을 찍은 구간만 위의 관으로", pipeArgs, "두 점 찍기", demo: "run"),
             A("다룰 노선 고르기", "DHPIPEPICK", "노선이 여럿일 때 — 다룰 선형을 고름", null, "선형 고르기")));
-        Add(1, Card("노선", b2));
+        Add(2, Card("계획노선", b2));
+
+        var b2s = new StackPanel();
+        b2s.Children.Add(_staText);
+        b2s.Children.Add(Btns(A("측점 더하기", "DHPIPESTA", "간격 측점 말고 꼭 단면을 볼 자리를 평면에서 찍기(도로 횡단 · 구조물 앞 …)", null, "자리 찍기", demo: "sta")));
+        b2s.Children.Add(Scroll(_staList, 80));
+        Add(2, Card("측점", b2s));
 
         var b2v = new StackPanel();
         b2v.Children.Add(Scroll(_bendList, 120));
         b2v.Children.Add(Btns(
-            A("굽은 점 옮기기", "DHPIPEVTX", "굽은 점 가까이 찍고 → 새 자리 찍기", () => D(("op", "M")), "두 점 찍기"),
-            A("굽은 점 더하기", "DHPIPEVTX", "새 굽은 점 자리를 찍기 — 가장 가까운 변에 끼움", () => D(("op", "A")), "자리 찍기"),
-            A("굽은 점 빼기", "DHPIPEVTX", "뺄 굽은 점 가까이 찍기", () => D(("op", "D")), "자리 찍기")));
-        Add(1, Card("굽은 점 · 곡관", b2v));
+            A("굽은 점 옮기기", "DHPIPEVTX", "굽은 점 가까이 찍고 → 새 자리 찍기", () => D(("op", "M")), "두 점 찍기", demo: "vtx"),
+            A("굽은 점 더하기", "DHPIPEVTX", "새 굽은 점 자리를 찍기 — 가장 가까운 변에 끼움", () => D(("op", "A")), "자리 찍기", demo: "vtx"),
+            A("굽은 점 빼기", "DHPIPEVTX", "뺄 굽은 점 가까이 찍기", () => D(("op", "D")), "자리 찍기", demo: "vtx")));
+        var bendCard = Card("굽은 점 · 곡관 제원", b2v);
+        HookDemo(bendCard, "bend", only: _bendList);
+        Add(2, bendCard);
 
         var b2t = new StackPanel();
         b2t.Children.Add(Row(Lab("분기 관경"), _tDn, Lab("mm")));
-        b2t.Children.Add(Btns(A("분기 넣기", "DHPIPETEE", "분기 자리를 평면에서 찍기 — 노선의 어느 쪽에 찍었는지가 분기 방향", () => D(("tdn", _tDn.Text)), "자리 찍기", primary: true)));
+        b2t.Children.Add(Btns(A("분기 넣기", "DHPIPETEE", "분기 자리를 평면에서 찍기 — 노선의 어느 쪽에 찍었는지가 분기 방향", () => D(("tdn", _tDn.Text)), "자리 찍기", primary: true, demo: "tee")));
         b2t.Children.Add(Scroll(_teeList, 100));
-        Add(1, Card("분기(T자)", b2t));
+        Add(2, Card("분기(T자)", b2t));
+
+        var b2a = new StackPanel();
+        b2a.Children.Add(Row(Lab("종류"), _aKind));
+        b2a.Children.Add(Btns(A("밸브 넣기", "DHPIPEAPPT", "밸브 · 소화전 자리를 평면에서 찍기(여러 곳 · Enter 로 끝) — 공기밸브 · 이토밸브 자리 제안은 종단 단계의 가이드안",
+            () => D(("akind", "GADH"[Math.Max(0, _aKind.SelectedIndex)].ToString())), "자리 찍기", primary: true, demo: "valve")));
+        b2a.Children.Add(Scroll(_apptList, 110));
+        Add(2, Card("밸브 자리", b2a));
 
         var b2z = new StackPanel();
         b2z.Children.Add(Row(Lab("종류"), _zKind));
-        b2z.Children.Add(Btns(A("지표 구역 넣기", "DHPIPEZONE", "닫힌 폴리선 = 그 포장 구역 / 연석 선 = 폴리선 · 선",
-            () => D(("kind", "ACBK"[Math.Max(0, _zKind.SelectedIndex)].ToString())), "선 고르기")));
-        Add(1, Card("지표 구역(포장)", b2z));
+        b2z.Children.Add(Btns(A("포장 구역 넣기", "DHPIPEZONE", "닫힌 폴리선 = 그 포장 구역 / 연석 선 = 폴리선 · 선",
+            () => D(("kind", "ACBK"[Math.Max(0, _zKind.SelectedIndex)].ToString())), "선 고르기", demo: "zone")));
+        Add(2, Card("포장 구역", b2z));
 
-        // ══ 2 종단 — 관저고 · 검사 · 밸브 자리 · 종단도면 ══
+        // 매개변수 — 평면 표시에 쓰는 값. [적용]하면 저장하고 평면 표시를 다시 그린다
+        var parGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2 };
+        foreach (var (key, label, tip) in ParFields)
+        {
+            var cell = new StackPanel { Margin = new Thickness(0, 0, 6, 6) };
+            cell.Children.Add(new TextBlock { Text = label, Foreground = DhBrand.Sub, FontSize = 11 });
+            var tb = new TextBox { Height = 26, TextAlignment = TextAlignment.Right, ToolTip = tip };
+            tb.TextChanged += (_, _) => { if (!_filling) _stdDirty = true; };
+            _par[key] = tb;
+            cell.Children.Add(tb);
+            parGrid.Children.Add(cell);
+        }
+        var parApply = A("적용", "DHPIPEMARKS", "매개변수를 이 노선에 저장하고 평면 표시(측점 · 곡관 제원 · 이름표)를 다시 그림", null, null, primary: true, send: false, demo: "param");
+        parApply.Click += (_, _) => { if (ApplyStd(_par)) Send("DHPIPEMARKS"); };
+        var parBody = new StackPanel();
+        parBody.Children.Add(parGrid);
+        _spFab.Click += (_, _) => _stdDirty = true;
+        parBody.Children.Add(_spFab);
+        Add(2, Card("매개변수", parBody, parApply));
+
+        // ══ 3 종단 — 관저고 · 검사 · 밸브 자리 제안 · 종단도면 ══
         _profBtn = A("처음 종단", "DHPIPEPROFILE", "토피 띠 안에서 꺾임이 가장 적은 종단 → 그 뒤 PVI 를 끌어 고침(종단뷰 자리는 평면에서 찍기)", null, "자리 찍기", primary: true, send: false);
         DateTime profArmed = DateTime.MinValue;
         _profBtn.Click += (_, _) =>
@@ -202,17 +302,17 @@ internal sealed class PipePanel : UserControl
         b3.Children.Add(_prof);
         b3.Children.Add(Scroll(_issues, 110));
         b3.Children.Add(Btns(_profBtn));
-        Add(2, Card("종단", b3));
+        Add(3, Card("종단", b3));
         var b3g = new StackPanel();
         b3g.Children.Add(_avoid);
         b3g.Children.Add(Btns(A("가이드안 만들기", "DHPIPEGUIDE", "공기밸브 · 이토밸브 · 제수밸브 · 소화전 자리 제안", () => D(("avoid", _avoid.IsChecked == true ? "Y" : "N")), null, primary: true)));
-        Add(2, Card("가이드안 — 밸브 자리", b3g));
+        Add(3, Card("가이드안 — 밸브 자리 제안", b3g));
         var b3s = new StackPanel();
         b3s.Children.Add(Row(Lab("가로 1:"), _hs, Lab("세로 1:"), _vs));
         b3s.Children.Add(Btns(A("종단도면 그리기", "DHPIPEPROFSHEET", "2D 종단면도(측점 구간마다 한 장) — 놓을 자리는 평면에서 찍기", () => D(("hs", _hs.Text), ("vs", _vs.Text)), "자리 찍기")));
-        Add(2, Card("종단도면", b3s));
+        Add(3, Card("종단도면", b3s));
 
-        // ══ 3 횡단 — 구간 공법 · 단면 미리보기 · 횡단도 ══
+        // ══ 4 횡단 — 구간 공법 · 단면 미리보기 · 횡단도 ══
         _mKind.SelectionChanged += (_, _) => MethodShape();
         MethodShape();
         Dictionary<string, string> methodArgs()
@@ -229,7 +329,7 @@ internal sealed class PipePanel : UserControl
         b4m.Children.Add(Row(Lab("방식"), _mKind, _mOpen, _mShore, _mRiver, _mJack));
         b4m.Children.Add(Btns(A("구간 더하기", "DHPIPEMETHOD", "평면에서 구간의 시작 · 끝 두 점을 찍기 — 위의 방식으로", methodArgs, "두 점 찍기", primary: true)));
         b4m.Children.Add(Scroll(_methods, 130));
-        Add(3, Card("구간 공법", b4m));
+        Add(4, Card("구간 공법", b4m));
 
         var prev = new Button { Content = "◀", Width = 30, Height = 26, Padding = new Thickness(0), ToolTip = "앞 측점" };
         var next = new Button { Content = "▶", Width = 30, Height = 26, Padding = new Thickness(0), ToolTip = "뒤 측점" };
@@ -249,22 +349,22 @@ internal sealed class PipePanel : UserControl
         body4.Children.Add(_secQty);
         _secWarn.Foreground = DhBrand.Warn;
         body4.Children.Add(_secWarn);
-        Add(3, Card("단면 미리보기", body4));
+        Add(4, Card("단면 미리보기", body4));
 
         var b5 = new StackPanel();
         b5.Children.Add(_draw);
         b5.Children.Add(Row(Lab("축척 1:"), _sc));
         b5.Children.Add(Btns(A("횡단도 그리기", "DHPIPEXSEC", "측점마다 단면 + 토적표 · A1 장 나눔 — 놓을 자리는 평면에서 찍기", () => D(("sc", _sc.Text)), "자리 찍기", primary: true)));
-        Add(3, Card("횡단도", b5));
+        Add(4, Card("횡단도", b5));
 
-        // ══ 4 수량 · 3D ══
-        Add(4, Card("수량 · 3D", _qty,
+        // ══ 5 수량 · 3D ══
+        Add(5, Card("수량 · 3D", _qty,
             A("토적표 엑셀", "DHPIPEQTY", "토적표 · 집계 · 공법 구간 · 관 · 부속 · 지장물", null, null, primary: true),
             A("3D 모형", "DHPIPE3D", "터파기 · 관 · 수직구")));
 
-        // ══ 5 도면화 · 6 기준값 ══
-        Add(5, SheetCard());
-        Add(6, StdCard());
+        // ══ 6 도면화 · 7 기준값 ══
+        Add(6, SheetCard());
+        Add(7, StdCard());
 
         var foot = new DockPanel { Margin = new Thickness(2, 2, 2, 8) };
         var re = new Button { Content = "새로 고침", Height = 26, Padding = new Thickness(10, 0, 10, 0), ToolTip = "도면에서 다시 읽기" };
@@ -282,10 +382,47 @@ internal sealed class PipePanel : UserControl
         ShowStage();
     }
 
+    /// <summary>마우스를 올리면 그 장면 · 나가면 끝 그림에서 멈춤. only 를 주면 그 안에 있을 때만.</summary>
+    private void HookDemo(FrameworkElement fe, string key, FrameworkElement? only = null)
+    {
+        (only ?? fe).MouseEnter += (_, _) => _demo.Play(key);
+        (only ?? fe).MouseLeave += (_, _) => _demo.Idle();
+    }
+
+    /// <summary>지장물 SHP 파일을 고른다 — 칸 이름을 읽어 «관경 칸 · 깊이 칸» 목록에 넣는다(흔한 이름이면 미리 고른다).</summary>
+    private void PickShp()
+    {
+        try
+        {
+            var dlg = new Microsoft.Win32.OpenFileDialog { Filter = "SHP (*.shp)|*.shp", Title = "지하시설물 SHP 고르기" };
+            if (dlg.ShowDialog() != true) return;
+            SetShp(dlg.FileName, DH.Pipe.Core.Export.ShapeFile.ReadFields(dlg.FileName));
+        }
+        catch (System.Exception ex) { _shpName.Text = "원인: " + ex.Message; PipeLog.Line("[SHP] 고르기 실패 — " + ex.Message); }
+    }
+
+    /// <summary>고른 SHP 를 창에 올린다(화면 밖 그리기 도구도 쓴다).</summary>
+    internal void SetShp(string path, IReadOnlyList<string> fields)
+    {
+        _shpPath = path;
+        _shpName.Text = System.IO.Path.GetFileName(path) + $" · 칸 {fields.Count}개";
+        foreach (var (combo, hints) in new[] { (_shpDia, new[] { "관경", "구경", "DIA", "DIP", "PIP_DIP", "SIZE" }), (_shpDep, new[] { "심도", "깊이", "토피", "DEP", "PIP_DEP", "DEPTH" }) })
+        {
+            combo.Items.Clear();
+            combo.Items.Add("(없음 — 위 제원)");
+            foreach (string f in fields) combo.Items.Add(f);
+            int hit = 0;
+            for (int i = 0; i < fields.Count && hit == 0; i++)
+                if (hints.Any(h => fields[i].Contains(h, StringComparison.OrdinalIgnoreCase))) hit = i + 1;
+            combo.SelectedIndex = hit;
+        }
+        _shpGo.IsEnabled = true;
+    }
+
     /// <summary>고른 단계의 카드만 보인다.</summary>
     private void ShowStage()
     {
-        int st = Math.Clamp(_stage.SelectedIndex, 0, PipeStage.Names.Length - 1);
+        int st = _fixed >= 0 ? _fixed : Math.Clamp(_stage.SelectedIndex, 0, PipeStage.Names.Length - 1);
         foreach (var (stage, card) in _cards) card.Visibility = stage == st ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -298,6 +435,9 @@ internal sealed class PipePanel : UserControl
 
     /// <summary>단계를 옮긴다(화면 밖 그리기 · 시험용).</summary>
     internal void GoStage(int stage) { _stage.SelectedIndex = Math.Clamp(stage, 0, PipeStage.Names.Length - 1); ShowStage(); }
+
+    /// <summary>도움말 장면을 그 시각으로(화면 밖 그리기 · 시험용).</summary>
+    internal void DemoAt(string key, double t) => _demo.DrawAt(key, t);
 
     // ---------------------------------------------------------------- 만들기 도우미
     private static void Send(string command, Dictionary<string, string>? args = null)
@@ -313,7 +453,7 @@ internal sealed class PipePanel : UserControl
     /// <summary>명령 → 리본과 같은 그림 이름.</summary>
     private static readonly Dictionary<string, string> IconOf = new()
     {
-        ["DHPIPEDRAW"] = "route", ["DHPIPEVTX"] = "pick", ["DHPIPETEE"] = "obstsel", ["DHPIPESURF"] = "surf", ["DHPIPEGRADING"] = "ground", ["DHPIPEROUTE"] = "route", ["DHPIPERUN"] = "pipe", ["DHPIPEZONE"] = "zone",
+        ["DHPIPEDRAW"] = "route", ["DHPIPEOBSTSHP"] = "obstsel", ["DHPIPEOBSTDRAW"] = "obstsel", ["DHPIPEAPPT"] = "guide", ["DHPIPESTA"] = "check", ["DHPIPEMARKS"] = "check", ["DHPIPEVTX"] = "pick", ["DHPIPETEE"] = "obstsel", ["DHPIPESURF"] = "surf", ["DHPIPEGRADING"] = "ground", ["DHPIPEROUTE"] = "route", ["DHPIPERUN"] = "pipe", ["DHPIPEZONE"] = "zone",
         ["DHPIPEPICK"] = "pick", ["DHPIPEPROFILE"] = "profile", ["DHPIPEOBST"] = "obst", ["DHPIPEOBSTSEL"] = "obstsel", ["DHPIPEOBSTDEL"] = "del",
         ["DHPIPEGUIDE"] = "guide", ["DHPIPECHECK"] = "check", ["DHPIPEPROFSHEET"] = "profsheet", ["DHPIPEMETHOD"] = "method",
         ["DHPIPEMETHODDEL"] = "del", ["DHPIPESTRATA"] = "strata", ["DHPIPEBORE"] = "strata", ["DHPIPEXSEC"] = "xsec", ["DHPIPEQTY"] = "xlsx", ["DHPIPE3D"] = "cube",
@@ -376,7 +516,7 @@ internal sealed class PipePanel : UserControl
     /// 칸의 값을 명령에 넘기는 단추 — 한 줄을 다 채운다(왼쪽 그림 + 이름 · 오른쪽에 «⌖ 다음에 도면에서 할 일» 또는 ›).
     /// primary = 그 카드의 주된 일(부지정지의 큰 동작 단추 모양) · send = false 면 누름을 부르는 쪽이 따로 잇는다.
     /// </summary>
-    private Button A(string text, string command, string tip, Func<Dictionary<string, string>>? args = null, string? pick = null, bool primary = false, bool send = true)
+    private Button A(string text, string command, string tip, Func<Dictionary<string, string>>? args = null, string? pick = null, bool primary = false, bool send = true, string? demo = null)
     {
         var left = new StackPanel { Orientation = Orientation.Horizontal };
         if (IconOf.TryGetValue(command, out string? icon))
@@ -401,6 +541,7 @@ internal sealed class PipePanel : UserControl
         b.SizeChanged += (_, _) => { try { body.Width = Math.Max(0, b.ActualWidth - b.Padding.Left - b.Padding.Right - 4); } catch { } };
         if (!string.IsNullOrEmpty(tip)) b.ToolTip = tip + $" ({command})";
         if (primary) _primary.Add(b);
+        if (demo != null) HookDemo(b, demo);
         _byName[text] = b;
         if (send) b.Click += (_, _) => Send(command, args?.Invoke());
         return b;
@@ -630,7 +771,7 @@ internal sealed class PipePanel : UserControl
         foreach (var cb in new[] { _paveVert, _odDn, _dist }) cb.Click += (_, _) => _stdDirty = true;
         body.Children.Add(checks);
         var apply = new Button { Content = "적용", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 6, 6), ToolTip = "기준값을 이 노선에 저장" };
-        apply.Click += (_, _) => ApplyStd();
+        apply.Click += (_, _) => ApplyStd(_std);
         return Card("기준값", body, apply);
     }
 
@@ -639,6 +780,8 @@ internal sealed class PipePanel : UserControl
         "SmoothBand" => s.SmoothBand, "CoverSmall" => s.CoverSmall, "CoverLarge" => s.CoverLarge, "Bedding" => s.Bedding,
         "ZoneTop" => s.ZoneTop, "Clearance" => s.Clearance, "SlopeSoil" => s.SlopeSoil, "SlopeWr" => s.SlopeWr,
         "SlopeRock" => s.SlopeRock, "DepthLimit" => s.DepthLimit, "StationInterval" => s.StationInterval, "PaveCutExtra" => s.PaveCutExtra,
+        "ProfileHScale" => s.ProfileHScale, "JointAdjustDeg" => s.JointAdjustDeg,
+        "AbsorbDegDcip" => s.AbsorbDegDcip, "AbsorbDegSp" => s.AbsorbDegSp, "SnapTol" => s.SnapTol,
         _ => 0,
     };
 
@@ -658,29 +801,39 @@ internal sealed class PipePanel : UserControl
             case "DepthLimit": s.DepthLimit = Math.Clamp(v, 0, 50); break;
             case "StationInterval": s.StationInterval = Math.Clamp(v, 1, 200); break;
             case "PaveCutExtra": s.PaveCutExtra = Math.Clamp(v, 0, 2); break;
+            case "ProfileHScale": s.ProfileHScale = Math.Clamp(v, 50, 20000); break;
+            case "JointAdjustDeg": s.JointAdjustDeg = Math.Clamp(v, 0, 11.25); break;
+            case "AbsorbDegDcip": s.AbsorbDegDcip = Math.Clamp(v, 0, 5.625); break;
+            case "AbsorbDegSp": s.AbsorbDegSp = Math.Clamp(v, 0, 5.625); break;
+            case "SnapTol": s.SnapTol = Math.Clamp(v, 0, 1000); break;
         }
     }
 
-    private void ApplyStd()
+    /// <summary>칸의 값을 이 노선의 기준값에 저장한다(boxes = 기준값 칸 또는 평면 창의 매개변수 칸). 저장했으면 true.</summary>
+    private bool ApplyStd(Dictionary<string, TextBox> boxes)
     {
         var doc = AcadApp.DocumentManager.MdiActiveDocument;
-        if (doc == null || _routeData == null) { PipeCommands_Say("노선 없음 → [노선 만들기]"); return; }
+        if (doc == null || _routeData == null) { PipeCommands_Say("노선 없음 → [노선 만들기]"); return false; }
         // 창의 자료가 다른 도면 것이면 쓰지 않는다(도면을 바꾼 뒤 새로 고침이 안 됐을 때 — 검토 보통)
-        if (doc.Database.UnmanagedObject != _dataDb) { PipeCommands_Say("도면 바뀜 → [새로 고침] 뒤 다시"); return; }
+        if (doc.Database.UnmanagedObject != _dataDb) { PipeCommands_Say("도면 바뀜 → [새로 고침] 뒤 다시"); return false; }
         try
         {
             using (doc.LockDocument())
             {
                 var route = PipeStore.Load(doc.Database, _routeData.AlignHandle);
-                if (route == null) { PipeCommands_Say("노선 없음 → [새로 고침]"); return; }
-                foreach (var (key, _) in StdFields)
+                if (route == null) { PipeCommands_Say("노선 없음 → [새로 고침]"); return false; }
+                foreach (var (key, tb) in boxes)
                 {
-                    string t = _std[key].Text.Trim().Replace(',', '.');
+                    string t = tb.Text.Trim().Replace(',', '.');
                     if (double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) Put(route.Std, key, v);
                 }
-                route.Std.PaveVertical = _paveVert.IsChecked == true;
-                route.Std.OdEqualsDn = _odDn.IsChecked == true;
-                route.Std.Use = _dist.IsChecked == true ? PipeUse.Distribution : PipeUse.Transmission;
+                if (ReferenceEquals(boxes, _par)) route.Std.SpFabricate = _spFab.IsChecked == true;
+                if (ReferenceEquals(boxes, _std))
+                {
+                    route.Std.PaveVertical = _paveVert.IsChecked == true;
+                    route.Std.OdEqualsDn = _odDn.IsChecked == true;
+                    route.Std.Use = _dist.IsChecked == true ? PipeUse.Distribution : PipeUse.Transmission;
+                }
                 PipeStore.Save(doc.Database, route);
             }
             PipeLog.Line("[기준값] 적용");
@@ -690,9 +843,10 @@ internal sealed class PipePanel : UserControl
         {
             PipeCommands_Say("명령 중 → 끝낸 뒤 [적용]");
             PipeLog.Line("[기준값] 못 씀 — " + ex.Message);
-            return;
+            return false;
         }
         Refresh(true);
+        return true;
     }
 
     private static void PipeCommands_Say(string text) => Commands.PipeCommands.Say(text);
@@ -756,7 +910,7 @@ internal sealed class PipePanel : UserControl
         if (b == null) return d;
         d.SetRoute(route, b.Ctx.Plan.Length, b.Ctx.Plan.Deflections().Count, b.Ctx.Zones.Count, b.Notes);
         foreach (var (bs, deg, curve) in b.Ctx.Plan.Bends())
-            d.Bends.Add($"No.{StationPlan.Name(bs, route.Std.StationInterval)}  {(deg > 0 ? "좌" : "우")} {Math.Abs(deg):0.0}°  →  " + (curve ? "곡선" : Summary.FittingOf(deg)));
+            d.Bends.Add($"No.{StationPlan.Name(bs, route.Std.StationInterval)}  {(deg > 0 ? "좌" : "우")} {Math.Abs(deg):0.0}°  →  " + (curve ? "곡선" : (Summary.Fit(deg, route.PipeAt(bs), route.Std).Kind == Summary.FitKind.Over ? "⚠ " : "") + Summary.FitText(deg, route.PipeAt(bs), route.Std)));
         if (b.Ctx.Bore is { HasLayers: true } bore)
             d.StrataText = $"지층 = 보링공 {bore.Holes}: {string.Join(" · ", bore.Names.Where((_, k) => bore.Has[k]))}" + (bore.HasWater ? " · 지하수위" : b.Ctx.WaterTin != null ? " · 지하수위 면" : "");
         else
@@ -844,6 +998,17 @@ internal sealed class PipePanel : UserControl
                     _rDn.Text = rt.Runs[0].Pipe.Dn.ToString("0", CultureInfo.InvariantCulture);
                 }
             }
+            _staText.Text = $"간격 {rt.Std.StationInterval:0.##} m마다 눈금 · 이름(매개변수에서 바꿈)" + (rt.ExtraStations.Count > 0 ? $" · 더한 측점 {rt.ExtraStations.Count}곳" : "");
+            _staList.Children.Clear();
+            for (int i = 0; i < rt.ExtraStations.Count; i++)
+                _staList.Children.Add(DelRow(Sta(rt.ExtraStations[i]), "DHPIPESTA", D(("i", I(i))), "이 측점 지우기"));
+            _apptList.Children.Clear();
+            for (int i = 0; i < rt.Appts.Count; i++)
+            {
+                var ap = rt.Appts[i];
+                _apptList.Children.Add(DelRow($"{Sta(ap.Sta)}  {Appurtenance.NameOf(ap.Kind)}" + (ap.Auto ? " · 가이드안" : ""), "DHPIPEAPPTDEL", D(("i", I(i))), "이 밸브 지우기"));
+            }
+            if (rt.Appts.Count == 0) _apptList.Children.Add(new TextBlock { Text = "밸브 없음", Foreground = DhBrand.Sub });
             _teeList.Children.Clear();
             for (int i = 0; i < rt.Tees.Count; i++)
             {
@@ -865,6 +1030,7 @@ internal sealed class PipePanel : UserControl
                 _obstList.Children.Add(DelRow($"{Sta(o.Sta)}  {o.Kind} {size} · {top}", "DHPIPEOBSTDEL", D(("i", I(i))), "이 지장물 지우기"));
             }
             if (rt.Obstacles.Count > 1) _obstList.Children.Add(ClearAll("DHPIPEOBSTDEL", D(("what", "A"))));
+            if (rt.Obstacles.Count == 0) _obstList.Children.Add(new TextBlock { Text = "지장물 없음", Foreground = DhBrand.Sub });
             for (int i = 0; i < rt.Strata.Count; i++)
             {
                 var p = rt.Strata[i];
@@ -893,6 +1059,9 @@ internal sealed class PipePanel : UserControl
         try
         {
             foreach (var (key, _) in StdFields) _std[key].Text = Get(s, key).ToString("0.##", CultureInfo.InvariantCulture);
+            foreach (var (key, tb) in _par) tb.Text = Get(s, key).ToString("0.##", CultureInfo.InvariantCulture);
+            _snapOn.IsChecked = s.BendSnap; _snapOff.IsChecked = !s.BendSnap;
+            _spFab.IsChecked = s.SpFabricate;
             _paveVert.IsChecked = s.PaveVertical;
             _odDn.IsChecked = s.OdEqualsDn;
             _dist.IsChecked = s.Use == PipeUse.Distribution;
