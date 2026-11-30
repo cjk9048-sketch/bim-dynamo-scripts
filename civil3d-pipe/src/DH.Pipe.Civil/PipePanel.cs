@@ -582,12 +582,12 @@ internal sealed class PipePanel : UserControl
         var box = new Border
         {
             Child = line, Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(3), Cursor = System.Windows.Input.Cursors.Hand,
-            Background = sel ? new SolidColorBrush(Color.FromArgb(40, 0, 120, 140)) : Brushes.Transparent, ToolTip = (row.Ok ? "정상 — " : "조정 필요 — ") + row.Note + " · 누르면 그 자리로",
+            Background = sel ? new SolidColorBrush(Color.FromArgb(40, 0, 120, 140)) : Brushes.Transparent, ToolTip = (row.Ok ? "정상 — " : "조정 필요 — ") + row.Note + (row.Vertical ? " · 누르면 종단도의 그 자리로" : " · 누르면 평면의 그 굽은 점으로") + "(주황 고리로 표시)",
         };
         box.MouseLeftButtonUp += (_, _) =>
         {
             _selBendSta = row.Sta; _selBendVertical = row.Vertical;
-            Send("DHPIPEBENDGO", D(("sta", row.Sta.ToString("0.###", CultureInfo.InvariantCulture))));
+            Send("DHPIPEBENDGO", D(("sta", row.Sta.ToString("0.###", CultureInfo.InvariantCulture)), ("v", row.Vertical ? "Y" : "N")));
         };
         return box;
     }

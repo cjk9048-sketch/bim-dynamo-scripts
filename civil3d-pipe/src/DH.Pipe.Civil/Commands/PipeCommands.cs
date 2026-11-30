@@ -638,7 +638,11 @@ public sealed class PipeCommands
             route.Appts = route.Appts.OrderBy(x => x.Sta).ToList();
             PipeStore.Save(db, route);
             try { Ops.DrawMarks(doc, route); } catch { }
+            // ★[JACK 1130 «단추를 누르고 종단에 찍으면 바로 반영되게»] 찍을 때마다 종단도(기호 · 라벨)를 바로 다시 그리고 화면을 새로 고친다 — 명령이 끝나기를 기다리지 않는다
+            try { ProfileMarks.Draw(doc, route); } catch (System.Exception ex) { PipeLog.Line("[밸브] 종단 다시 그리기 — " + ex.Message); }
+            try { doc.TransactionManager.QueueForGraphicsFlush(); doc.TransactionManager.FlushGraphics(); doc.Editor.UpdateScreen(); } catch { }
             n++;
+            doc.Editor.WriteMessage($"\n{Appurtenance.NameOf(kind)} No.{StationPlan.Name(s.Value, route.Std.StationInterval)} 넣음");
         }
         if (n > 0) Say($"{Appurtenance.NameOf(kind)} {n}곳 넣음 · 부속 모두 {route.Appts.Count}");
     });
@@ -953,32 +957,48 @@ public sealed class PipeCommands
         Say(msg + (log.Length > 0 ? "\n" + log.ToString().TrimEnd() : ""));
     }
 
-    /// <summary>곡관 목록에서 고른 곡관의 자리(종단도)로 화면을 옮긴다.</summary>
+    /// <summary>
+    /// 곡관의 자리와 둘레 범위 — ★[JACK 1130 «수평곡관이면 평면에서 · 수직곡관이면 종단에서 해당 측점이 화면에서 어떤 거라는 게 보이게»]
+    /// 수평 = 평면의 굽은 점 · 수직 = 종단도의 그 PVI(관 가운데 높이).
+    /// </summary>
+    private static (Point3d At, Extents3d Ext, double R)? BendSpot(Document doc, RouteData route, double sta, bool vertical)
+    {
+        var db = doc.Database;
+        var b = RouteBuilder.Build(db, route, needProfile: vertical);
+        double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
+        double sv = Math.Clamp(sta, b.S0, b.S1);
+        if (!vertical)
+        {
+            var p = b.Ctx.Plan.PointAt(Math.Clamp(sta, 0, b.Ctx.Plan.Length));
+            return (new Point3d(p.X, p.Y, 0), new Extents3d(new Point3d(p.X - 60 * f, p.Y - 40 * f, 0), new Point3d(p.X + 60 * f, p.Y + 40 * f, 0)), 5 * f);
+        }
+        using var tr = db.TransactionManager.StartTransaction();
+        foreach (ObjectId vid in Ops.ProfileViews(db, route))
+        {
+            var pv = (Autodesk.Civil.DatabaseServices.ProfileView)tr.GetObject(vid, OpenMode.ForRead);
+            double st = b.StaBase + sv;
+            if (st < pv.StationStart - 1e-6 || st > pv.StationEnd + 1e-6) continue;
+            double z = b.Ctx.Profile.IsEmpty ? b.Ground.At(sv) : b.Ctx.Profile.At(sv) + route.PipeAt(sv).Od / 2;
+            double x = 0, y = 0;
+            if (!pv.FindXYAtStationAndElevation(st, Math.Clamp(z, pv.ElevationMin, pv.ElevationMax), ref x, ref y)) continue;
+            tr.Commit();
+            return (new Point3d(x, y, 0), new Extents3d(new Point3d(x - 70 * f, y - 45 * f, 0), new Point3d(x + 70 * f, y + 75 * f, 0)), 4 * f);
+        }
+        tr.Commit();
+        return null;
+    }
+
+    /// <summary>곡관 목록에서 고른 곡관으로 화면을 옮기고(수평 = 평면 · 수직 = 종단도) 그 자리에 표시를 남긴다.</summary>
     [CommandMethod("DH_PIPE", "DHPIPEBENDGO", CommandFlags.Modal)]
     public void BendGo() => Run("곡관 자리로", doc =>
     {
-        var db = doc.Database;
         var route = NeedRoute(doc);
         if (ArgNum("sta") is not double sta) return;
-        var b = RouteBuilder.Build(db, route, needProfile: false);
-        double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
-        Extents3d? ext = null;
-        using (var tr = db.TransactionManager.StartTransaction())
-        {
-            foreach (ObjectId vid in Ops.ProfileViews(db, route))
-            {
-                var pv = (Autodesk.Civil.DatabaseServices.ProfileView)tr.GetObject(vid, OpenMode.ForRead);
-                double st = b.StaBase + sta;
-                if (st < pv.StationStart - 1e-6 || st > pv.StationEnd + 1e-6) continue;
-                double x = 0, y = 0;
-                if (!pv.FindXYAtStationAndElevation(st, Math.Clamp(b.Ground.At(Math.Clamp(sta, b.S0, b.S1)), pv.ElevationMin, pv.ElevationMax), ref x, ref y)) continue;
-                ext = new Extents3d(new Point3d(x - 70 * f, y - 45 * f, 0), new Point3d(x + 70 * f, y + 75 * f, 0));
-                break;
-            }
-            tr.Commit();
-        }
-        if (ext == null) { Say("종단도에 그 측점 없음 → [종단 만들기]"); return; }
-        ZoomTo(doc, ext);
+        bool vertical = Arg("v") == "Y";
+        var spot = BendSpot(doc, route, sta, vertical);
+        if (spot == null) { Say("종단도에 그 측점 없음 → [종단 만들기]"); return; }
+        ZoomTo(doc, spot.Value.Ext);
+        PipePreview.Mark(spot.Value.At.X, spot.Value.At.Y, spot.Value.R);
     });
 
     /// <summary>곡관 목록에서 고른 곡관을 자동 조정 — mode M = 각 맞춤(수직: PVI 높이 · 수평: 굽은 점 옮기기) · S = 단관 넣어 둘로(수평).</summary>
@@ -993,6 +1013,8 @@ public sealed class PipeCommands
         {
             if (split) throw new InvalidOperationException("수직곡관은 [각 맞춤]만 — 단관으로 나누려면 PVI 를 하나 더 넣어 끌기");
             Say(Ops.FixVerticalBend(doc, route, sta));
+            // 고친 뒤의 자리에 표시를 다시(PVI 가 위 · 아래로 옮겨졌다)
+            if (BendSpot(doc, route, sta, true) is { } sp) PipePreview.Mark(sp.At.X, sp.At.Y, sp.R);
             return;
         }
         var b = RouteBuilder.Build(db, route, needProfile: false);
@@ -1000,6 +1022,13 @@ public sealed class PipeCommands
         for (int k = 1; k + 1 < b.Ctx.Plan.Pts.Count; k++) if (Math.Abs(b.Ctx.Plan.Cum[k] - sta) < 0.05) vtx = k;
         if (vtx < 0) throw new InvalidOperationException("그 자리에 굽은 점 없음");
         Say(split ? PlanOps.SplitAt(doc, route, vtx) : PlanOps.MoveFix(doc, route, vtx));
+        // 고친 뒤의 굽은 점에 표시를 다시(옮겼으면 새 자리 · 나눴으면 첫 굽은 점)
+        try
+        {
+            var pts = PlanOps.Vertices(db, route);
+            if (vtx < pts.Count) PipePreview.Mark(pts[vtx].X, pts[vtx].Y, 5 * Math.Max(1, route.Std.ProfileHScale) / 1000.0);
+        }
+        catch { }
     });
 
     /// <summary>배치탭 «평면 꾸미기» 창 — 종평면도의 평면에 위성사진 · 측점 라벨을 보일지(탭을 다시 만들지 않는다).</summary>

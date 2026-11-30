@@ -635,20 +635,35 @@ internal static class Ops
 
     /// <summary>밸브 · 소화전 기호의 색 — 제수 파랑(5) · 공기 청록(4) · 이토 초록(3) · 소화전 빨강(1).</summary>
     internal static short ApptColor(ApptKind k) => k switch { ApptKind.GateValve => 5, ApptKind.AirValve => 4, ApptKind.Drain => 3, _ => 1 };
-    internal static string ApptTag(ApptKind k) => k switch { ApptKind.AirValve => "AV", ApptKind.Drain => "DV", ApptKind.GateValve => "GV", _ => "FH" };
+    /// <summary>기호 안의 글 — JACK 1130: 제수밸브 J · 공기밸브 A · 이토밸브 D · 소화전 火.</summary>
+    internal static string ApptTag(ApptKind k) => k switch { ApptKind.AirValve => "A", ApptKind.Drain => "D", ApptKind.GateValve => "J", _ => "火" };
 
-    /// <summary>밸브 · 소화전 기호: 종류 색의 굵은 고리(폭 있는 폴리선 두 반원) + 가는 바깥 테. 글(약호)은 부르는 쪽이 고리 안에 쓴다.</summary>
-    internal static List<Entity> ApptRing(Point3d at, double f, ApptKind kind)
+    /// <summary>
+    /// 밸브 · 소화전 기호 — ★[JACK 1130 «코드표 도면 안의 블록을 그대로 사용 · 원형 안에 기호 · 원형이 없는 블록은 꼭 원형을 넣어서»]
+    /// 지하시설물 상수도 코드표의 블록(제수 SA200 · 공기 SA203 · 이토 SA202 · 소화전 SA119-1)을 원(반지름 2.9 mm) 안에 맞춰 넣는다.
+    /// 블록에 원이 들어 있으면(공기 · 소화전) 그 원이 테두리, 없으면(제수 · 이토) 빨간 원을 둘러 준다. 블록을 못 들이면 원 + 글자(J · A · D · 火).
+    /// </summary>
+    internal static List<Entity> ApptRing(Database db, Point3d at, double f, ApptKind kind)
     {
-        short color = ApptColor(kind);
-        double rOut = 2.9 * f, rIn = 2.35 * f, rm = (rOut + rIn) / 2;      // 고리는 얇게(흑백으로 찍어도 안의 약호가 읽히게)
-        var ring = new Polyline();
-        ring.AddVertexAt(0, new Point2d(at.X - rm, at.Y), 1, rOut - rIn, rOut - rIn);
-        ring.AddVertexAt(1, new Point2d(at.X + rm, at.Y), 1, rOut - rIn, rOut - rIn);
-        ring.Closed = true;
-        ring.ColorIndex = color;
-        var edge = new Circle(at, Vector3d.ZAxis, rOut + 0.5 * f) { ColorIndex = color };
-        return new List<Entity> { ring, edge };
+        // 블록 이름 · 블록 안 그림의 가운데 · 가운데에서 가장 먼 점까지 · 원이 들어 있는가
+        var (name, cx, cy, half, hasCircle) = kind switch
+        {
+            ApptKind.GateValve => ("SA200", 0.0, 0.0, 0.90, false),
+            ApptKind.AirValve => ("SA203", 0.0, 0.0, 0.75, true),
+            ApptKind.Drain => ("SA202", -0.41, 0.21, 0.78, false),
+            _ => ("SA119-1", 0.0, 0.0, 1.35, true),
+        };
+        double rad = 2.9 * f, sc = (hasCircle ? rad : rad * 0.80) / half;
+        var res = new List<Entity>();
+        ObjectId bid = ProfileStyles.CodeBlock(db, name);
+        if (!bid.IsNull) res.Add(new BlockReference(new Point3d(at.X - cx * sc, at.Y - cy * sc, 0), bid) { ScaleFactors = new Scale3d(sc) });
+        if (!hasCircle || bid.IsNull) res.Add(new Circle(at, Vector3d.ZAxis, rad) { ColorIndex = 1 });
+        if (bid.IsNull)
+        {
+            var t = new DBText { TextString = ApptTag(kind), Height = 2.6 * f, Position = at, HorizontalMode = TextHorizontalMode.TextCenter, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at, ColorIndex = 1 };
+            res.Add(t);
+        }
+        return res;
     }
 
     /// <summary>종단뷰(모든 장)와 그 곡관 라벨 · 띠 표 · 가이드를 지운다(다시 만들 때 — 종단 · PVI 는 그대로).</summary>
@@ -1116,15 +1131,17 @@ internal static class Ops
         {
             var p = plan.PointAt(a.Sta);
             var r = plan.RightAt(a.Sta);
-            string tag = a.Kind switch { ApptKind.AirValve => "AV", ApptKind.Drain => "DV", ApptKind.GateValve => "GV", _ => "FH" };
+            string tag = ApptTag(a.Kind);
             string key = "apt:" + a.Id;
             var mv = MoveOf(key);
             var q = new Point3d(p.X - r.X * 12 * f, p.Y - r.Y * 12 * f, 0) + mv;
             Put(new Line(new Point3d(p.X, p.Y, 0), q));
             // ★[JACK 1130 «시설물 블록도 형편없으니 꾸미고»] 종류 색의 고리(바깥 2.9 · 안 2.35) + 가는 바깥 테 — 범례 · 종단의 기호와 같은 꼴
-            { var ring = ApptRing(q, f, a.Kind); foreach (var e in ring) Put(e); }
-            TextAt(q, 1.8 * f, Fmt("Appt", new() { ["약호"] = tag, ["이름"] = Appurtenance.NameOf(a.Kind), ["측점"] = StationPlan.Name(a.Sta, iv) }),
-                Math.Atan2(r.X, -r.Y), TextHorizontalMode.TextCenter, key, q - mv);          // 원 안의 글도 진행 방향으로
+            { var ring = ApptRing(db, q, f, a.Kind); foreach (var e in ring) Put(e); }
+            // 기호(블록)는 원 안에 · 약호 글(J · A · D · 火)은 원 바깥(노선 반대쪽)에 — 이 글을 옮기면 기호 · 가지가 따라간다
+            var qt = new Point3d(q.X - r.X * 5.6 * f, q.Y - r.Y * 5.6 * f, 0);
+            TextAt(qt, 2.4 * f, Fmt("Appt", new() { ["약호"] = tag, ["이름"] = Appurtenance.NameOf(a.Kind), ["측점"] = StationPlan.Name(a.Sta, iv) }),
+                Math.Atan2(r.X, -r.Y), TextHorizontalMode.TextCenter, key, qt - mv);          // 원 안의 글도 진행 방향으로
         }
         // 원본이 없어진 라벨의 «옮긴 기록»은 정리한다(기획서 5.7 고아 라벨)
         var orphans = moves.Keys.Where(k => !seen.Contains(k)).ToList();

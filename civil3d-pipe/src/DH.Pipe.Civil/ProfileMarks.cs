@@ -80,6 +80,19 @@ internal static class ProfileMarks
             ObjectId pipeProfile = CivilUtil.FromHandle(db, route.PipeProfileHandle);
             foreach (var old in _pipeOf.Where(kv => kv.Value == pipeProfile || kv.Key.IsErased).Select(kv => kv.Key).ToList()) _pipeOf.Remove(old);
             int total = 0;
+            // ★[JACK 1130 «밸브가 들어갔으면 해당 라벨도 · 라벨 정렬도 맞춰서 다시»] 밸브 · 소화전도 곡관과 같은 지시선 라벨로 — 같은 부채꼴 정렬에 함께 넣는다
+            //   선반 위 = 이름(글자 사이 띄움) · 아래 = 규격(없으면 관경) · 색 = 종류 색
+            var apptColor = new Dictionary<BendMark, short>();
+            var labelMarks = new List<BendMark>(marks);
+            foreach (var ap in route.Appts)
+            {
+                var pipeL = route.PipeAt(Math.Clamp(ap.Sta, b.S0, b.S1));
+                string spec = string.IsNullOrWhiteSpace(ap.Spec) ? $"D={pipeL.Dn}" : ap.Spec;
+                var am = new BendMark(ap.Sta, false, 0, Array.Empty<double>(), DH.Pipe.Core.Model.Appurtenance.NameOf(ap.Kind), spec, pipeL.Dn);
+                labelMarks.Add(am);
+                apptColor[am] = Ops.ApptColor(ap.Kind);
+            }
+            labelMarks = labelMarks.OrderBy(m => m.Sta).ThenBy(m => m.Pieces.Length == 0 ? 2 : m.Vertical ? 1 : 0).ToList();
             // 평면 조각(장마다) → 모형 좌표 테두리: 평면 위의 가상 경계 · 장마다의 키맵에 쓴다
             double planBand = Ops.PlanBandMm(route);
             var sheetPieces = views.Select(v => DH.Pipe.Core.Draw.PlanStrip.Cut(b.Ctx.Plan, v.StationStart - b.StaBase, v.StationEnd - b.StaBase, Math.Max(1, route.Std.ProfileHScale), planBand, Ops.PlanRule())).ToList();
@@ -227,7 +240,7 @@ internal static class ProfileMarks
                 }
                 // 범례 — ★[JACK 1130 범례 샘플 스샷 «여기에 소화전도 추가»] «명 칭 | 기 호» 표: 관로 · 제수밸브 · 공기밸브 · 이토밸브 · 소화전(+ 지장물이 있으면)
                 {
-                    var items = new List<(string Name, string Tag, short Color)> { ("관 로", "", 4), ("제 수 밸 브", "GV", 5), ("공 기 밸 브", "AV", 4), ("이 토 밸 브", "DV", 3), ("소 화 전", "FH", 1) };
+                    var items = new List<(string Name, string Tag, short Color)> { ("관 로", "", 4), ("제 수 밸 브", "J", 5), ("공 기 밸 브", "A", 4), ("이 토 밸 브", "D", 3), ("소 화 전", "火", 1) };
                     if (route.Obstacles.Count > 0) items.Add(("지 장 물", "*", 6));
                     double tL = colL + 12, tR = colR - 12, tM = tL + (tR - tL) * 0.56, headH = 12;
                     double tTop = keyB - 6 - 12 - 8, rowH = Math.Min(15, (tTop - headH - (legB + 8)) / items.Count), tBot = tTop - headH - rowH * items.Count;
@@ -255,9 +268,8 @@ internal static class ProfileMarks
                         else if (tag == "*") Put(new Ellipse(new Point3d(xc, ym, 0), Vector3d.ZAxis, new Vector3d(G(4.5), 0, 0), 0.55, 0, 2 * Math.PI), lineLay, color);
                         else
                         {
-                            var kindL = tag switch { "AV" => DH.Pipe.Core.Model.ApptKind.AirValve, "DV" => DH.Pipe.Core.Model.ApptKind.Drain, "GV" => DH.Pipe.Core.Model.ApptKind.GateValve, _ => DH.Pipe.Core.Model.ApptKind.Hydrant };
-                            foreach (var e in Ops.ApptRing(new Point3d(xc, ym, 0), f * 1.25, kindL)) { short c2 = (short)e.ColorIndex; Put(e, lineLay, c2); }
-                            Text(new Point3d(xc, ym, 0), tag, 0, TextHorizontalMode.TextCenter, Ops.ApptColor(kindL), 2.2);
+                            var kindL = tag switch { "A" => DH.Pipe.Core.Model.ApptKind.AirValve, "D" => DH.Pipe.Core.Model.ApptKind.Drain, "J" => DH.Pipe.Core.Model.ApptKind.GateValve, _ => DH.Pipe.Core.Model.ApptKind.Hydrant };
+                            foreach (var e in Ops.ApptRing(db, new Point3d(xc, ym, 0), f * 1.25, kindL)) { short c2 = e is BlockReference ? (short)256 : (short)1; Put(e, lineLay, c2); }
                         }
                     }
                 }
@@ -330,8 +342,7 @@ internal static class ProfileMarks
                 double zc = b.Ctx.Profile.At(sv) + pipeA.Od / 2, ax = 0, ay = 0, gx2 = 0, gy2 = 0;
                 if (!pv.FindXYAtStationAndElevation(b.StaBase + sv, Math.Clamp(zc, pv.ElevationMin, pv.ElevationMax), ref ax, ref ay)) continue;
                 var at3 = new Point3d(ax, ay, 0);
-                foreach (var e in Ops.ApptRing(at3, f, ap.Kind)) { short c = (short)e.ColorIndex; Put(e, lineLay, c); }
-                Text(at3, Ops.ApptTag(ap.Kind), 0, TextHorizontalMode.TextCenter, Ops.ApptColor(ap.Kind), 1.8);
+                foreach (var e in Ops.ApptRing(db, at3, f, ap.Kind)) { short c = e is BlockReference ? (short)256 : (short)1; Put(e, lineLay, c); }
                 if (pv.FindXYAtStationAndElevation(b.StaBase + sv, Math.Clamp(b.Ground.At(sv), pv.ElevationMin, pv.ElevationMax), ref gx2, ref gy2) && gy2 > ay + 3.3 * f)
                     Put(new Line(new Point3d(ax, ay + 3.3 * f, 0), new Point3d(ax, gy2, 0)), lineLay, Ops.ApptColor(ap.Kind));
             }
@@ -339,7 +350,7 @@ internal static class ProfileMarks
             // ── 곡관 라벨. 같은 자리(수평 · 수직이 한 측점)의 곡관은 지시선 하나에서 위아래로 갈라 적는다(JACK 1130 «1개 지시선에서 위아래로 분기»).
             //    가까운 라벨끼리는 선반이 겹치지 않게 지시선을 한 단씩 더 높이 세운다(«겹치지 않게 알아서 간격을 위아래로»).
             var groups = new List<List<BendMark>>();
-            foreach (var m in marks)
+            foreach (var m in labelMarks)
             {
                 if (!InView(Math.Clamp(m.Sta, b.S0, b.S1))) continue;
                 if (groups.Count > 0 && Math.Abs(groups[^1][0].Sta - m.Sta) < 0.5) groups[^1].Add(m);
@@ -446,13 +457,13 @@ internal static class ProfileMarks
                 {
                     var m = grp[q];
                     double ty = lows[k] + Step * q * f;
-                    short color = (short)(m.Vertical ? 3 : 256);
+                    short color = apptColor.TryGetValue(m, out short ac) ? ac : (short)(m.Vertical ? 3 : 256);
                     double len = (m.Pieces.Length > 1 ? 44 : 33) * f;
                     Put(new Line(new Point3d(x, ty, 0), new Point3d(x + len * ax, ty + len * ay, 0)), lineLay);
                     // 선반 위 = 종류(글자 사이를 띄운다) · 아래 = 규격
                     Text(new Point3d(x + 4 * f * ax + 2.3 * f * ux, ty + 4 * f * ay + 2.3 * f * uy, 0), string.Join(" ", m.Title.ToCharArray()), rot, mode, color);
                     Text(new Point3d(x + 3 * f * ax - 2.3 * f * ux, ty + 3 * f * ay - 2.3 * f * uy, 0), m.Text, rot, mode, color);
-                    n++;
+                    if (m.Pieces.Length > 0) n++;          // 돌려주는 수 = 곡관 라벨 수(밸브 라벨은 세지 않는다)
                 }
             }
 

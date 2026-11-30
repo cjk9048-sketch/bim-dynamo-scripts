@@ -53,6 +53,64 @@ internal static class PipePreview
         ClearCore();
     }
 
+    private static readonly List<object> _mark = new();
+
+    /// <summary>
+    /// 목록에서 고른 곡관의 자리 표시(JACK 1130 «목록에서 선택한 게 화면에서 어떤 거다 라는 걸 표현») — 주황 겹원 + 십자. 도면 자료는 안 건드린다(임시 그림).
+    /// 다른 곡관을 고르거나 <see cref="ClearMark"/> 를 부를 때까지 남는다(화면을 옮겨도 그대로).
+    /// </summary>
+    internal static void Mark(double x, double y, double r)
+    {
+        ClearMark();
+        MarkCore(x, y, r);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void MarkCore(double x, double y, double r)
+    {
+        try
+        {
+            var at = new Point3d(x, y, 0);
+            void Put(Drawable d)
+            {
+                TransientManager.CurrentTransientManager.AddTransient(d, TransientDrawingMode.Main, 128, new IntegerCollection());
+                _mark.Add(d);
+            }
+            // 굵은 고리(폭 있는 폴리선) + 바깥 가는 원 + 네 방향 눈금
+            var ring = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+            ring.AddVertexAt(0, new Point2d(x - r, y), 1, r * 0.14, r * 0.14);
+            ring.AddVertexAt(1, new Point2d(x + r, y), 1, r * 0.14, r * 0.14);
+            ring.Closed = true; ring.ColorIndex = 30;
+            Put(ring);
+            Put(new Circle(at, Vector3d.ZAxis, r * 1.45) { ColorIndex = 2 });
+            foreach (var (dx, dy) in new[] { (1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0) })
+                Put(new Line(new Point3d(x + dx * r * 1.45, y + dy * r * 1.45, 0), new Point3d(x + dx * r * 2.3, y + dy * r * 2.3, 0)) { ColorIndex = 2 });
+            AcadApp.DocumentManager.MdiActiveDocument?.Editor.UpdateScreen();
+        }
+        catch (System.Exception ex) { PipeLog.Line("[표시] " + ex.Message); }
+    }
+
+    internal static void ClearMark()
+    {
+        if (_mark.Count == 0) return;
+        ClearMarkCore();
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void ClearMarkCore()
+    {
+        try
+        {
+            foreach (Drawable d in _mark)
+            {
+                try { TransientManager.CurrentTransientManager.EraseTransient(d, new IntegerCollection()); } catch { }
+                try { d.Dispose(); } catch { }
+            }
+            _mark.Clear();
+        }
+        catch { _mark.Clear(); }
+    }
+
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private static void ClearCore()
     {

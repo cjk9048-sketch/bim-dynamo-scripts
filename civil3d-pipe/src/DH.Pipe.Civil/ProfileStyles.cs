@@ -96,6 +96,52 @@ internal static class ProfileStyles
         catch (System.Exception ex) { PipeLog.Line("[스타일] 축척 화살표 블록 못 들임 — " + ex.Message); return ObjectId.Null; }
     }
 
+    private static readonly HashSet<string> _codeMissing = new();
+
+    /// <summary>
+    /// 지하시설물 상수도 코드표의 블록(SA200 제수밸브 · SA203 공기밸브 · SA202 이토밸브 · SA119-1 소화전 …) — JACK 1130 «붙임2 지하시설물 상수도코드표.dwg 안의 블록을 그대로 사용».
+    /// 도면에 없으면 DLL 안의 코드표 도면에서 그 블록만 들인다. 못 들이면 Null.
+    /// </summary>
+    internal static ObjectId CodeBlock(Database db, string name)
+    {
+        try
+        {
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                ObjectId have = bt.Has(name) ? bt[name] : ObjectId.Null;
+                tr.Commit();
+                if (!have.IsNull) return have;
+            }
+            if (_codeMissing.Contains(name)) return ObjectId.Null;
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "DH.Pipe.WaterCodes.dwg");
+            using (var rs = typeof(ProfileStyles).Assembly.GetManifestResourceStream("DH.Pipe.WaterCodes.dwg"))
+            {
+                if (rs == null) { _codeMissing.Add(name); return ObjectId.Null; }
+                try { using var fs = new System.IO.FileStream(path, System.IO.FileMode.Create, System.IO.FileAccess.Write); rs.CopyTo(fs); }
+                catch (System.IO.IOException) { }                 // 다른 Civil 이 잡고 있으면 있는 파일을 그대로 읽는다
+            }
+            using var src = new Database(false, true);
+            src.ReadDwgFile(path, System.IO.FileShare.Read, true, "");
+            var ids = new ObjectIdCollection();
+            using (var trS = src.TransactionManager.StartTransaction())
+            {
+                var btS = (BlockTable)trS.GetObject(src.BlockTableId, OpenMode.ForRead);
+                if (btS.Has(name)) ids.Add(btS[name]);
+                trS.Commit();
+            }
+            if (ids.Count == 0) { _codeMissing.Add(name); PipeLog.Line($"[스타일] 코드표에 블록 «{name}» 없음"); return ObjectId.Null; }
+            var map = new IdMapping();
+            db.WblockCloneObjects(ids, db.BlockTableId, map, DuplicateRecordCloning.Ignore, false);
+            using var tr2 = db.TransactionManager.StartTransaction();
+            var bt2 = (BlockTable)tr2.GetObject(db.BlockTableId, OpenMode.ForRead);
+            ObjectId got = bt2.Has(name) ? bt2[name] : ObjectId.Null;
+            tr2.Commit();
+            return got;
+        }
+        catch (System.Exception ex) { _codeMissing.Add(name); PipeLog.Line($"[스타일] 코드표 블록 «{name}» 못 들임 — {ex.Message}"); return ObjectId.Null; }
+    }
+
     /// <summary>그 노선의 종단뷰 · 지반 종단 · 설계 종단에 우리 스타일을 입힌다(이미 만든 것에도).</summary>
     internal static void Apply(Database db, DH.Pipe.Core.Model.RouteData route)
     {

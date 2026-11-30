@@ -64,6 +64,7 @@
     <EmbeddedResource Include="$(GradingSrc)Resources\DohwaLogo.png" Link="Resources\DohwaLogo.png" />
     <EmbeddedResource Include="Resources\ReleaseNotes.txt" LogicalName="DH.Pipe.ReleaseNotes.txt" />
     <EmbeddedResource Include="Resources\ScaleBanner.dwg" LogicalName="DH.Pipe.ScaleBanner.dwg" />
+    <EmbeddedResource Include="Resources\WaterCodes.dwg" LogicalName="DH.Pipe.WaterCodes.dwg" />
   </ItemGroup>
 
   <!-- 빌드 결과를 번들 폴더에 곧바로(Release 만) — OutDir 의 DLL 을 통째로(이름 목록을 손으로 적지 않는다) -->
