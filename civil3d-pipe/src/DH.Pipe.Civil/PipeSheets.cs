@@ -26,6 +26,10 @@ internal sealed class SheetInput
     /// <summary>평면 및 종단면도(한 장에 위 평면 · 아래 종단).</summary>
     public bool PlanProf { get; set; } = true;
     public bool Xsec { get; set; } = true;
+    /// <summary>종평면도의 평면에 위성사진 · 배경 영상을 보인다(배치탭 «평면 꾸미기» 창).</summary>
+    public bool ShowImage { get; set; } = true;
+    /// <summary>종평면도의 평면에 측점 · 평면 라벨을 보인다.</summary>
+    public bool ShowMarks { get; set; } = true;
 
     internal const string Key = "SHEET";
     internal static SheetInput Load(Database db) => PipeJson.Load<SheetInput>(PipeStore.GetText(db, Key)) ?? new SheetInput();
@@ -108,6 +112,57 @@ internal static class PipeSheets
     }
 
     /// <summary>우리 탭들(배치의 표식으로 알아본다 — 이름이 아니라). 표식 = 종류 · 노선 손잡이 · 판 · 임시(1/0) · 만든 때.</summary>
+    /// <summary>그 이름의 배치탭이 우리 «평면 및 종단면도» 탭이면 그 노선의 선형 손잡이 · 아니면 빈 글.</summary>
+    internal static string PlanProfRouteOf(Database db, string tabName)
+        => OurTabs(db).FirstOrDefault(t => t.Kind == Kind.PlanProf && !t.Temp && string.Equals(t.Name, tabName, StringComparison.OrdinalIgnoreCase))?.Route ?? "";
+
+    /// <summary>
+    /// ★[JACK 1130 «위성사진을 배치탭의 종평면도에서 보이게 할지 말지»] 그 노선의 종평면도 탭들에서 평면 뷰포트(돌려 놓은 뷰포트)의 레이어를 얼리고 녹인다 —
+    /// 위성사진 · 배경 영상(모형의 영상 객체가 놓인 레이어) · 측점 · 평면 라벨(그 노선의 평면 표시 레이어). 탭을 다시 만들지 않는다.
+    /// 돌려줌 = 손댄 평면 뷰포트 수.
+    /// </summary>
+    internal static int ApplyDeco(Database db, RouteData route, SheetInput inp, System.Text.StringBuilder? log = null)
+    {
+        int n = 0;
+        using var tr = db.TransactionManager.StartTransaction();
+        var img = new HashSet<ObjectId>();
+        foreach (ObjectId id in (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead))
+        {
+            string dxf = id.ObjectClass.DxfName ?? "";
+            if (dxf == "IMAGE" || dxf.Contains("RASTER", StringComparison.OrdinalIgnoreCase) || dxf == "GEOMAPIMAGE")
+                try { img.Add(((Entity)tr.GetObject(id, OpenMode.ForRead)).LayerId); } catch { }
+        }
+        var marks = new HashSet<ObjectId>();
+        var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+        string markName = PipeLayers.MarkOf(route);
+        if (lt.Has(markName)) marks.Add(lt[markName]);
+        img.Remove(db.Clayer); marks.Remove(db.Clayer);
+        foreach (var t in OurTabs(db).Where(t => t.Kind == Kind.PlanProf && !t.Temp && t.Route == route.AlignHandle))
+        {
+            var lo = (Layout)tr.GetObject(t.Id, OpenMode.ForRead);
+            foreach (ObjectId id in (BlockTableRecord)tr.GetObject(lo.BlockTableRecordId, OpenMode.ForRead))
+            {
+                if (id.ObjectClass.DxfName != "VIEWPORT") continue;
+                var vp = (Viewport)tr.GetObject(id, OpenMode.ForRead);
+                if (vp.Number == 1 || (Math.Abs(vp.ViewTarget.X) + Math.Abs(vp.ViewTarget.Y) < 1e-9 && Math.Abs(vp.TwistAngle) < 1e-12)) continue;      // 종이 뷰포트 · 종단(모형 장) 뷰포트
+                vp.UpgradeOpen();
+                void Set(HashSet<ObjectId> ids, bool show)
+                {
+                    if (ids.Count == 0) return;
+                    var c = new ObjectIdCollection(ids.ToArray());
+                    try { vp.ThawLayersInViewport(c.GetEnumerator()); } catch { }
+                    if (!show) try { vp.FreezeLayersInViewport(c.GetEnumerator()); } catch (System.Exception ex) { log?.AppendLine("  레이어 얼리기 — " + ex.Message); }
+                }
+                Set(img, inp.ShowImage);
+                Set(marks, inp.ShowMarks);
+                n++;
+            }
+        }
+        tr.Commit();
+        log?.AppendLine($"  평면 꾸미기: 평면 뷰포트 {n} · 영상 레이어 {img.Count}({(inp.ShowImage ? "보임" : "숨김")}) · 평면 표시 {(inp.ShowMarks ? "보임" : "숨김")}");
+        return n;
+    }
+
     private static List<Tab> OurTabs(Database db)
     {
         var l = new List<Tab>();
@@ -894,7 +949,7 @@ internal static class PipeSheets
                                     for (int q = 0; q < np; q++) t += wMm[q] + (Math.Abs(dIn[q]) + Math.Abs(dOut[q])) * lean + (q > 0 ? gapMm : 0);
                                     return t;
                                 }
-                                double gapUse = 9, leanUse = 1, room = plx1 - plx0;
+                                double gapUse = 14, leanUse = 1, room = plx1 - plx0;
                                 if (np > 0 && Total(gapUse, 1) > room) gapUse = Math.Max(3, gapUse - (Total(gapUse, 1) - room) / Math.Max(1, np - 1));
                                 if (np > 0 && Total(gapUse, 1) > room)
                                 {
@@ -903,20 +958,30 @@ internal static class PipeSheets
                                     if (flat > room + 0.5) R.Warns.Add($"평면 {i + 1}장: 평면이 자리보다 {flat - room:0} mm 김 — 오른쪽이 잘림");
                                 }
                                 for (int q = 0; q < np; q++) { dIn[q] *= leanUse; dOut[q] *= leanUse; }
-                                double cursor = plx0 + Math.Max(0, (room - Total(gapUse, 1)) / 2);
+                                // ★[JACK 1130 «종단 위치와 동일하게 정렬»] 평면의 왼쪽 끝 = 아래 종단이 시작하는 자리(자리가 모자라면 그만큼 왼쪽으로)
+                                double profX0 = pcx + set.StaPaperX(i, ra) - mcx;
+                                double cursor = Math.Max(plx0, Math.Min(profX0, plx1 - Total(gapUse, 1)));
                                 int norths = 0; double worstOff = 0;
                                 double lastTextX = double.NegativeInfinity;
                                 void MatchEdge(double xBot, double xTop, bool leftSide, double sv, string? sheetNo)
                                 {
                                     var pl = new Polyline(2);
                                     pl.AddVertexAt(0, new Point2d(xBot, py0), 0, 0, 0); pl.AddVertexAt(1, new Point2d(xTop, py1), 0, 0, 0);
-                                    pl.ConstantWidth = 0.6;
+                                    pl.ConstantWidth = 0.8;
                                     Put(pl, layTitle);
-                                    // 글은 조각 바깥쪽에 선을 따라(위에서 아래로 읽히게 세운다)
+                                    // ★[JACK 1130 스샷 «매치라인 글씨를 샘플처럼 키우고 영어로»] «MATCH LINE NO.34+11.35» · 글 높이 4 · 조각 바깥쪽에 선을 따라 · 거꾸로 서지 않게
+                                    const double th = 4.0;
                                     double ang = Math.Atan2(py1 - py0, xTop - xBot), ux = Math.Cos(ang), uy = Math.Sin(ang);
-                                    double off = leftSide ? 1.4 : -(1.4 + 2.5);                 // 선의 왼쪽(글의 위쪽)으로 +
-                                    double tx = xTop - ux * 3 - uy * off, ty = py1 - uy * 3 + ux * off;
-                                    Txt(tx, ty, 2.5, (py1 - py0 < 62 ? Sta(sv) : $"매치라인 {Sta(sv)}") + (sheetNo != null ? $" ({sheetNo})" : ""), ang, right: true);
+                                    double ox = leftSide ? -1 : 1;                                   // 바깥쪽(가로)
+                                    double nx = -uy, ny = ux;                                         // 선의 왼쪽
+                                    if (nx * ox < 0) { nx = -nx; ny = -ny; }                          // 바깥을 보는 수직 방향
+                                    bool flip = ang > Math.PI / 2 + 1e-9;                             // 그대로 쓰면 거꾸로 선다 → 반대로(위에서 아래로) 쓴다
+                                    double rot = flip ? ang - Math.PI : ang;
+                                    double upx = -Math.Sin(rot), upy = Math.Cos(rot);                 // 글의 위쪽
+                                    double off = upx * nx + upy * ny > 0 ? 1.6 : 1.6 + th;            // 글이 바깥으로 자라면 선에서 조금만 · 안으로 자라면 글 높이만큼 더
+                                    double tx = xTop - ux * 4 + nx * off, ty = py1 - uy * 4 + ny * off;
+                                    string label = (py1 - py0 < 62 ? Sta(sv).Replace("No.", "NO.") : "MATCH LINE " + Sta(sv).Replace("No.", "NO.")) + (sheetNo != null ? $" ({sheetNo})" : "");
+                                    Txt(tx, ty, th, label, rot, right: !flip);
                                     lastTextX = tx;
                                     R.MatchLines++;
                                 }

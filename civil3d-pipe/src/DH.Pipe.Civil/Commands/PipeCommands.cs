@@ -953,6 +953,30 @@ public sealed class PipeCommands
         Say(msg + (log.Length > 0 ? "\n" + log.ToString().TrimEnd() : ""));
     }
 
+    /// <summary>배치탭 «평면 꾸미기» 창 — 종평면도의 평면에 위성사진 · 측점 라벨을 보일지(탭을 다시 만들지 않는다).</summary>
+    [CommandMethod("DH_PIPE", "DHPIPESHEETDECO", CommandFlags.Modal | CommandFlags.NoTileMode | CommandFlags.NoPaperSpace)]
+    public void SheetDecoModel() => SheetDecoBody();
+
+    [CommandMethod("DH_PIPE", "DHPIPESHEETDECO2", CommandFlags.Modal)]
+    public void SheetDeco() => SheetDecoBody();
+
+    private void SheetDecoBody() => Run("평면 꾸미기", doc =>
+    {
+        var db = doc.Database;
+        var inp = SheetInput.Load(db);
+        if (Arg("img") is string im) inp.ShowImage = im == "Y";
+        if (Arg("marks") is string mk) inp.ShowMarks = mk == "Y";
+        inp.Save(db);
+        string cur = "";
+        try { cur = LayoutManager.Current.CurrentLayout ?? ""; } catch { }
+        string h = PipeSheets.PlanProfRouteOf(db, cur);
+        var route = h.Length > 0 ? PipeStore.Load(db, h) : PipeStore.Current(db);
+        if (route == null) { Say("노선 없음"); return; }
+        int n = PipeSheets.ApplyDeco(db, route, inp);
+        try { doc.Editor.Regen(); } catch { }
+        Say($"평면 뷰포트 {n}개 — 위성사진 {(inp.ShowImage ? "보임" : "숨김")} · 측점 라벨 {(inp.ShowMarks ? "보임" : "숨김")}");
+    });
+
     [CommandMethod("DH_PIPE", "DHPIPECHECK", CommandFlags.Modal)]
     public void Check() => Run("종단 검사", doc =>
     {
@@ -1383,6 +1407,7 @@ public sealed class PipeCommands
             inp.PlanProf = true; inp.Xsec = false;
         }
         var r = PipeSheets.Make(doc, route, inp);
+        if (r.Ok) try { PipeSheets.ApplyDeco(doc.Database, route, inp); PlanDecoWindow.Check(); } catch (System.Exception ex) { PipeLog.Line("[평면 꾸미기] " + ex.Message); }
         Say(r.Line);
         if (Arg("pp") == "Y" && !PipeLog.Headless)
         {

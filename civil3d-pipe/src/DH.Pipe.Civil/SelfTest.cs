@@ -455,7 +455,7 @@ public sealed class SelfTest
             // 직선화 평면 = 엔진이 매치라인으로 끊은 조각 그대로 · 매치라인마다 측점 글 · 방위표
             var planVps = PlanVps(pp);
             int wantMatch = 2 * r.PlanPieces - 2;       // 조각의 양 끝마다 매치라인(샘플처럼 이웃한 두 조각에 하나씩) · 노선의 시점 · 종점에는 없다
-            var matchTexts = pp.Texts.Where(t => t.StartsWith("매치라인 No.", StringComparison.Ordinal)).ToList();
+            var matchTexts = pp.Texts.Where(t => t.StartsWith("MATCH LINE NO.", StringComparison.Ordinal)).ToList();
             Check("⑧ 평면을 매치라인으로 끊어 곧게", planVps.Count == r.Pieces.Count
                 && r.Pieces.All(p => planVps.Any(v => Math.Abs(v.Tx - p.Piece.Cx) < 1e-6 && Math.Abs(v.Ty - p.Piece.Cy) < 1e-6 && Math.Abs(v.Twist - p.Piece.RotRad) < 1e-9))
                 && planVps.Select(v => Math.Round(v.Twist, 6)).Distinct().Count() >= 2 && r.MatchLines == wantMatch && matchTexts.Count == wantMatch && pp.Norths >= pf,
@@ -470,6 +470,12 @@ public sealed class SelfTest
             Check("⑧ 보링공 이름은 종이에", r.BoreNames == 3 && new[] { "BH1", "BH2", "BH3" }.All(nm => pp.Texts.Count(t => t == nm) == 1), $"종이의 보링공 이름 {r.BoreNames} · {string.Join(" ", pp.Texts.Where(t => t.StartsWith("BH", StringComparison.Ordinal)))}");
             int setups = CountSetups(db);
             Check("⑧ 페이지 설정(A1 · A3)", setups == 2 * (pf + xs), $"페이지 설정 {setups} (장 {pf + xs} × 2)");
+            // 배치탭 «평면 꾸미기»: 평면 뷰포트에서만 측점 · 라벨(과 위성사진) 레이어를 얼리고 녹인다 — 탭을 다시 만들지 않는다
+            {
+                int nOff = PipeSheets.ApplyDeco(db, route, new SheetInput { ShowImage = false, ShowMarks = false });
+                int nOn = PipeSheets.ApplyDeco(db, route, new SheetInput());
+                Check("⑧ 평면 꾸미기(위성사진 · 측점 라벨 켜고 끄기)", nOff == r.PlanPieces && nOn == r.PlanPieces && PipeSheets.PlanProfRouteOf(db, r.TabNames[0]) == route.AlignHandle, $"평면 뷰포트 {nOff} / 조각 {r.PlanPieces}");
+            }
             // 다시 만들면 바꿔치기(탭이 늘지 않음 · 종단 장도 제자리에 다시)
             var at1 = PipeSheets.ProfileAnchor(db, route.AlignHandle, route.Std.ProfileHScale);
             var r2 = PipeSheets.Make(doc, route, SheetInput.Load(db));
@@ -492,7 +498,7 @@ public sealed class SelfTest
                 var pp2 = rp.Ok ? PipeSheets.Inspect(db, rp.TabNames[0]) : default;
                 string lay2 = "";
                 var (e2, m2, y2) = rp.Ok ? AlignErr(pp2, rp, bb.Ctx.Plan) : (9, 9, 9);
-                var mt2 = rp.Ok ? pp2.Texts.Where(t => t.StartsWith("매치라인 No.", StringComparison.Ordinal)).ToList() : new List<string>();
+                var mt2 = rp.Ok ? pp2.Texts.Where(t => t.StartsWith("MATCH LINE NO.", StringComparison.Ordinal)).ToList() : new List<string>();
                 Check("⑧ 여러 장(1:500) — 장 사이 매치라인", rp.Ok && pp2.Frames == 3 && SheetLayoutOk(pp2, rp, out lay2) && rp.MatchLines == 2 * rp.PlanPieces - 2 && mt2.Count == rp.MatchLines
                     && mt2.Count(t => t.EndsWith("(C-102)", StringComparison.Ordinal)) == 2 && mt2.Count(t => t.EndsWith("(C-101)", StringComparison.Ordinal)) == 1
                     && e2 >= 0 && m2 >= 0 && y2 >= 0 && CountTabs(db) == 2,

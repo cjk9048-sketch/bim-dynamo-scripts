@@ -26,6 +26,7 @@ public sealed class PipeApp : IExtensionApplication
         if (PipeLog.Headless) return;
         try
         {
+            PlanDecoWindow.Hook();
             if (ComponentManager.Ribbon != null) BuildRibbon();
             else AcadApp.Idle += OnIdleBuild;
             AcadApp.SystemVariableChanged += OnSysVar;
