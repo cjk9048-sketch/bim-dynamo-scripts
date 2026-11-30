@@ -695,7 +695,8 @@ internal static class PipeSheets
                     bool otherMark = l.Name.StartsWith(PipeLayers.Mark + "-", StringComparison.Ordinal) && !string.Equals(l.Name, PipeLayers.MarkOf(route), StringComparison.OrdinalIgnoreCase);
                     // 보링공 이름 글: 조각마다 돌려 보는 평면에서는 기울거나 거꾸로 선다 → 얼리고 종이에 바로 적는다(표식은 그대로 보인다)
                     bool boreName = string.Equals(l.Name, PipeBore.NameLayer, StringComparison.OrdinalIgnoreCase);
-                    if (xsecLay || profLay || view3d || otherMark || boreName) freezeInPlan.Add(lid);
+                    bool boundLay = string.Equals(l.Name, ProfileMarks.BoundLayer, StringComparison.OrdinalIgnoreCase);
+                    if (xsecLay || profLay || view3d || otherMark || boreName || boundLay) freezeInPlan.Add(lid);
                     // 종단 · 횡단: 서로의 그림 · Civil 종단뷰 · 3D 는 늘 얼림
                     //   종단 뷰포트: 주황 가이드는 안 찍는다 · Civil 종단(지반 · PVI 선)은 숨기고 우리가 그린 지반선 · 관 두 줄을 본다
                     bool guideLay = string.Equals(l.Name, ProfileMarks.GuideLayer, StringComparison.OrdinalIgnoreCase) || l.Name == PipeLayers.Profile;
@@ -848,7 +849,8 @@ internal static class PipeSheets
                             string Sta(double sv) => "No." + StationPlan.Name(sv, std.StationInterval);
                             rangeText = $"{Sta(ra)} ~ {Sta(rb)}";
                             // 아래 = 종단(모형 장의 종단 그림만 본다 — 그 위 «평면 자리»는 안 본다)
-                            SheetVp(SheetGeom.DrawB, set.PlanB - SheetGeom.PlanGap / 2, freezeInProf);
+                            //   모형 장에는 종단 · 키맵 · 범례 · 노트가 다 그려져 있다(평면 자리만 비어 있다) → 그림 자리 전체를 한 뷰포트로 보고, 평면 조각을 그 위에 얹는다
+                            SheetVp(SheetGeom.DrawB, SheetGeom.ContentT, freezeInProf);
                             // 위 = 직선화 평면: 조각마다 뷰포트 하나 — 조각의 시작 → 끝을 가로로 돌리고 폭을 아래 종단의 그 측점 구간에 맞춘다
                             double qy0 = pcy + set.PlanB - mcy, qy1 = pcy + set.PlanT - mcy;
                             double py0 = Math.Max(qy0, cb), py1 = Math.Min(qy1, ct);

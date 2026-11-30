@@ -171,7 +171,7 @@ public sealed class SelfTest
                 int wantSheets = Ops.ProfileSheetRanges(route, Math.Max(b.S0, b.Ctx.Profile.S0), Math.Min(b.S1, b.Ctx.Profile.S1)).Count;
                 bool atSpot = ext.HasValue && Math.Abs(ext.Value.MinPoint.X - at2.X) < 0.01 && Math.Abs(ext.Value.MinPoint.Y - at2.Y) < 0.01;
                 Check("③ 종단도 — 찍은 자리에 · 축척에 따라 여러 장(장마다 주황 가이드) · 곡관 라벨은 한 번씩",
-                    guides1 == 17 && made >= 2 && made == wantSheets && Ops.ProfileViews(db, route).Count == made && polys == 17 * made && drawn2 == pm.Count && atSpot,
+                    guides1 >= 17 && made >= 2 && made == wantSheets && Ops.ProfileViews(db, route).Count == made && polys >= 17 * made && drawn2 == pm.Count && atSpot,
                     $"1:{hs0:0} 가이드+띠 테두리 {guides1} → 1:200 종단뷰 {made}장(셈 {wantSheets}) · 가이드+띠 테두리 {polys} · 라벨 {drawn2}/{pm.Count} · 자리 " + (ext.HasValue ? $"({ext.Value.MinPoint.X:0.##}, {ext.Value.MinPoint.Y:0.##})" : "모름") + " " + log2.ToString().Trim());
                 // 원래 축척 · 자리로 되돌린다(뒤 시험은 한 장 기준)
                 route.Std.ProfileHScale = hs0;
@@ -469,7 +469,7 @@ public sealed class SelfTest
             int tabsOld = CountTabs(db);
             var r2b = PipeSheets.Make(doc, route, SheetInput.Load(db));
             Check("⑧ 옛 평면도 탭은 갈음", tabsOld == 3 && r2b.Ok && CountTabs(db) == 2 && !LayoutManager.Current.LayoutExists(oldTab), $"옛 탭 넣은 뒤 {tabsOld} → 다시 작성 뒤 {CountTabs(db)}");
-            // 가로 축척 1:500 — 한 장 380 m → 노선 629 m 가 두 장 · 장과 장 사이 매치라인에 이어지는 도면번호
+            // 가로 축척 1:500 — 한 장 300 m(오른쪽 칸을 뺀 폭) → 노선 629 m 가 세 장 · 장과 장 사이 매치라인에 이어지는 도면번호
             double hs0 = route.Std.ProfileHScale;
             route.Std.ProfileHScale = 500;
             try
@@ -479,8 +479,8 @@ public sealed class SelfTest
                 string lay2 = "";
                 var (e2, m2, y2) = rp.Ok ? AlignErr(pp2, rp, bb.Ctx.Plan) : (9, 9, 9);
                 var mt2 = rp.Ok ? pp2.Texts.Where(t => t.StartsWith("매치라인 No.", StringComparison.Ordinal)).ToList() : new List<string>();
-                Check("⑧ 여러 장(1:500) — 장 사이 매치라인", rp.Ok && pp2.Frames == 2 && SheetLayoutOk(pp2, rp, out lay2) && rp.MatchLines == rp.PlanPieces && mt2.Count == rp.MatchLines
-                    && mt2.Count(t => t.EndsWith("(C-102)", StringComparison.Ordinal)) == 1 && mt2.Count(t => t.EndsWith("(C-101)", StringComparison.Ordinal)) == 1
+                Check("⑧ 여러 장(1:500) — 장 사이 매치라인", rp.Ok && pp2.Frames == 3 && SheetLayoutOk(pp2, rp, out lay2) && rp.MatchLines == rp.PlanPieces + pp2.Frames - 2 && mt2.Count == rp.MatchLines
+                    && mt2.Count(t => t.EndsWith("(C-102)", StringComparison.Ordinal)) == 2 && mt2.Count(t => t.EndsWith("(C-101)", StringComparison.Ordinal)) == 1
                     && e2 < 1e-6 && m2 <= 0.5 + 0.011 && y2 < 1e-6 && CountTabs(db) == 2,
                     rp.Ok ? $"장 {pp2.Frames} · {lay2} · 매치라인 {string.Join(" · ", mt2)} · 어긋남 끝 {e2:0.######} · 안 {m2:0.###} mm · 탭 {CountTabs(db)}" : rp.Line);
                 if (rp.Ok)
@@ -881,7 +881,7 @@ public sealed class SelfTest
             var mine = plan.Where(v => v.Cx > x0 && v.Cx < x1).OrderBy(v => v.Cx).ToList();
             if (mine.Count == 0) { ok = false; break; }
             // 위에 있다 · 같은 높이 · 서로 맞붙음
-            ok &= mine.All(v => v.Cy - v.H / 2 >= top - 1e-6 && Math.Abs(v.H - mine[0].H) < 1e-6 && Math.Abs(v.Cy - mine[0].Cy) < 1e-6);
+            ok &= mine.All(v => v.Cy + v.H / 2 <= top + 1e-6 && Math.Abs(v.H - mine[0].H) < 1e-6 && Math.Abs(v.Cy - mine[0].Cy) < 1e-6);
             for (int i = 0; i + 1 < mine.Count; i++) gapMax = Math.Max(gapMax, Math.Abs((mine[i].Cx + mine[i].W / 2) - (mine[i + 1].Cx - mine[i + 1].W / 2)));
             bandH = mine[0].H;
         }

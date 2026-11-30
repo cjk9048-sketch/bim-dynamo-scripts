@@ -472,6 +472,7 @@ public sealed class PipeCommands
             route.Std.Joint = j == "T" ? DH.Pipe.Core.Fitting.JointKind.Tyton : DH.Pipe.Core.Fitting.JointKind.KpMechanical;
             PipeStore.Save(db, route);
         }
+        if (Arg("notes") is string nt) { route.Std.SheetNotes = nt.Replace("|", "\n"); PipeStore.Save(db, route); }
         string refMsg = "";
         if (Arg("ref") is string rf) refMsg = Ops.SetProfileRef(doc, route, rf == "T" ? 2 : rf == "C" ? 1 : 0) + " · ";
         if (Ops.ProfileViews(db, route).Count == 0) { if (refMsg.Length > 0) { Say(refMsg.TrimEnd(' ', '·')); return; } throw new InvalidOperationException("종단뷰 없음 → [종단 만들기]"); }
@@ -889,6 +890,7 @@ public sealed class PipeCommands
             // ★[JACK 1130 «매개변수로 토피고 받아오기»] 창에서 온 토피 = 이 노선의 최소 토피
             if (ArgNum("cover") is double cv && cv > 0) { route.Std.CoverSmall = cv; route.Std.CoverLarge = cv; }
         }
+        if (ArgNum("planh") is double ph && ph > 0) route.Std.PlanBandMm = Math.Clamp(ph, 60, 300);
         if (FromPanel)
         {
             if (ArgNum("hs") is double h1 && h1 >= 1) route.Std.ProfileHScale = Math.Clamp(h1, 50, 20000);
@@ -1353,6 +1355,7 @@ public sealed class PipeCommands
         if (Arg("pp") == "Y")
         {
             if (ArgNum("hs") is double hs && hs >= 1) route.Std.ProfileHScale = hs;
+            if (ArgNum("planh") is double ph && ph > 0) route.Std.PlanBandMm = Math.Clamp(ph, 60, 300);
             if (ArgNum("vs") is double vs && vs >= 1) route.Std.ProfileVScale = vs;
             PipeStore.Save(doc.Database, route);
             inp.PlanProf = true; inp.Xsec = false;

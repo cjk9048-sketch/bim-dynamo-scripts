@@ -87,6 +87,8 @@ internal sealed class PipePanel : UserControl
     private readonly StackPanel _obstList = new(), _issues = new(), _strataList = new();
     private readonly CheckBox _avoid = new() { Content = "지장물 회피(종단 다시)", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6), ToolTip = "지장물을 피하게 종단을 다시 만든 뒤 자리 제안 — 지금 PVI 는 지워짐" };
     private readonly TextBox _hs = Txt("", 64), _vs = Txt("", 56), _sc = Txt("", 48);
+    private readonly TextBox _planH = Txt("", 56);
+    private readonly TextBox _notes = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 92, FontSize = 11.5, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 6) };
     private readonly ComboBox _mKind = Pick(96, "자연 터파기", "조립식", "조절식", "H파일", "시트파일", "하천 횡단", "추진");
     private readonly TextBox _mSlope = Txt("", 40), _mWidth = Txt("", 40), _mCoverR = Txt("", 40), _mCoverJ = Txt("", 40);
     private readonly CheckBox _mEncase = new() { Content = "보호공", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6), ToolTip = "콘크리트 보호공" };
@@ -375,7 +377,7 @@ internal sealed class PipePanel : UserControl
             // 종단이 이미 있으면 PVI 가 지워진다 → 한 번 더 눌러야 간다
             if (_hasProfile && (DateTime.UtcNow - profArmed).TotalSeconds > 5) { profArmed = DateTime.UtcNow; _profText.Text = "PVI 지워짐 — 한 번 더"; return; }
             profArmed = DateTime.MinValue;
-            Send("DHPIPEPROFILE", D(("redo", "Y"), ("cover", _pCover.Text), ("band", _pBand.Text), ("hs", _hs.Text), ("vs", _vs.Text)));
+            Send("DHPIPEPROFILE", D(("redo", "Y"), ("cover", _pCover.Text), ("band", _pBand.Text), ("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text)));
         };
         _pCover.ToolTip = "최소 토피(m) — 지반에서 관 위까지. 종단을 만들 때 이 깊이를 지킨다";
         _pBand.ToolTip = "여유(m) — 토피보다 이만큼 더 깊어져도 됨. 크면 꺾임(PVI)이 적고, 작으면 지반을 바짝 따라감";
@@ -393,8 +395,11 @@ internal sealed class PipePanel : UserControl
         _vs.ToolTip = "세로 축척(샘플 1:200) — 종단이 주황 가이드보다 높으면 키움";
         HookDemo(_hs, "pplace"); HookDemo(_vs, "pplace");
         b3.Children.Add(Row(Lab("축척 가로 1:"), _hs, Lab("세로 1:"), _vs));
+        _planH.ToolTip = "장 안 평면 자리의 높이(종이 mm) — 위 왼쪽이 평면, 그 아래가 종단, 오른쪽이 키맵 · 범례 · 노트. 종단이 높으면 줄임";
+        HookDemo(_planH, "psheet");
+        b3.Children.Add(Row(Lab("평면 높이"), _planH, Lab("mm")));
         b3.Children.Add(Btns(_profBtn,
-            A("자리 · 축척 바꾸기", "DHPIPEPROFPLACE", "PVI 는 그대로 두고 종단도의 자리와 축척(장 나눔)만 다시 — 놓을 자리를 찍음(Enter = 지난 자리)", () => D(("hs", _hs.Text), ("vs", _vs.Text)), "자리 찍기", demo: "pplace")));
+            A("자리 · 축척 바꾸기", "DHPIPEPROFPLACE", "PVI 는 그대로 두고 종단도의 자리와 축척(장 나눔)만 다시 — 놓을 자리를 찍음(Enter = 지난 자리)", () => D(("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text)), "자리 찍기", demo: "pplace")));
         b3.Children.Add(Scroll(_issues, 90));
         Add(3, Card("① 종단 설계", b3));
 
@@ -419,9 +424,13 @@ internal sealed class PipePanel : UserControl
         Add(3, Card("③ 밸브 자리", b3g));
 
         var b3s = new StackPanel();
-        b3s.Children.Add(new TextBlock { Text = "납품 도면 — 배치탭에 위 평면 · 아래 종단 · 매치라인마다 한 장", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+        b3s.Children.Add(new TextBlock { Text = "모형의 장(종단 · 키맵 · 범례 · 노트)에 도곽을 입히고 평면을 비춰 배치탭으로", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+        _notes.ToolTip = "장 오른쪽 아래 NOTE 칸에 들어가는 글 — 줄마다 한 항목";
+        b3s.Children.Add(Lab("노트"));
+        b3s.Children.Add(_notes);
+        b3s.Children.Add(Btns(A("노트 적용", "DHPIPEPROFMARKS", "NOTE 칸의 글을 바꿔 다시 그림", () => D(("notes", _notes.Text.Replace("\r", "").Replace("\n", "|"))), null)));
         b3s.Children.Add(Btns(
-            A("종평면도 만들기", "DHPIPESHEET", "지금 노선 · 종단으로 종평면도를 배치탭에 만듦 — 한 장에 다 안 들어가면 매치라인에서 끊어 여러 장 · 만든 탭을 바로 엶", () => D(("pp", "Y"), ("hs", _hs.Text), ("vs", _vs.Text)), null, primary: true, demo: "psheet"),
+            A("종평면도 만들기", "DHPIPESHEET", "지금 노선 · 종단으로 종평면도를 배치탭에 만듦 — 한 장에 다 안 들어가면 매치라인에서 끊어 여러 장 · 만든 탭을 바로 엶", () => D(("pp", "Y"), ("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text)), null, primary: true, demo: "psheet"),
             A("종평면도 지우기", "DHPIPESHEETDEL", "이 노선의 종평면도 탭을 지움", null, null)));
         Add(3, Card("④ 종평면도", b3s));
 
@@ -1220,6 +1229,8 @@ internal sealed class PipePanel : UserControl
                 _formFor = rt.AlignHandle;
                 string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
                 _hs.Text = F(rt.Std.ProfileHScale); _vs.Text = F(rt.Std.ProfileVScale); _sc.Text = F(rt.Std.XsecScale);
+                _planH.Text = F(rt.Std.PlanBandMm > 0 ? rt.Std.PlanBandMm : 140);
+                if (!_notes.IsKeyboardFocusWithin) _notes.Text = (rt.Std.SheetNotes ?? "").Replace("\r", "").Replace("\n", "\r\n");
                 _mSlope.Text = F(rt.Std.SlopeSoil); _mCoverR.Text = F(rt.Std.RiverCover); _mCoverJ.Text = F(rt.Std.JackCover);
                 if (rt.Runs.Count > 0)
                 {

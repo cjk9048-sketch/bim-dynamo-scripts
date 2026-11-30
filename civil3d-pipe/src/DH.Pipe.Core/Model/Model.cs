@@ -273,6 +273,10 @@ public sealed class Standards
     public double RoadPermitCover { get; set; }
     /// <summary>처음 종단의 여유(토피 띠 두께 m) — 내가 정함.</summary>
     public double SmoothBand { get; set; } = 0.8;
+    /// <summary>종평면도 한 장에서 평면 자리의 높이(종이 mm) — 도곽 안 자리를 미리 정한다(위 왼쪽 = 평면 · 아래 = 종단 · 오른쪽 = 키맵 · 범례 · 노트).</summary>
+    public double PlanBandMm { get; set; } = 140;
+    /// <summary>종평면도 노트 칸의 글(줄바꿈으로 나눈 줄들).</summary>
+    public string SheetNotes { get; set; } = "1. 치수 · 표고의 단위는 m 이다.\n2. 토피는 지반에서 관 상단까지의 깊이이다.\n3. 곡관은 평면 · 종단의 꺾임각에 가장 가까운 규격으로 표시하였다.\n4. 지장물의 위치 · 깊이는 시공 전 시험 굴착으로 확인한다.\n5. 밸브 · 부속의 자리는 현장 여건에 따라 감독원과 협의하여 조정할 수 있다.";
     /// <summary>이 각(도)보다 작은 꺾임은 곡관 없이 이음에서 조정하는 것으로 본다 — 평면 창의 매개변수.</summary>
     public double JointAdjustDeg { get; set; } = 2.5;
     /// <summary>곡관 규격 보정 — 켜면 굽은 점의 꺾인 각을 규격 각(11¼° 의 배수)에 맞게 노선을 고친다 · 끄면 그린 그대로 두고 가장 가까운 규격으로 수량만.</summary>

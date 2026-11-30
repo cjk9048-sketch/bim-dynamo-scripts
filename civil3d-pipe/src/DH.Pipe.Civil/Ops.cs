@@ -303,7 +303,46 @@ internal static class Ops
 
     /// <summary>종단도 한 장에 담는 측점 구간들 — 가로 축척과 A1 가이드 폭으로 나눈다(종평면도의 장 나눔과 같은 규칙).</summary>
     internal static List<(double A, double B)> ProfileSheetRanges(RouteData route, double s0, double s1)
-        => PlanSheets.Ranges(s0, s1, PlanSheets.SheetLength(Math.Max(1, route.Std.ProfileHScale), route.Std.StationInterval));
+    {
+        // 한 장의 길이 = 그림 자리 폭 − 오른쪽 칸(키맵 · 범례 · 노트) − 왼쪽(축척 화살표 · 띠 표 제목칸) − 오른쪽 여유, 측점 간격의 배수로 내림
+        double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0, iv = route.Std.StationInterval;
+        double room = (SheetGeom.DrawR - SheetGeom.KeyColMm - ProfileMarks.HeadMm - 4 - SheetGeom.Pad) * f;
+        double n = iv > 0 ? Math.Floor(room / iv + 1e-9) : 0;
+        return PlanSheets.Ranges(s0, s1, n >= 1 ? n * iv : room);
+    }
+
+    /// <summary>평면 자리의 높이(종이 mm).</summary>
+    internal static double PlanBandMm(RouteData route) => Math.Clamp(route.Std.PlanBandMm > 0 ? route.Std.PlanBandMm : 140, 60, 300);
+
+    /// <summary>
+    /// ★[JACK 1130 «종평면도를 위해 노선을 가상 경계로 쪼개야 · 키맵»] 평면 조각(장마다 여러 개)의 모형 좌표 테두리 —
+    /// 조각 = 현(시작 → 끝)을 따라 놓은 띠(높이 = 평면 자리 ÷ 폭 맞춤), 조각과 조각이 만나는 끝은 꺾인 각의 이등분선으로 자른다(서로 딱 맞물린다).
+    /// </summary>
+    internal static List<List<Point2d[]>> PiecePolygons(List<List<StripPiece>> sheets, double f, double bandMm)
+    {
+        var flat = sheets.SelectMany(x => x).ToList();
+        var polys = new List<Point2d[]>();
+        double Ang(StripPiece p) => Math.Atan2(p.By - p.Ay, p.Bx - p.Ax);
+        for (int i = 0; i < flat.Count; i++)
+        {
+            var p = flat[i];
+            double len = Math.Max(1e-9, Math.Sqrt((p.Bx - p.Ax) * (p.Bx - p.Ax) + (p.By - p.Ay) * (p.By - p.Ay)));
+            double ux = (p.Bx - p.Ax) / len, uy = (p.By - p.Ay) / len, nx = -uy, ny = ux;
+            double hh = bandMm * f / 2 / Math.Max(1, p.Stretch), maxRec = 0.45 * len;
+            double Cut(int a, int c) => Math.Clamp(Math.Tan(Math.Clamp(Math.IEEERemainder(Ang(flat[c]) - Ang(flat[a]), 2 * Math.PI), -2.6, 2.6) / 2) * hh, -maxRec, maxRec);
+            double tin = i > 0 ? Cut(i - 1, i) : 0, tout = i + 1 < flat.Count ? Cut(i, i + 1) : 0;
+            Point2d P(double bx, double by, double side, double along) => new(bx + nx * hh * side + ux * along, by + ny * hh * side + uy * along);
+            polys.Add(new[]
+            {
+                P(p.Ax, p.Ay, -1, -tin), new Point2d(p.Ax, p.Ay), P(p.Ax, p.Ay, 1, tin),
+                P(p.Bx, p.By, 1, -tout), new Point2d(p.Bx, p.By), P(p.Bx, p.By, -1, tout),
+            });
+        }
+        var res = new List<List<Point2d[]>>();
+        int at = 0;
+        foreach (var sh in sheets) { res.Add(polys.GetRange(at, sh.Count)); at += sh.Count; }
+        return res;
+    }
 
     /// <summary>
     /// ★[JACK 1130 «종단 만들기 하면 부지정지처럼 원하는 위치를 찍으면 나오게 · 주황색 가이드 도곽 안에 들어오게 · 축척으로 도면 분리»]
@@ -370,8 +409,8 @@ internal static class Ops
                 catch (System.Exception ex) { PipeLog.Line($"[종단] {k + 1}장 표고 범위 — {ex.Message}"); }
                 tr.Commit();
                 // 가이드보다 높으면 알린다(띠 표 위 ~ 그림 자리 위 · 곡관 라벨이 설 90 mm 쯤은 남겨야 한다)
-                double needMm = ProfileMarks.BaseMm + (zHi - zLo) * ev / f + 90;
-                if (needMm > SheetGeom.DrawT + 1e-6) log.AppendLine($"종단 {k + 1}장: 가이드보다 높음 → 세로 축척 1:{vs:0} 을 키울 것");
+                double needMm = ProfileMarks.BaseMm + (zHi - zLo) * ev / f + 45;
+                if (needMm > SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 + 1e-6) log.AppendLine($"종단 {k + 1}장: 종단 자리보다 높음 → 세로 축척 1:{vs:0} 을 키울 것");
             }
             route.ProfileViewHandles = made.Select(CivilUtil.Handle).ToList();
             route.ProfileViewHandle = route.ProfileViewHandles[0];
@@ -484,10 +523,11 @@ internal static class Ops
             tallest = Math.Max(tallest, (tops[k] - cells[k].Gy) / f);
         }
         set.Sheets = cells.Count;
-        set.PlanB = tallest + SheetGeom.PlanGap;
-        double band = set.PlanT - set.PlanB;
-        if (band < SheetGeom.PlanMin - 1e-6)
-            set.Notes.Add(band < 20 ? $"종단이 용지보다 높음 → 세로 축척 1:{vs:0} 을 키울 것" : $"종단이 높아 평면 자리 {band:0} mm → 세로 축척 1:{vs:0} 을 키울 것");
+        // 도곽 안 자리는 미리 정해져 있다: 평면 = 위쪽 PlanBandMm · 그 아래가 종단. 종단(라벨 포함)이 평면 자리로 올라오면 알린다
+        double band = PlanBandMm(route);
+        set.PlanB = set.PlanT - band;
+        if (tallest > set.PlanB - SheetGeom.PlanGap / 2 + 1e-6)
+            set.Notes.Add($"종단이 평면 자리를 {tallest - set.PlanB + SheetGeom.PlanGap / 2:0} mm 침범 → 세로 축척 1:{vs:0} 을 키우거나 평면 높이를 줄일 것");
         string msg = $"{how} {set.Sheets}장 · 평면 자리 {Math.Max(0, band):0} mm" + (log.Length > 0 ? " · " + log.ToString().Trim() : "");
         PipeLog.Line($"[종평면도] «{route.Name}» {msg}");
         return (msg, set, b.Ctx.Plan, at);

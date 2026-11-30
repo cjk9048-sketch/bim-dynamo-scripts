@@ -26,6 +26,8 @@ public static class SheetGeom
     public const double PlanGap = 8;
     /// <summary>평면 띠가 이보다 낮아지면(mm) 알린다 — 종단이 높아 평면 자리가 모자란 것(세로 축척을 키워야 한다).</summary>
     public const double PlanMin = 140;
+    /// <summary>종평면도 오른쪽 칸(키맵 · 범례 · 노트)의 폭(mm · 왼쪽 그림과의 틈 6 포함).</summary>
+    public const double KeyColMm = 150;
 
     /// <summary>모형 공간의 i번 장 왼쪽 아래(m). f = 종이 1 mm 의 모형 길이(축척 ÷ 1000).</summary>
     public static double OriginX(int i, double f) => i * (PaperW + ModelGap) * f;

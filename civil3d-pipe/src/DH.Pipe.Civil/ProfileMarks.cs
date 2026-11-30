@@ -25,6 +25,9 @@ internal static class ProfileMarks
     internal const double CellMm = 20, TopGapMm = 10;
     internal static string Group(RouteData route) => CivilUtil.GroupName("PMARK", route.AlignHandle);
     internal static string BandGroup(RouteData route) => CivilUtil.GroupName("PBAND", route.AlignHandle);
+    internal static string KeyGroup(RouteData route) => CivilUtil.GroupName("PKEY", route.AlignHandle);
+    /// <summary>평면 위의 가상 경계(장 · 조각의 테두리) — 숨김 레이어(처음 만들 때 끔 · 출력 안 함).</summary>
+    internal const string BoundLayer = "DHP-가상경계";
 
     /// <summary>그 노선의 종단뷰에 곡관 라벨을 다시 그린다. 돌려주는 값 = 라벨 수(종단뷰 · 종단이 없으면 0).</summary>
     internal static int Draw(Document doc, RouteData route)
@@ -40,6 +43,7 @@ internal static class ProfileMarks
             using var tr = db.TransactionManager.StartTransaction();
             CivilUtil.EraseGroup(db, tr, Group(route));
             CivilUtil.EraseGroup(db, tr, BandGroup(route));
+            CivilUtil.EraseGroup(db, tr, KeyGroup(route));
             var viewIds = Ops.ProfileViews(db, route);
             if (viewIds.Count == 0 || b.Ctx.Profile.IsEmpty) { tr.Commit(); return 0; }
             var views = viewIds.Select(id => (CivilDb.ProfileView)tr.GetObject(id, OpenMode.ForRead)).OrderBy(v => v.StationStart).ToList();
@@ -76,6 +80,127 @@ internal static class ProfileMarks
             ObjectId pipeProfile = CivilUtil.FromHandle(db, route.PipeProfileHandle);
             foreach (var old in _pipeOf.Where(kv => kv.Value == pipeProfile || kv.Key.IsErased).Select(kv => kv.Key).ToList()) _pipeOf.Remove(old);
             int total = 0;
+            // 평면 조각(장마다) → 모형 좌표 테두리: 평면 위의 가상 경계 · 장마다의 키맵에 쓴다
+            double planBand = Ops.PlanBandMm(route);
+            var sheetPieces = views.Select(v => DH.Pipe.Core.Draw.PlanStrip.Cut(b.Ctx.Plan, v.StationStart - b.StaBase, v.StationEnd - b.StaBase, Math.Max(1, route.Std.ProfileHScale), planBand)).ToList();
+            var sheetPolys = Ops.PiecePolygons(sheetPieces, f, planBand);
+            Polyline Box(double x0, double y0, double x1, double y1)
+            {
+                var p = new Polyline();
+                p.AddVertexAt(0, new Point2d(x0, y0), 0, 0, 0); p.AddVertexAt(1, new Point2d(x1, y0), 0, 0, 0);
+                p.AddVertexAt(2, new Point2d(x1, y1), 0, 0, 0); p.AddVertexAt(3, new Point2d(x0, y1), 0, 0, 0);
+                p.Closed = true;
+                return p;
+            }
+            // ★[JACK 1130 «도곽에서 키맵 · 종단 · 평면 · 노트 · 범례 부분을 미리 정하고 거기에 맞춰 배치 · 절대다수 모양은 모형탭에서»]
+            //   장 안 자리(종이 mm · 가이드 왼쪽 아래에서): 평면 = 위 왼쪽(높이 PlanBandMm · 배치탭이 가상 경계를 비춘다) · 종단 = 그 아래 ·
+            //   오른쪽 칸(폭 144) = 위에서부터 KEY PLAN · 범례 · NOTE
+            void RightColumn(double gx, double gy, int sheet)
+            {
+                double G(double mm) => mm * f;
+                double planT = DH.Pipe.Core.Draw.SheetGeom.ContentT - DH.Pipe.Core.Draw.SheetGeom.Pad, planB = planT - planBand;
+                double colL = DH.Pipe.Core.Draw.SheetGeom.DrawR - DH.Pipe.Core.Draw.SheetGeom.KeyColMm + 6, colR = DH.Pipe.Core.Draw.SheetGeom.DrawR - DH.Pipe.Core.Draw.SheetGeom.Pad;
+                double botMm = DH.Pipe.Core.Draw.SheetGeom.DrawB + DH.Pipe.Core.Draw.SheetGeom.Pad;
+                // 평면 자리(모형에서만 보이는 안내 — 가이드 레이어)
+                Put(Box(gx + G(DH.Pipe.Core.Draw.SheetGeom.DrawL + DH.Pipe.Core.Draw.SheetGeom.Pad), gy + G(planB), gx + G(colL - 6), gy + G(planT)), guideLay);
+                var pt = new DBText { TextString = "평면도 자리 — 도면화(배치탭)에서 이 장의 가상 경계를 비춤", Height = 3.5 * f, TextStyleId = style, Position = new Point3d(gx + G(DH.Pipe.Core.Draw.SheetGeom.DrawL + 8), gy + G(planT - 8), 0) };
+                Put(pt, guideLay);
+                // 칸 셋
+                double keyB = planT - 150, legB = keyB - 6 - 150;
+                (string Title, double Top, double Bot)[] boxes = { ("KEY PLAN", planT, keyB), ("범  례", keyB - 6, legB), ("NOTE", legB - 6, botMm) };
+                foreach (var (title, top, bot) in boxes)
+                {
+                    Put(Box(gx + G(colL), gy + G(bot), gx + G(colR), gy + G(top)), lineLay, 4);
+                    Put(Box(gx + G(colL + 1), gy + G(bot + 1), gx + G(colR - 1), gy + G(top - 1)), lineLay, 4);
+                    Put(new Line(new Point3d(gx + G(colL + 1), gy + G(top - 10), 0), new Point3d(gx + G(colR - 1), gy + G(top - 10), 0)), lineLay, 4);
+                    Text(new Point3d(gx + G((colL + colR) / 2), gy + G(top - 5.5), 0), title, 0, TextHorizontalMode.TextCenter, 2, 4.0);
+                }
+                // KEY PLAN: 모든 장의 조각 테두리를 칸에 맞춰 줄여 그린다(북쪽이 위) · 장 번호 · 지금 장은 빨강 굵게
+                var all = sheetPolys.SelectMany(x => x).SelectMany(x => x).ToList();
+                if (all.Count > 0)
+                {
+                    double x0 = all.Min(p => p.X), x1 = all.Max(p => p.X), y0 = all.Min(p => p.Y), y1 = all.Max(p => p.Y);
+                    double bw = G(colR - colL - 16), bh = G(150 - 10 - 16);
+                    double k = Math.Min(bw / Math.Max(1e-6, x1 - x0), bh / Math.Max(1e-6, y1 - y0));
+                    double cx = gx + G((colL + colR) / 2), cy = gy + G((keyB + planT - 10) / 2);
+                    Point2d M(Point2d p) => new(cx + (p.X - (x0 + x1) / 2) * k, cy + (p.Y - (y0 + y1) / 2) * k);
+                    for (int sIdx = 0; sIdx < sheetPolys.Count; sIdx++)
+                    {
+                        bool me = sIdx == sheet;
+                        double sx = 0, sy = 0; int cnt = 0;
+                        foreach (var poly in sheetPolys[sIdx])
+                        {
+                            var pl2 = new Polyline();
+                            for (int q = 0; q < poly.Length; q++) { var m = M(poly[q]); pl2.AddVertexAt(q, m, 0, 0, 0); }
+                            pl2.Closed = true;
+                            if (me) pl2.ConstantWidth = 0.5 * f;
+                            Put(pl2, lineLay, (short)(me ? 1 : 7));
+                            var c1 = M(poly[1]); var c4 = M(poly[4]);
+                            sx += (c1.X + c4.X) / 2; sy += (c1.Y + c4.Y) / 2; cnt++;
+                        }
+                        if (cnt > 0) Text(new Point3d(sx / cnt, sy / cnt, 0), (sIdx + 1).ToString("00"), 0, TextHorizontalMode.TextCenter, (short)(me ? 1 : 7), 2.5);
+                    }
+                    // 방위(북)
+                    double ax = gx + G(colL + 10), ay = gy + G(planT - 26);
+                    Put(new Line(new Point3d(ax, ay - G(6), 0), new Point3d(ax, ay + G(6), 0)), lineLay, 7);
+                    Put(new Line(new Point3d(ax, ay + G(6), 0), new Point3d(ax - G(2), ay + G(1), 0)), lineLay, 7);
+                    Put(new Line(new Point3d(ax, ay + G(6), 0), new Point3d(ax + G(2), ay + G(1), 0)), lineLay, 7);
+                    Text(new Point3d(ax, ay + G(9), 0), "N", 0, TextHorizontalMode.TextCenter, 7, 3.0);
+                }
+                // 범례: 이 노선에 쓰인 것만
+                {
+                    var items = new List<(string Name, int Kind, string Tag)> { ("관로", 0, ""), ("수평곡관 지시선", 1, ""), ("수직곡관 지시선", 2, "") };
+                    foreach (var kind in route.Appts.Select(a => a.Kind).Distinct().OrderBy(x => x))
+                        items.Add((DH.Pipe.Core.Model.Appurtenance.NameOf(kind), 3, kind switch { DH.Pipe.Core.Model.ApptKind.AirValve => "AV", DH.Pipe.Core.Model.ApptKind.Drain => "DV", DH.Pipe.Core.Model.ApptKind.Hydrant => "FH", _ => "GV" }));
+                    if (route.Obstacles.Count > 0) items.Add(("지장물(횡단 관로)", 4, ""));
+                    double rowH = 12, y = keyB - 6 - 10 - 9;
+                    foreach (var (name, kind, tag) in items)
+                    {
+                        if (y < legB + 6) break;
+                        double sxm = colL + 8, exm = colL + 40, ym = gy + G(y);
+                        switch (kind)
+                        {
+                            case 0:
+                                Put(new Line(new Point3d(gx + G(sxm), ym + G(1), 0), new Point3d(gx + G(exm), ym + G(1), 0)), pipeLay);
+                                Put(new Line(new Point3d(gx + G(sxm), ym - G(1), 0), new Point3d(gx + G(exm), ym - G(1), 0)), pipeLay);
+                                break;
+                            case 1:
+                            case 2:
+                                Put(new Line(new Point3d(gx + G(sxm + 6), ym - G(4), 0), new Point3d(gx + G(sxm + 6), ym, 0)), lineLay);
+                                Put(new Line(new Point3d(gx + G(sxm + 6), ym, 0), new Point3d(gx + G(sxm + 6 + 22 * c30), ym + G(22 * s30) * 0.35, 0)), lineLay);
+                                break;
+                            case 3:
+                                Put(new Circle(new Point3d(gx + G(sxm + 16), ym, 0), Vector3d.ZAxis, G(3.2)), lineLay, 2);
+                                Text(new Point3d(gx + G(sxm + 16), ym, 0), tag, 0, TextHorizontalMode.TextCenter, 2, 2.2);
+                                break;
+                            default:
+                                Put(new Ellipse(new Point3d(gx + G(sxm + 16), ym, 0), Vector3d.ZAxis, new Vector3d(G(4.5), 0, 0), 0.55, 0, 2 * Math.PI), lineLay, 6);
+                                break;
+                        }
+                        Text(new Point3d(gx + G(colL + 48), ym, 0), name, 0, TextHorizontalMode.TextLeft, (short)(kind == 2 ? 3 : 7), 3.0);
+                        y -= rowH;
+                    }
+                }
+                // NOTE: 줄마다 · 칸보다 길면 다음 줄로 넘긴다
+                {
+                    const int perLine = 40;
+                    double y = legB - 6 - 10 - 7;
+                    foreach (string raw in (route.Std.SheetNotes ?? "").Replace("\r", "").Split('\n'))
+                    {
+                        string line = raw.Trim();
+                        if (line.Length == 0) continue;
+                        bool first = true;
+                        while (line.Length > 0 && y > botMm + 4)
+                        {
+                            string part = line.Length > perLine ? line.Substring(0, perLine) : line;
+                            line = line.Substring(part.Length);
+                            Text(new Point3d(gx + G(colL + (first ? 5 : 10)), gy + G(y), 0), part, 0, TextHorizontalMode.TextLeft, 7, 2.5);
+                            y -= 5.5; first = false;
+                        }
+                        y -= 1.5;
+                    }
+                }
+            }
             // ★[JACK 1130 «주황색 가이드 도곽 안에 · 축척으로 도면 분리»] 장(종단뷰)마다 그 측점 구간의 것만 그린다
             for (int vi = 0; vi < views.Count; vi++)
             {
@@ -330,6 +455,7 @@ internal static class ProfileMarks
                         Put(guide, guideLay);
                         var gt = new DBText { TextString = $"{route.Name} 종단면도 {vi + 1} / {views.Count}   H = 1:{route.Std.ProfileHScale:0}  V = 1:{route.Std.ProfileVScale:0}", Height = 5 * f, TextStyleId = style, Position = new Point3d(gx + 6 * f, gy + gh + 3 * f, 0) };
                         Put(gt, guideLay);
+                        RightColumn(gx, gy, vi);
                     }
 
                     // 칸: 시점 · 종점 · 간격 측점 · PVI · 곡관 자리 — 글이 겹칠 만큼 가까우면(3.6) 건너뛴다
@@ -386,6 +512,43 @@ internal static class ProfileMarks
             cur = ids;
             total += n;
             }
+            // ── 평면 위의 가상 경계: 장 · 조각의 테두리 + 장 번호. 숨김 레이어(처음 만들 때 꺼 둔다 · 출력 안 함) — 켜면 어느 구간이 어느 장인지 보인다
+            try
+            {
+                var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+                bool fresh = !lt.Has(BoundLayer);
+                ObjectId boundLay = CivilUtil.EnsureLayer(db, tr, BoundLayer, 30);
+                if (fresh)
+                {
+                    var lr = (LayerTableRecord)tr.GetObject(boundLay, OpenMode.ForWrite);
+                    lr.IsPlottable = false;
+                    if (db.Clayer != boundLay) lr.IsOff = true;
+                }
+                var keyIds = new ObjectIdCollection();
+                cur = keyIds;
+                for (int sIdx = 0; sIdx < sheetPolys.Count; sIdx++)
+                {
+                    double sx = 0, sy = 0; int cnt = 0;
+                    foreach (var poly in sheetPolys[sIdx])
+                    {
+                        var pl2 = new Polyline();
+                        for (int q = 0; q < poly.Length; q++) pl2.AddVertexAt(q, poly[q], 0, 0, 0);
+                        pl2.Closed = true;
+                        Put(pl2, boundLay);
+                        sx += (poly[1].X + poly[4].X) / 2; sy += (poly[1].Y + poly[4].Y) / 2; cnt++;
+                    }
+                    if (cnt > 0)
+                    {
+                        var at2 = new Point3d(sx / cnt, sy / cnt + planBand * f * 0.3, 0);
+                        var t2 = new DBText { TextString = (sIdx + 1).ToString("00"), Height = 12 * f, TextStyleId = style, Position = at2, HorizontalMode = TextHorizontalMode.TextCenter, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at2 };
+                        Put(t2, boundLay);
+                        try { t2.AdjustAlignment(db); } catch { }
+                    }
+                }
+                cur = ids;
+                if (keyIds.Count > 0) CivilUtil.MakeGroup(db, tr, KeyGroup(route), keyIds, "DH 관로 종평면도 가상 경계");
+            }
+            catch (System.Exception ex) { cur = ids; PipeLog.Line("[가상 경계] " + ex.Message); }
             if (bandIds.Count > 0) CivilUtil.MakeGroup(db, tr, BandGroup(route), bandIds, "DH 관로 종단 축 · 띠 표");
             if (ids.Count > 0) CivilUtil.MakeGroup(db, tr, Group(route), ids, "DH 관로 종단 곡관 라벨");
             tr.Commit();
