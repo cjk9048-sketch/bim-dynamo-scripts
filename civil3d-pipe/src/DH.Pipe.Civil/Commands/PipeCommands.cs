@@ -38,7 +38,18 @@ public sealed class PipeCommands
             try { cmd = doc.CommandInProgress ?? ""; } catch { }
             if (PipeStage.Blocked.Contains(cmd)) { _args = null; Say("준비 중 — 이번 판은 원지반 · 평면 단계만"); return; }
         }
-        try { body(doc); }
+        try
+        {
+            body(doc);
+            // 종단뷰가 있는 노선은 명령 뒤에 곡관 라벨(수평 · 수직)을 다시 그린다 — 노선 · 관 · 이음이 바뀌면 라벨도 따라간다
+            try
+            {
+                if (!PipeLog.Headless) ProfileMarks.Watch(doc);
+                var cur = PipeStore.Current(doc.Database);
+                if (cur != null && !CivilUtil.FromHandle(doc.Database, cur.ProfileViewHandle).IsNull) ProfileMarks.Draw(doc, cur);
+            }
+            catch (System.Exception ex) { PipeLog.Line($"[{name}] 종단 라벨 — {ex.Message}"); }
+        }
         catch (Cancelled) { }
         catch (InvalidOperationException ex) { Say(ex.Message); PipeLog.Line($"[{name}] 못 함 — {ex.Message}"); }
         catch (System.Exception ex) { Say("원인: " + ex.Message); PipeLog.Line($"[{name}] 오류 — {ex}"); }
@@ -404,6 +415,41 @@ public sealed class PipeCommands
         Say(bp == null ? "그 굽은 점 없음 → [새로 고침]" : $"IP.{bp.Ip} = {bp.Verdict.Text}");
     });
 
+    /// <summary>종단뷰 안의 한 점을 찍어 그 측점(우리 측점)을 받는다.</summary>
+    private static double? PickStationInProfile(Document doc, RouteData route, Built b, string prompt)
+    {
+        var ppr = doc.Editor.GetPoint(new PromptPointOptions("\n" + prompt) { AllowNone = true });
+        if (ppr.Status == PromptStatus.None) return null;
+        if (ppr.Status != PromptStatus.OK) throw new Cancelled();
+        var w = ppr.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+        using var tr = doc.Database.TransactionManager.StartTransaction();
+        var pv = (Autodesk.Civil.DatabaseServices.ProfileView)tr.GetObject(CivilUtil.FromHandle(doc.Database, route.ProfileViewHandle), OpenMode.ForRead);
+        double sta = 0, elev = 0;
+        bool ok = pv.FindStationAndElevationAtXY(w.X, w.Y, ref sta, ref elev);
+        tr.Commit();
+        if (!ok) throw new InvalidOperationException("종단뷰 밖 → 종단뷰 안에서 찍기");
+        return Math.Clamp(sta - b.StaBase, b.S0, b.S1);
+    }
+
+    /// <summary>
+    /// 종단뷰의 곡관 라벨(수평 · 수직)을 다시 그린다 — 창에서 이음 형식을 바꾸면 그 값으로.
+    /// 평소에는 종단(PVI) · 노선이 바뀔 때 저절로 다시 그려진다.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHPIPEPROFMARKS", CommandFlags.Modal)]
+    public void ProfMarks() => Run("곡관 라벨", doc =>
+    {
+        var db = doc.Database;
+        var route = NeedRoute(doc);
+        if (Arg("joint") is string j)
+        {
+            route.Std.Joint = j == "T" ? DH.Pipe.Core.Fitting.JointKind.Tyton : DH.Pipe.Core.Fitting.JointKind.KpMechanical;
+            PipeStore.Save(db, route);
+        }
+        if (CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull) throw new InvalidOperationException("종단뷰 없음 → [종단 만들기]");
+        int n = ProfileMarks.Draw(doc, route);
+        Say($"곡관 라벨 {n}개(수평 · 수직) · 이음 {DH.Pipe.Core.Fitting.FittingCatalog.JointName(route.Std.Joint)}");
+    });
+
     /// <summary>지금 노선을 통째로 지운다(선형 · 평면 표시 · 노선 자료).</summary>
     [CommandMethod("DH_PIPE", "DHPIPEROUTEDEL", CommandFlags.Modal)]
     public void DeleteRoute() => Run("노선 지우기", doc =>
@@ -534,15 +580,22 @@ public sealed class PipeCommands
         string? k = Keyword(doc, "akind", "종류", "G", ApptKeys);
         if (k == null) return;
         var kind = k switch { "A" => ApptKind.AirValve, "D" => ApptKind.Drain, "H" => ApptKind.Hydrant, _ => ApptKind.GateValve };
+        bool inProf = Arg("in") == "prof";
+        if (inProf && CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull) throw new InvalidOperationException("종단뷰 없음 → [종단 만들기]");
         int n = 0;
         while (true)
         {
             double? s = null;
-            try { s = PickStation(doc, b.Ctx.Plan, route, $"{Appurtenance.NameOf(kind)} 자리(평면에서 찍기) <끝>: ", b.S0, b.S1); }
+            try
+            {
+                // ★[JACK 1130 «밸브 자리는 평면뿐 아니라 종단에서 해야 하는 경우도 많아»] 종단뷰에서 찍으면 그 측점에 넣는다
+                s = inProf ? PickStationInProfile(doc, route, b, $"{Appurtenance.NameOf(kind)} 자리(종단뷰에서 찍기) <끝>: ")
+                    : PickStation(doc, b.Ctx.Plan, route, $"{Appurtenance.NameOf(kind)} 자리(평면에서 찍기) <끝>: ", b.S0, b.S1);
+            }
             catch (Cancelled) { break; }
             if (s == null) break;
             route.Appts.RemoveAll(x => x.Kind == kind && Math.Abs(x.Sta - s.Value) < 0.05);
-            route.Appts.Add(new Appurtenance { Sta = s.Value, Kind = kind, Auto = false, Reason = "평면에서 넣음" });
+            route.Appts.Add(new Appurtenance { Sta = s.Value, Kind = kind, Auto = false, Reason = inProf ? "종단에서 넣음" : "평면에서 넣음" });
             route.Appts = route.Appts.OrderBy(x => x.Sta).ToList();
             PipeStore.Save(db, route);
             try { Ops.DrawMarks(doc, route); } catch { }
@@ -790,12 +843,19 @@ public sealed class PipeCommands
         double? band = Number(doc, "band", $"여유(토피 띠 두께 m — 크면 PVI 적음)", route.Std.SmoothBand, false);
         if (band == null) return;
         route.Std.SmoothBand = band.Value;
+        // ★[JACK 1130 «매개변수로 토피고 받아오기»] 창에서 온 토피 = 이 노선의 최소 토피
+        if (ArgNum("cover") is double cv && cv > 0) { route.Std.CoverSmall = cv; route.Std.CoverLarge = cv; }
         Point3d? at = null;
         if (CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull)
         {
-            var ppr = doc.Editor.GetPoint(new PromptPointOptions("\n종단뷰 놓을 자리 <안 만듦>: ") { AllowNone = true });
-            if (ppr.Status == PromptStatus.OK) at = ppr.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
-            else if (ppr.Status != PromptStatus.None) return;
+            // 창에서 만들 때는 자리를 묻지 않는다 — 노선 아래쪽에 저절로 놓는다(옮기고 싶으면 종단뷰를 끌면 된다)
+            if (FromPanel) at = Ops.AutoViewSpot(db, route);
+            else
+            {
+                var ppr = doc.Editor.GetPoint(new PromptPointOptions("\n종단뷰 놓을 자리 <안 만듦>: ") { AllowNone = true });
+                if (ppr.Status == PromptStatus.OK) at = ppr.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+                else if (ppr.Status != PromptStatus.None) return;
+            }
         }
         var log = new StringBuilder();
         string msg = Ops.MakeProfile(doc, route, false, at, log);

@@ -31,6 +31,8 @@ internal static class PipePalette
     internal static void Show()
     {
         if (PipeLog.Headless) return;
+        // ★[JACK 1130] 단계를 고르는 큰 창은 없앴다 — DHPIPE 는 평면도 창을 연다
+        if (PipeStage.PlanOnly) { ShowWindow(PipeStage.IsShown(PipeStage.Current) ? PipeStage.Current : PipeStage.Plan); return; }
         double k = Scale();
         if (_ps == null)
         {
@@ -84,6 +86,7 @@ internal static class PipePalette
             try { AcadApp.DocumentManager.DocumentActivated += (_, _) => RefreshSoon(); } catch { }
         }
         HookErase();
+        try { if (AcadApp.DocumentManager.MdiActiveDocument is { } wd) ProfileMarks.Watch(wd); } catch { }
         DhDock.ShowRight(w.Ps, title, (int)(PipePanel.PanelWidth * k));
         RefreshSoon();
     }
@@ -112,8 +115,7 @@ internal static class PipePalette
     /// <summary>그 단계의 창을 연다 — 평면 · 지장물은 따로 뜨는 창 · 나머지는 «DH 관로» 창.</summary>
     internal static void ShowFor(int stage)
     {
-        if (stage == PipeStage.Plan || stage == PipeStage.Obst) ShowWindow(stage);
-        else Show();
+        ShowWindow(PipeStage.IsShown(stage) ? stage : PipeStage.Plan);
     }
 
     /// <summary>창의 그 이름 단추를 누른다(리본 단추가 부른다 — 값은 창의 칸에서 읽는다).</summary>

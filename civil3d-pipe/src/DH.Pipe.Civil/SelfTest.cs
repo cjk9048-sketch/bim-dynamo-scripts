@@ -142,6 +142,17 @@ public sealed class SelfTest
             Check("③ 지반 종단(Civil)", !CivilUtil.FromHandle(db, route.GroundProfileHandle).IsNull, log.ToString().Trim());
             bool view = !CivilUtil.FromHandle(db, route.ProfileViewHandle).IsNull;
             if (view) Check("③ 종단뷰", true);
+            if (view)
+            {
+                // 종단뷰의 곡관 라벨(수평 · 수직) — 샘플 양식: 세운 선 + 30° 선반 · 종류 글 + 규격 글 + 측점 글
+                var pm = BendLabel.List(route, b.Ctx.Plan, b.Ctx.Profile);
+                int drawn = ProfileMarks.Draw(doc, route);
+                int lines = CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE"), txt = CivilUtil.GroupCount(db, ProfileMarks.Group(route), "TEXT");
+                int again = ProfileMarks.Draw(doc, route);
+                Check("③ 종단 곡관 라벨(수평 · 수직) — 다시 그려도 겹쳐 쌓이지 않음",
+                    pm.Count > 0 && drawn == pm.Count && lines == 2 * drawn && txt == 3 * drawn && again == drawn && CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE") == lines,
+                    $"곡관 {pm.Count}(수평 {pm.Count(x => !x.Vertical)} · 수직 {pm.Count(x => x.Vertical)}) · 그린 것 {drawn} · 선 {lines} · 글 {txt} · 예 " + string.Join(" | ", pm.Take(3).Select(x => x.Title + " " + x.Text)));
+            }
             else Note("종단뷰 못 만듦(이 도면에 종단뷰 스타일이 없을 수 있음) — " + log.ToString().Trim());
             // 지장물 회피로 다시(있는 종단의 PVI 바꾸기 길)
             string msg2 = Ops.MakeProfile(doc, route, true, null, log);
@@ -500,7 +511,7 @@ public sealed class SelfTest
                             double tilt = Math.IEEERemainder(t.Rotation + pc.RotRad, 2 * Math.PI);
                             texts++;
                             worstTilt = Math.Max(worstTilt, Math.Abs(tilt));
-                            if (Math.Abs(tilt) > Math.PI / 2) upside++;
+                            if (Math.Abs(tilt) > Math.PI / 2 + 0.3) upside++;          // 측점 이름은 샘플처럼 노선에 직각(아래에서 위로 읽음 = 90°) — 그보다 더 누운 것만 거꾸로
                         }
                     }
                 tr.Commit();

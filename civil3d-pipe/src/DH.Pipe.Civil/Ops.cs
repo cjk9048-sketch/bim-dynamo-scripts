@@ -252,6 +252,17 @@ internal static class Ops
     }
 
     /// <summary>가이드안(공기밸브 · 이토 · 제수밸브 · 소화전 자리). 손으로 넣은 부속은 남긴다.</summary>
+    /// <summary>종단뷰를 저절로 놓을 자리 — 노선의 아래쪽(창에서 만들 때는 자리를 묻지 않는다).</summary>
+    internal static Point3d AutoViewSpot(Database db, RouteData route)
+    {
+        var b = RouteBuilder.Build(db, route, needProfile: false);
+        using var tr = db.TransactionManager.StartTransaction();
+        var ext = ((Entity)tr.GetObject(b.AlignId, OpenMode.ForRead)).GeometricExtents;
+        tr.Commit();
+        double drop = (b.Ground.MaxY() - b.Ground.MinY()) * 10 + 0.25 * (ext.MaxPoint.Y - ext.MinPoint.Y) + 150;
+        return new Point3d(ext.MinPoint.X, ext.MinPoint.Y - drop, 0);
+    }
+
     internal static string MakeGuide(Document doc, RouteData route, StringBuilder log)
     {
         var db = doc.Database;
@@ -544,18 +555,32 @@ internal static class Ops
         double iv = route.Std.StationInterval > 0 ? route.Std.StationInterval : 20;
         string StaLabel(double s) => Fmt("Sta", new() { ["측점"] = StationPlan.Name(s, iv) });
         int nameEvery = Math.Max(1, (int)Math.Ceiling(9 * f / iv - 1e-9));
-        Tick(b.S0, 2.5 * f);
-        Along(b.S0 + 0.8 * f, -3.2 * f, 1.8 * f, StaLabel(b.S0), +1, 0, "sta:S");
+        // ★[JACK 1130 «측점의 색 · 모양 · 폭 전부 샘플도면처럼»] 샘플 측점(블록 chain-n): 노선에 직각인 눈금 선(길이 3.04) · 가운데 초록 원(r 0.5) ·
+        //   글(노랑 · 높이 2.4)은 눈금에서 1.2 띄워 노선에 직각으로 쓴다.
+        void StaMark(double sta, string? text, string? key)
+        {
+            var p = plan.PointAt(sta);
+            var r = plan.RightAt(sta);
+            int first = ids.Count;
+            Put(new Line(new Point3d(p.X - r.X * 1.52 * f, p.Y - r.Y * 1.52 * f, 0), new Point3d(p.X + r.X * 1.52 * f, p.Y + r.Y * 1.52 * f, 0)));
+            if (text != null)
+            {
+                var q = new Point3d(p.X - r.X * 2.7 * f, p.Y - r.Y * 2.7 * f, 0);          // 왼쪽으로(눈금 끝에서 1.2 띄움)
+                TextAt(key == null ? q : q + MoveOf(key), 2.4 * f, text, Math.Atan2(-r.Y, -r.X), TextHorizontalMode.TextLeft, key, q);
+            }
+            for (int k2 = first; k2 < ids.Count; k2++) ((Entity)tr.GetObject(ids[k2], OpenMode.ForWrite)).ColorIndex = 2;
+            Put(new Circle(new Point3d(p.X, p.Y, 0), Vector3d.ZAxis, 0.5 * f) { ColorIndex = 3 });
+        }
+        StaMark(b.S0, StaLabel(b.S0), "sta:S");
         for (long k = (long)Math.Floor(b.S0 / iv + 1e-9) + 1; k * iv < b.S1 - 0.3 * iv; k++)
         {
             double s = k * iv;
             if (s - b.S0 < 0.3 * iv) continue;
-            Tick(s, 1.5 * f);
-            // 시점 · 종점 이름(글이 길다)에서 종이 14 mm 안의 이름은 건너뛴다
-            if (k % nameEvery == 0 && s - b.S0 > 14 * f && b.S1 - s > 14 * f) Along(s, -3.2 * f, 1.8 * f, Fmt("Sta", new() { ["측점"] = k.ToString(System.Globalization.CultureInfo.InvariantCulture) }), 0, 0, "sta:" + k);
+            // 이름은 촘촘하면 건너뛴다(눈금은 다 긋는다) · 시점 · 종점 이름에서 종이 14 mm 안의 이름도 건너뛴다
+            bool named = k % nameEvery == 0 && s - b.S0 > 14 * f && b.S1 - s > 14 * f;
+            StaMark(s, named ? Fmt("Sta", new() { ["측점"] = k.ToString(System.Globalization.CultureInfo.InvariantCulture) }) : null, named ? "sta:" + k : null);
         }
-        Tick(b.S1, 2.5 * f);
-        Along(b.S1 - 0.8 * f, -3.2 * f, 1.8 * f, StaLabel(b.S1), -1, 0, "sta:E");
+        StaMark(b.S1, StaLabel(b.S1), "sta:E");
         // 더한 측점(간격 측점 말고 꼭 단면을 볼 자리) — 눈금을 조금 길게 · 이름은 왼쪽에
         foreach (double es in route.ExtraStations)
         {

@@ -40,6 +40,16 @@ internal sealed class PipeDemoView : Border
         ["odraw"] = (4.4, "지장물 그리기 — 평면에 선을 그림 → 노선과 만나는 곳 = 지장물"),
         ["opick"] = (4.0, "지장물 고르기 — 도면의 지하시설물 선을 고름 → 노선과 만나는 곳 = 지장물"),
         ["opoint"] = (3.4, "지장물 찍기 — 노선 위 한 자리를 찍어 지장물 하나"),
+        ["ground"] = (3.4, "원지반 — 등고선 · 측량점으로 만든 지표면(TIN) · 종단의 지반선이 여기서 나옴"),
+        ["gcrop"] = (3.4, "원지형 자르기 — 노선 둘레만 남겨 가볍게"),
+        ["prof"] = (4.2, "종단 만들기 — 지반선에서 토피만큼 내린 관 · 꺾임(PVI)은 가장 적게"),
+        ["cover"] = (3.4, "토피 — 지반에서 관 위까지의 최소 깊이"),
+        ["band"] = (4.0, "여유 — 토피보다 더 깊어져도 되는 폭 · 크면 꺾임이 적어짐"),
+        ["blabel"] = (4.2, "곡관 라벨 — 꺾인 곳마다 가장 가까운 규격 · 수평곡관(평면 꺾임) · 수직곡관(종단 꺾임)"),
+        ["pvi"] = (4.6, "PVI 를 끌어 고치면 수직곡관 라벨이 저절로 바뀜"),
+        ["joint"] = (4.0, "주철관 이음 — 작은 꺾임은 이음에서 받음(곡관 없음) · 넘으면 곡관"),
+        ["pvalve"] = (4.0, "밸브 — 종단뷰에서 찍음 · 높은 곳 공기밸브 · 낮은 곳 이토밸브"),
+        ["psheet"] = (4.2, "종평면도 — 위 평면 · 아래 종단 · 맨 아래 띠 표를 한 장에"),
     };
 
     public PipeDemoView(string idle = "단추에 마우스를 올리면 예시 표시")
@@ -263,6 +273,98 @@ internal sealed class PipeDemoView : Border
                 if (t < 1.6) Clicks(new[] { from }, t, 0.2, 1.3, new Point(300, 180));
                 else if (t < 3.4) Ptr(cur, t > 3.0 ? (t - 3.0) / 0.4 : 0);
                 Tx(250, 128, "새 자리", 10, Teal, true, Seg(t, 3.2, 3.8));
+                break;
+            }
+            case "ground":
+            case "gcrop":
+            {
+                Base(false);
+                double op = Seg(t, 0.4, 1.4);
+                var tin = new[] { new Point(60, 150), new Point(150, 70), new Point(250, 150), new Point(340, 80), new Point(150, 70), new Point(60, 150), new Point(250, 150), new Point(340, 80) };
+                Pl(tin, Teal, 1.2, 0.55 * op);
+                foreach (var p in tin.Take(4)) Dot(p, 3, Brushes.White, Teal, 1.4, op);
+                if (key == "gcrop") Pl(new[] { new Point(100, 55), new Point(300, 55), new Point(300, 165), new Point(100, 165), new Point(100, 55) }, Orange, 1.8, Seg(t, 1.6, 2.2));
+                Tx(160, 20, key == "gcrop" ? "이 안만 남김" : "원지반(TIN)", 11, Teal, true, Seg(t, 1.8, 2.4));
+                break;
+            }
+            case "prof":
+            case "cover":
+            case "band":
+            case "blabel":
+            case "pvi":
+            case "pvalve":
+            case "joint":
+            {
+                // 종단 바탕: 지반선(회색) · 관(청록)
+                _cv.Children.Clear();
+                _cv.Children.Add(new Rectangle { Width = W, Height = H, Fill = DhBrand.Card });
+                var gr = new[] { new Point(20, 70), new Point(90, 78), new Point(150, 104), new Point(230, 112), new Point(300, 140), new Point(380, 146) };
+                Pl(gr, Dim, 1.6);
+                Tx(24, 52, "지반", 9.5, Dim, false, 1);
+                double pipeOp = key == "prof" ? Seg(t, 0.6, 1.8) : 1;
+                double sag = key == "pvi" ? 22 * Seg(t, 1.2, 2.6) : 0;
+                double deep = key == "band" ? 14 * Seg(t, 1.0, 2.4) : 0;
+                var pp = key == "band"
+                    ? new[] { new Point(20, 96), new Point(150, 130 - 4 + deep * 0.3), new Point(300, 166 - 2 + deep * 0.2), new Point(380, 172) }
+                    : new[] { new Point(20, 96), new Point(90, 104), new Point(150, 130 + sag), new Point(230, 138), new Point(300, 166), new Point(380, 172) };
+                if (key == "band") Pl(new[] { new Point(20, 96), new Point(90, 104), new Point(150, 130), new Point(230, 138), new Point(300, 166), new Point(380, 172) }, Teal, 1.2, 0.25 + 0.75 * (1 - Seg(t, 1.0, 2.4)));
+                Pl(pp, Teal, 2.6, pipeOp);
+                Tx(24, 100, "관", 9.5, Teal, true, pipeOp);
+                if (key is "prof" or "cover")
+                {
+                    double op = key == "cover" ? Seg(t, 0.5, 1.2) : Seg(t, 2.0, 2.8);
+                    Pl(new[] { new Point(200, 110), new Point(200, 135) }, Orange, 1.6, op);
+                    Tx(206, 114, key == "cover" ? "토피 1.2" : "토피", 10.5, Orange, true, op);
+                }
+                if (key == "band") Tx(170, 150, "꺾임 5 → 2", 10.5, Orange, true, Seg(t, 2.6, 3.2));
+                if (key is "blabel" or "pvi")
+                {
+                    void Leader(double x, double y, string title, string size, Brush col, double op)
+                    {
+                        Pl(new[] { new Point(x, y), new Point(x, y - 44), new Point(x + 52, y - 70) }, Fz(0xD9, 0x34, 0x2B), 1.3, op);
+                        Tx(x + 8, y - 66, title, 9.5, col, true, op);
+                        Tx(x + 16, y - 50, size, 9.5, col, false, op);
+                    }
+                    if (key == "blabel")
+                    {
+                        Leader(90, 78, "수평곡관", "D=150×22½°", DhBrand.Ink, Seg(t, 0.6, 1.4));
+                        Leader(230, 112, "수직곡관", "D=150×11¼°", Brushes.SeaGreen, Seg(t, 1.8, 2.6));
+                    }
+                    else
+                    {
+                        Dot(new Point(150, 130 + sag), 4, Brushes.White, Orange, 1.8);
+                        if (t > 0.6 && t < 2.8) Ptr(new Point(152, 132 + sag), 0);
+                        Leader(150, 104, "수직곡관", t < 2.7 ? "D=150×11¼°" : "D=150×22½°", Brushes.SeaGreen, 1);
+                    }
+                }
+                if (key == "pvalve")
+                {
+                    int n = Clicks(new[] { new Point(90, 104), new Point(300, 166) }, t, 0.3, 1.3, new Point(200, 60));
+                    if (n >= 1) { Dot(new Point(90, 104), 7, Brushes.White, Orange, 1.6); Tx(84, 98, "공", 9, Orange, true, 1); }
+                    if (n >= 2) { Dot(new Point(300, 166), 7, Brushes.White, Orange, 1.6); Tx(294, 160, "이", 9, Orange, true, 1); }
+                }
+                if (key == "joint")
+                {
+                    Dot(new Point(90, 104), 5, null, Dim, 1.4, Seg(t, 0.5, 1.0));
+                    Tx(60, 116, "작은 꺾임 = 이음", 9.5, Dim, false, Seg(t, 0.5, 1.2));
+                    Dot(new Point(150, 130), 6, Fz(0xE0, 0x7B, 0x1A, 0.18), Orange, 1.6, Seg(t, 1.6, 2.2));
+                    Tx(160, 150, "큰 꺾임 = 곡관", 9.5, Orange, true, Seg(t, 1.6, 2.4));
+                }
+                break;
+            }
+            case "psheet":
+            {
+                _cv.Children.Clear();
+                _cv.Children.Add(new Rectangle { Width = W, Height = H, Fill = DhBrand.Card });
+                Pl(new[] { new Point(30, 14), new Point(370, 14), new Point(370, 196), new Point(30, 196), new Point(30, 14) }, Dim, 1.4);
+                double a = Seg(t, 0.4, 1.2), b2 = Seg(t, 1.4, 2.2), c = Seg(t, 2.4, 3.2);
+                Pl(new[] { new Point(44, 60), new Point(140, 36), new Point(240, 52), new Point(356, 30) }, Teal, 2.4, a);
+                Tx(46, 20, "평면", 10, Teal, true, a);
+                Pl(new[] { new Point(44, 96), new Point(150, 110), new Point(250, 128), new Point(356, 138) }, Dim, 1.4, b2);
+                Pl(new[] { new Point(44, 110), new Point(150, 124), new Point(250, 142), new Point(356, 152) }, Teal, 2.2, b2);
+                Tx(46, 80, "종단", 10, Teal, true, b2);
+                for (int k = 0; k < 4; k++) Pl(new[] { new Point(44, 164 + k * 8), new Point(356, 164 + k * 8) }, Fz(0xD9, 0x34, 0x2B), 1, c);
+                Tx(300, 180, "띠 표", 10, Fz(0xD9, 0x34, 0x2B), true, c);
                 break;
             }
             case "bend":

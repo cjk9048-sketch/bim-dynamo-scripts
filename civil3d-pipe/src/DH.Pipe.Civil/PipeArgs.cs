@@ -39,13 +39,13 @@ internal static class PipeStage
     };
 
     /// <summary>리본 · 창 머리에 적는 짧은 이름.</summary>
-    internal static readonly string[] Short = { "준비", "지장물", "① 평면", "② 종단", "③ 횡단", "④ 수량", "⑤ 도면화", "기준값" };
+    internal static readonly string[] Short = { "원지반", "지장물", "평면도", "종평면도", "③ 횡단", "④ 수량", "⑤ 도면화", "기준값" };
 
     /// <summary>따로 뜨는 창의 머리 아래 한 줄.</summary>
     internal static readonly string[] Hint =
     {
-        "원지반 · 지층", "SHP · 그리기 · 고르기 → 지장물", "계획노선 · 측점 · 곡관 · 분기 · 밸브",
-        "관저고 종단 · 검사 · 밸브 자리 제안", "구간 공법 · 단면 · 횡단도", "토적표 · 3D", "배치탭 도면", "이 노선의 기준값",
+        "지표면 고르기 · 가져오기", "SHP · 그리기 · 고르기 → 지장물", "계획노선 · 측점 · 분기 · 밸브 · 포장",
+        "종단 · 곡관 라벨 · 밸브 · 종평면도", "구간 공법 · 단면 · 횡단도", "토적표 · 3D", "배치탭 도면", "이 노선의 기준값",
     };
 
     internal const int Obst = 1, Plan = 2;
@@ -54,7 +54,8 @@ internal static class PipeStage
     /// ★[JACK 1130 «차근차근 — 설치형 버전엔 원지반 · 평면도 관련 외엔 빌드하지 마»] 설치본에 보이는 단계.
     /// 종단 · 횡단 · 수량 · 도면화 · 기준값 · 지층은 코드에 그대로 있지만 리본 · 창에 안 보이고 명령도 막는다. 단계를 열 때 여기에 더한다.
     /// </summary>
-    internal static readonly int[] Shown = { 0, 1, 2 };
+    internal static readonly int[] Shown = { 0, 2, 3 };
+    internal const int Ground = 0, Prof = 3;
     internal const bool PlanOnly = true;
 
     /// <summary>
@@ -69,8 +70,8 @@ internal static class PipeStage
     /// <summary>아직 안 여는 명령(화면에서 직접 쳐도 안 돈다 · 화면 없는 시험은 그대로 돈다).</summary>
     internal static readonly HashSet<string> Blocked = new(StringComparer.OrdinalIgnoreCase)
     {
-        "DHPIPEPROFILE", "DHPIPECHECK", "DHPIPEGUIDE", "DHPIPEPROFSHEET", "DHPIPEMETHOD", "DHPIPEMETHODDEL", "DHPIPESTRATA", "DHPIPEXSEC", "DHPIPEQTY", "DHPIPE3D",
-        "DHPIPEGRADING", "DHPIPEBOREPICK", "DHPIPEBORE", "DHPIPESHEET", "DHPIPESHEETDEL", "DHPIPEFRAME",
+        "DHPIPEMETHOD", "DHPIPEMETHODDEL", "DHPIPESTRATA", "DHPIPEXSEC", "DHPIPEQTY", "DHPIPE3D",
+        "DHPIPEBOREPICK", "DHPIPEBORE", "DHPIPESHEET", "DHPIPESHEETDEL", "DHPIPEFRAME",
     };
 
     /// <summary>도움말 애니메이션을 보일까(끄면 모든 관로 창에서 접힌다 · 이번 실행 동안).</summary>

@@ -73,6 +73,16 @@ internal static class Program
         planWin.Fill(d);
         planWin.DemoAt("bend", 4.0);
         Shot(planWin, PipePanel.PanelWidth, null, Path.Combine(outDir, "win_plan.png"));
+        d.ProfBends.AddRange(new[] { "No.0+10.00  수평곡관 41.5°  →  D=150x45°", "No.1+14.00  수평곡관 12.0°  →  D=150x11+1/4°", "No.1+32.60  수직곡관 20.4°  →  D=150x22+1/2°", "No.2+20.50  수평곡관 54.7°  →  D=150x45°+11+1/4°" });
+        d.ProfBendSum = "수량: D150 45° 2개 · D150 22+1/2° 1개 · D150 11+1/4° 2개";
+        var profWin = new PipePanel(3);
+        profWin.Fill(d);
+        profWin.DemoAt("blabel", 4.2);
+        Shot(profWin, PipePanel.PanelWidth, null, Path.Combine(outDir, "win_prof.png"));
+        var groundWin = new PipePanel(0);
+        groundWin.Fill(d);
+        groundWin.DemoAt("ground", 3.4);
+        Shot(groundWin, PipePanel.PanelWidth, null, Path.Combine(outDir, "win_ground.png"));
         var obstWin = new PipePanel(1);
         obstWin.Fill(d);
         obstWin.SetShp(@"C:\자료\하수관로.shp", new[] { "FTR_IDN", "관경", "심도", "재질" });

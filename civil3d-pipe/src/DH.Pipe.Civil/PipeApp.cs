@@ -123,28 +123,12 @@ public sealed class PipeApp : IExtensionApplication
             var tab = new RibbonTab { Title = TabTitle, Id = TabId };
             ribbon.Tabs.Add(tab);
 
-            // ★[JACK 1130] 맨 앞 큰 드롭박스 = 설계 단계 — 고르면 뒤의 단추가 그 단계 것으로 바뀌고 도킹 창도 같이 바뀐다
-            var combo = new RibbonCombo { Text = "단계", ShowText = true, Width = 210, MinWidth = 210, Size = RibbonItemSize.Large, Id = "DH_PIPE_STAGE" };
-            foreach (int i in PipeStage.Shown)
-                combo.Items.Add(new RibbonButton { Text = PipeStage.Names[i], ShowText = true, Tag = i });
-            combo.Current = StageItem(combo, PipeStage.Current) ?? combo.Items[0];
-            combo.CurrentChanged += (_, _) =>
-            {
-                try
-                {
-                    if (combo.Current is RibbonButton rb && rb.Tag is int st) PipeStage.Set(st);
-                    PipePalette.ShowFor(PipeStage.Current);
-                }
-                catch (System.Exception ex) { PipeLog.Line("[리본] 단계 — " + ex.Message); }
-            };
-            _stageCombo = combo;
-            var src0 = new RibbonPanelSource { Title = "설계 단계" };
-            src0.Items.Add(combo);
-            tab.Panels.Add(new RibbonPanel { Source = src0 });
-
-            StagePanels(tab);
-            PipeStage.Changed -= OnStage;
-            PipeStage.Changed += OnStage;
+            // ★[JACK 1130 «드롭박스 다 없애 · 심플하게 · 단추 하나에 도킹 창 하나»] 원지반 · 평면도 · 종평면도 — 기능 · 매개변수는 각 창 안에 있다
+            Panel(tab, "DH 관로",
+                WinBtn("원지반", PipeStage.Ground, "ground", "원지반 창을 엽니다: 지표면 고르기 · 원지반 가져오기 · 수치지도."),
+                WinBtn("평면도", PipeStage.Plan, "route", "평면도 창을 엽니다: 계획노선 · 측점 · 굽은 점 · 분기 · 밸브 자리 · 포장 구역 · 매개변수."),
+                WinBtn("종평면도", PipeStage.Prof, "profsheet", "종평면도 창을 엽니다: 종단(토피) · 수평 · 수직곡관 라벨 · 밸브 자리 · 종평면도 그리기 · 매개변수."),
+                Btn("정보", "DHPIPEABOUT", PipeSettings.ProductName + " " + PipeSettings.Version, "info"));
             PipeLog.Line("[리본] 탭 만듦");
         }
         catch (System.Exception ex) { PipeLog.Line("[리본] 실패 — " + ex); }
@@ -184,6 +168,27 @@ public sealed class PipeApp : IExtensionApplication
         Panel(tab, "창",
             Btn("관로\n창", "DHPIPE", "오른쪽에 «DH 관로» 창을 엽니다. 단계마다 그 단계의 칸 · 단추가 보입니다.", "panel"),
             Btn("정보", "DHPIPEABOUT", PipeSettings.ProductName + " " + PipeSettings.Version, "info"));
+    }
+
+    /// <summary>그 창 하나를 여는 리본 단추.</summary>
+    private static RibbonButton WinBtn(string text, int stage, string glyph, string tip)
+        => new()
+        {
+            Text = text, ShowText = true, ShowImage = true, LargeImage = PipeIcons.Glyph(glyph, 32), Image = PipeIcons.Glyph(glyph, 16),
+            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical,
+            ToolTip = new RibbonToolTip { Title = "DH 관로 " + text, Content = tip, IsHelpEnabled = false },
+            CommandHandler = new WinRelay(stage), CommandParameter = text,
+        };
+
+    private sealed class WinRelay(int stage) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter)
+        {
+            try { PipeStage.Set(stage); PipePalette.ShowWindow(stage); }
+            catch (System.Exception ex) { PipeLog.Line("[리본] 창 " + stage + " — " + ex.Message); }
+        }
     }
 
     private static void Panel(RibbonTab tab, string title, params RibbonButton[] buttons)
