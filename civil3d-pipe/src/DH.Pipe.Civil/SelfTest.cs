@@ -529,6 +529,71 @@ public sealed class SelfTest
             catch (System.Exception ex) { _out.AppendLine($"      PDF 서쪽 노선 못 뽑음 — {ex.GetType().Name}: {ex.Message}"); }
         });
 
+        // ---------------------------------------------------------------- 평면 단계(JACK 1130): 점으로 노선 그리기 · 굽은 점 고치기 · 분기 · 곡관 표시
+        Step("⑩ 평면 단계", () =>
+        {
+            var log = new StringBuilder();
+            // 점 넷으로 그린다(시험 지형 안 · 남쪽으로 60 m 내린 길): 45° 한 번 꺾임
+            var pts = new List<Point3d> { new(20, -60, 0), new(200, -60, 0), new(260, 0, 0), new(400, 0, 0) };
+            var r = PlanOps.DrawRoute(doc, pts, surfId, "평면시험", log);
+            var b0 = RouteBuilder.Build(db, r, needProfile: false);
+            double len0 = b0.Ctx.Plan.Length;
+            Check("⑩ 점을 찍어 노선 그리기", Math.Abs(len0 - (180 + Math.Sqrt(7200) + 140)) < 0.01 && PlanOps.Vertices(db, r).Count == 4, $"길이 {len0:0.00} · 점 {PlanOps.Vertices(db, r).Count}");
+
+            Ops.MakeProfile(doc, r, avoid: false, viewAt: null, log);
+            // 측점으로 적어 둔 것: 공법 구간(끝 직선 위) · 지장물(끝 직선 위 x = 350) · 분기(첫 직선 위 x = 100)
+            Ops.SetMethod(r, len0 - 100, len0 - 40, new MethodSpan { Kind = MethodKind.HPile });
+            r.Obstacles.Add(new Obstacle { Sta = len0 - 50, Kind = "하수", Width = 0.6, Height = 0.6, Depth = 1.4 });
+            var tee = PlanOps.AddTee(r, 80, +1, 150);
+            PipeStore.Save(db, r);
+            var before = b0.Ctx.Plan.PointAt(len0 - 50);
+
+            // 굽은 점 옮기기: 둘째 점을 (200,−60) → (180,−60) — 길이가 바뀌어도 지장물 · 분기는 땅 위의 같은 자리
+            var v = PlanOps.Vertices(db, r);
+            v[1] = new DH.Pipe.Core.Geom.P2(180, -60);
+            string m1 = PlanOps.SetVertices(doc, r, v);
+            var r2 = PipeStore.Load(db, r.AlignHandle)!;
+            var b1 = RouteBuilder.Build(db, r2, needProfile: false);
+            var after = b1.Ctx.Plan.PointAt(r2.Obstacles[0].Sta);
+            double moved = Math.Sqrt(Math.Pow(after.X - before.X, 2) + Math.Pow(after.Y - before.Y, 2));
+            var teeAt = b1.Ctx.Plan.PointAt(r2.Tees[0].Sta);
+            bool profKept = !CivilUtil.FromHandle(db, r2.PipeProfileHandle).IsNull;
+            Check("⑩ 굽은 점 옮기기 — 지장물 · 분기 · 공법 구간이 제자리 · 종단은 남음",
+                Math.Abs(b1.Ctx.Plan.Length - len0) > 0.5 && moved < 0.01 && Math.Abs(teeAt.X - 100) < 0.01 && Math.Abs(teeAt.Y + 60) < 0.01
+                && r2.Methods.Count == 1 && Math.Abs((r2.Methods[0].StaTo - r2.Methods[0].StaFrom) - 60) < 0.01 && profKept
+                && Math.Abs(r2.Runs[^1].StaTo - b1.Ctx.Plan.Length) < 1e-6,
+                $"{m1} · 지장물 어긋남 {moved:0.000} m · 분기 ({teeAt.X:0.0}, {teeAt.Y:0.0}) · 공법 구간 {r2.Methods.Count} · 종단 {(profKept ? "있음" : "없음")}");
+
+            // 더하기 · 빼기: 끝 직선 가운데 위쪽에 점을 더하면 굽은 점이 둘 늘고, 빼면 되돌아온다
+            v = PlanOps.Vertices(db, r2);
+            var add = new DH.Pipe.Core.Geom.P2(330, 12);
+            v.Insert(PlanRemap.InsertIndex(v, add), add);
+            PlanOps.SetVertices(doc, r2, v);
+            int nAdd = PlanOps.Vertices(db, r2).Count;
+            int bendsAdd = RouteBuilder.Build(db, r2, needProfile: false).Ctx.Plan.Bends().Count;
+            v = PlanOps.Vertices(db, r2);
+            v.RemoveAt(PlanRemap.NearestVertex(v, new DH.Pipe.Core.Geom.P2(331, 11)));
+            PlanOps.SetVertices(doc, r2, v);
+            var b3 = RouteBuilder.Build(db, r2, needProfile: false);
+            Check("⑩ 굽은 점 더하기 · 빼기", nAdd == 5 && bendsAdd == 3 && PlanOps.Vertices(db, r2).Count == 4 && Math.Abs(b3.Ctx.Plan.Length - b1.Ctx.Plan.Length) < 0.01,
+                $"더한 뒤 점 {nAdd} · 굽은 점 {bendsAdd} · 뺀 뒤 점 {PlanOps.Vertices(db, r2).Count} · 길이 {b3.Ctx.Plan.Length:0.00}");
+
+            // 평면 표시: 곡관 글 · 분기 글이 있다
+            Ops.DrawMarks(doc, r2);
+            var texts = new List<string>();
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var gd = (DBDictionary)tr.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+                string g = CivilUtil.GroupName("MARK", r2.AlignHandle);
+                if (gd.Contains(g))
+                    foreach (ObjectId id in ((Group)tr.GetObject(gd.GetAt(g), OpenMode.ForRead)).GetAllEntityIds())
+                        if (!id.IsErased && tr.GetObject(id, OpenMode.ForRead) is DBText t) texts.Add(t.TextString);
+                tr.Commit();
+            }
+            Check("⑩ 평면 표시 — 곡관 조합 · 분기", texts.Count(t => t.StartsWith("곡관 ", StringComparison.Ordinal)) == 2 && texts.Contains(tee.NameOn(300)),
+                "곡관 글 [" + string.Join(" | ", texts.Where(t => t.StartsWith("곡관", StringComparison.Ordinal))) + "] · 분기 글 " + (texts.Contains(tee.NameOn(300)) ? tee.NameOn(300) : "없음"));
+        });
+
         Finish(dir);
     }
 

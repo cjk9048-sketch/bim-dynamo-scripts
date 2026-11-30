@@ -45,8 +45,23 @@ internal static class Program
         d.SheetText = "아직 없음";
         d.Frames = new List<(string, string)> { ("KWATER", "K-water(기본)"), ("SIMPLE", "단순 도곽") };
         d.FrameCurrent = "KWATER";
+        foreach (var (bs, deg, curve) in c.Plan.Bends())
+            d.Bends.Add($"No.{StationPlan.Name(bs, route.Std.StationInterval)}  {(deg > 0 ? "좌" : "우")} {Math.Abs(deg):0.0}°  →  " + (curve ? "곡선" : Summary.FittingOf(deg)));
+        route.Tees.Add(new Tee { Sta = 180, Dn = 150, Side = 1 });
+        route.Tees.Add(new Tee { Sta = 420, Dn = 100, Side = -1 });
+        d.Surfaces = new List<string> { "원지반", "시험 지형" };
+        d.SurfCurrent = "시험 지형";
+        d.HasProfile = true;
+        d.Issues.Add("[토피] No.5+0.00 토피 1.05 < 1.20");
         var panel = new PipePanel();
         panel.Fill(d);
+        // 단계마다 한 장(맨 위 드롭박스로 고른 모습)
+        for (int st = 0; st < 7; st++)
+        {
+            panel.GoStage(st);
+            Shot(panel, PipePanel.PanelWidth, null, Path.Combine(outDir, $"stage_{st}.png"));
+        }
+        panel.GoStage(3);
         // 실제 도킹 창 크기(첫 화면) · 전체 길이(스크롤 끝까지)
         Shot(panel, PipePanel.PanelWidth, 780, Path.Combine(outDir, "panel_first.png"));
         double full = Shot(panel, PipePanel.PanelWidth, null, Path.Combine(outDir, "panel_full.png"));

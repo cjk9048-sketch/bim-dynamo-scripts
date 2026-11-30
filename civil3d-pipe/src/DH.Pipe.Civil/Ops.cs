@@ -506,6 +506,25 @@ internal static class Ops
             if (a1 - a0 < 1e-6) continue;
             Along(a0 + 0.25 * (a1 - a0), -7.5 * f, 2.2 * f, $"{run.Pipe.Name} L={a1 - a0:0.0}m");
         }
+        // ★[JACK 1130 평면 단계] 곡관 — 굽은 점마다 꺾인 각에 맞는 곡관 조합(이음에서 조정할 작은 각 · 곡선은 안 적는다)
+        foreach (var (s, deg, curve) in plan.Bends())
+        {
+            if (curve || s < b.S0 - 1e-6 || s > b.S1 + 1e-6) continue;
+            string fit = Summary.FittingOf(deg);
+            if (fit == "이음 조정") continue;
+            // 굽은 바깥쪽에 적는다(안쪽은 선이 모여 좁다) — 왼쪽으로 꺾이면(+) 오른쪽이 바깥
+            Along(s, (deg > 0 ? -1 : 1) * 12 * f, 2.0 * f, "곡관 " + fit);
+        }
+        // 분기(T자) — 갈라지는 쪽으로 짧은 가지 + 이름
+        foreach (var t in route.Tees)
+        {
+            if (t.Sta < b.S0 - 1e-6 || t.Sta > b.S1 + 1e-6) continue;
+            var p = plan.PointAt(t.Sta);
+            var r = plan.RightAt(t.Sta);
+            double len = 9 * f, sgn = t.Side > 0 ? -1 : 1;          // 오른쪽 직각 r · 왼쪽 = −r
+            Put(new Line(new Point3d(p.X, p.Y, 0), new Point3d(p.X + r.X * sgn * len, p.Y + r.Y * sgn * len, 0)));
+            Along(t.Sta, t.Side * (len + 2.4 * f), 2.0 * f, t.NameOn(route.PipeAt(t.Sta).Dn));
+        }
         foreach (var o in route.Obstacles)
         {
             var p = plan.PointAt(o.Sta);

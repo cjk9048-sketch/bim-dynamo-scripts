@@ -214,6 +214,19 @@ public sealed class Obstacle
 
 public enum ApptKind { AirValve = 0, Drain = 1, GateValve = 2, Hydrant = 3 }
 
+/// <summary>분기(T자관) — 노선에서 갈라지는 자리 · 분기 관경 · 어느 쪽으로.</summary>
+public sealed class Tee
+{
+    public double Sta { get; set; }
+    /// <summary>분기 관경(mm).</summary>
+    public int Dn { get; set; } = 150;
+    /// <summary>진행 방향의 왼쪽 = +1 · 오른쪽 = −1.</summary>
+    public int Side { get; set; } = 1;
+
+    /// <summary>T자관 이름(본관 × 분기) — 예 «T D300×D150».</summary>
+    public string NameOn(int mainDn) => $"T D{mainDn}×D{Dn}";
+}
+
 /// <summary>부속(밸브 · 소화전). 가이드안이 만들거나 사용자가 넣는다.</summary>
 public sealed class Appurtenance
 {
@@ -393,6 +406,8 @@ public sealed class RouteData
     public List<StrataPoint> Strata { get; set; } = new();
     public List<Obstacle> Obstacles { get; set; } = new();
     public List<Appurtenance> Appts { get; set; } = new();
+    /// <summary>분기(T자) — 평면 단계에서 넣는다.</summary>
+    public List<Tee> Tees { get; set; } = new();
     public List<double> ExtraStations { get; set; } = new();
     /// <summary>시점 · 종점 관저고 고정(없으면 자동).</summary>
     public double? StartInvert { get; set; }

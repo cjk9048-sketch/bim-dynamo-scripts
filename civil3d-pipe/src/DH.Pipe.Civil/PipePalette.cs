@@ -54,6 +54,9 @@ internal static class PipePalette
         RefreshSoon();
     }
 
+    /// <summary>창의 그 이름 단추를 누른다(리본 단추가 부른다 — 값은 창의 칸에서 읽는다).</summary>
+    internal static void Fire(string name) { try { _panel?.Fire(name); } catch (System.Exception ex) { PipeLog.Line("[창] 단추 " + name + " — " + ex.Message); } }
+
     /// <summary>명령이 끝난 뒤(다음 한가한 때) 창을 다시 읽는다.</summary>
     internal static void RefreshSoon()
     {

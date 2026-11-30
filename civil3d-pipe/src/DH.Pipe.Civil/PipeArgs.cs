@@ -1,0 +1,55 @@
+namespace DH.Pipe.Civil;
+
+/// <summary>
+/// 도킹 창이 명령에 넘기는 값(JACK 1130 «마우스 선택창 말고 부지정지처럼 모든 기능이 도킹 창에»).
+/// 창의 칸에서 고른 것(관종 · 관경 · 방식 · 치수 …)을 여기 두고 명령을 보내면, 명령은 명령줄에서 묻지 않고 이 값을 쓴다.
+/// 도면에서 찍어야 하는 것(점 · 선 고르기)만 마우스로 남는다. 명령줄에 직접 친 명령은 예전처럼 묻는다.
+/// </summary>
+internal static class PipeArgs
+{
+    private static Dictionary<string, string>? _args;
+    private static DateTime _at;
+
+    /// <summary>값을 둔다(바로 뒤에 보내는 명령 한 번 몫).</summary>
+    public static void Set(Dictionary<string, string> args)
+    {
+        _args = args;
+        _at = DateTime.UtcNow;
+    }
+
+    /// <summary>둔 값을 가져가며 비운다. 오래된 것(10초)은 버린다 — 명령이 안 돌고 남은 값이 다음 명령에 섞이지 않게.</summary>
+    public static Dictionary<string, string>? Take()
+    {
+        var a = _args;
+        _args = null;
+        return a != null && (DateTime.UtcNow - _at).TotalSeconds < 10 ? a : null;
+    }
+}
+
+/// <summary>
+/// 설계 단계(JACK 1130 «맨 앞 큰 드롭박스로 단계를 고르면 뒤가 그 단계의 단추로») — 리본과 도킹 창이 같은 값을 본다.
+/// 차례 = 설계 흐름: 준비(조사 자료) → 평면 → 종단 → 횡단 → 수량 → 도면화. 기준값은 맨 뒤.
+/// </summary>
+internal static class PipeStage
+{
+    internal static readonly string[] Names =
+    {
+        "준비 — 원지반 · 지층 · 지장물", "① 평면 — 노선 · 곡관 · 분기", "② 종단 — 관저고 · 밸브", "③ 횡단 — 구간 공법 · 단면",
+        "④ 수량 · 3D", "⑤ 도면화", "기준값",
+    };
+
+    /// <summary>리본에 적는 짧은 이름.</summary>
+    internal static readonly string[] Short = { "준비", "① 평면", "② 종단", "③ 횡단", "④ 수량", "⑤ 도면화", "기준값" };
+
+    private static int _current = 1;
+    internal static int Current => _current;
+    internal static event Action? Changed;
+
+    internal static void Set(int stage)
+    {
+        stage = Math.Clamp(stage, 0, Names.Length - 1);
+        if (stage == _current) return;
+        _current = stage;
+        try { Changed?.Invoke(); } catch { }
+    }
+}

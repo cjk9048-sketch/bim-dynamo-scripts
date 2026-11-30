@@ -56,6 +56,56 @@ public sealed class PipeApp : IExtensionApplication
         AcadApp.Idle += OnIdleBuild;
     }
 
+    /// <summary>
+    /// 단계마다 리본에 보일 단추 — (리본 글 · 도킹 창의 단추 이름 · 그림 · 설명).
+    /// 리본 단추는 도킹 창을 열고 그 창의 같은 단추를 누른다 — 값은 창의 칸에서 읽고 명령줄은 묻지 않는다(JACK 1130).
+    /// </summary>
+    private static readonly (string Text, string Fire, string Glyph, string Tip)[][] StageButtons =
+    {
+        new[]
+        {
+            ("원지반\n가져오기", "원지반 가져오기", "ground", "부지정지의 원지반 가져오기 창을 엽니다."),
+            ("수치지도", "수치지도", "ground", "부지정지 — 수치지도(DXF)로 원지반을 만듭니다."),
+            ("지층 창", "지층 창", "strata", "보링공 · 층 · 지하수위를 넣는 지층 창을 엽니다."),
+            ("지장물\n찍기", "지장물 찍기", "obst", "창의 종류 · 크기 · 깊이로 지장물 자리를 평면에서 찍습니다."),
+            ("지장물\n선", "지장물 선 고르기", "obstsel", "지하시설물 선을 고르면 노선과 만나는 곳마다 지장물이 됩니다."),
+        },
+        new[]
+        {
+            ("노선\n그리기", "노선 그리기", "route", "평면에 점을 찍어 노선을 바로 그립니다(Enter 로 끝). 이름 · 관은 창의 칸에서."),
+            ("폴리선\n→ 노선", "폴리선으로 노선 만들기", "route", "그려 둔 폴리선을 고르면 노선(Civil 선형)이 됩니다."),
+            ("관\n바꾸기", "관 바꾸기 — 구간", "pipe", "두 점을 찍은 구간의 관종 · 관경을 창의 값으로 바꿉니다."),
+            ("굽은 점\n옮기기", "굽은 점 옮기기", "pick", "굽은 점 가까이 찍고 새 자리를 찍습니다."),
+            ("굽은 점\n더하기", "굽은 점 더하기", "pick", "새 굽은 점 자리를 찍습니다."),
+            ("굽은 점\n빼기", "굽은 점 빼기", "del", "뺄 굽은 점 가까이 찍습니다."),
+            ("분기\n넣기", "분기 넣기", "obstsel", "분기(T자) 자리를 찍습니다. 노선의 어느 쪽에 찍었는지가 분기 방향입니다."),
+            ("지표\n구역", "지표 구역 넣기", "zone", "닫힌 폴리선을 포장 구역으로, 선을 연석으로 정합니다."),
+        },
+        new[]
+        {
+            ("처음\n종단", "처음 종단", "profile", "토피 띠 안에서 꺾임이 가장 적은 종단을 만듭니다."),
+            ("가이드안", "가이드안 만들기", "guide", "공기밸브 · 이토밸브 · 제수밸브 · 소화전 자리를 제안합니다."),
+            ("종단\n도면", "종단도면 그리기", "profsheet", "2D 종단면도를 그립니다."),
+        },
+        new[]
+        {
+            ("구간\n더하기", "구간 더하기", "method", "두 점을 찍은 구간을 창에서 고른 방식으로 정합니다."),
+            ("횡단도", "횡단도 그리기", "xsec", "측점마다 단면과 토적표를 A1 장에 그립니다."),
+        },
+        new[]
+        {
+            ("토적표\n엑셀", "토적표 엑셀", "xlsx", "토적표 · 토공 집계 · 공법 구간 · 관 · 부속 · 지장물을 엑셀로 냅니다."),
+            ("3D\n모형", "3D 모형", "cube", "터파기 · 관 · 케이싱 · 수직구 · 흙막이를 3D 로 만듭니다."),
+        },
+        new[]
+        {
+            ("도면화\n작성", "작성하기", "profsheet", "배치탭에 납품 도면 꼴로 만듭니다. 값은 창의 칸에서."),
+        },
+        System.Array.Empty<(string, string, string, string)>(),
+    };
+
+    private static RibbonCombo? _stageCombo;
+
     private static void BuildRibbon()
     {
         try
@@ -65,35 +115,61 @@ public sealed class PipeApp : IExtensionApplication
             var tab = new RibbonTab { Title = TabTitle, Id = TabId };
             ribbon.Tabs.Add(tab);
 
-            Panel(tab, "① 원지반",
-                Btn("지표면\n고르기", "DHPIPESURF", "원지반으로 쓸 TIN 지표면을 고릅니다.", "surf"),
-                Btn("원지반\n만들기", "DHPIPEGRADING", "부지정지 애드인의 원지반 창 · 수치지도 · 자르기 · 지층 · 로드뷰를 엽니다.", "ground"));
-            Panel(tab, "② 노선",
-                Btn("노선\n만들기", "DHPIPEROUTE", "폴리선을 고르면 노선(Civil 선형)이 됩니다. 관종 · 관경도 함께 정합니다.", "route"),
-                Btn("관\n바꾸기", "DHPIPERUN", "구간의 관종 · 관경을 바꿉니다.", "pipe"),
-                Btn("지표\n구역", "DHPIPEZONE", "닫힌 폴리선을 아스콘 · 콘크리트 · 보도블록 구역으로, 선을 연석으로 정합니다.\n포장 깨기 · 절단 · 복구가 여기서 나옵니다.", "zone"));
-            Panel(tab, "③ 종단",
-                Btn("처음\n종단", "DHPIPEPROFILE", "토피 띠 안에서 꺾임이 가장 적은 종단을 만듭니다.\n그 뒤 종단뷰에서 PVI 를 끌어 고칩니다.", "profile"),
-                Btn("지장물\n찍기", "DHPIPEOBST", "평면에서 자리를 찍고 종류 · 크기 · 깊이를 넣습니다.", "obst"),
-                Btn("지장물\n선", "DHPIPEOBSTSEL", "지하시설물 선을 고르면 노선과 만나는 곳마다 지장물이 됩니다.", "obstsel"),
-                Btn("가이드안", "DHPIPEGUIDE", "지장물 회피 · 공기밸브 · 이토밸브 · 제수밸브 · 소화전 자리를 제안합니다.", "guide"),
-                Btn("종단\n도면", "DHPIPEPROFSHEET", "2D 종단면도를 그립니다(밴드 · 구간 치수선 · 지장물 · 부속).", "profsheet"));
-            Panel(tab, "④ 공법 · 횡단",
-                Btn("구간\n공법", "DHPIPEMETHOD", "두 점을 찍고 터파기 방식을 고릅니다:\n자연 터파기 · 조립식 · 조절식 · H파일 · 시트파일 · 하천 횡단 · 추진", "method"),
-                Btn("지층", "DHPIPEBORE", "지층 창을 엽니다: 보링공 · 층 · 지하수위.\n넣은 값이 단면 · 종단도면 · 토적표에 반영됩니다.", "strata"),
-                Btn("땅속\n값", "DHPIPESTRATA", "지층면이 없을 때: 시추 자리의 토사 · 풍화암 두께 · 지하수위를 넣습니다.", "strata"),
-                Btn("횡단도", "DHPIPEXSEC", "측점마다 단면과 토적표를 A1 장에 그립니다.", "xsec"));
-            Panel(tab, "⑥ 수량 · 3D",
-                Btn("토적표\n엑셀", "DHPIPEQTY", "토적표 · 토공 집계 · 공법 구간 · 관 · 부속 · 지장물을 엑셀로 냅니다.", "xlsx"),
-                Btn("3D\n모형", "DHPIPE3D", "터파기 · 관 · 케이싱 · 수직구 · 흙막이를 3D 로 만듭니다.", "cube"),
-                Btn("도면화", "DHPIPESHEET", "배치탭에 납품 도면 꼴로 만듭니다: 평면도 · 종단면도 · 횡단면도 · 도곽 · 표제란 · A1/A3 페이지 설정.\n값은 «DH 관로» 창의 ⑦ 도면화에서 넣습니다.", "sheet"));
-            Panel(tab, "창",
-                Btn("관로\n창", "DHPIPE", "오른쪽에 «DH 관로» 창을 엽니다. 단계마다 상태와 단면 미리보기가 보입니다.", "panel"),
-                Btn("검사", "DHPIPECHECK", "토피 · 이격 · 경사 · 못 만든 단면을 알려 줍니다.", "check"),
-                Btn("정보", "DHPIPEABOUT", PipeSettings.ProductName + " " + PipeSettings.Version, "info"));
+            // ★[JACK 1130] 맨 앞 큰 드롭박스 = 설계 단계 — 고르면 뒤의 단추가 그 단계 것으로 바뀌고 도킹 창도 같이 바뀐다
+            var combo = new RibbonCombo { Text = "단계", ShowText = true, Width = 210, MinWidth = 210, Size = RibbonItemSize.Large, Id = "DH_PIPE_STAGE" };
+            for (int i = 0; i < PipeStage.Names.Length; i++)
+                combo.Items.Add(new RibbonButton { Text = PipeStage.Names[i], ShowText = true, Tag = i });
+            combo.Current = combo.Items[PipeStage.Current];
+            combo.CurrentChanged += (_, _) =>
+            {
+                try
+                {
+                    if (combo.Current is RibbonButton rb && rb.Tag is int st) PipeStage.Set(st);
+                    PipePalette.Show();
+                }
+                catch (System.Exception ex) { PipeLog.Line("[리본] 단계 — " + ex.Message); }
+            };
+            _stageCombo = combo;
+            var src0 = new RibbonPanelSource { Title = "설계 단계" };
+            src0.Items.Add(combo);
+            tab.Panels.Add(new RibbonPanel { Source = src0 });
+
+            StagePanels(tab);
+            PipeStage.Changed -= OnStage;
+            PipeStage.Changed += OnStage;
             PipeLog.Line("[리본] 탭 만듦");
         }
         catch (System.Exception ex) { PipeLog.Line("[리본] 실패 — " + ex); }
+    }
+
+    private static void OnStage()
+    {
+        try
+        {
+            var tab = ComponentManager.Ribbon?.FindTab(TabId);
+            if (tab == null) return;
+            if (_stageCombo != null && _stageCombo.Items.Count > PipeStage.Current && !ReferenceEquals(_stageCombo.Current, _stageCombo.Items[PipeStage.Current]))
+                _stageCombo.Current = _stageCombo.Items[PipeStage.Current];
+            while (tab.Panels.Count > 1) tab.Panels.RemoveAt(tab.Panels.Count - 1);
+            StagePanels(tab);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[리본] 단계 바꿈 — " + ex.Message); }
+    }
+
+    /// <summary>드롭박스 뒤의 칸: 지금 단계의 단추들 + 늘 있는 «창».</summary>
+    private static void StagePanels(RibbonTab tab)
+    {
+        int st = PipeStage.Current;
+        var list = StageButtons[Math.Clamp(st, 0, StageButtons.Length - 1)];
+        if (list.Length > 0)
+        {
+            var src = new RibbonPanelSource { Title = PipeStage.Short[st] };
+            foreach (var (text, fire, glyph, tip) in list) src.Items.Add(FireBtn(text.Replace("\n", "\n"), fire, tip, glyph));
+            tab.Panels.Add(new RibbonPanel { Source = src });
+        }
+        Panel(tab, "창",
+            Btn("관로\n창", "DHPIPE", "오른쪽에 «DH 관로» 창을 엽니다. 단계마다 그 단계의 칸 · 단추가 보입니다.", "panel"),
+            Btn("정보", "DHPIPEABOUT", PipeSettings.ProductName + " " + PipeSettings.Version, "info"));
     }
 
     private static void Panel(RibbonTab tab, string title, params RibbonButton[] buttons)
@@ -101,6 +177,27 @@ public sealed class PipeApp : IExtensionApplication
         var src = new RibbonPanelSource { Title = title };
         foreach (var b in buttons) src.Items.Add(b);
         tab.Panels.Add(new RibbonPanel { Source = src });
+    }
+
+    /// <summary>도킹 창을 열고 그 창의 같은 이름 단추를 누르는 리본 단추.</summary>
+    private static RibbonButton FireBtn(string text, string fire, string tip, string glyph)
+        => new()
+        {
+            Text = text, ShowText = true, ShowImage = true, LargeImage = PipeIcons.Glyph(glyph, 32), Image = PipeIcons.Glyph(glyph, 16),
+            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical,
+            ToolTip = new RibbonToolTip { Title = text.Replace("\n", " "), Content = tip + "\n값은 «DH 관로» 창의 칸에서 읽습니다.", IsHelpEnabled = false },
+            CommandHandler = new FireRelay(fire), CommandParameter = fire,
+        };
+
+    private sealed class FireRelay(string fire) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter)
+        {
+            try { PipePalette.Show(); PipePalette.Fire(fire); }
+            catch (System.Exception ex) { PipeLog.Line("[리본] " + fire + " — " + ex.Message); }
+        }
     }
 
     private static RibbonButton Btn(string text, string command, string tip, string glyph)
