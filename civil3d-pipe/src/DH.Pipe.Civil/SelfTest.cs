@@ -173,6 +173,19 @@ public sealed class SelfTest
                 Check("③ 종단도 — 찍은 자리에 · 축척에 따라 여러 장(장마다 주황 가이드) · 곡관 라벨은 한 번씩",
                     guides1 >= 17 && made >= 2 && made == wantSheets && Ops.ProfileViews(db, route).Count == made && polys >= 17 * made && drawn2 == pm.Count && atSpot,
                     $"1:{hs0:0} 가이드+띠 테두리 {guides1} → 1:200 종단뷰 {made}장(셈 {wantSheets}) · 가이드+띠 테두리 {polys} · 라벨 {drawn2}/{pm.Count} · 자리 " + (ext.HasValue ? $"({ext.Value.MinPoint.X:0.##}, {ext.Value.MinPoint.Y:0.##})" : "모름") + " " + log2.ToString().Trim());
+                // ★[JACK 1130 «목록에서 고른 곡관을 자동 조정 — 허용 각도 안에 들어오게»] 수직곡관의 PVI 높이를 옮겨 규격 각에 맞춘다
+                {
+                    var pvAll = b.Ctx.Profile.Pvi;
+                    // 추진 수직구(5 cm 간격의 PVI)는 뺀다 — 앞뒤 PVI 가 5 m 넘게 떨어진 수직곡관 가운데 남는 각이 가장 큰 것
+                    bool Roomy(double sv) { int k = pvAll.FindIndex(p => Math.Abs(p.S - sv) < 0.01); return k > 0 && k + 1 < pvAll.Count && pvAll[k].S - pvAll[k - 1].S > 5 && pvAll[k + 1].S - pvAll[k].S > 5; }
+                    var before = BendLabel.List(route, b.Ctx.Plan, b.Ctx.Profile).Where(x => x.Vertical && Roomy(x.Sta)).OrderByDescending(x => Math.Abs(x.Deg - x.Pieces.Sum())).First();
+                    string fixMsg = Ops.FixVerticalBend(doc, route, before.Sta);
+                    var b3 = RouteBuilder.Build(db, route);
+                    var after = BendLabel.List(route, b3.Ctx.Plan, b3.Ctx.Profile).FirstOrDefault(x => x.Vertical && Math.Abs(x.Sta - before.Sta) < 0.05);
+                    double resBefore = Math.Abs(before.Deg - before.Pieces.Sum()), resAfter = after == null ? 0 : Math.Abs(after.Deg - after.Pieces.Sum());
+                    Check("③ 수직곡관 자동 조정 — PVI 높이를 옮겨 규격 각에", resAfter < 0.01 && (after == null || BendLabel.Check(route, after).Ok), $"남는 각 {resBefore:0.00}° → {resAfter:0.000}° · {fixMsg}");
+                    b = b3;
+                }
                 // ★[JACK 1130 «평면 높이에 따라 종단 세로가 줄어들어야 · 축척 자동 모드»] 세로 축척이 종단 자리를 넘으면 들어가는 축척까지 줄인다 · 자동은 가로도 정한다
                 route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = 20;
                 Ops.EraseProfileView(db, route);

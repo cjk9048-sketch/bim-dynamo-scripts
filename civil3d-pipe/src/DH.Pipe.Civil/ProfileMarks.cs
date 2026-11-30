@@ -129,6 +129,36 @@ internal static class ProfileMarks
                 p.Closed = true;
                 return p;
             }
+            // 꾸밈 도구 — ★[JACK 1130 «범례 · 노트 · 키맵의 틀이 너무 형편없어 — 확 꾸며줘 · 샘플 dwg 참고»]
+            //   샘플의 꼴: 둥근 은색 테두리 + 은색 제목 띠(기운 글씨) + 안쪽 둥근 판. 은색은 RGB 로 준다(흑백 출력 스타일이 까맣게 바꾸지 않는다 → 종이에도 회색으로 찍힌다)
+            var silver = Autodesk.AutoCAD.Colors.Color.FromRgb(196, 200, 205);
+            var steel = Autodesk.AutoCAD.Colors.Color.FromRgb(120, 128, 136);
+            var ink = Autodesk.AutoCAD.Colors.Color.FromRgb(28, 30, 34);
+            Polyline Round(double x0, double y0, double x1, double y1, double r, double width = 0)
+            {
+                const double bg = 0.41421356;        // 90° 호
+                r = Math.Min(r, Math.Min(x1 - x0, y1 - y0) / 2 - 1e-9);
+                var p = new Polyline();
+                p.AddVertexAt(0, new Point2d(x0 + r, y0), 0, width, width); p.AddVertexAt(1, new Point2d(x1 - r, y0), bg, width, width);
+                p.AddVertexAt(2, new Point2d(x1, y0 + r), 0, width, width); p.AddVertexAt(3, new Point2d(x1, y1 - r), bg, width, width);
+                p.AddVertexAt(4, new Point2d(x1 - r, y1), 0, width, width); p.AddVertexAt(5, new Point2d(x0 + r, y1), bg, width, width);
+                p.AddVertexAt(6, new Point2d(x0, y1 - r), 0, width, width); p.AddVertexAt(7, new Point2d(x0, y0 + r), bg, width, width);
+                p.Closed = true;
+                return p;
+            }
+            Polyline Bar(double x0, double x1, double yMid, double height)
+            {
+                var p = new Polyline();
+                p.AddVertexAt(0, new Point2d(x0, yMid), 0, height, height); p.AddVertexAt(1, new Point2d(x1, yMid), 0, height, height);
+                return p;
+            }
+            void PutC(Entity e, ObjectId lay, Autodesk.AutoCAD.Colors.Color c) { e.Color = c; Put(e, lay); e.Color = c; }
+            void TextC(Point3d at, string str, double hgt, Autodesk.AutoCAD.Colors.Color c, TextHorizontalMode mode, double oblique = 0)
+            {
+                var t = new DBText { TextString = str, Height = hgt * f, TextStyleId = style, Position = at, HorizontalMode = mode, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at, Oblique = oblique };
+                PutC(t, textLay, c);
+                try { t.AdjustAlignment(db); } catch { }
+            }
             // ★[JACK 1130 «도곽에서 키맵 · 종단 · 평면 · 노트 · 범례 부분을 미리 정하고 거기에 맞춰 배치 · 절대다수 모양은 모형탭에서»]
             //   장 안 자리(종이 mm · 가이드 왼쪽 아래에서): 평면 = 위 왼쪽(높이 PlanBandMm · 배치탭이 가상 경계를 비춘다) · 종단 = 그 아래 ·
             //   오른쪽 칸(폭 144) = 위에서부터 KEY PLAN · 범례 · NOTE
@@ -147,10 +177,14 @@ internal static class ProfileMarks
                 (string Title, double Top, double Bot)[] boxes = { ("KEY PLAN", planT, keyB), ("범  례", keyB - 6, legB), ("NOTE", legB - 6, botMm) };
                 foreach (var (title, top, bot) in boxes)
                 {
-                    Put(Box(gx + G(colL), gy + G(bot), gx + G(colR), gy + G(top)), lineLay, 4);
-                    Put(Box(gx + G(colL + 1), gy + G(bot + 1), gx + G(colR - 1), gy + G(top - 1)), lineLay, 4);
-                    Put(new Line(new Point3d(gx + G(colL + 1), gy + G(top - 10), 0), new Point3d(gx + G(colR - 1), gy + G(top - 10), 0)), lineLay, 4);
-                    Text(new Point3d(gx + G((colL + colR) / 2), gy + G(top - 5.5), 0), title, 0, TextHorizontalMode.TextCenter, 2, 4.0);
+                    // 바깥 = 굵은 은색 둥근 테 · 제목 = 은색 띠 위 기운 글씨 · 안 = 가는 둥근 판(두 줄)
+                    PutC(Round(gx + G(colL), gy + G(bot), gx + G(colR), gy + G(top), G(5), 0.9 * f), lineLay, silver);
+                    PutC(Bar(gx + G(colL + 3.5), gx + G(colR - 3.5), gy + G(top - 6.2), G(7.2)), lineLay, silver);
+                    PutC(Bar(gx + G(colL + 3.5), gx + G(colL + 5.5), gy + G(top - 6.2), G(7.2)), lineLay, steel);
+                    PutC(Bar(gx + G(colR - 5.5), gx + G(colR - 3.5), gy + G(top - 6.2), G(7.2)), lineLay, steel);
+                    TextC(new Point3d(gx + G(colL + 10), gy + G(top - 6.2), 0), title, 4.2, ink, TextHorizontalMode.TextLeft, 0.26);
+                    PutC(Round(gx + G(colL + 2.5), gy + G(bot + 2.5), gx + G(colR - 2.5), gy + G(top - 11), G(3.5), 0.35 * f), lineLay, steel);
+                    PutC(Round(gx + G(colL + 3.6), gy + G(bot + 3.6), gx + G(colR - 3.6), gy + G(top - 12.1), G(2.8)), lineLay, steel);
                 }
                 // KEY PLAN: 노선 + 번호 붙은 A1 크기 네모(북쪽이 위 · 칸에 맞춰 줄임) · 지금 장이 든 네모는 빨강 굵게
                 var all = keyPolys.SelectMany(x => x).SelectMany(x => x).ToList();
@@ -193,20 +227,23 @@ internal static class ProfileMarks
                 }
                 // 범례 — ★[JACK 1130 범례 샘플 스샷 «여기에 소화전도 추가»] «명 칭 | 기 호» 표: 관로 · 제수밸브 · 공기밸브 · 이토밸브 · 소화전(+ 지장물이 있으면)
                 {
-                    var items = new List<(string Name, string Tag, short Color)> { ("관 로", "", 4), ("제 수 밸 브", "GV", 5), ("공 기 밸 브", "AV", 4), ("이 토 밸 브", "DV", 4), ("소 화 전", "FH", 1) };
+                    var items = new List<(string Name, string Tag, short Color)> { ("관 로", "", 4), ("제 수 밸 브", "GV", 5), ("공 기 밸 브", "AV", 4), ("이 토 밸 브", "DV", 3), ("소 화 전", "FH", 1) };
                     if (route.Obstacles.Count > 0) items.Add(("지 장 물", "*", 6));
-                    double tL = colL + 10, tR = colR - 10, tM = tL + (tR - tL) * 0.56, headH = 12;
-                    double tTop = keyB - 6 - 10 - 8, rowH = Math.Min(15, (tTop - headH - (legB + 8)) / items.Count), tBot = tTop - headH - rowH * items.Count;
-                    Put(Box(gx + G(tL), gy + G(tBot), gx + G(tR), gy + G(tTop)), lineLay, 7);
-                    Put(new Line(new Point3d(gx + G(tM), gy + G(tBot), 0), new Point3d(gx + G(tM), gy + G(tTop), 0)), lineLay, 7);
-                    Put(new Line(new Point3d(gx + G(tL), gy + G(tTop - headH), 0), new Point3d(gx + G(tR), gy + G(tTop - headH), 0)), lineLay, 7);
-                    Text(new Point3d(gx + G((tL + tM) / 2), gy + G(tTop - headH / 2), 0), "명    칭", 0, TextHorizontalMode.TextCenter, 7, 3.5);
-                    Text(new Point3d(gx + G((tM + tR) / 2), gy + G(tTop - headH / 2), 0), "기    호", 0, TextHorizontalMode.TextCenter, 7, 3.5);
+                    double tL = colL + 12, tR = colR - 12, tM = tL + (tR - tL) * 0.56, headH = 12;
+                    double tTop = keyB - 6 - 12 - 8, rowH = Math.Min(15, (tTop - headH - (legB + 8)) / items.Count), tBot = tTop - headH - rowH * items.Count;
+                    // 표: 둥근 은색 테 · 머리띠(은색 채움 · 짙은 글씨) · 줄은 가는 회색 · 명칭 칸과 기호 칸 사이 두 줄
+                    PutC(Bar(gx + G(tL + 1.2), gx + G(tR - 1.2), gy + G(tTop - headH / 2), G(headH - 2.4)), lineLay, silver);
+                    PutC(Round(gx + G(tL), gy + G(tBot), gx + G(tR), gy + G(tTop), G(4), 0.6 * f), lineLay, silver);
+                    PutC(new Line(new Point3d(gx + G(tM - 0.5), gy + G(tBot + 1), 0), new Point3d(gx + G(tM - 0.5), gy + G(tTop - 1), 0)), lineLay, steel);
+                    PutC(new Line(new Point3d(gx + G(tM + 0.5), gy + G(tBot + 1), 0), new Point3d(gx + G(tM + 0.5), gy + G(tTop - 1), 0)), lineLay, steel);
+                    PutC(new Line(new Point3d(gx + G(tL + 1), gy + G(tTop - headH), 0), new Point3d(gx + G(tR - 1), gy + G(tTop - headH), 0)), lineLay, steel);
+                    TextC(new Point3d(gx + G((tL + tM) / 2), gy + G(tTop - headH / 2), 0), "명    칭", 3.6, ink, TextHorizontalMode.TextCenter);
+                    TextC(new Point3d(gx + G((tM + tR) / 2), gy + G(tTop - headH / 2), 0), "기    호", 3.6, ink, TextHorizontalMode.TextCenter);
                     for (int r = 0; r < items.Count; r++)
                     {
                         var (name, tag, color) = items[r];
                         double yc = tTop - headH - rowH * (r + 0.5), ym = gy + G(yc), xc = gx + G((tM + tR) / 2);
-                        if (r > 0) Put(new Line(new Point3d(gx + G(tL), gy + G(yc + rowH / 2), 0), new Point3d(gx + G(tR), gy + G(yc + rowH / 2), 0)), lineLay, 7);
+                        if (r > 0) PutC(new Line(new Point3d(gx + G(tL + 1), gy + G(yc + rowH / 2), 0), new Point3d(gx + G(tR - 1), gy + G(yc + rowH / 2), 0)), lineLay, steel);
                         Text(new Point3d(gx + G((tL + tM) / 2), ym, 0), name, 0, TextHorizontalMode.TextCenter, 7, 3.0);
                         if (tag.Length == 0)
                         {
@@ -218,15 +255,16 @@ internal static class ProfileMarks
                         else if (tag == "*") Put(new Ellipse(new Point3d(xc, ym, 0), Vector3d.ZAxis, new Vector3d(G(4.5), 0, 0), 0.55, 0, 2 * Math.PI), lineLay, color);
                         else
                         {
-                            Put(new Circle(new Point3d(xc, ym, 0), Vector3d.ZAxis, G(3.4)), lineLay, color);
-                            Text(new Point3d(xc, ym, 0), tag, 0, TextHorizontalMode.TextCenter, color, 2.2);
+                            var kindL = tag switch { "AV" => DH.Pipe.Core.Model.ApptKind.AirValve, "DV" => DH.Pipe.Core.Model.ApptKind.Drain, "GV" => DH.Pipe.Core.Model.ApptKind.GateValve, _ => DH.Pipe.Core.Model.ApptKind.Hydrant };
+                            foreach (var e in Ops.ApptRing(new Point3d(xc, ym, 0), f * 1.25, kindL)) { short c2 = (short)e.ColorIndex; Put(e, lineLay, c2); }
+                            Text(new Point3d(xc, ym, 0), tag, 0, TextHorizontalMode.TextCenter, Ops.ApptColor(kindL), 2.2);
                         }
                     }
                 }
                 // NOTE: 줄마다 · 칸보다 길면 다음 줄로 넘긴다
                 {
-                    const int perLine = 40;
-                    double y = legB - 6 - 10 - 7;
+                    const int perLine = 38;
+                    double y = legB - 6 - 12 - 8;
                     foreach (string raw in (route.Std.SheetNotes ?? "").Replace("\r", "").Split('\n'))
                     {
                         string line = raw.Trim();
@@ -234,9 +272,9 @@ internal static class ProfileMarks
                         bool first = true;
                         while (line.Length > 0 && y > botMm + 4)
                         {
-                            string part = line.Length > perLine ? line.Substring(0, perLine) : line;
+                            string part = line.Length > perLine + 2 ? line.Substring(0, perLine) : line;       // 두 글자쯤 남는 것은 줄을 넘기지 않는다
                             line = line.Substring(part.Length);
-                            Text(new Point3d(gx + G(colL + (first ? 5 : 10)), gy + G(y), 0), part, 0, TextHorizontalMode.TextLeft, 7, 2.5);
+                            Text(new Point3d(gx + G(colL + (first ? 8 : 13)), gy + G(y), 0), part, 0, TextHorizontalMode.TextLeft, 7, 2.5);
                             y -= 5.5; first = false;
                         }
                         y -= 1.5;
@@ -281,6 +319,21 @@ internal static class ProfileMarks
                 foreach (var p in b.Ground.Points()) if (p.X > ga + 1e-6 && p.X < gb - 1e-6) GAdd(p.X);
                 GAdd(gb);
                 if (gp.NumberOfVertices >= 2) Put(gp, groundLay); else gp.Dispose();
+            }
+
+            // ── 밸브 · 소화전 — ★[JACK 1130 «밸브 자리 제안을 눌러도 아무것도 안 돼»] 종단에도 그린다: 관 위에 기호(종류 색 고리 + 약호) · 지반 위로 짧은 선 + 이름
+            foreach (var ap in route.Appts)
+            {
+                double sv = Math.Clamp(ap.Sta, b.S0, b.S1);
+                if (!InView(sv)) continue;
+                var pipeA = route.PipeAt(sv);
+                double zc = b.Ctx.Profile.At(sv) + pipeA.Od / 2, ax = 0, ay = 0, gx2 = 0, gy2 = 0;
+                if (!pv.FindXYAtStationAndElevation(b.StaBase + sv, Math.Clamp(zc, pv.ElevationMin, pv.ElevationMax), ref ax, ref ay)) continue;
+                var at3 = new Point3d(ax, ay, 0);
+                foreach (var e in Ops.ApptRing(at3, f, ap.Kind)) { short c = (short)e.ColorIndex; Put(e, lineLay, c); }
+                Text(at3, Ops.ApptTag(ap.Kind), 0, TextHorizontalMode.TextCenter, Ops.ApptColor(ap.Kind), 1.8);
+                if (pv.FindXYAtStationAndElevation(b.StaBase + sv, Math.Clamp(b.Ground.At(sv), pv.ElevationMin, pv.ElevationMax), ref gx2, ref gy2) && gy2 > ay + 3.3 * f)
+                    Put(new Line(new Point3d(ax, ay + 3.3 * f, 0), new Point3d(ax, gy2, 0)), lineLay, Ops.ApptColor(ap.Kind));
             }
 
             // ── 곡관 라벨. 같은 자리(수평 · 수직이 한 측점)의 곡관은 지시선 하나에서 위아래로 갈라 적는다(JACK 1130 «1개 지시선에서 위아래로 분기»).
@@ -552,17 +605,40 @@ internal static class ProfileMarks
                         prev = sv;
                     }
                     // 구배: PVI 구간마다 «S=%» · 넓으면 «H= , L=»
+                    // ★[JACK 1130 «구배 표시도 샘플처럼 원형으로 · 넣을 공간이 부족하면 자동으로 지시선을 빼서»]
+                    //   꺾이는 자리(PVI)마다 구배 칸에 세로 타원 · 글이 안 들어가는 좁은 구간은 띠 표 위 틈으로 지시선을 빼서 «S=%»를 적는다(앞 글과 겹치면 옆으로)
+                    double leadFree = double.NegativeInfinity;
                     for (int i = 0; i + 1 < prof.Pvi.Count; i++)
                     {
                         double sa = Math.Max(a0, prof.Pvi[i].S), sb = Math.Min(a1, prof.Pvi[i + 1].S);
                         if (sb - sa < 1e-6) continue;
                         double xa = X(sa), xb = X(sb), dz = prof.Pvi[i + 1].Z - prof.Pvi[i].Z, dl = prof.Pvi[i + 1].S - prof.Pvi[i].S;
-                        if (i > 0 && sa > a0 + 1e-6) Put(new Line(new Point3d(xa, top, 0), new Point3d(xa, top - cell, 0)), lineLay);
+                        if (i > 0 && sa > a0 + 1e-6)
+                        {
+                            Put(new Line(new Point3d(xa, top, 0), new Point3d(xa, top - cell, 0)), lineLay);
+                            Put(new Ellipse(new Point3d(xa, top - cell / 2, 0), Vector3d.ZAxis, new Vector3d(0, cell / 2 - 1.0 * f, 0), Math.Min(1.0, 2.2 * f / (cell / 2 - 1.0 * f)), 0, 2 * Math.PI), lineLay);
+                        }
                         // ★[JACK 1130 «구배에 경사 표시가 안 돼»] 칸을 가로지르는 경사선: 오르막 = 왼쪽 아래 → 오른쪽 위 · 내리막 = 왼쪽 위 → 오른쪽 아래 · 수평 = 가운데
                         int dir = Math.Abs(dz) < 1e-6 ? 0 : dz > 0 ? 1 : -1;
                         double m2 = 1.5 * f;
                         Put(new Line(new Point3d(xa, dir == 0 ? top - cell / 2 : dir > 0 ? top - cell + m2 : top - m2, 0), new Point3d(xb, dir == 0 ? top - cell / 2 : dir > 0 ? top - m2 : top - cell + m2, 0)), lineLay, 4);
-                        if (xb - xa < 13 * f) continue;
+                        if (xb - xa < 13 * f)
+                        {
+                            if (dl < 1.0) continue;                  // 추진 수직구처럼 거의 수직인 짧은 토막은 구배를 적지 않는다
+                            // 좁은 구간: 구간 가운데에서 위 틈으로 지시선 · 글
+                            string st2 = "S=" + Math.Abs(dz / dl * 100).ToString("0.00", inv) + "%";
+                            double tw2 = st2.Length * 2.0 * 0.62 * f, mx2 = (xa + xb) / 2;
+                            double tx0 = Math.Max(mx2 + 1.5 * f, leadFree + 1.5 * f), ty0 = top + 5.2 * f;
+                            if (tx0 + tw2 <= xR)
+                            {
+                                Put(new Line(new Point3d(mx2, top - cell / 2, 0), new Point3d(mx2, top + 2.5 * f, 0)), lineLay, 4);
+                                Put(new Line(new Point3d(mx2, top + 2.5 * f, 0), new Point3d(tx0, ty0 - 1.2 * f, 0)), lineLay, 4);
+                                Put(new Line(new Point3d(tx0, ty0 - 1.2 * f, 0), new Point3d(tx0 + tw2, ty0 - 1.2 * f, 0)), lineLay, 4);
+                                Text(new Point3d(tx0, ty0, 0), st2, 0, TextHorizontalMode.TextLeft, 3, 2.0);
+                                leadFree = tx0 + tw2;
+                            }
+                            continue;
+                        }
                         bool two = xb - xa >= 30 * f;
                         // 글은 경사선을 피해: 오르막 = «S» 왼쪽 위 · «H,L» 오른쪽 아래 / 내리막 = 그 반대 / 수평 = 선 위 · 아래
                         double wSpan = xb - xa;

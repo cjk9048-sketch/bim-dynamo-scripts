@@ -953,6 +953,55 @@ public sealed class PipeCommands
         Say(msg + (log.Length > 0 ? "\n" + log.ToString().TrimEnd() : ""));
     }
 
+    /// <summary>곡관 목록에서 고른 곡관의 자리(종단도)로 화면을 옮긴다.</summary>
+    [CommandMethod("DH_PIPE", "DHPIPEBENDGO", CommandFlags.Modal)]
+    public void BendGo() => Run("곡관 자리로", doc =>
+    {
+        var db = doc.Database;
+        var route = NeedRoute(doc);
+        if (ArgNum("sta") is not double sta) return;
+        var b = RouteBuilder.Build(db, route, needProfile: false);
+        double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
+        Extents3d? ext = null;
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            foreach (ObjectId vid in Ops.ProfileViews(db, route))
+            {
+                var pv = (Autodesk.Civil.DatabaseServices.ProfileView)tr.GetObject(vid, OpenMode.ForRead);
+                double st = b.StaBase + sta;
+                if (st < pv.StationStart - 1e-6 || st > pv.StationEnd + 1e-6) continue;
+                double x = 0, y = 0;
+                if (!pv.FindXYAtStationAndElevation(st, Math.Clamp(b.Ground.At(Math.Clamp(sta, b.S0, b.S1)), pv.ElevationMin, pv.ElevationMax), ref x, ref y)) continue;
+                ext = new Extents3d(new Point3d(x - 70 * f, y - 45 * f, 0), new Point3d(x + 70 * f, y + 75 * f, 0));
+                break;
+            }
+            tr.Commit();
+        }
+        if (ext == null) { Say("종단도에 그 측점 없음 → [종단 만들기]"); return; }
+        ZoomTo(doc, ext);
+    });
+
+    /// <summary>곡관 목록에서 고른 곡관을 자동 조정 — mode M = 각 맞춤(수직: PVI 높이 · 수평: 굽은 점 옮기기) · S = 단관 넣어 둘로(수평).</summary>
+    [CommandMethod("DH_PIPE", "DHPIPEBENDFIX", CommandFlags.Modal)]
+    public void BendFix() => Run("곡관 자동 조정", doc =>
+    {
+        var db = doc.Database;
+        var route = NeedRoute(doc);
+        if (ArgNum("sta") is not double sta) { Say("목록에서 곡관을 먼저 고르기"); return; }
+        bool vertical = Arg("v") == "Y", split = Arg("mode") == "S";
+        if (vertical)
+        {
+            if (split) throw new InvalidOperationException("수직곡관은 [각 맞춤]만 — 단관으로 나누려면 PVI 를 하나 더 넣어 끌기");
+            Say(Ops.FixVerticalBend(doc, route, sta));
+            return;
+        }
+        var b = RouteBuilder.Build(db, route, needProfile: false);
+        int vtx = -1;
+        for (int k = 1; k + 1 < b.Ctx.Plan.Pts.Count; k++) if (Math.Abs(b.Ctx.Plan.Cum[k] - sta) < 0.05) vtx = k;
+        if (vtx < 0) throw new InvalidOperationException("그 자리에 굽은 점 없음");
+        Say(split ? PlanOps.SplitAt(doc, route, vtx) : PlanOps.MoveFix(doc, route, vtx));
+    });
+
     /// <summary>배치탭 «평면 꾸미기» 창 — 종평면도의 평면에 위성사진 · 측점 라벨을 보일지(탭을 다시 만들지 않는다).</summary>
     [CommandMethod("DH_PIPE", "DHPIPESHEETDECO", CommandFlags.Modal | CommandFlags.NoTileMode | CommandFlags.NoPaperSpace)]
     public void SheetDecoModel() => SheetDecoBody();

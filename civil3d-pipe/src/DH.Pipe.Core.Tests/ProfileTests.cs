@@ -202,7 +202,8 @@ public class ProfileTests
         var g = Guide.Make(line, route);
         var air = g.Single(a => a.Kind == ApptKind.AirValve);
         Assert.True(air.Sta > 490);
-        Assert.Equal("급속공기밸브", air.Spec);
+        Assert.Equal("급속공기밸브 D80", air.Spec);      // 관경 500 → 구경 80(기준 표 4.1.9-1)
+        Assert.Contains(g, a => a.Kind == ApptKind.Drain && a.Sta < 10);   // 제수밸브 사이에 이토 한 개 이상 — 가장 낮은 곳(시점 쪽)
     }
 
     [Fact]

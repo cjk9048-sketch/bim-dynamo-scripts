@@ -51,6 +51,22 @@ public static class BendLabel
         return best;
     }
 
+    /// <summary>규격 곡관 조합의 각(11¼ · 22½ · 33¾ · 45 · … ) — 자동 조정이 맞출 목표.</summary>
+    public static IEnumerable<double> Targets => Combos.Select(c => c.Sum()).Distinct().OrderBy(x => x);
+
+    /// <summary>
+    /// 그 곡관이 «정상»인가 — 꺾인 각과 규격 곡관 각의 차(남는 각)를 곡관 양쪽 이음 둘이 반씩 받는다 → 남는 각 ÷ 2 가 이음의 최대 굴곡 허용각 안이어야 한다.
+    /// 용접 강관은 제작 곡관을 쓰면(설정) 정상, 아니면 남는 각 0.5° 안.
+    /// </summary>
+    public static (bool Ok, double Residual, double Limit) Check(RouteData route, BendMark m)
+    {
+        var pipe = route.PipeAt(m.Sta);
+        double r = Math.Abs(m.Deg - m.Pieces.Sum());
+        double? lim = FittingCatalog.MaxDeflection(BendPlan.JointOf(route, pipe), pipe.Dn);
+        if (lim is double l && l > 0) return (r / 2 <= l + 1e-6, r, l);
+        return (route.Std.SpFabricate || r <= 0.5, r, 0);
+    }
+
     public static string Text(int dn, double[] pieces)
         => pieces.Length == 2 && pieces[0] == pieces[1] ? $"D={dn}x{Name(pieces[0])}°X2EA" : $"D={dn}x" + string.Join("°+", pieces.Select(Name)) + "°";
 

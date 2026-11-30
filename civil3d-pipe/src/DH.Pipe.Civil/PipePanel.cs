@@ -422,6 +422,10 @@ internal sealed class PipePanel : UserControl
         _joint.SelectionChanged += (_, _) => { if (!_filling && _routeData != null && !PipeStage.BendInPlan) Send("DHPIPEPROFMARKS", D(("joint", _joint.SelectedIndex == 1 ? "T" : "K"))); };
         HookDemo(_joint, "joint");
         if (!PipeStage.BendInPlan) b3b.Children.Add(Row(Lab("주철관 이음"), _joint));
+        b3b.Children.Add(_pBendState);
+        b3b.Children.Add(Btns(
+            A("각 맞춤", "DHPIPEBENDFIX", "고른 곡관을 규격 각에 맞춤 — 수직곡관: PVI 높이를 조금 옮김 · 수평곡관: 굽은 점을 조금 옮김(시점 · 종점은 그대로)", () => SelBendArgs("M"), null, demo: "pvi"),
+            A("단관 넣어 둘로", "DHPIPEBENDFIX", "고른 수평곡관을 곡관 + 단관 + 곡관으로 나눔", () => SelBendArgs("S"), null, demo: "blabel")));
         b3b.Children.Add(Btns(A("곡관 라벨 다시 그리기", "DHPIPEPROFMARKS", "종단뷰의 수평 · 수직곡관 지시선 라벨을 다시 그림 — 평소에는 PVI · 노선을 고치면 저절로 바뀜", null, null, demo: "blabel")));
         var bendCard3 = Card("② 곡관 — 수평 · 수직", b3b);
         HookDemo(bendCard3, "pvi", only: _pBends);
@@ -431,6 +435,7 @@ internal sealed class PipePanel : UserControl
         b3g.Children.Add(Row(Lab("종류"), _pKind));
         b3g.Children.Add(Btns(
             A("밸브 넣기 — 종단에서", "DHPIPEAPPT", "종류를 고르고 종단뷰에서 자리를 찍기(여러 곳 · Enter 로 끝) — 높은 곳 공기밸브 · 낮은 곳 이토밸브", () => D(("akind", "GADH"[Math.Max(0, _pKind.SelectedIndex)].ToString()), ("in", "prof")), "종단뷰 찍기", primary: true, demo: "pvalve"),
+            A("밸브 넣기 — 평면에서", "DHPIPEAPPT", "종류를 고르고 평면의 노선 위에서 자리를 찍기(여러 곳 · Enter 로 끝)", () => D(("akind", "GADH"[Math.Max(0, _pKind.SelectedIndex)].ToString())), "평면 찍기", demo: "pvalve"),
             A("밸브 자리 제안", "DHPIPEGUIDE", "공기밸브(높은 곳) · 이토밸브(낮은 곳) · 제수밸브 · 소화전 자리를 프로그램이 제안", () => D(("avoid", "N")), null, demo: "pvalve")));
         Add(3, Card("③ 밸브 자리", b3g));
 
@@ -563,6 +568,34 @@ internal sealed class PipePanel : UserControl
     /// 굽은 점 한 줄(JACK 1130 «목록 + 미리보기 · 점마다 묻기») — 글(⚠ 는 빨강) + 곡관 손으로 고르기 + ⚠ 줄에는 [옮기기] · [나누기].
     /// 단추에 마우스를 올리면 고친 뒤의 노선을 도면에 미리 보인다(누르기 전에는 아무것도 안 바뀐다).
     /// </summary>
+    private double _selBendSta = double.NaN;
+    private bool _selBendVertical;
+    private readonly TextBlock _pBendState = new() { FontSize = 11, Margin = new Thickness(0, 2, 0, 4), TextWrapping = TextWrapping.Wrap };
+
+    private UIElement ProfBendView(ProfBendRow row)
+    {
+        bool sel = !double.IsNaN(_selBendSta) && Math.Abs(_selBendSta - row.Sta) < 0.5 && _selBendVertical == row.Vertical;
+        var color = row.Ok ? Brushes.SeaGreen : Brushes.DarkOrange;
+        var line = new StackPanel { Orientation = Orientation.Horizontal };
+        line.Children.Add(new TextBlock { Text = row.Ok ? "● " : "▲ ", Foreground = color, FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+        line.Children.Add(new TextBlock { Text = row.Text, Foreground = row.Ok ? DhBrand.Ink : Brushes.DarkOrange, FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal });
+        var box = new Border
+        {
+            Child = line, Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(3), Cursor = System.Windows.Input.Cursors.Hand,
+            Background = sel ? new SolidColorBrush(Color.FromArgb(40, 0, 120, 140)) : Brushes.Transparent, ToolTip = (row.Ok ? "정상 — " : "조정 필요 — ") + row.Note + " · 누르면 그 자리로",
+        };
+        box.MouseLeftButtonUp += (_, _) =>
+        {
+            _selBendSta = row.Sta; _selBendVertical = row.Vertical;
+            Send("DHPIPEBENDGO", D(("sta", row.Sta.ToString("0.###", CultureInfo.InvariantCulture))));
+        };
+        return box;
+    }
+
+    private Dictionary<string, string> SelBendArgs(string mode) => double.IsNaN(_selBendSta)
+        ? D(("mode", mode))
+        : D(("sta", _selBendSta.ToString("0.###", CultureInfo.InvariantCulture)), ("v", _selBendVertical ? "Y" : "N"), ("mode", mode));
+
     private UIElement BendRowView(BendRow row)
     {
         var sp = new StackPanel { Margin = new Thickness(0, 2, 0, 5) };
@@ -1149,7 +1182,12 @@ internal sealed class PipePanel : UserControl
             {
                 var pm = BendLabel.List(route, b.Ctx.Plan, b.Ctx.Profile);
                 foreach (var m in pm)
-                    d.ProfBends.Add($"No.{StationPlan.Name(m.Sta, route.Std.StationInterval)}  {m.Title} {m.Deg:0.0}°  →  {m.Text}");
+                {
+                    string line = $"No.{StationPlan.Name(m.Sta, route.Std.StationInterval)}  {m.Title} {m.Deg:0.0}°  →  {m.Text}";
+                    d.ProfBends.Add(line);
+                    var (ok, res, lim) = BendLabel.Check(route, m);
+                    d.ProfBendRows.Add(new ProfBendRow { Sta = m.Sta, Vertical = m.Vertical, Text = line, Ok = ok, Note = ok ? $"남는 각 {res:0.0}°" : $"남는 각 {res:0.0}° > 이음 허용 {lim * 2:0.0}°(양쪽 {lim:0.0}°씩)" });
+                }
                 d.ProfBendSum = pm.Count == 0 ? "" : "수량: " + string.Join(" · ", BendLabel.Count(pm).GroupBy(x => (x.Dn, x.Deg)).Select(g => $"D{g.Key.Dn} {BendLabel.Name(g.Key.Deg)}° {g.Sum(x => x.Count)}개"));
             }
         }
@@ -1217,7 +1255,16 @@ internal sealed class PipePanel : UserControl
             _hasProfile = d.HasProfile;
             _profText.Text = d.HasProfile ? "종단 다시 만들기" : "종단 만들기";
             _pBends.Children.Clear();
-            foreach (string line in d.ProfBends)
+            // ★[JACK 1130 «목록을 누르면 해당 위치로 · 누른 상태에서 자동 조정 · 맞추면 색이 변하며 정상으로 들어오는 것이 바로 보이게»]
+            //   줄 = ● 초록(정상 — 남는 각이 이음 허용 안) / 주황(조정 필요) · 누르면 그 곡관으로 화면 이동 + 고름
+            if (d.ProfBendRows.Count > 0)
+            {
+                foreach (var row in d.ProfBendRows) _pBends.Children.Add(ProfBendView(row));
+                int bad = d.ProfBendRows.Count(r => !r.Ok);
+                _pBendState.Text = bad == 0 ? "모두 정상(이음 허용각 안)" : $"조정 필요 {bad}곳 — 줄을 누른 뒤 [각 맞춤]";
+                _pBendState.Foreground = bad == 0 ? Brushes.SeaGreen : Brushes.DarkOrange;
+            }
+            else foreach (string line in d.ProfBends)
                 _pBends.Children.Add(new TextBlock { Text = line, Foreground = line.Contains("수직") ? Brushes.SeaGreen : DhBrand.Ink, Margin = new Thickness(0, 1, 0, 1) });
             if (d.ProfBends.Count == 0) _pBends.Children.Add(new TextBlock { Text = d.HasProfile ? "곡관 없음" : "종단 없음 → [종단 만들기]", Foreground = DhBrand.Sub });
             _pBendSum.Text = d.ProfBendSum;
@@ -1368,6 +1415,7 @@ internal sealed class PanelData
     public List<BendRow> BendRows { get; set; } = new();
     /// <summary>종단의 곡관 줄(수평 · 수직) · 수량 한 줄.</summary>
     public List<string> ProfBends { get; set; } = new();
+    public List<ProfBendRow> ProfBendRows { get; set; } = new();
     public string ProfBendSum { get; set; } = "";
     /// <summary>검사 결과(알림 · 경고 · 못 만든 단면) — 창에 그대로 보인다.</summary>
     public List<string> Issues { get; set; } = new();
@@ -1433,4 +1481,15 @@ internal sealed class BendRow
     public string MoveText { get; set; } = "";
     public string MoveWhy { get; set; } = "";
     public double[]? MoveXy { get; set; }
+}
+
+/// <summary>종평면도 창의 곡관 목록 한 줄.</summary>
+public sealed class ProfBendRow
+{
+    public double Sta { get; set; }
+    public bool Vertical { get; set; }
+    public string Text { get; set; } = "";
+    /// <summary>남는 각이 이음 허용 안인가(초록) · 아니면 조정 필요(주황).</summary>
+    public bool Ok { get; set; }
+    public string Note { get; set; } = "";
 }

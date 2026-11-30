@@ -579,6 +579,78 @@ internal static class Ops
         return (msg, set, b.Ctx.Plan, at);
     }
 
+    /// <summary>
+    /// ★[JACK 1130 «목록을 누른 상태에서 자동 조정 — 허용 각도 안에 들어오게 노선을 수정»] 수직곡관(PVI) 하나를 규격 곡관 각에 맞춘다:
+    /// 그 PVI 의 높이만 위 · 아래로 옮겨 꺾인 각이 규격 조합(11¼ · 22½ · 33¾ · 45 …)이 되게 한다. 가장 조금 옮기는 답을 고르고, 토피가 모자라지는 답은 버린다.
+    /// 이웃 PVI 의 꺾인 각도 조금 바뀐다(목록의 색으로 바로 보인다).
+    /// </summary>
+    internal static string FixVerticalBend(Document doc, RouteData route, double sta)
+    {
+        var db = doc.Database;
+        var b = RouteBuilder.Build(db, route, needProfile: true);
+        var p = b.Ctx.Profile.Pvi;
+        int i = -1;
+        for (int k = 1; k + 1 < p.Count; k++) if (Math.Abs(p[k].S - sta) < 0.05) i = k;
+        if (i < 0) throw new InvalidOperationException("그 자리에 PVI 없음(시점 · 종점은 못 맞춤)");
+        double d1 = p[i].S - p[i - 1].S, d2 = p[i + 1].S - p[i].S, z0 = p[i].Z;
+        double Ang(double z) => Math.Abs(Math.Atan((p[i + 1].Z - z) / d2) - Math.Atan((z - p[i - 1].Z) / d1)) * 180 / Math.PI;
+        var pipe = route.PipeAt(p[i].S);
+        double ground = b.Ground.At(p[i].S), cover = Math.Min(route.Std.CoverSmall, route.Std.CoverLarge);
+        double best = double.NaN, bestT = 0;
+        foreach (double t in DH.Pipe.Core.Fitting.BendLabel.Targets.Prepend(0.0))
+        {
+            foreach (int dir in new[] { -1, 1 })
+            {
+                double prev = Ang(z0) - t;
+                for (double dz = 0.005; dz <= 2.0 + 1e-9; dz += 0.005)
+                {
+                    double cur = Ang(z0 + dir * dz) - t;
+                    if (Math.Abs(prev) < 1e-9 || prev * cur <= 0)
+                    {
+                        // 이 5 mm 안에 답이 있다 → 반으로 좁힌다
+                        double a = z0 + dir * (dz - 0.005), c = z0 + dir * dz;
+                        for (int it = 0; it < 40; it++) { double m = (a + c) / 2; if ((Ang(a) - t) * (Ang(m) - t) <= 0) c = m; else a = m; }
+                        double z = (a + c) / 2;
+                        bool coverOk = ground - (z + pipe.Od) >= cover - 1e-6 || z <= z0;      // 내리는 쪽은 늘 됨 · 올리는 쪽은 토피를 지킬 때만
+                        if (coverOk && (double.IsNaN(best) || Math.Abs(z - z0) < Math.Abs(best - z0))) { best = z; bestT = t; }
+                        break;
+                    }
+                    prev = cur;
+                }
+            }
+        }
+        if (double.IsNaN(best)) throw new InvalidOperationException("못 맞춤 — 2 m 안에서 규격 각이 안 나옴(또는 토피 부족)");
+        ObjectId pid = CivilUtil.FromHandle(db, route.PipeProfileHandle);
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            var pr = (CivilDb.Profile)tr.GetObject(pid, OpenMode.ForWrite);
+            bool done = false;
+            foreach (CivilDb.ProfilePVI v in pr.PVIs)
+                if (Math.Abs(v.RawStation - (b.StaBase + p[i].S)) < 0.05) { v.Elevation = best + route.Std.RefDrop(pipe); done = true; break; }
+            if (!done) throw new InvalidOperationException("Civil 종단에서 그 PVI 를 못 찾음");
+            tr.Commit();
+        }
+        return $"PVI {(best - z0 >= 0 ? "+" : "")}{best - z0:0.000} m → 꺾인 각 {Ang(z0):0.0}° → {(bestT < 1e-9 ? "곧게(곡관 없음)" : DH.Pipe.Core.Fitting.BendLabel.Name(bestT) + "°")}";
+    }
+
+    /// <summary>밸브 · 소화전 기호의 색 — 제수 파랑(5) · 공기 청록(4) · 이토 초록(3) · 소화전 빨강(1).</summary>
+    internal static short ApptColor(ApptKind k) => k switch { ApptKind.GateValve => 5, ApptKind.AirValve => 4, ApptKind.Drain => 3, _ => 1 };
+    internal static string ApptTag(ApptKind k) => k switch { ApptKind.AirValve => "AV", ApptKind.Drain => "DV", ApptKind.GateValve => "GV", _ => "FH" };
+
+    /// <summary>밸브 · 소화전 기호: 종류 색의 굵은 고리(폭 있는 폴리선 두 반원) + 가는 바깥 테. 글(약호)은 부르는 쪽이 고리 안에 쓴다.</summary>
+    internal static List<Entity> ApptRing(Point3d at, double f, ApptKind kind)
+    {
+        short color = ApptColor(kind);
+        double rOut = 2.9 * f, rIn = 2.35 * f, rm = (rOut + rIn) / 2;      // 고리는 얇게(흑백으로 찍어도 안의 약호가 읽히게)
+        var ring = new Polyline();
+        ring.AddVertexAt(0, new Point2d(at.X - rm, at.Y), 1, rOut - rIn, rOut - rIn);
+        ring.AddVertexAt(1, new Point2d(at.X + rm, at.Y), 1, rOut - rIn, rOut - rIn);
+        ring.Closed = true;
+        ring.ColorIndex = color;
+        var edge = new Circle(at, Vector3d.ZAxis, rOut + 0.5 * f) { ColorIndex = color };
+        return new List<Entity> { ring, edge };
+    }
+
     /// <summary>종단뷰(모든 장)와 그 곡관 라벨 · 띠 표 · 가이드를 지운다(다시 만들 때 — 종단 · PVI 는 그대로).</summary>
     internal static void EraseProfileView(Database db, RouteData route)
     {
@@ -1049,7 +1121,8 @@ internal static class Ops
             var mv = MoveOf(key);
             var q = new Point3d(p.X - r.X * 12 * f, p.Y - r.Y * 12 * f, 0) + mv;
             Put(new Line(new Point3d(p.X, p.Y, 0), q));
-            Put(new Circle(q, Vector3d.ZAxis, 2.2 * f));
+            // ★[JACK 1130 «시설물 블록도 형편없으니 꾸미고»] 종류 색의 고리(바깥 2.9 · 안 2.35) + 가는 바깥 테 — 범례 · 종단의 기호와 같은 꼴
+            { var ring = ApptRing(q, f, a.Kind); foreach (var e in ring) Put(e); }
             TextAt(q, 1.8 * f, Fmt("Appt", new() { ["약호"] = tag, ["이름"] = Appurtenance.NameOf(a.Kind), ["측점"] = StationPlan.Name(a.Sta, iv) }),
                 Math.Atan2(r.X, -r.Y), TextHorizontalMode.TextCenter, key, q - mv);          // 원 안의 글도 진행 방향으로
         }

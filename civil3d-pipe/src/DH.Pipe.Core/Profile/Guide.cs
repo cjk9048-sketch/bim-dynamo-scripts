@@ -145,7 +145,7 @@ public static class Guide
             sign[i] = g > tol ? 1 : g < -tol ? -1 : 0;
         }
         int lastSign = 0, lastIdx = -1;
-        int crests = 0;
+        int crests = 0;      // (셈만 — 구간마다의 규칙이 아래에서 처리한다)
         for (int i = 0; i < n; i++)
         {
             if (sign[i] == 0) continue;
@@ -160,11 +160,11 @@ public static class Guide
                     var pipe = route.PipeAt(s);
                     if (lastSign > 0)
                     {
-                        crests++;
+                        _ = ++crests;
                         res.Add(new Appurtenance
                         {
                             Sta = s, Kind = ApptKind.AirValve, Reason = "종단 볼록 꼭대기",
-                            Spec = pipe.Dn >= std.AirValveRapidDn ? "급속공기밸브" : "급속 또는 소형 공기밸브",
+                            Spec = AirSpec(pipe.Dn, std.AirValveRapidDn),
                         });
                     }
                     else
@@ -192,6 +192,9 @@ public static class Guide
             if (a > s0 + 1) gates.Add((a, nm + " 앞"));
             if (b < s1 - 1) gates.Add((b, nm + " 뒤"));
         }
+        // 분기 장소(상수도설계기준 4.1.8 (1) «시점, 종점, 분기장소 … 에는»)
+        foreach (var t in route.Tees)
+            if (t.Sta > s0 + 1 && t.Sta < s1 - 1 && !gates.Any(g => Math.Abs(g.S - t.Sta) < 3)) gates.Add((t.Sta, "분기점"));
         gates = gates.OrderBy(g => g.S).ToList();
         if (std.GateValveSpacing > 0)
         {
@@ -207,17 +210,30 @@ public static class Guide
         foreach (var g in gates.OrderBy(g => g.S))
             res.Add(new Appurtenance { Sta = g.S, Kind = ApptKind.GateValve, Reason = g.Why, Spec = $"제수밸브 D{route.PipeAt(g.S).Dn}" });
 
-        // ---- 볼록이 하나도 없으면: 높은 쪽 제수밸브 바로 앞(KDS 4.1.9 (1))
-        if (crests == 0 && len > 1)
+        // ---- 제수밸브와 제수밸브 사이마다(상수도설계기준 4.1.9 · 4.1.10 해설):
+        //   · 공기밸브가 하나도 없는 구간 = 볼록한 곳이 없다 → 높은 쪽 제수밸브 바로 앞에 하나
+        //   · 이토밸브가 하나도 없는 구간 → 그 구간의 가장 낮은 곳에 하나(«적어도 한 개는 설치하는 것이 바람직»)
+        var gs = gates.Select(g => g.S).Distinct().OrderBy(x => x).ToList();
+        for (int i = 0; i + 1 < gs.Count; i++)
         {
-            bool endHigh = line.At(s1) >= line.At(s0);
-            double s = endHigh ? Math.Max(s0, s1 - 2) : Math.Min(s1, s0 + 2);
-            var pipe = route.PipeAt(s);
-            res.Add(new Appurtenance
+            double a = gs[i], c = gs[i + 1];
+            if (c - a < 20) continue;                                  // 횡단 앞뒤처럼 바짝 붙은 밸브 사이는 건너뛴다
+            if (!res.Any(x => x.Kind == ApptKind.AirValve && x.Sta > a + 1e-6 && x.Sta < c - 1e-6))
             {
-                Sta = s, Kind = ApptKind.AirValve, Reason = "볼록 없음 → 높은 쪽 제수밸브 앞",
-                Spec = pipe.Dn >= std.AirValveRapidDn ? "급속공기밸브" : "급속 또는 소형 공기밸브",
-            });
+                bool endHigh = line.At(c) >= line.At(a);
+                double sv = endHigh ? c - 2 : a + 2;
+                var pipe = route.PipeAt(sv);
+                res.Add(new Appurtenance { Sta = sv, Kind = ApptKind.AirValve, Reason = "볼록 없음 → 높은 쪽 제수밸브 앞", Spec = AirSpec(pipe.Dn, std.AirValveRapidDn) });
+            }
+            if (!res.Any(x => x.Kind == ApptKind.Drain && x.Sta > a + 1e-6 && x.Sta < c - 1e-6))
+            {
+                // 구간에서 가장 낮은 곳(끝이면 제수밸브에서 2 m 안쪽)
+                double low = a + 2, zLow = line.At(a + 2);
+                foreach (var p in line.Pvi) if (p.S > a + 2 && p.S < c - 2 && p.Z < zLow) { low = p.S; zLow = p.Z; }
+                if (line.At(c - 2) < zLow) low = c - 2;
+                var pipe = route.PipeAt(low);
+                res.Add(new Appurtenance { Sta = low, Kind = ApptKind.Drain, Spec = $"이토관 D{DrainSize(pipe.Dn, std.DrainRatio)}", Reason = "제수밸브 사이 가장 낮은 곳(방류할 수로 확인)" });
+            }
         }
 
         // ---- 소화전: 배수관일 때만 · 관경 150 이상
@@ -236,6 +252,17 @@ public static class Guide
             }
         }
         return res.OrderBy(a => a.Sta).ThenBy(a => a.Kind).ToList();
+    }
+
+    /// <summary>
+    /// 공기밸브 형식 · 구경(상수도설계기준 4.1.9 (2) · 표 4.1.9-1 급속공기밸브): 관경 400 이상 = 급속 — 400~ 80 · 600~ 100 · 900~ 150 · 1,600~ 200 mm.
+    /// 350 이하는 급속 또는 소형(구경은 기준에 숫자 없음). 800 이상은 맨홀과 겸할 수 있다.
+    /// </summary>
+    public static string AirSpec(int dn, int rapidDn)
+    {
+        if (dn < rapidDn) return "급속 또는 소형 공기밸브";
+        int size = dn >= 1600 ? 200 : dn >= 900 ? 150 : dn >= 600 ? 100 : 80;
+        return $"급속공기밸브 D{size}" + (dn >= 800 ? "(맨홀 겸용)" : "");
     }
 
     /// <summary>이토관 관경: 본관 × 비(1/2 ~ 1/4)에 가장 가까운 규격(작지 않은 쪽).</summary>
