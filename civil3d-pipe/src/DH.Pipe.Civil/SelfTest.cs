@@ -151,10 +151,11 @@ public sealed class SelfTest
                 foreach (var x in pm) { if (Math.Abs(x.Sta - lastSta) >= 0.5) { stems++; lastSta = x.Sta; } }
                 int drawn = ProfileMarks.Draw(doc, route);
                 int lines = CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE"), txt = CivilUtil.GroupCount(db, ProfileMarks.Group(route), "TEXT");
+                int bandLines = CivilUtil.GroupCount(db, ProfileMarks.BandGroup(route), "LINE"), bandTexts = CivilUtil.GroupCount(db, ProfileMarks.BandGroup(route), "TEXT");
                 int again = ProfileMarks.Draw(doc, route);
                 Check("③ 종단 곡관 라벨(수평 · 수직) — 다시 그려도 겹쳐 쌓이지 않음",
-                    pm.Count > 0 && drawn == pm.Count && lines == stems + drawn + 2 * (b.Ctx.Profile.Pvi.Count - 1) && txt == stems + 2 * drawn && again == drawn && CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE") == lines,
-                    $"곡관 {pm.Count}(수평 {pm.Count(x => !x.Vertical)} · 수직 {pm.Count(x => x.Vertical)}) · 그린 것 {drawn} · 지시선 {stems} · 선 {lines}(관 두 줄 포함) · 글 {txt} · 예 " + string.Join(" | ", pm.Take(3).Select(x => x.Title + " " + x.Text)));
+                    pm.Count > 0 && drawn == pm.Count && lines >= stems + drawn + (b.Ctx.Profile.Pvi.Count - 1) && txt == stems + 2 * drawn && bandLines > 20 && bandTexts > 30 && again == drawn && CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE") == lines,
+                    $"곡관 {pm.Count}(수평 {pm.Count(x => !x.Vertical)} · 수직 {pm.Count(x => x.Vertical)}) · 그린 것 {drawn} · 지시선 {stems} · 선 {lines}(관 한 줄 포함 — PVI 선과 겹치는 줄은 안 그림) · 글 {txt} · 띠 표 선 {bandLines} 글 {bandTexts} · 예 " + string.Join(" | ", pm.Take(3).Select(x => x.Title + " " + x.Text)));
             }
             else Note("종단뷰 못 만듦(이 도면에 종단뷰 스타일이 없을 수 있음) — " + log.ToString().Trim());
             {

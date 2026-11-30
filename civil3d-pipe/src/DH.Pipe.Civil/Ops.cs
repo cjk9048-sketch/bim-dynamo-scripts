@@ -228,6 +228,8 @@ internal static class Ops
             catch (System.Exception ex) { log.AppendLine("종단뷰 못 만듦 — " + ex.Message); PipeLog.Line("[종단] 종단뷰 실패 — " + ex); }
         }
         PipeStore.Save(db, route);
+        // 종단뷰 · 지반 · 설계 종단에 우리 스타일(샘플 양식)을 입힌다 — 이미 있던 것에도
+        ProfileStyles.Apply(db, route);
         foreach (string n in res.Notes) log.AppendLine(n);
         foreach (string n in b.Notes) log.AppendLine(n);
         string msg = $"PVI {res.Line.Pvi.Count}개 · 토피 평균 {res.AvgCover:0.00} 최소 {res.MinCover:0.00} 최대 {res.MaxCover:0.00}" + (avoid ? " · 지장물 회피" : "");
@@ -281,7 +283,7 @@ internal static class Ops
         }
         catch { }
         // 종단뷰의 키(세로 과장 10 배쯤) + 곡관 라벨이 설 자리
-        double height = (b.Ground.MaxY() - b.Ground.MinY() + 10) * 10 + 200;
+        double height = (b.Ground.MaxY() - b.Ground.MinY() + 10) * Math.Max(1, route.Std.ProfileHScale / Math.Max(1, route.Std.ProfileVScale)) + 320;
         return new Point3d(minX, minY - height - 100, 0);
     }
 
@@ -310,6 +312,7 @@ internal static class Ops
     {
         using var tr = db.TransactionManager.StartTransaction();
         CivilUtil.EraseGroup(db, tr, ProfileMarks.Group(route));
+        CivilUtil.EraseGroup(db, tr, ProfileMarks.BandGroup(route));
         ObjectId vid = CivilUtil.FromHandle(db, route.ProfileViewHandle);
         if (!vid.IsNull) tr.GetObject(vid, OpenMode.ForWrite).Erase();
         tr.Commit();
