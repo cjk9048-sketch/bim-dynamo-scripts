@@ -87,7 +87,9 @@ internal sealed class PipePanel : UserControl
     private readonly StackPanel _obstList = new(), _issues = new(), _strataList = new();
     private readonly CheckBox _avoid = new() { Content = "지장물 회피(종단 다시)", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6), ToolTip = "지장물을 피하게 종단을 다시 만든 뒤 자리 제안 — 지금 PVI 는 지워짐" };
     private readonly TextBox _hs = Txt("", 64), _vs = Txt("", 56), _sc = Txt("", 48);
-    private readonly TextBox _planH = Txt("", 56);
+    private readonly TextBox _planH = Txt("", 56), _pClear = Txt("", 52);
+    private readonly CheckBox _scaleAuto = new() { Content = "자동", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6) };
+    private readonly CheckBox _pAvoid = new() { Content = "지장물 피하기", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6) };
     private readonly TextBox _notes = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 92, FontSize = 11.5, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 6) };
     private readonly ComboBox _mKind = Pick(96, "자연 터파기", "조립식", "조절식", "H파일", "시트파일", "하천 횡단", "추진");
     private readonly TextBox _mSlope = Txt("", 40), _mWidth = Txt("", 40), _mCoverR = Txt("", 40), _mCoverJ = Txt("", 40);
@@ -377,13 +379,13 @@ internal sealed class PipePanel : UserControl
             // 종단이 이미 있으면 PVI 가 지워진다 → 한 번 더 눌러야 간다
             if (_hasProfile && (DateTime.UtcNow - profArmed).TotalSeconds > 5) { profArmed = DateTime.UtcNow; _profText.Text = "PVI 지워짐 — 한 번 더"; return; }
             profArmed = DateTime.MinValue;
-            Send("DHPIPEPROFILE", D(("redo", "Y"), ("cover", _pCover.Text), ("band", _pBand.Text), ("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text)));
+            Send("DHPIPEPROFILE", D(("redo", "Y"), ("cover", _pCover.Text), ("band", _pBand.Text), ("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text), ("sauto", _scaleAuto.IsChecked == true ? "Y" : "N"), ("avoid", _pAvoid.IsChecked == true ? "Y" : "N"), ("clear", _pClear.Text)));
         };
         _pCover.ToolTip = "최소 토피(m) — 지반에서 관 위까지. 종단을 만들 때 이 깊이를 지킨다";
         _pBand.ToolTip = "여유(m) — 토피보다 이만큼 더 깊어져도 됨. 크면 꺾임(PVI)이 적고, 작으면 지반을 바짝 따라감";
         HookDemo(_pCover, "cover"); HookDemo(_pBand, "band");
         var b3 = new StackPanel();
-        b3.Children.Add(new TextBlock { Text = "자리를 찍으면 주황 가이드(A1) 안에 종단 · 축척에 따라 여러 장", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+        b3.Children.Add(new TextBlock { Text = "처음 한 번 자리를 찍음 · 그 뒤 다시 만들기는 같은 자리에 바로 반영", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
         b3.Children.Add(_prof);
         b3.Children.Add(Row(Lab("토피"), _pCover, Lab("m"), Lab("  여유"), _pBand, Lab("m")));
         _pRef.SelectedIndex = 0;
@@ -394,12 +396,21 @@ internal sealed class PipePanel : UserControl
         _hs.ToolTip = "가로 축척(샘플 1:1000) — 작게 하면(1:500 …) 한 장에 담는 길이가 줄어 종단도가 여러 장으로 나뉨";
         _vs.ToolTip = "세로 축척(샘플 1:200) — 종단이 주황 가이드보다 높으면 키움";
         HookDemo(_hs, "pplace"); HookDemo(_vs, "pplace");
-        b3.Children.Add(Row(Lab("축척 가로 1:"), _hs, Lab("세로 1:"), _vs));
+        _scaleAuto.ToolTip = "축척을 프로그램이 정함 — 가로: 노선이 한 장에 들어가면 크게(1:200 ~ 1:500), 아니면 1:1000 여러 장 · 세로: 종단 자리에 들어가는 가장 큰 그림(1:200 부터)";
+        _scaleAuto.Checked += (_, _) => { _hs.IsEnabled = false; _vs.IsEnabled = false; };
+        _scaleAuto.Unchecked += (_, _) => { _hs.IsEnabled = true; _vs.IsEnabled = true; };
+        HookDemo(_scaleAuto, "pplace");
+        _pAvoid.ToolTip = "종단을 만들 때 지장물(횡단 매설물)을 이격만큼 위 · 아래로 비켜 감 — 하천 횡단 · 추진 구간은 늘 반영";
+        _pClear.ToolTip = "다른 매설물과 띄울 거리(m) — 0 이면 용도에 따름(도 · 송수 0.5 · 배수 0.3)";
+        HookDemo(_pAvoid, "prof"); HookDemo(_pClear, "prof");
+        b3.Children.Add(Row(_pAvoid, Lab("이격"), _pClear, Lab("m")));
+        b3.Children.Add(Row(Lab("축척 가로 1:"), _hs, Lab("세로 1:"), _vs, _scaleAuto));
         _planH.ToolTip = "장 안 평면 자리의 높이(종이 mm) — 위 왼쪽이 평면, 그 아래가 종단, 오른쪽이 키맵 · 범례 · 노트. 종단이 높으면 줄임";
         HookDemo(_planH, "psheet");
         b3.Children.Add(Row(Lab("평면 높이"), _planH, Lab("mm")));
         b3.Children.Add(Btns(_profBtn,
-            A("자리 · 축척 바꾸기", "DHPIPEPROFPLACE", "PVI 는 그대로 두고 종단도의 자리와 축척(장 나눔)만 다시 — 놓을 자리를 찍음(Enter = 지난 자리)", () => D(("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text)), "자리 찍기", demo: "pplace")));
+            A("축척만 반영", "DHPIPEPROFPLACE", "PVI(손으로 고친 관 높이)는 그대로 두고 축척 · 평면 높이만 바꿔 같은 자리에 다시 그림", () => D(("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text), ("sauto", _scaleAuto.IsChecked == true ? "Y" : "N")), null, demo: "pplace"),
+            A("위치 변경", "DHPIPEPROFPLACE", "종단도를 다른 자리로 옮김 — 놓을 자리를 찍음(PVI 는 그대로)", () => D(("pick", "Y"), ("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text), ("sauto", _scaleAuto.IsChecked == true ? "Y" : "N")), "자리 찍기", demo: "pplace")));
         b3.Children.Add(Scroll(_issues, 90));
         Add(3, Card("① 종단 설계", b3));
 
@@ -430,7 +441,7 @@ internal sealed class PipePanel : UserControl
         b3s.Children.Add(_notes);
         b3s.Children.Add(Btns(A("노트 적용", "DHPIPEPROFMARKS", "NOTE 칸의 글을 바꿔 다시 그림", () => D(("notes", _notes.Text.Replace("\r", "").Replace("\n", "|"))), null)));
         b3s.Children.Add(Btns(
-            A("종평면도 만들기", "DHPIPESHEET", "지금 노선 · 종단으로 종평면도를 배치탭에 만듦 — 한 장에 다 안 들어가면 매치라인에서 끊어 여러 장 · 만든 탭을 바로 엶", () => D(("pp", "Y"), ("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text)), null, primary: true, demo: "psheet"),
+            A("종평면도 만들기", "DHPIPESHEET", "지금 노선 · 종단으로 종평면도를 배치탭에 만듦 — 한 장에 다 안 들어가면 매치라인에서 끊어 여러 장 · 만든 탭을 바로 엶", () => D(("pp", "Y"), ("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text), ("sauto", _scaleAuto.IsChecked == true ? "Y" : "N")), null, primary: true, demo: "psheet"),
             A("종평면도 지우기", "DHPIPESHEETDEL", "이 노선의 종평면도 탭을 지움", null, null)));
         Add(3, Card("④ 종평면도", b3s));
 
@@ -1307,6 +1318,9 @@ internal sealed class PipePanel : UserControl
             _pRef.SelectedIndex = Math.Clamp(s.ProfileRef, 0, 2);
             _pCover.Text = s.CoverSmall.ToString("0.##", CultureInfo.InvariantCulture);
             _pBand.Text = s.SmoothBand.ToString("0.##", CultureInfo.InvariantCulture);
+            _scaleAuto.IsChecked = s.ScaleAuto;
+            _pAvoid.IsChecked = s.AvoidObstacles;
+            if (!_pClear.IsKeyboardFocusWithin) _pClear.Text = s.ObstacleClearance.ToString("0.##", CultureInfo.InvariantCulture);
             _allow90.IsChecked = s.Allow90InSplit;
             _paveVert.IsChecked = s.PaveVertical;
             _odDn.IsChecked = s.OdEqualsDn;

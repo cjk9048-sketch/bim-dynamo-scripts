@@ -330,7 +330,9 @@ internal static class Ops
             double ux = (p.Bx - p.Ax) / len, uy = (p.By - p.Ay) / len, nx = -uy, ny = ux;
             double hh = bandMm * f / 2 / Math.Max(1, p.Stretch), maxRec = 0.45 * len;
             double Cut(int a, int c) => Math.Clamp(Math.Tan(Math.Clamp(Math.IEEERemainder(Ang(flat[c]) - Ang(flat[a]), 2 * Math.PI), -2.6, 2.6) / 2) * hh, -maxRec, maxRec);
-            double tin = i > 0 ? Cut(i - 1, i) : 0, tout = i + 1 < flat.Count ? Cut(i, i + 1) : 0;
+            // 직선으로 끊는다(JACK 1130) — 이등분선 자르기는 쓰지 않는다. 꺾이는 곳에서 이웃 네모와 겹치거나 벌어진다(평면을 일자로 펴서 놓기 때문)
+            const bool Mitre = false;
+            double tin = Mitre && i > 0 ? Cut(i - 1, i) : 0, tout = Mitre && i + 1 < flat.Count ? Cut(i, i + 1) : 0;
             Point2d P(double bx, double by, double side, double along) => new(bx + nx * hh * side + ux * along, by + ny * hh * side + uy * along);
             polys.Add(new[]
             {
@@ -350,13 +352,57 @@ internal static class Ops
     /// 장마다 그 측점 구간만 보이는 Civil 종단뷰를 하나씩 만든다(설계 종단은 하나 — 어느 장에서든 PVI 를 끌 수 있다).
     /// 주황 가이드 · 축 · 띠 표 · 곡관 라벨은 <see cref="ProfileMarks"/> 가 뷰 자리에 맞춰 그린다.
     /// </summary>
+    /// <summary>자동 가로 축척 — 노선이 한 장에 들어가는 가장 큰 그림(1:200 · 250 · 500 · 1000) · 안 들어가면 1:1000(여러 장).</summary>
+    internal static double AutoHScale(RouteData route, double length)
+    {
+        double roomMm = SheetGeom.DrawR - SheetGeom.KeyColMm - ProfileMarks.HeadMm - 4 - SheetGeom.Pad;
+        foreach (double h in new[] { 200.0, 250, 500, 1000 }) if (length <= roomMm * h / 1000.0 + 1e-6) return h;
+        return 1000;
+    }
+
+    /// <summary>한 장의 표고 범위(지반 · 관) — 1 m 여유 · 정수.</summary>
+    private static (double Lo, double Hi) SheetElev(Built b, RouteData route, ProfileLine line, double ra, double rb)
+    {
+        double zLo = double.MaxValue, zHi = double.MinValue;
+        void See(double sv)
+        {
+            double g = b.Ground.At(sv), p = line.At(sv);
+            zLo = Math.Min(zLo, Math.Min(g, p)); zHi = Math.Max(zHi, Math.Max(g, p + route.PipeAt(sv).Od));
+        }
+        See(ra); See(rb);
+        foreach (var p in b.Ground.Points()) if (p.X > ra && p.X < rb) See(p.X);
+        foreach (var p in line.Pvi) if (p.S > ra && p.S < rb) See(p.S);
+        return (Math.Floor(zLo - 1.0), Math.Ceiling(zHi + 1.0));
+    }
+
+    /// <summary>곡관 라벨이 설 자리(종이 mm) — 종단 자리 높이를 따질 때 그래프 위에 남기는 몫.</summary>
+    internal const double LabelRoomMm = 60;
+
     internal static int MakeViews(Database db, RouteData route, Built b, ProfileLine line, Point3d at, StringBuilder log)
     {
         var cdoc = CivilApp.CivilDocument.GetCivilDocument(db);
-        double hs = Math.Max(1, route.Std.ProfileHScale), vs = Math.Max(1, route.Std.ProfileVScale), f = hs / 1000.0, ev = hs / vs;
         double s0 = Math.Max(b.S0, line.S0), s1 = Math.Min(b.S1, line.S1);
+        // ★[JACK 1130 «축척에 자동 모드 · 평면 높이에 따라 종단 세로가 줄어들어야 — 한없이 높아지면 안 되는 경계»]
+        //   종단 자리 = 띠 표 위 ~ 평면 자리 아래. 그래프(표고 범위 ÷ 세로 축척) + 라벨 몫이 그 안에 들어가야 한다.
+        //   자동: 가로 = 한 장에 들어가는 가장 큰 그림(아니면 1:1000) · 세로 = 1:200 부터 들어갈 때까지 줄인다
+        //   수동: 넣은 세로 축척이 종단 자리를 넘으면 들어가는 축척까지 줄이고 알린다
+        if (route.Std.ScaleAuto) route.Std.ProfileHScale = AutoHScale(route, s1 - s0);
         var ranges = ProfileSheetRanges(route, s0, s1);
         if (ranges.Count == 0) { log.AppendLine("종단뷰 못 만듦 — 종단 범위 없음"); return 0; }
+        {
+            double relief = ranges.Max(r => { var (lo, hi) = SheetElev(b, route, line, r.A, r.B); return hi - lo; });
+            double availMm = SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 - ProfileMarks.BaseMm - LabelRoomMm;
+            double asked = Math.Max(1, route.Std.ProfileVScale), start = route.Std.ScaleAuto ? 200 : asked;
+            double pick = start;
+            if (relief * 1000.0 / pick > availMm + 1e-6)
+                pick = new[] { 100.0, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 5000 }.Where(v => v > start).FirstOrDefault(v => relief * 1000.0 / v <= availMm + 1e-6, 5000);
+            if (Math.Abs(pick - asked) > 1e-6)
+            {
+                if (!route.Std.ScaleAuto) log.AppendLine($"세로 축척 1:{asked:0} → 1:{pick:0}(표고 차 {relief:0} m 가 종단 자리 {availMm:0} mm 에 들어가게)");
+                route.Std.ProfileVScale = pick;
+            }
+        }
+        double hs = Math.Max(1, route.Std.ProfileHScale), vs = Math.Max(1, route.Std.ProfileVScale), f = hs / 1000.0, ev = hs / vs;
         var made = new List<ObjectId>();
         try
         {
@@ -373,17 +419,7 @@ internal static class Ops
             for (int k = 0; k < ranges.Count; k++)
             {
                 var (ra, rb) = ranges[k];
-                // 이 장의 표고 범위(지반 · 관) — 1 m 여유 · 정수로
-                double zLo = double.MaxValue, zHi = double.MinValue;
-                void See(double sv)
-                {
-                    double g = b.Ground.At(sv), p = line.At(sv);
-                    zLo = Math.Min(zLo, Math.Min(g, p)); zHi = Math.Max(zHi, Math.Max(g, p + route.PipeAt(sv).Od));
-                }
-                See(ra); See(rb);
-                foreach (var p in b.Ground.Points()) if (p.X > ra && p.X < rb) See(p.X);
-                foreach (var p in line.Pvi) if (p.S > ra && p.S < rb) See(p.S);
-                zLo = Math.Floor(zLo - 1.0); zHi = Math.Ceiling(zHi + 1.0);
+                var (zLo, zHi) = SheetElev(b, route, line, ra, rb);
                 double ox = at.X + SheetGeom.OriginX(k, f), oy = at.Y;
                 var target = new Point3d(ox + ProfileMarks.HeadMm * f, oy + ProfileMarks.BaseMm * f, 0);
                 ObjectId vid = ObjectId.Null;
@@ -465,6 +501,7 @@ internal static class Ops
         if (prof.IsEmpty) return ("종단 없음", set, b.Ctx.Plan, Point3d.Origin);
         var want = ProfileSheetRanges(route, Math.Max(b.S0, prof.S0), Math.Min(b.S1, prof.S1));
         var views = ProfileViews(db, route);
+        if (route.Std.ScaleAuto) { route.Std.ProfileHScale = AutoHScale(route, Math.Min(b.S1, prof.S1) - Math.Max(b.S0, prof.S0)); hs = route.Std.ProfileHScale; f = hs / 1000.0; set.Scale = hs; set.SheetW = SheetGeom.PaperW * f; set.SheetH = SheetGeom.PaperH * f; want = ProfileSheetRanges(route, Math.Max(b.S0, prof.S0), Math.Min(b.S1, prof.S1)); if (route.ProfileSheetScale is { Length: 2 } s0c) { route.Std.ProfileVScale = s0c[1]; vs = s0c[1]; } }
         bool stale = views.Count != want.Count || route.ProfileSheetScale is not { Length: 2 } sc || Math.Abs(sc[0] - hs) > 1e-6 || Math.Abs(sc[1] - vs) > 1e-6;
         if (!stale)
         {
@@ -480,6 +517,8 @@ internal static class Ops
             Point3d at0 = route.ProfileSheetAt is { Length: 2 } sp ? new Point3d(sp[0], sp[1], 0) : fallbackAt();
             if (views.Count > 0) EraseProfileView(db, route);
             MakeViews(db, route, b, prof, at0, log);
+            hs = Math.Max(1, route.Std.ProfileHScale); vs = Math.Max(1, route.Std.ProfileVScale); f = hs / 1000.0;
+            set.Scale = hs; set.SheetW = SheetGeom.PaperW * f; set.SheetH = SheetGeom.PaperH * f;
             how = views.Count > 0 ? "종단도 다시 놓음(축척 · 길이 바뀜)" : "종단도 새로 놓음";
         }
         ProfileMarks.Draw(doc, route);

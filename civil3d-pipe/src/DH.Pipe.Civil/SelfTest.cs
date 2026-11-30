@@ -173,6 +173,20 @@ public sealed class SelfTest
                 Check("③ 종단도 — 찍은 자리에 · 축척에 따라 여러 장(장마다 주황 가이드) · 곡관 라벨은 한 번씩",
                     guides1 >= 17 && made >= 2 && made == wantSheets && Ops.ProfileViews(db, route).Count == made && polys >= 17 * made && drawn2 == pm.Count && atSpot,
                     $"1:{hs0:0} 가이드+띠 테두리 {guides1} → 1:200 종단뷰 {made}장(셈 {wantSheets}) · 가이드+띠 테두리 {polys} · 라벨 {drawn2}/{pm.Count} · 자리 " + (ext.HasValue ? $"({ext.Value.MinPoint.X:0.##}, {ext.Value.MinPoint.Y:0.##})" : "모름") + " " + log2.ToString().Trim());
+                // ★[JACK 1130 «평면 높이에 따라 종단 세로가 줄어들어야 · 축척 자동 모드»] 세로 축척이 종단 자리를 넘으면 들어가는 축척까지 줄인다 · 자동은 가로도 정한다
+                route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = 20;
+                Ops.EraseProfileView(db, route);
+                var log3 = new StringBuilder();
+                Ops.MakeViews(db, route, b, b.Ctx.Profile, at2, log3);
+                double vFit = route.Std.ProfileVScale;
+                route.Std.ScaleAuto = true; route.Std.ProfileHScale = 300; route.Std.ProfileVScale = 50;
+                Ops.EraseProfileView(db, route);
+                Ops.MakeViews(db, route, b, b.Ctx.Profile, at2, log3);
+                double hAuto = route.Std.ProfileHScale, vAuto = route.Std.ProfileVScale;
+                route.Std.ScaleAuto = false;
+                Check("③ 세로 축척 = 종단 자리에 맞춤 · 축척 자동", vFit > 20 && log3.ToString().Contains("세로 축척 1:20") && hAuto == Ops.AutoHScale(route, b.S1 - b.S0) && vAuto >= 200,
+                    $"1:20 → 1:{vFit:0} · 자동 H 1:{hAuto:0} V 1:{vAuto:0} · {log3.ToString().Trim()}");
+                route.Std.ProfileVScale = 200;
                 // 원래 축척 · 자리로 되돌린다(뒤 시험은 한 장 기준)
                 route.Std.ProfileHScale = hs0;
                 Ops.EraseProfileView(db, route);
@@ -574,7 +588,7 @@ public sealed class SelfTest
                 tr.Commit();
             }
             Check("⑨ 옆 노선의 평면 표시는 숨김", vpAll == rw.Pieces.Count && vpHidOther == vpAll && vpShowMine == vpAll, $"평면 뷰포트 {vpAll} · 옆 노선 표시 얼림 {vpHidOther} · 제 표시 보임 {vpShowMine}");
-            Check("⑨ 꺾이는 곳의 평면 조각은 비스듬히 잘린 다각형(V · A 꼴)", rw.Mitres >= 2, $"조각 {rw.Pieces.Count} · 다각형으로 자른 것 {rw.Mitres}");
+            Check("⑨ 평면 조각은 네모 — 매치라인은 직선으로 끊음", rw.Mitres == 0 && rw.Pieces.Count >= 2, $"조각 {rw.Pieces.Count} · 다각형으로 자른 것 {rw.Mitres}");
             Check("⑨ 서쪽으로 가는 노선 — 평면 글이 바로 섬 · 측점이 맞음", turned && texts > 20 && upside == 0 && e9 < 1e-6 && m9 <= 0.5 + 0.011 && y9 < 1e-6,
                 $"조각 {rw.Pieces.Count} · 돌림 {string.Join(" / ", rw.Pieces.Select(p => (p.Piece.RotRad * 180 / Math.PI).ToString("0.#") + "°"))} · 글 {texts}개 가운데 거꾸로 {upside} · 가장 기운 글 {worstTilt * 180 / Math.PI:0.#}° · 어긋남 끝 {e9:0.######} · 안 {m9:0.###} mm · {rw.Line}");
             try { _out.AppendLine("      PDF 서쪽 노선 — " + PlotFirstSheet(doc, rw.TabNames[0], Path.Combine(dir, "sheet_west.pdf"))); }

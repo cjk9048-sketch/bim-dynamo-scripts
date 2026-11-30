@@ -84,6 +84,27 @@ internal static class ProfileMarks
             double planBand = Ops.PlanBandMm(route);
             var sheetPieces = views.Select(v => DH.Pipe.Core.Draw.PlanStrip.Cut(b.Ctx.Plan, v.StationStart - b.StaBase, v.StationEnd - b.StaBase, Math.Max(1, route.Std.ProfileHScale), planBand)).ToList();
             var sheetPolys = Ops.PiecePolygons(sheetPieces, f, planBand);
+            // ★[JACK 1130 스샷 «키맵은 이게 아니야 — 노선도를 중심으로 A1 같이 도면 사이즈로 샘플처럼 나눈 키맵»]
+            //   키맵 = 노선 + 장마다 «도면 크기 네모»(한 장이 담는 길이 × 평면 자리 높이 · 그 장 구간의 시작 → 끝 방향으로 놓음). 조각 테두리는 평면 위 가상 경계에만 쓴다
+            var keyPolys = new List<List<Point2d[]>>();
+            var keyRoute = new List<Point2d>();
+            {
+                double sheetLenM = (DH.Pipe.Core.Draw.SheetGeom.DrawR - DH.Pipe.Core.Draw.SheetGeom.KeyColMm - HeadMm - 4 - DH.Pipe.Core.Draw.SheetGeom.Pad) * f;
+                foreach (var v in views)
+                {
+                    double ka = Math.Max(0, v.StationStart - b.StaBase), kb = Math.Min(b.Ctx.Plan.Length, v.StationEnd - b.StaBase);
+                    var pa = b.Ctx.Plan.PointAt(ka); var pb = b.Ctx.Plan.PointAt(kb);
+                    double dx = pb.X - pa.X, dy = pb.Y - pa.Y, dl = Math.Max(1e-9, Math.Sqrt(dx * dx + dy * dy));
+                    double ux = dx / dl, uy = dy / dl, hw = Math.Max(sheetLenM, dl) / 2, hh = planBand * f / 2, mx = (pa.X + pb.X) / 2, my = (pa.Y + pb.Y) / 2;
+                    keyPolys.Add(new List<Point2d[]> { new[]
+                    {
+                        new Point2d(mx - ux * hw + uy * hh, my - uy * hw - ux * hh), new Point2d(mx + ux * hw + uy * hh, my + uy * hw - ux * hh),
+                        new Point2d(mx + ux * hw - uy * hh, my + uy * hw + ux * hh), new Point2d(mx - ux * hw - uy * hh, my - uy * hw + ux * hh),
+                    } });
+                }
+                int nPt = Math.Max(2, (int)Math.Min(400, Math.Ceiling(b.Ctx.Plan.Length / (5 * f))));
+                for (int q = 0; q <= nPt; q++) { var p = b.Ctx.Plan.PointAt(b.Ctx.Plan.Length * q / nPt); keyRoute.Add(new Point2d(p.X, p.Y)); }
+            }
             Polyline Box(double x0, double y0, double x1, double y1)
             {
                 var p = new Polyline();
@@ -116,7 +137,7 @@ internal static class ProfileMarks
                     Text(new Point3d(gx + G((colL + colR) / 2), gy + G(top - 5.5), 0), title, 0, TextHorizontalMode.TextCenter, 2, 4.0);
                 }
                 // KEY PLAN: 모든 장의 조각 테두리를 칸에 맞춰 줄여 그린다(북쪽이 위) · 장 번호 · 지금 장은 빨강 굵게
-                var all = sheetPolys.SelectMany(x => x).SelectMany(x => x).ToList();
+                var all = keyPolys.SelectMany(x => x).SelectMany(x => x).ToList();
                 if (all.Count > 0)
                 {
                     double x0 = all.Min(p => p.X), x1 = all.Max(p => p.X), y0 = all.Min(p => p.Y), y1 = all.Max(p => p.Y);
@@ -124,21 +145,28 @@ internal static class ProfileMarks
                     double k = Math.Min(bw / Math.Max(1e-6, x1 - x0), bh / Math.Max(1e-6, y1 - y0));
                     double cx = gx + G((colL + colR) / 2), cy = gy + G((keyB + planT - 10) / 2);
                     Point2d M(Point2d p) => new(cx + (p.X - (x0 + x1) / 2) * k, cy + (p.Y - (y0 + y1) / 2) * k);
-                    for (int sIdx = 0; sIdx < sheetPolys.Count; sIdx++)
+                    for (int sIdx = 0; sIdx < keyPolys.Count; sIdx++)
                     {
                         bool me = sIdx == sheet;
                         double sx = 0, sy = 0; int cnt = 0;
-                        foreach (var poly in sheetPolys[sIdx])
+                        foreach (var poly in keyPolys[sIdx])
                         {
                             var pl2 = new Polyline();
                             for (int q = 0; q < poly.Length; q++) { var m = M(poly[q]); pl2.AddVertexAt(q, m, 0, 0, 0); }
                             pl2.Closed = true;
                             if (me) pl2.ConstantWidth = 0.5 * f;
                             Put(pl2, lineLay, (short)(me ? 1 : 7));
-                            var c1 = M(poly[1]); var c4 = M(poly[4]);
+                            var c1 = M(poly[0]); var c4 = M(poly[2]);
                             sx += (c1.X + c4.X) / 2; sy += (c1.Y + c4.Y) / 2; cnt++;
                         }
                         if (cnt > 0) Text(new Point3d(sx / cnt, sy / cnt, 0), (sIdx + 1).ToString("00"), 0, TextHorizontalMode.TextCenter, (short)(me ? 1 : 7), 2.5);
+                    }
+                    // 노선(청록)
+                    {
+                        var rl = new Polyline();
+                        for (int q = 0; q < keyRoute.Count; q++) rl.AddVertexAt(q, M(keyRoute[q]), 0, 0, 0);
+                        rl.ConstantWidth = 0.4 * f;
+                        Put(rl, pipeLay);
                     }
                     // 방위(북)
                     double ax = gx + G(colL + 10), ay = gy + G(planT - 26);
@@ -466,20 +494,35 @@ internal static class ProfileMarks
                     foreach (var p in prof.Pvi) if (p.S > a0 && p.S < a1) want.Add(p.S);
                     foreach (var m in marks) if (m.Sta > a0 && m.Sta < a1) want.Add(m.Sta);
                     double X(double sv) { double xx = 0, yy = 0; pv.FindXYAtStationAndElevation(b.StaBase + sv, e0, ref xx, ref yy); return xx; }
+                    // ★[JACK 1130 «종단 시점의 측점이 제목칸에 닿음 · 측점이 가까울 때 글씨 겹침 안 되게 — 부지정지 때 로직으로»]
+                    //   칸마다 글 자리를 따로 둔다: 왼쪽부터 앞 글과 3.4 mm 는 띄우고(시점은 제목칸에서 2.2 mm), 오른쪽 끝을 넘으면 뒤에서부터 당긴다.
+                    //   그래도 다 못 넣을 만큼 빽빽하면(평균 3.4 mm 미만) 가까운 칸을 건너뛴다(종점은 꼭 적는다)
+                    const double GapMm = 3.4, EdgeMm = 2.2;
                     var cols = new List<double>();
                     foreach (double sv in want)
                     {
-                        if (cols.Count > 0 && X(sv) - X(cols[^1]) < 3.6 * f)
+                        if (cols.Count > 0 && X(sv) - X(cols[^1]) < 1.2 * f)
                         {
-                            if (sv >= a1 - 1e-9 && cols.Count > 1) cols[^1] = sv;      // 종점은 꼭 적는다
+                            if (sv >= a1 - 1e-9 && cols.Count > 1) cols[^1] = sv;
                             continue;
                         }
                         cols.Add(sv);
                     }
-                    double prev = a0;
-                    foreach (double sv in cols)
+                    while (cols.Count > 2 && (cols.Count - 1) * GapMm * f > (xR - xL) - 2 * EdgeMm * f)
                     {
-                        double xx = X(sv);
+                        // 가장 붙은 한 쌍에서 뒤 것을 뺀다(종점은 남긴다)
+                        int worst = 1; double wd = double.MaxValue;
+                        for (int q = 1; q < cols.Count; q++) { double d = X(cols[q]) - X(cols[q - 1]); if (d < wd) { wd = d; worst = q; } }
+                        cols.RemoveAt(worst == cols.Count - 1 ? worst - 1 : worst);
+                    }
+                    var tx = cols.Select(X).ToArray();
+                    for (int q = 0; q < tx.Length; q++) tx[q] = Math.Max(tx[q], q == 0 ? xL + EdgeMm * f : tx[q - 1] + GapMm * f);
+                    for (int q = tx.Length - 1; q >= 0; q--) tx[q] = Math.Min(tx[q], q == tx.Length - 1 ? xR - EdgeMm * f : tx[q + 1] - GapMm * f);
+                    double prev = a0;
+                    for (int ci = 0; ci < cols.Count; ci++)
+                    {
+                        double sv = cols[ci];
+                        double xx = X(sv), xt = tx[ci];
                         double gz = b.Ground.At(sv), pz = prof.At(sv), od = route.PipeAt(sv).Od;
                         // 지반에서 띠 표까지 내린 세로줄(빨강)
                         Put(new Line(new Point3d(xx, YofE(Math.Clamp(gz, e0, e1)), 0), new Point3d(xx, top, 0)), lineLay);
@@ -491,7 +534,7 @@ internal static class ProfileMarks
                             "", (gz - pz - od).ToString("0.00", inv), pz.ToString("0.00", inv), gz.ToString("0.00", inv), sv.ToString("0.00", inv), (sv - prev).ToString("0.00", inv),
                             whole ? "No. " + kk.ToString(inv) : "+" + (sv - Math.Floor(sv / iv + 1e-9) * iv).ToString("0.00", inv),
                         };
-                        for (int r = 1; r < rows.Length; r++) Text(new Point3d(xx, top - (r + 0.5) * cell, 0), val[r], Math.PI / 2, TextHorizontalMode.TextCenter, 3, 2.5);
+                        for (int r = 1; r < rows.Length; r++) Text(new Point3d(xt, top - (r + 0.5) * cell, 0), val[r], Math.PI / 2, TextHorizontalMode.TextCenter, 3, 2.5);
                         prev = sv;
                     }
                     // 구배: PVI 구간마다 «S=%» · 넓으면 «H= , L=»
@@ -501,10 +544,18 @@ internal static class ProfileMarks
                         if (sb - sa < 1e-6) continue;
                         double xa = X(sa), xb = X(sb), dz = prof.Pvi[i + 1].Z - prof.Pvi[i].Z, dl = prof.Pvi[i + 1].S - prof.Pvi[i].S;
                         if (i > 0 && sa > a0 + 1e-6) Put(new Line(new Point3d(xa, top, 0), new Point3d(xa, top - cell, 0)), lineLay);
+                        // ★[JACK 1130 «구배에 경사 표시가 안 돼»] 칸을 가로지르는 경사선: 오르막 = 왼쪽 아래 → 오른쪽 위 · 내리막 = 왼쪽 위 → 오른쪽 아래 · 수평 = 가운데
+                        int dir = Math.Abs(dz) < 1e-6 ? 0 : dz > 0 ? 1 : -1;
+                        double m2 = 1.5 * f;
+                        Put(new Line(new Point3d(xa, dir == 0 ? top - cell / 2 : dir > 0 ? top - cell + m2 : top - m2, 0), new Point3d(xb, dir == 0 ? top - cell / 2 : dir > 0 ? top - m2 : top - cell + m2, 0)), lineLay, 4);
                         if (xb - xa < 13 * f) continue;
-                        bool two = xb - xa >= 24 * f;
-                        Text(new Point3d((xa + xb) / 2, top - (two ? 0.33 : 0.5) * cell, 0), "S=" + Math.Abs(dz / dl * 100).ToString("0.00", inv) + "%", 0, TextHorizontalMode.TextCenter, 3, 2.5);
-                        if (two) Text(new Point3d((xa + xb) / 2, top - 0.7 * cell, 0), "H=" + Math.Abs(dz).ToString("0.00", inv) + ",L=" + dl.ToString("0.00", inv), 0, TextHorizontalMode.TextCenter, 3, 2.5);
+                        bool two = xb - xa >= 30 * f;
+                        // 글은 경사선을 피해: 오르막 = «S» 왼쪽 위 · «H,L» 오른쪽 아래 / 내리막 = 그 반대 / 수평 = 선 위 · 아래
+                        double wSpan = xb - xa;
+                        double sxp = dir == 0 || !two ? (xa + xb) / 2 : dir > 0 ? xa + 0.3 * wSpan : xa + 0.7 * wSpan;
+                        double hxp = dir == 0 ? (xa + xb) / 2 : dir > 0 ? xa + 0.7 * wSpan : xa + 0.3 * wSpan;
+                        Text(new Point3d(sxp, top - 0.25 * cell, 0), "S=" + Math.Abs(dz / dl * 100).ToString("0.00", inv) + "%", 0, TextHorizontalMode.TextCenter, 3, 2.5);
+                        if (two) Text(new Point3d(hxp, top - 0.78 * cell, 0), "H=" + Math.Abs(dz).ToString("0.00", inv) + ",L=" + dl.ToString("0.00", inv), 0, TextHorizontalMode.TextCenter, 3, 2.5);
                     }
                 }
             }

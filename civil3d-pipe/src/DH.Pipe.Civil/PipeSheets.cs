@@ -893,12 +893,15 @@ internal static class PipeSheets
                                         double yMidP = Math.Clamp((qy0 + qy1) / 2, py0, py1), ht = py1 - yMidP, hb = yMidP - py0, maxRec = 0.45 * (px1 - px0);
                                         double Turn(int a, int b2) => Math.IEEERemainder(pieces[a].RotRad - pieces[b2].RotRad, 2 * Math.PI);     // 앞 조각에서 뒤 조각으로 꺾인 각(종이에서 반시계 +)
                                         double topL = px0, botL = px0, topR = px1, botR = px1;
-                                        if (q > 0 && qx0 >= cl - 1e-6)
+                                        // ★[JACK 1130 스샷 «매치라인이 꼭 이어져 끊어질 필요 없음 — 직선으로 끊어지게 · 관로 방향으로 가상 경계를 긋고 일자로 펴서 배치»]
+                                        //   비스듬히 자르기(V · A 꼴)는 끈다 — 조각은 네모, 조각 사이는 세로 매치라인
+                                        const bool Mitre = false;
+                                        if (Mitre && q > 0 && qx0 >= cl - 1e-6)
                                         {
                                             double tn = Math.Tan(Math.Clamp(Turn(q - 1, q), -2.6, 2.6) / 2);
                                             topL = px0 + Math.Min(maxRec, Math.Max(0, tn * ht)); botL = px0 + Math.Min(maxRec, Math.Max(0, -tn * hb));
                                         }
-                                        if (q < pieces.Count - 1 && qx1 <= cr + 1e-6)
+                                        if (Mitre && q < pieces.Count - 1 && qx1 <= cr + 1e-6)
                                         {
                                             double tn = Math.Tan(Math.Clamp(Turn(q, q + 1), -2.6, 2.6) / 2);
                                             topR = px1 - Math.Min(maxRec, Math.Max(0, tn * ht)); botR = px1 - Math.Min(maxRec, Math.Max(0, -tn * hb));
@@ -975,7 +978,7 @@ internal static class PipeSheets
                                     R.MatchLines++;
                                 }
                                 if (ra > routeS0 + 1e-6) Match(PX(ra), ra, DrawingNo(inp.NoPrefix, inp.NoStart, noBase + i - 1));
-                                for (int q = 1; q < pieces.Count; q++) Match(PX(pieces[q].StaFrom), pieces[q].StaFrom, null, line: false);
+                                for (int q = 1; q < pieces.Count; q++) Match(PX(pieces[q].StaFrom), pieces[q].StaFrom, null, line: true);
                                 if (rb < routeS1 - 1e-6) Match(PX(rb), rb, DrawingNo(inp.NoPrefix, inp.NoStart, noBase + i + 1));
                                 // 띠 왼쪽 빈 자리(표고 막대 위): 작은 제목 · 축척 · 측점 구간
                                 if (bx0 - cl >= 20)

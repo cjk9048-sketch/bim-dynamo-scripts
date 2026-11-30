@@ -900,6 +900,9 @@ public sealed class PipeCommands
             if (ArgNum("cover") is double cv && cv > 0) { route.Std.CoverSmall = cv; route.Std.CoverLarge = cv; }
         }
         if (ArgNum("planh") is double ph && ph > 0) route.Std.PlanBandMm = Math.Clamp(ph, 60, 300);
+        if (Arg("sauto") is string sa) route.Std.ScaleAuto = sa == "Y";
+        if (Arg("avoid") is string av) route.Std.AvoidObstacles = av == "Y";
+        if (ArgNum("clear") is double cl && cl >= 0) route.Std.ObstacleClearance = Math.Min(cl, 5);
         if (FromPanel)
         {
             if (ArgNum("hs") is double h1 && h1 >= 1) route.Std.ProfileHScale = Math.Clamp(h1, 50, 20000);
@@ -915,11 +918,19 @@ public sealed class PipeCommands
         }
         // 놓을 자리 — 장 수만큼의 주황 가이드가 커서를 따라온다. Enter = 지난 자리(없으면 도면 아래 빈 곳)
         var b0 = RouteBuilder.Build(db, route, needProfile: false);
+        if (route.Std.ScaleAuto) route.Std.ProfileHScale = Ops.AutoHScale(route, b0.S1 - b0.S0);
         int sheets = Math.Max(1, Ops.ProfileSheetRanges(route, b0.S0, b0.S1).Count);
         Point3d? last = route.ProfileSheetAt is { Length: 2 } sp ? new Point3d(sp[0], sp[1], 0) : null;
         double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
-        var (got, cancelled) = SheetJig.Ask(doc, sheets, f, $"종단도 놓을 자리(왼쪽 아래 · {sheets}장) <Enter = {(last != null ? "지난 자리" : "도면 아래 빈 곳")}>: ");
-        if (cancelled) return;
+        // ★[JACK 1130 «위치는 처음 만들 때만 찍게 · 다시 만들기는 바로 반영 · 위치 변경 단추는 따로»]
+        //   창에서: 놓은 적이 있으면 묻지 않고 그 자리에 다시 그린다. [위치 변경](pick=Y)이거나 처음일 때만 찍는다
+        Point3d? got = null;
+        if (!FromPanel || last == null || Arg("pick") == "Y")
+        {
+            bool cancelled;
+            (got, cancelled) = SheetJig.Ask(doc, sheets, f, $"종단도 놓을 자리(왼쪽 아래 · {sheets}장) <Enter = {(last != null ? "지난 자리" : "도면 아래 빈 곳")}>: ");
+            if (cancelled) return;
+        }
         Point3d at = got ?? last ?? Ops.AutoViewSpot(db, route);
         if (Ops.ProfileViews(db, route).Count > 0) Ops.EraseProfileView(db, route);
         var log = new StringBuilder();
@@ -932,7 +943,8 @@ public sealed class PipeCommands
         }
         else
         {
-            msg = Ops.MakeProfile(doc, route, false, at, log);
+            // ★[JACK 1130 «매개변수에 따라 보호공 · 지장물을 자동으로 피하고»] 지장물 피하기를 켜면 이격만큼 위 · 아래로 비켜 간다(하천 횡단 · 추진 구간은 늘 반영)
+            msg = Ops.MakeProfile(doc, route, route.Std.AvoidObstacles && route.Obstacles.Count > 0, at, log);
             int n = Ops.ProfileViews(db, route).Count;
             msg += $" · 종단도 {n}장(H 1:{route.Std.ProfileHScale:0} V 1:{route.Std.ProfileVScale:0})";
         }
@@ -1365,6 +1377,7 @@ public sealed class PipeCommands
         {
             if (ArgNum("hs") is double hs && hs >= 1) route.Std.ProfileHScale = hs;
             if (ArgNum("planh") is double ph && ph > 0) route.Std.PlanBandMm = Math.Clamp(ph, 60, 300);
+            if (Arg("sauto") is string sa) route.Std.ScaleAuto = sa == "Y";
             if (ArgNum("vs") is double vs && vs >= 1) route.Std.ProfileVScale = vs;
             PipeStore.Save(doc.Database, route);
             inp.PlanProf = true; inp.Xsec = false;

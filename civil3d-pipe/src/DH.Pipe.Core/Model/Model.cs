@@ -275,6 +275,10 @@ public sealed class Standards
     public double SmoothBand { get; set; } = 0.8;
     /// <summary>종평면도 한 장에서 평면 자리의 높이(종이 mm) — 도곽 안 자리를 미리 정한다(위 왼쪽 = 평면 · 아래 = 종단 · 오른쪽 = 키맵 · 범례 · 노트).</summary>
     public double PlanBandMm { get; set; } = 140;
+    /// <summary>종단도 축척을 저절로 정한다(가로 = 한 장에 들어가면 크게 · 아니면 1:1000 / 세로 = 종단 자리에 들어가는 가장 큰 그림).</summary>
+    public bool ScaleAuto { get; set; }
+    /// <summary>종단을 만들 때 지장물(횡단 매설물)을 이격만큼 피해 간다.</summary>
+    public bool AvoidObstacles { get; set; } = true;
     /// <summary>종평면도 노트 칸의 글(줄바꿈으로 나눈 줄들).</summary>
     public string SheetNotes { get; set; } = "1. 치수 · 표고의 단위는 m 이다.\n2. 토피는 지반에서 관 상단까지의 깊이이다.\n3. 곡관은 평면 · 종단의 꺾임각에 가장 가까운 규격으로 표시하였다.\n4. 지장물의 위치 · 깊이는 시공 전 시험 굴착으로 확인한다.\n5. 밸브 · 부속의 자리는 현장 여건에 따라 감독원과 협의하여 조정할 수 있다.";
     /// <summary>이 각(도)보다 작은 꺾임은 곡관 없이 이음에서 조정하는 것으로 본다 — 평면 창의 매개변수.</summary>
