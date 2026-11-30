@@ -56,7 +56,10 @@ internal sealed class PipePanel : UserControl
     private readonly ComboBox _joint = Pick(110, "KP 메커니컬", "타이튼");
     private readonly CheckBox _allow90 = new() { Content = "나눌 때 90° 곡관도 후보에", Margin = new Thickness(0, 0, 0, 8), ToolTip = "기본은 90° 곡관을 저절로 안 씀(90° 꺾임 = 45° + 단관 + 45°) — 켜면 나누기 후보에 90° 곡관도 넣음" };
 
-    private static readonly (string Key, string Label, string Tip)[] ParFields =
+    /// <summary>창에 보이는 매개변수 — 평면에서 곡관을 판정하지 않는 동안 보정 허용폭 · 단관 길이는 숨긴다.</summary>
+    private static (string Key, string Label, string Tip)[] ParFields => ParAll.Where(p => PipeStage.BendInPlan || p.Key is not ("SnapTol" or "BendGap")).ToArray();
+
+    private static readonly (string Key, string Label, string Tip)[] ParAll =
     {
         ("StationInterval", "측점 간격(m)", "측점 눈금 · 이름을 이 간격마다"), ("ProfileHScale", "표시 축척 1:", "평면 표시(글 · 눈금 · 지시선)의 크기 — 평면도 축척"),
         ("PaveCutExtra", "포장 절단 여유(m)", "터파기 윗폭 바깥 한쪽"),
@@ -233,7 +236,7 @@ internal sealed class PipePanel : UserControl
         var b2 = new StackPanel();
         b2.Children.Add(_route);
         b2.Children.Add(Row(Lab("이름"), _rName, Lab("관"), _rMat, _rDn, Lab("mm")));
-        b2.Children.Add(Row(Lab("곡관"), _snapOff, _snapOn));
+        if (PipeStage.BendInPlan) b2.Children.Add(Row(Lab("곡관"), _snapOff, _snapOn));
         b2.Children.Add(Btns(
             A("노선 그리기", "DHPIPEDRAW", "평면에 점을 찍어 계획노선을 바로 그리기(Enter 로 끝) — 위의 이름 · 관 · 곡관 방식으로", pipeArgs, "점 찍기", primary: true, demo: "route"),
             A("폴리선으로 노선 만들기", "DHPIPEROUTE", "그려 둔 폴리선을 고르면 그 선이 노선(Civil 선형) — 위의 이름 · 관 · 곡관 방식으로", pipeArgs, "폴리선 고르기", primary: true, demo: "poly"),
@@ -258,15 +261,21 @@ internal sealed class PipePanel : UserControl
         Add(2, Card("측점", b2s));
 
         var b2v = new StackPanel();
-        b2v.Children.Add(Scroll(_bendList, 260));
-        b2v.Children.Add(Btns(
+        b2v.Children.Add(Scroll(_bendList, PipeStage.BendInPlan ? 260 : 120));
+        var vtxBtns = new List<Button>
+        {
             A("굽은 점 옮기기", "DHPIPEVTX", "굽은 점 가까이 찍고 → 새 자리 찍기", () => D(("op", "M")), "두 점 찍기", demo: "vtx"),
             A("굽은 점 더하기", "DHPIPEVTX", "새 굽은 점 자리를 찍기 — 가장 가까운 변에 끼움", () => D(("op", "A")), "자리 찍기", demo: "vtx"),
             A("굽은 점 빼기", "DHPIPEVTX", "뺄 굽은 점 가까이 찍기", () => D(("op", "D")), "자리 찍기", demo: "vtx"),
+        };
+        if (PipeStage.BendInPlan) vtxBtns.AddRange(new[]
+        {
             A("굽은 점 나누기", "DHPIPEVTX", "곡관 하나로 안 되는 굽은 점 가까이 찍기 → 규격 곡관 + 단관 + 곡관으로 나눔(앞 · 뒤 변은 그대로)", () => D(("op", "S")), "자리 찍기", demo: "split"),
             A("안 맞는 곳 모두 나누기", "DHPIPEVTX", "⚠ 표시된 굽은 점(곡관 하나로 안 되는 곳)을 모두 나눔", () => D(("op", "X")), null, primary: true, demo: "split"),
-            A("안 맞는 곳 모두 옮겨 맞추기", "DHPIPEVTX", "⚠ 굽은 점을 허용폭 안에서 옮겨 규격 각에 맞춤 — 시점 · 종점 고정 · 멀쩡한 이웃이 나빠지는 곳은 그대로 둠", () => D(("op", "Y")), null, demo: "bend")));
-        var bendCard = Card("굽은 점 · 곡관 제원", b2v);
+            A("안 맞는 곳 모두 옮겨 맞추기", "DHPIPEVTX", "⚠ 굽은 점을 허용폭 안에서 옮겨 규격 각에 맞춤 — 시점 · 종점 고정 · 멀쩡한 이웃이 나빠지는 곳은 그대로 둠", () => D(("op", "Y")), null, demo: "bend"),
+        });
+        b2v.Children.Add(Btns(vtxBtns.ToArray()));
+        var bendCard = Card(PipeStage.BendInPlan ? "굽은 점 · 곡관 제원" : "굽은 점", b2v);
         HookDemo(bendCard, "bend", only: _bendList);
         Add(2, bendCard);
 
@@ -343,8 +352,11 @@ internal sealed class PipePanel : UserControl
         _joint.ToolTip = "주철관의 이음 형식 — 형식 · 관경마다 굴곡 허용각이 다름(핸드북의 최대 허용각 그대로). 강관은 용접(이음에서 각을 안 받음)";
         _joint.SelectionChanged += (_, _) => { if (!_filling) _stdDirty = true; };
         _allow90.Click += (_, _) => _stdDirty = true;
-        parBody.Children.Add(Row(Lab("주철관 이음"), _joint));
-        parBody.Children.Add(_allow90);
+        if (PipeStage.BendInPlan)
+        {
+            parBody.Children.Add(Row(Lab("주철관 이음"), _joint));
+            parBody.Children.Add(_allow90);
+        }
         Add(2, Card("매개변수", parBody, parApply));
 
         // ══ 3 종단 — 관저고 · 검사 · 밸브 자리 제안 · 종단도면 ══
@@ -493,6 +505,7 @@ internal sealed class PipePanel : UserControl
     {
         var sp = new StackPanel { Margin = new Thickness(0, 2, 0, 5) };
         sp.Children.Add(new TextBlock { Text = row.Text, Foreground = row.Warn ? Brushes.Firebrick : DhBrand.Ink, FontWeight = row.Warn ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 2) });
+        if (!PipeStage.BendInPlan) return sp;
         var line = new WrapPanel();
         var pick = new ComboBox { Height = 24, MinWidth = 78, FontSize = 11, Margin = new Thickness(0, 0, 6, 2), ToolTip = "이 굽은 점의 곡관을 손으로 고르기 — 자동 = 프로그램이 고름 · 제작 = 제작 곡관(제작 검토 · 확정 수량 밖)" };
         var vals = new List<string> { "A" };
@@ -934,7 +947,7 @@ internal sealed class PipePanel : UserControl
                     string t = tb.Text.Trim().Replace(',', '.');
                     if (double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) Put(route.Std, key, v);
                 }
-                if (ReferenceEquals(boxes, _par))
+                if (ReferenceEquals(boxes, _par) && PipeStage.BendInPlan)
                 {
                     route.Std.Joint = _joint.SelectedIndex == 1 ? JointKind.Tyton : JointKind.KpMechanical;
                     route.Std.Allow90InSplit = _allow90.IsChecked == true;
@@ -1029,6 +1042,14 @@ internal sealed class PipePanel : UserControl
             foreach (var bp in BendPlan.Evaluate(route, new PlanLine(pv)))
             {
                 var st = bp.Verdict.Status;
+                if (!PipeStage.BendInPlan)
+                {
+                    // 평면 = 번호 · 측점 · 꺾인 각만(곡관은 종단 단계에서)
+                    var plain = new BendRow { Text = $"IP.{bp.Ip}  No.{StationPlan.Name(bp.Sta, route.Std.StationInterval)}  {(bp.Deg > 0 ? "좌" : "우")} {Math.Abs(bp.Deg):0.0}°", Vertex = bp.Vertex, Key = bp.Key };
+                    d.BendRows.Add(plain);
+                    d.Bends.Add(plain.Text);
+                    continue;
+                }
                 bool warn = st is BendStatus.Unresolved or BendStatus.NoData;
                 var row = new BendRow
                 {

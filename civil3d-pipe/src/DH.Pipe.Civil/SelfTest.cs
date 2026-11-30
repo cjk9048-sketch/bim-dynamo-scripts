@@ -591,8 +591,8 @@ public sealed class SelfTest
                         if (!id.IsErased && tr.GetObject(id, OpenMode.ForRead) is DBText t) texts.Add(t.TextString);
                 tr.Commit();
             }
-            Check("⑩ 평면 표시 — 곡관 조합 · 분기", texts.Count(t => t.Contains(" 곡관 미정") && t.Contains("Δ 36.9°")) == 2 && texts.Count(t => t.StartsWith("IP.", StringComparison.Ordinal)) == 2 && texts.Contains(tee.NameOn(300)),
-                "곡관 라벨 [" + string.Join(" | ", texts.Where(t => t.Contains("곡관") || t.StartsWith("IP.", StringComparison.Ordinal))) + "] · 분기 글 " + (texts.Contains(tee.NameOn(300)) ? tee.NameOn(300) : "없음"));
+            Check("⑩ 평면 표시 — 굽은 점(번호 · 측점 · 꺾인 각) · 분기", texts.Count(t => t.StartsWith("Δ=36.9°", StringComparison.Ordinal)) == 2 && texts.Count(t => t.StartsWith("IP.", StringComparison.Ordinal)) == 2 && texts.Contains(tee.NameOn(300)),
+                "굽은 점 라벨 [" + string.Join(" | ", texts.Where(t => t.StartsWith("Δ=", StringComparison.Ordinal) || t.StartsWith("IP.", StringComparison.Ordinal))) + "] · 분기 글 " + (texts.Contains(tee.NameOn(300)) ? tee.NameOn(300) : "없음"));
         });
 
         // ---------------------------------------------------------------- 지장물 SHP · 곡관 규격 보정(JACK 1130) — 창이 값을 넘기는 길 그대로(PipeArgs → 명령)
@@ -681,7 +681,7 @@ public sealed class SelfTest
             var t0 = Texts(out int tagged0);
             string ip1 = t0.Keys.First(k => k.StartsWith("IP.1 ", StringComparison.Ordinal));
             // IP.1 의 둘째 줄 = 첫 줄에 가장 가까운 «곡관» 글(두 굽은 점의 둘째 줄은 글이 같을 수 있어 자리로 가린다)
-            var line2Delta = _all.Where(x => x.Text.Contains(" 곡관 ")).OrderBy(x => x.At.DistanceTo(t0[ip1])).First().At - t0[ip1];
+            var line2Delta = _all.Where(x => x.Text.StartsWith("Δ=", StringComparison.Ordinal)).OrderBy(x => x.At.DistanceTo(t0[ip1])).First().At - t0[ip1];
             string teeText = r.Tees[0].NameOn(300);
             MoveText("IP.1 ", new Vector3d(7, 4, 0));
             MoveText(teeText, new Vector3d(-3, 5, 0));
@@ -691,7 +691,7 @@ public sealed class SelfTest
             Ops.DrawMarks(doc, r);
             var t1 = Texts(out int tagged1);
             var (labels, movedN, _) = Ops.LastLabels;
-            var line2 = _all.Where(x => x.Text.Contains(" 곡관 ") && x.Text.Contains("D400")).OrderBy(x => x.At.DistanceTo(t0[ip1] + new Vector3d(7, 4, 0) + line2Delta)).FirstOrDefault();
+            var line2 = _all.Where(x => x.Text.StartsWith("Δ=", StringComparison.Ordinal)).OrderBy(x => x.At.DistanceTo(t0[ip1] + new Vector3d(7, 4, 0) + line2Delta)).FirstOrDefault();
             string bend2New = line2.Text ?? "";
             string teeNew = r.Tees[0].NameOn(400);
             bool ipKept = t1.TryGetValue(ip1, out var pIp) && pIp.DistanceTo(t0[ip1] + new Vector3d(7, 4, 0)) < 1e-6;

@@ -593,9 +593,10 @@ internal static class Ops
             if (s < b.S0 - 1e-6 || s > b.S1 + 1e-6) continue;
             var pipeAt = bp.Pipe;
             var st = bp.Verdict.Status;
-            if (st == DH.Pipe.Core.Fitting.BendStatus.None) continue;
-            bool warn = st is DH.Pipe.Core.Fitting.BendStatus.Unresolved or DH.Pipe.Core.Fitting.BendStatus.NoData;
-            string fit = bp.Verdict.Text;
+            // 평면에서 곡관을 판정하지 않을 때(지금) = 1° 넘게 꺾인 점마다 번호 · 측점 · 꺾인 각만 적는다
+            if (PipeStage.BendInPlan ? st == DH.Pipe.Core.Fitting.BendStatus.None : Math.Abs(deg) < 1.0) continue;
+            bool warn = PipeStage.BendInPlan && st is DH.Pipe.Core.Fitting.BendStatus.Unresolved or DH.Pipe.Core.Fitting.BendStatus.NoData && PipeStage.BendInPlan;
+            string fit = PipeStage.BendInPlan ? bp.Verdict.Text : "";
             var p = plan.PointAt(s);
             double eps = Math.Min(0.05, 0.25 * Math.Max(0.01, Math.Min(s - b.S0, b.S1 - s)));
             var r1 = plan.RightAt(Math.Max(b.S0, s - eps)); var r2 = plan.RightAt(Math.Min(b.S1, s + eps));

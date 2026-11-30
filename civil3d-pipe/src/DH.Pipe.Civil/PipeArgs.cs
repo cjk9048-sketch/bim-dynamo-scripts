@@ -56,6 +56,14 @@ internal static class PipeStage
     /// </summary>
     internal static readonly int[] Shown = { 0, 1, 2 };
     internal const bool PlanOnly = true;
+
+    /// <summary>
+    /// ★[JACK 1130 «2D 처럼 노선은 자유롭게 잡고 종단에서 알맞은 곡관 수량 · 라벨만»] 평면에서 곡관을 판정할까 — 안 한다.
+    /// 샘플 종평면도(계획선 꺾인 점의 85 % 가 규격 각이 아님 · 곡관 표기는 종단의 «수평곡관 · 수직곡관» 지시선)와 같은 길.
+    /// 평면 = 굽은 점의 번호 · 측점 · 꺾인 각만. 곡관 고르기 · 라벨 · 수량은 종단 단계에서(판정 엔진 Fitting/ 은 그때 쓴다).
+    /// 켜면 v0.7.0 의 평면 판정(⚠ · 옮기기 · 나누기 · 이음 형식)이 다시 나온다.
+    /// </summary>
+    internal static readonly bool BendInPlan = false;
     internal static bool IsShown(int stage) => Array.IndexOf(Shown, stage) >= 0;
 
     /// <summary>아직 안 여는 명령(화면에서 직접 쳐도 안 돈다 · 화면 없는 시험은 그대로 돈다).</summary>
