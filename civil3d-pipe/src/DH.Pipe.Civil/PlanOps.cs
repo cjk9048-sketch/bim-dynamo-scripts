@@ -101,28 +101,63 @@ internal static class PlanOps
     }
 
     /// <summary>
-    /// 곡관 하나로 안 되는 굽은 점을 모두 나눈다(JACK 1130 «한 곳에 두 개 곡관이 아니고 단관을 넣어서라도») —
-    /// 굽은 점마다 가장 가까운 규격 하나와의 차이가 한도를 넘으면 규격 각 + 단관 + 나머지로. 뒤에서 앞으로 나눠 번호가 안 밀린다.
+    /// 굽은 점 하나를 곡관 + 단관 + 곡관으로 나눈다(JACK 1130 «한 곳에 두 개 곡관이 아니고 단관을 넣어서라도») —
+    /// 판정 엔진이 통과시킨 첫 후보(실제 다리 길이 · 이음 넷의 각 · 앞뒤 직선 길이까지 본 것)로. 굽은 점의 앞 · 뒤 직선은 그대로다.
     /// </summary>
-    internal static string SplitAll(Document doc, RouteData route)
+    internal static string SplitAt(Document doc, RouteData route, int vertex)
     {
         var db = doc.Database;
         var pts = Vertices(db, route);
-        var plan = new PlanLine(pts);
-        int done = 0, failed = 0;
-        for (int i = pts.Count - 2; i >= 1; i--)
+        var bp = DH.Pipe.Core.Fitting.BendPlan.Evaluate(route, new PlanLine(pts)).FirstOrDefault(x => x.Vertex == vertex)
+            ?? throw new InvalidOperationException("굽은 점 아님");
+        var split = bp.Verdict.Splits.FirstOrDefault(x => x.Fits);
+        if (split == null)
+            throw new InvalidOperationException("못 나눔 — " + (bp.Verdict.Splits.Count > 0 ? bp.Verdict.Splits[0].Name + ": " + bp.Verdict.Splits[0].Why : "후보 없음"));
+        route.BendChoices.Remove(bp.Key);
+        return SetVertices(doc, route, DH.Pipe.Core.Fitting.BendPlan.ApplySplit(pts, bp, split))
+            + $" · IP.{bp.Ip} 나눔: {split.Name}(꺾인 점 사이 {split.Lgeom:0.00} m · 이음 {Math.Abs(split.Joint[0]):0.0}°×4)";
+    }
+
+    /// <summary>미해결(⚠) 굽은 점을 모두 나눈다 — 하나 나눌 때마다 다시 판정한다(나눈 자리는 정상이 되어 다시 안 걸린다).</summary>
+    internal static string SplitAll(Document doc, RouteData route)
+    {
+        var db = doc.Database;
+        int done = 0;
+        var failed = new HashSet<string>();
+        for (int guard = 0; guard < 200; guard++)
         {
-            double deg = plan.Deflections().Where(x => Math.Abs(x.S - plan.Cum[i]) < 1e-6).Select(x => x.Deg).FirstOrDefault();
-            if (Math.Abs(deg) < 1e-9) continue;
-            var kind = Summary.Fit(deg, route.PipeAt(plan.Cum[i]), route.Std).Kind;
-            if (kind != Summary.FitKind.Over) continue;
-            var two = BendSnap.Split(pts, i, route.Std.BendGap, out _, out _);
-            if (two == null) { failed++; continue; }
-            pts = two;
+            var pts = Vertices(db, route);
+            var bends = DH.Pipe.Core.Fitting.BendPlan.Evaluate(route, new PlanLine(pts));
+            var bp = bends.LastOrDefault(x => x.Verdict.Status == DH.Pipe.Core.Fitting.BendStatus.Unresolved && !failed.Contains(x.Key));
+            if (bp == null) break;
+            var split = bp.Verdict.Splits.FirstOrDefault(x => x.Fits);
+            if (split == null) { failed.Add(bp.Key); continue; }
+            route.BendChoices.Remove(bp.Key);
+            SetVertices(doc, route, DH.Pipe.Core.Fitting.BendPlan.ApplySplit(pts, bp, split));
             done++;
         }
-        if (done == 0) return failed > 0 ? $"못 나눔 {failed}곳 — 변이 짧음(단관 {route.Std.BendGap:0.##} m)" : "나눌 굽은 점 없음 — 모두 곡관 하나로 됨";
-        return SetVertices(doc, route, pts) + $" · 굽은 점 {done}곳 나눔(단관 {route.Std.BendGap:0.##} m)" + (failed > 0 ? $" · 못 나눔 {failed}곳" : "");
+        if (done == 0) return failed.Count > 0 ? $"못 나눔 {failed.Count}곳 — 직선이 짧거나 맞는 짝 없음" : "나눌 굽은 점 없음";
+        return $"굽은 점 {done}곳 나눔(곡관 + 단관 + 곡관)" + (failed.Count > 0 ? $" · 못 나눔 {failed.Count}곳" : "");
+    }
+
+    /// <summary>
+    /// 보정 — 미해결(⚠) 굽은 점 하나를 허용폭 안에서 옮겨 편각이 규격 곡관 각이 되게 한다(시점 · 종점 고정 · 멀쩡한 이웃이 나빠지면 안 옮김).
+    /// </summary>
+    internal static string MoveFix(Document doc, RouteData route, int vertex)
+    {
+        var pts = Vertices(doc.Database, route);
+        var fit = DH.Pipe.Core.Fitting.BendFix.Move(route, pts, vertex, route.Std.SnapTol, out string why)
+            ?? throw new InvalidOperationException("못 옮김 — " + why);
+        return SetVertices(doc, route, fit.Pts) + $" · 굽은 점 {fit.Shift:0.00} m 옮김 → {fit.Name}";
+    }
+
+    /// <summary>보정 — 미해결(⚠) 굽은 점을 모두 옮겨 맞춘다. 멀쩡한 굽은 점은 안 건드린다.</summary>
+    internal static string MoveFixAll(Document doc, RouteData route)
+    {
+        var pts = Vertices(doc.Database, route);
+        var (fixedPts, moved, left, max) = DH.Pipe.Core.Fitting.BendFix.MoveAll(route, pts, route.Std.SnapTol);
+        if (moved == 0) return left > 0 ? $"못 옮김 {left}곳 — 허용폭({route.Std.SnapTol:0.##} m) 밖이거나 이웃이 나빠짐 → [나누기]" : "옮길 굽은 점 없음";
+        return SetVertices(doc, route, fixedPts) + $" · ⚠ {moved}곳 옮겨 맞춤(최대 {max:0.00} m)" + (left > 0 ? $" · {left}곳은 남음 → [나누기]" : "");
     }
 
     /// <summary>

@@ -45,8 +45,12 @@ internal static class Program
         d.SheetText = "아직 없음";
         d.Frames = new List<(string, string)> { ("KWATER", "K-water(기본)"), ("SIMPLE", "단순 도곽") };
         d.FrameCurrent = "KWATER";
-        foreach (var (bs, deg, curve) in c.Plan.Bends())
-            d.Bends.Add($"No.{StationPlan.Name(bs, route.Std.StationInterval)}  {(deg > 0 ? "좌" : "우")} {Math.Abs(deg):0.0}°  →  " + (curve ? "곡선" : Summary.FittingOf(deg)));
+        // 굽은 점 줄 — 창과 같은 꼴(정상 · ⚠ 옮기기/나누기 · ⚠ 못 옮김)
+        d.BendRows.Add(new BendRow { Text = "IP.1  No.3+5.20  좌 47.2°  →  45° · Δ 47.2° · 이음 1.1°×2", Degs = { 90, 45, 22.5, 11.25 } });
+        d.BendRows.Add(new BendRow { Text = "IP.2  No.8+0.00  우 68.2°  →  ⚠ 미정 · Δ 68.2°(45°: 이음 11.6° > 허용 4°)", Warn = true, Vertex = 2, Degs = { 90, 45, 22.5, 11.25 },
+            MoveWhy = "45° 로 맞추려면 6.20 m 옮겨야 함(허용폭 1 m)", SplitText = "45° + 단관 1 m + 22½°", SplitXy = new double[] { 0, 0, 1, 1, 2, 2, 3, 3 } });
+        d.BendRows.Add(new BendRow { Text = "IP.3  No.12+4.10  좌 37.0°  →  ⚠ 미정 · Δ 37.0°(45°: 이음 4.0° > 허용 4°)", Warn = true, Vertex = 3, Degs = { 90, 45, 22.5, 11.25 },
+            MoveText = "0.42 m → 45° · Δ 45.0°", MoveXy = new double[] { 0, 0, 1, 1, 2, 2 }, SplitWhy = "22½° + 단관 1 m + 11¼°: 앞 직선 부족" });
         route.Tees.Add(new Tee { Sta = 180, Dn = 150, Side = 1 });
         route.Tees.Add(new Tee { Sta = 420, Dn = 100, Side = -1 });
         d.Surfaces = new List<string> { "원지반", "시험 지형" };

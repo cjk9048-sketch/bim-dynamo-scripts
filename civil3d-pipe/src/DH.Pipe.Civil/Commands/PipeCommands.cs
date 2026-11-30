@@ -31,6 +31,13 @@ public sealed class PipeCommands
         var doc = Doc;
         if (doc == null) return;
         _args = PipeArgs.Take();
+        // ★[JACK 1130] 설치본은 원지반 · 평면 단계만 — 그 밖의 명령은 직접 쳐도 안 돈다(화면 없는 시험은 그대로)
+        if (PipeStage.PlanOnly && !PipeLog.Headless)
+        {
+            string cmd = "";
+            try { cmd = doc.CommandInProgress ?? ""; } catch { }
+            if (PipeStage.Blocked.Contains(cmd)) { _args = null; Say("준비 중 — 이번 판은 원지반 · 평면 단계만"); return; }
+        }
         try { body(doc); }
         catch (Cancelled) { }
         catch (InvalidOperationException ex) { Say(ex.Message); PipeLog.Line($"[{name}] 못 함 — {ex.Message}"); }
@@ -330,21 +337,21 @@ public sealed class PipeCommands
         ObjectId surf = CivilUtil.FromHandle(db, PipeStore.GetText(db, "SURFACE"));
         if (surf.IsNull || surfs.All(s => s.Id != surf)) surf = surfs.Count == 1 ? surfs[0].Id : ObjectId.Null;
         var log = new StringBuilder();
-        // 곡관 규격 보정(창에서 고름): 찍은 점을 꺾인 각이 규격 각(11¼° 의 배수)이 되게 고쳐서 노선으로
+        // ② 보정(창에서 고름): 노선을 만든 뒤 ⚠ 굽은 점만 허용폭 안에서 옮겨 맞춘다(시점 · 종점 고정 · 멀쩡한 점은 그대로)
         bool snap = Arg("snap") == "Y";
         string snapMsg = "";
-        if (snap)
-        {
-            var raw = pts.Select(p => new P2(p.X, p.Y)).ToList();
-            var fixedPts = BendSnap.Snap(raw, Summary.JointAdjustDeg, ArgNum("snaptol") ?? 1.0, out int kept);
-            snapMsg = $" · 규격 보정(굽은 점 최대 {BendSnap.MaxShift(raw, fixedPts):0.00} m 옮김" + (kept > 0 ? $" · 허용폭 밖 {kept}곳은 그대로" : "") + ")";
-            pts = fixedPts.Select(p => new Point3d(p.X, p.Y, 0)).ToList();
-        }
         var route = PlanOps.DrawRoute(doc, pts, surf, name, log);
         route.Runs[0].Pipe = PipeCatalog.Make(mat == "S" ? "SP" : "DCIP", dia);
         route.Std.BendSnap = snap;
         if (ArgNum("snaptol") is double tolD) route.Std.SnapTol = Math.Clamp(tolD, 0, 1000);
         PipeStore.Save(db, route);
+        if (snap)
+        {
+            var fx = DH.Pipe.Core.Fitting.BendFix.MoveAll(route, PlanOps.Vertices(db, route), route.Std.SnapTol);
+            if (fx.Moved > 0) PlanOps.SetVertices(doc, route, fx.Pts);
+            if (fx.Moved > 0 || fx.Left > 0)
+                snapMsg = $" · 보정: ⚠ {fx.Moved}곳 옮겨 맞춤" + (fx.Moved > 0 ? $"(최대 {fx.MaxShift:0.00} m)" : "") + (fx.Left > 0 ? $" · {fx.Left}곳은 남음 → 목록에서 [나누기]" : "");
+        }
         try { Ops.DrawMarks(doc, route); } catch { }
         Say(log.ToString().TrimEnd() + $" · {route.Runs[0].Pipe.Name}" + snapMsg + (surf.IsNull ? " · 원지반 여럿 → 지표면 고르기" : ""));
     });
@@ -361,13 +368,40 @@ public sealed class PipeCommands
         if (k == null) return;
         route.Std.BendSnap = k == "Y";
         PipeStore.Save(db, route);
-        if (k != "Y") { Say("곡관 = 그린 그대로(가장 가까운 규격으로 수량)"); return; }
-        var pts = PlanOps.Vertices(db, route);
-        var fixedPts = BendSnap.Snap(pts, route.Std.JointAdjustDeg, route.Std.SnapTol, out int kept);
-        double shift = BendSnap.MaxShift(pts, fixedPts);
-        string keptMsg = kept > 0 ? $" · 허용폭({route.Std.SnapTol:0.##} m) 밖 {kept}곳은 그대로 → 허용폭 키우기 · 굽은 점 고치기" : "";
-        if (shift < 1e-4) { Say("곡관 = 규격 보정 · " + (kept > 0 ? "옮긴 점 없음" + keptMsg : "이미 규격 각")); return; }
-        Say("곡관 = 규격 보정 · " + PlanOps.SetVertices(doc, route, fixedPts) + $" · 굽은 점 최대 {shift:0.00} m 옮김" + keptMsg);
+        // ★[JACK 1130 인터뷰] 방식만 바꾼다 — 노선은 안 건드린다. ② 보정 = 그릴 때 ⚠ 굽은 점을 옮겨 맞춤 · 이미 그린 노선의 ⚠ 는 목록에서 점마다 [옮기기] · [나누기].
+        Say(k == "Y" ? "곡관 = ② 보정 · ⚠ 굽은 점은 목록에서 [옮기기] · [나누기]" : "곡관 = ① 있는 그대로 · 안 맞는 곳은 ⚠");
+    });
+
+    /// <summary>
+    /// 굽은 점의 곡관을 손으로 정한다(JACK 1130 «프로그램이 먼저 잡고 손으로 바꿀 수 있음») — 곡관 각(90 · 45 · 22.5 · 11.25 · 5.625) · 제작 곡관(F) · 자동(A).
+    /// 창의 목록에서는 굽은 점 열쇠와 값을 넘긴다. 명령줄에서는 굽은 점 가까이 찍고 고른다.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHPIPEBEND", CommandFlags.Modal)]
+    public void ChooseBend() => Run("곡관 고르기", doc =>
+    {
+        var db = doc.Database;
+        var route = NeedRoute(doc);
+        string? key = Arg("key"), pick = Arg("pick");
+        if (key == null)
+        {
+            var pts = PlanOps.Vertices(db, route);
+            var ppr = doc.Editor.GetPoint(new PromptPointOptions("\n곡관을 정할 굽은 점 가까이 찍기: "));
+            if (ppr.Status != PromptStatus.OK) return;
+            var w = ppr.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+            int i = PlanRemap.NearestVertex(pts, new P2(w.X, w.Y));
+            if (i <= 0 || i >= pts.Count - 1) throw new InvalidOperationException("굽은 점 아님(시점 · 종점)");
+            key = DH.Pipe.Core.Fitting.BendPlan.KeyOf(pts[i]);
+            pick = Keyword(doc, "pick", "곡관", "A", ("A", "자동"), ("90", "90도"), ("45", "45도"), ("22.5", "22.5도"), ("11.25", "11.25도"), ("5.625", "5.625도"), ("F", "제작"));
+            if (pick == null) return;
+        }
+        pick = (pick ?? "A").Trim();
+        if (pick is "A" or "") route.BendChoices.Remove(key);
+        else route.BendChoices[key] = pick == "F" ? "fab" : pick;
+        PipeStore.Save(db, route);
+        try { Ops.DrawMarks(doc, route); } catch { }
+        var b = RouteBuilder.Build(db, route, needProfile: false);
+        var bp = DH.Pipe.Core.Fitting.BendPlan.Evaluate(route, b.Ctx.Plan).FirstOrDefault(x => x.Key == key);
+        Say(bp == null ? "그 굽은 점 없음 → [새로 고침]" : $"IP.{bp.Ip} = {bp.Verdict.Text}");
     });
 
     /// <summary>지금 노선을 통째로 지운다(선형 · 평면 표시 · 노선 자료).</summary>
@@ -398,10 +432,14 @@ public sealed class PipeCommands
         var db = doc.Database;
         var ed = doc.Editor;
         var route = NeedRoute(doc);
-        string? op = Keyword(doc, "op", "굽은 점", "M", ("M", "옮기기"), ("A", "더하기"), ("D", "빼기"), ("S", "나누기"), ("X", "안맞는곳모두나누기"));
+        string? op = Keyword(doc, "op", "굽은 점", "M", ("M", "옮기기"), ("A", "더하기"), ("D", "빼기"), ("S", "나누기"), ("X", "안맞는곳모두나누기"), ("F", "옮겨맞추기"), ("Y", "안맞는곳모두옮겨맞추기"));
         if (op == null) return;
         var pts = PlanOps.Vertices(db, route);
         if (op == "X") { Say(PlanOps.SplitAll(doc, route)); return; }
+        if (op == "Y") { Say(PlanOps.MoveFixAll(doc, route)); return; }
+        if (op == "F" && ArgNum("v") is double fv) { Say(PlanOps.MoveFix(doc, route, (int)fv)); return; }
+        // 창의 ⚠ 목록에서 그 굽은 점의 [나누기]를 누른 경우 — 찍지 않는다
+        if (op == "S" && ArgNum("v") is double sv) { Say(PlanOps.SplitAt(doc, route, (int)sv)); return; }
         var ucs = ed.CurrentUserCoordinateSystem;
         P2? Pick(string prompt, P2? from = null)
         {
@@ -424,13 +462,8 @@ public sealed class PipeCommands
             if (near == null) return;
             int i = PlanRemap.NearestVertex(pts, near.Value);
             if (i < 0) return;
-            if (op == "S")
-            {
-                var two = BendSnap.Split(pts, i, route.Std.BendGap, out double s1, out double s2)
-                    ?? throw new InvalidOperationException("못 나눔 — 변이 짧거나 꺾인 각이 작음(단관 " + route.Std.BendGap.ToString("0.##") + " m)");
-                Say(PlanOps.SetVertices(doc, route, two) + $" · 굽은 점 나눔: {s1:0.##}° + 단관 {route.Std.BendGap:0.##} m + {s2:0.#}°");
-                return;
-            }
+            if (op == "S") { Say(PlanOps.SplitAt(doc, route, i)); return; }
+            if (op == "F") { Say(PlanOps.MoveFix(doc, route, i)); return; }
             if (op == "D")
             {
                 if (pts.Count <= 2) throw new InvalidOperationException("점 2개뿐 → 못 뺌");

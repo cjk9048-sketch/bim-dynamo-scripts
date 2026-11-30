@@ -50,6 +50,21 @@ internal static class PipeStage
 
     internal const int Obst = 1, Plan = 2;
 
+    /// <summary>
+    /// ★[JACK 1130 «차근차근 — 설치형 버전엔 원지반 · 평면도 관련 외엔 빌드하지 마»] 설치본에 보이는 단계.
+    /// 종단 · 횡단 · 수량 · 도면화 · 기준값 · 지층은 코드에 그대로 있지만 리본 · 창에 안 보이고 명령도 막는다. 단계를 열 때 여기에 더한다.
+    /// </summary>
+    internal static readonly int[] Shown = { 0, 1, 2 };
+    internal const bool PlanOnly = true;
+    internal static bool IsShown(int stage) => Array.IndexOf(Shown, stage) >= 0;
+
+    /// <summary>아직 안 여는 명령(화면에서 직접 쳐도 안 돈다 · 화면 없는 시험은 그대로 돈다).</summary>
+    internal static readonly HashSet<string> Blocked = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "DHPIPEPROFILE", "DHPIPECHECK", "DHPIPEGUIDE", "DHPIPEPROFSHEET", "DHPIPEMETHOD", "DHPIPEMETHODDEL", "DHPIPESTRATA", "DHPIPEXSEC", "DHPIPEQTY", "DHPIPE3D",
+        "DHPIPEGRADING", "DHPIPEBOREPICK", "DHPIPEBORE", "DHPIPESHEET", "DHPIPESHEETDEL", "DHPIPEFRAME",
+    };
+
     /// <summary>도움말 애니메이션을 보일까(끄면 모든 관로 창에서 접힌다 · 이번 실행 동안).</summary>
     internal static bool HelpOn { get; set; } = true;
 
@@ -60,6 +75,7 @@ internal static class PipeStage
     internal static void Set(int stage)
     {
         stage = Math.Clamp(stage, 0, Names.Length - 1);
+        if (!IsShown(stage)) return;
         if (stage == _current) return;
         _current = stage;
         try { Changed?.Invoke(); } catch { }

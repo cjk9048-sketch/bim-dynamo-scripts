@@ -279,8 +279,12 @@ public sealed class Standards
     public bool BendSnap { get; set; }
     /// <summary>규격 보정 때 굽은 점(종단은 PVI 높이)을 옮겨도 되는 폭(m) — 넘어야 맞는 곳은 그대로 두고 알린다.</summary>
     public double SnapTol { get; set; } = 1.0;
-    /// <summary>굽은 점을 나눌 때 두 곡관 사이에 넣는 단관의 길이(m).</summary>
-    public double BendGap { get; set; } = 1.0;
+    /// <summary>굽은 점을 나눌 때 두 곡관 사이에 넣는 단관의 길이(m · 접속 끝 사이). 0 = 관경별 기본값.</summary>
+    public double BendGap { get; set; }
+    /// <summary>주철관의 이음 형식 — 굴곡 허용각이 형식마다 다르다(처음 값 = KP 메커니컬: 허용각이 작은 쪽).</summary>
+    public DH.Pipe.Core.Fitting.JointKind Joint { get; set; } = DH.Pipe.Core.Fitting.JointKind.KpMechanical;
+    /// <summary>나누기 후보에 90° 곡관을 넣는다(기본은 안 넣음 — 90° 는 손으로 고를 때만).</summary>
+    public bool Allow90InSplit { get; set; }
     /// <summary>주철관: 규격 곡관과 실제 꺾인 각의 차이를 이음에서 흡수할 수 있는 한도(도). 내가 정한 기본값 — 관경 · 이음 형식의 허용 굴곡각으로 고칠 것.</summary>
     public double AbsorbDegDcip { get; set; } = 3.0;
     /// <summary>강관: 규격 곡관으로 볼 수 있는 각 차이 한도(도). 넘으면 제작 곡관(허용했을 때).</summary>
@@ -435,6 +439,11 @@ public sealed class RouteData
     /// 평면 표시를 다시 그릴 때 도면에서 읽어 채우고, 다시 그린 라벨에 그대로 얹는다.
     /// </summary>
     public Dictionary<string, double[]> LabelMoves { get; set; } = new();
+    /// <summary>
+    /// 굽은 점마다 설계자가 손으로 정한 곡관(JACK 1130 «프로그램이 먼저 잡고 손으로 바꿀 수 있음») — 굽은 점 열쇠(자리) → 곡관 각("45" …) 또는 "fab"(제작 곡관).
+    /// 없는 굽은 점은 프로그램이 고른다. 굽은 점을 옮기면 열쇠가 달라져 다시 프로그램이 고른다.
+    /// </summary>
+    public Dictionary<string, string> BendChoices { get; set; } = new();
     public List<double> ExtraStations { get; set; } = new();
     /// <summary>시점 · 종점 관저고 고정(없으면 자동).</summary>
     public double? StartInvert { get; set; }

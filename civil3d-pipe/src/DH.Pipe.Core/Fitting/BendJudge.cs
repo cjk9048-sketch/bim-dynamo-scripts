@@ -216,7 +216,7 @@ public static class BendJudge
         return new BendVerdict
         {
             Status = BendStatus.Unresolved, Chosen = nearest, JointLimit = lim, Splits = Splits(c, a, products, lim),
-            Text = nearest == null ? $"Δ {D(a)} — 고를 곡관 없음" : $"{nearest.Product.Name}? · Δ {D(a)} — {nearest.Why}",
+            Text = nearest == null ? $"Δ {D(a)} — 고를 곡관 없음" : $"미정 · Δ {D(a)}({nearest.Product.Name}: {nearest.Why})",
         };
     }
 

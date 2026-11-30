@@ -66,7 +66,6 @@ public sealed class PipeApp : IExtensionApplication
         {
             ("원지반\n가져오기", "원지반 가져오기", "ground", "부지정지의 원지반 가져오기 창을 엽니다."),
             ("수치지도", "수치지도", "ground", "부지정지 — 수치지도(DXF)로 원지반을 만듭니다."),
-            ("지층 창", "지층 창", "strata", "보링공 · 층 · 지하수위를 넣는 지층 창을 엽니다."),
         },
         new[]
         {
@@ -126,9 +125,9 @@ public sealed class PipeApp : IExtensionApplication
 
             // ★[JACK 1130] 맨 앞 큰 드롭박스 = 설계 단계 — 고르면 뒤의 단추가 그 단계 것으로 바뀌고 도킹 창도 같이 바뀐다
             var combo = new RibbonCombo { Text = "단계", ShowText = true, Width = 210, MinWidth = 210, Size = RibbonItemSize.Large, Id = "DH_PIPE_STAGE" };
-            for (int i = 0; i < PipeStage.Names.Length; i++)
+            foreach (int i in PipeStage.Shown)
                 combo.Items.Add(new RibbonButton { Text = PipeStage.Names[i], ShowText = true, Tag = i });
-            combo.Current = combo.Items[PipeStage.Current];
+            combo.Current = StageItem(combo, PipeStage.Current) ?? combo.Items[0];
             combo.CurrentChanged += (_, _) =>
             {
                 try
@@ -151,14 +150,20 @@ public sealed class PipeApp : IExtensionApplication
         catch (System.Exception ex) { PipeLog.Line("[리본] 실패 — " + ex); }
     }
 
+    private static RibbonItem? StageItem(RibbonCombo combo, int stage)
+    {
+        foreach (var it in combo.Items) if (it is RibbonButton rb && rb.Tag is int t && t == stage) return rb;
+        return null;
+    }
+
     private static void OnStage()
     {
         try
         {
             var tab = ComponentManager.Ribbon?.FindTab(TabId);
             if (tab == null) return;
-            if (_stageCombo != null && _stageCombo.Items.Count > PipeStage.Current && !ReferenceEquals(_stageCombo.Current, _stageCombo.Items[PipeStage.Current]))
-                _stageCombo.Current = _stageCombo.Items[PipeStage.Current];
+            if (_stageCombo != null && StageItem(_stageCombo, PipeStage.Current) is { } item && !ReferenceEquals(_stageCombo.Current, item))
+                _stageCombo.Current = item;
             while (tab.Panels.Count > 1) tab.Panels.RemoveAt(tab.Panels.Count - 1);
             StagePanels(tab);
         }

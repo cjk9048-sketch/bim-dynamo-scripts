@@ -316,11 +316,14 @@ public sealed class Summary
         }
 
         // ---------------------------------------------------------------- 곡관(평면 꺾임 · 종단 꺾임)
+        var judged = DH.Pipe.Core.Fitting.BendPlan.Evaluate(route, c.Plan).ToDictionary(b => Math.Round(b.Sta, 4));
         foreach (var (s, deg, curve) in c.Plan.Bends())
         {
             if (s < s0 - 1e-6 || s > s1 + 1e-6 || Math.Abs(deg) < 0.05) continue;
             // 곡선은 통째로 한 줄(교각) — 곡관으로 나눌지 이음에서 돌릴지는 설계자가 정한다
-            sum.Bends.Add(new BendQty { Sta = s, Deg = deg, Curve = curve, Fitting = curve ? "곡선(교각) — 이음 조정 또는 곡관 나눔" : FitText(deg, route.PipeAt(s), std) });
+            sum.Bends.Add(new BendQty { Sta = s, Deg = deg, Curve = curve, Fitting = curve ? "곡선(교각) — 이음 조정 또는 곡관 나눔"
+                    : judged.TryGetValue(Math.Round(s, 4), out var jb) ? (jb.Verdict.Confirmed || jb.Verdict.Status == DH.Pipe.Core.Fitting.BendStatus.None ? "" : "[검토] ") + jb.Verdict.Text
+                    : FitText(deg, route.PipeAt(s), std) });
         }
         for (int i = 1; i + 1 < c.Profile.Pvi.Count; i++)
         {

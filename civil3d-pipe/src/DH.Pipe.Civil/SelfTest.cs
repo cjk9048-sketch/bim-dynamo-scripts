@@ -1,3 +1,4 @@
+using DH.Pipe.Core.Fitting;
 using System.Text;
 using Autodesk.AutoCAD.ApplicationServices;
 using Autodesk.AutoCAD.DatabaseServices;
@@ -590,7 +591,7 @@ public sealed class SelfTest
                         if (!id.IsErased && tr.GetObject(id, OpenMode.ForRead) is DBText t) texts.Add(t.TextString);
                 tr.Commit();
             }
-            Check("⑩ 평면 표시 — 곡관 조합 · 분기", texts.Count(t => t.Contains(" 곡관 ") && t.Contains("I.A=36.9°")) == 2 && texts.Count(t => t.StartsWith("IP.", StringComparison.Ordinal)) == 2 && texts.Contains(tee.NameOn(300)),
+            Check("⑩ 평면 표시 — 곡관 조합 · 분기", texts.Count(t => t.Contains(" 곡관 미정") && t.Contains("Δ 36.9°")) == 2 && texts.Count(t => t.StartsWith("IP.", StringComparison.Ordinal)) == 2 && texts.Contains(tee.NameOn(300)),
                 "곡관 라벨 [" + string.Join(" | ", texts.Where(t => t.Contains("곡관") || t.StartsWith("IP.", StringComparison.Ordinal))) + "] · 분기 글 " + (texts.Contains(tee.NameOn(300)) ? tee.NameOn(300) : "없음"));
         });
 
@@ -621,17 +622,24 @@ public sealed class SelfTest
                 r1.Obstacles.Count == before + 1 && added.Count == 1 && Math.Abs(added[0].Width - 0.6) < 1e-9 && Math.Abs(added[0].Depth - 1.8) < 1e-9 && lines == 1,
                 $"지장물 {before} → {r1.Obstacles.Count} · x = 300 의 하수 {added.Count}개" + (added.Count == 1 ? $"(D{added[0].Width * 1000:0} · 깊이 {added[0].Depth:0.0})" : "") + $" · 그린 선 {lines}");
 
-            // 규격 보정: 36.87° 꺾임 둘 → 가장 가까운 규격 각 하나(45°)로 · 굽은 점은 허용폭(넉넉히 50 m) 안에서만 옮김
+            // 보정: 방식만 바꾸는 명령은 노선을 안 건드린다 · ⚠ 굽은 점만 옮겨 맞춘다(허용폭 넉넉히 50 m · 시점 · 종점 고정)
             r1.Std.SnapTol = 50;
             PipeStore.Save(db, r1);
+            var v0 = PlanOps.Vertices(db, r1);
             PipeArgs.Set(new Dictionary<string, string> { ["snap"] = "Y" });
             new Commands.PipeCommands().SnapBends();
             var r2 = PipeStore.Load(db, r.AlignHandle)!;
-            var bends = RouteBuilder.Build(db, r2, needProfile: false).Ctx.Plan.Bends();
-            bool allStd = bends.Count == 2 && bends.All(x => Math.Abs(Math.Abs(x.Deg) - 45.0) < 1e-6);
-            // 허용폭 0.01 m 로 다시 그리면(그대로 모드에서 고친 뒤) 못 맞춘다 — 여기서는 보정된 노선이 그대로인지만 본다
-            Check("⑪ 곡관 규격 보정 — 꺾인 각이 규격 각", allStd && r2.Std.BendSnap,
-                "꺾인 각 " + string.Join(" · ", bends.Select(x => x.Deg.ToString("0.000") + "°")) + " · 제원 " + string.Join(" | ", bends.Select(x => Summary.FitText(x.Deg, r2.PipeAt(x.S), r2.Std))));
+            bool same = BendSnap.MaxShift(v0, PlanOps.Vertices(db, r2)) < 1e-9;
+            var before0 = BendPlan.Evaluate(r2, new PlanLine(v0));
+            int warn0 = before0.Count(x => x.Verdict.Status == BendStatus.Unresolved);
+            string fixMsg = PlanOps.MoveFixAll(doc, r2);
+            var r3 = PipeStore.Load(db, r.AlignHandle)!;
+            var v1 = PlanOps.Vertices(db, r3);
+            var after0 = BendPlan.Evaluate(r3, new PlanLine(v1));
+            bool ends = v1.Count == v0.Count && Math.Abs(v0[0].X - v1[0].X) + Math.Abs(v0[0].Y - v1[0].Y) + Math.Abs(v0[^1].X - v1[^1].X) + Math.Abs(v0[^1].Y - v1[^1].Y) < 1e-9;
+            Check("⑪ 보정 — 방식 바꾸기는 노선 그대로 · ⚠ 굽은 점만 옮겨 맞춤 · 시점 · 종점 고정",
+                same && r2.Std.BendSnap && warn0 > 0 && ends && after0.All(x => x.Verdict.Status != BendStatus.Unresolved),
+                "앞 " + string.Join(" | ", before0.Select(x => x.Verdict.Text)) + " → " + fixMsg + " → 뒤 " + string.Join(" | ", after0.Select(x => x.Verdict.Text)));
         });
 
         // ---------------------------------------------------------------- 관리 라벨(기획서 5장 · JACK 1130): 손으로 옮긴 자리 보존 · 값만 갱신 · 원본 없는 기록 정리 · 글 꼴
@@ -726,19 +734,17 @@ public sealed class SelfTest
             double rad = 68.2 * Math.PI / 180;
             var pts = new List<Point3d> { new(20, -120, 0), new(200, -120, 0), new(200 + 150 * Math.Cos(rad), -120 + 150 * Math.Sin(rad), 0) };
             var r = PlanOps.DrawRoute(doc, pts, surfId, "나누기시험", log);
-            var plan0 = RouteBuilder.Build(db, r, needProfile: false).Ctx.Plan;
-            var kind0 = Summary.Fit(plan0.Bends()[0].Deg, r.PipeAt(180), r.Std).Kind;
-            string text0 = Summary.FitText(plan0.Bends()[0].Deg, r.PipeAt(180), r.Std);
+            var b0 = BendPlan.Evaluate(r, new PlanLine(PlanOps.Vertices(db, r)));
             string msg = PlanOps.SplitAll(doc, r);
             var r1 = PipeStore.Load(db, r.AlignHandle)!;
-            var plan1 = RouteBuilder.Build(db, r1, needProfile: false).Ctx.Plan;
-            var bends = plan1.Bends();
             var pv = PlanOps.Vertices(db, r1);
+            var b1 = BendPlan.Evaluate(r1, new PlanLine(pv));
             double gap = pv.Count == 4 ? Math.Sqrt(Math.Pow(pv[2].X - pv[1].X, 2) + Math.Pow(pv[2].Y - pv[1].Y, 2)) : -1;
-            Check("⑬ 한 굽은 점에 곡관 하나 — 안 되는 곳은 곡관 + 단관 + 곡관으로 나눔",
-                kind0 == Summary.FitKind.Over && !text0.Contains('+') && bends.Count == 2 && Math.Abs(bends[0].Deg - 45) < 1e-6 && Math.Abs(bends[1].Deg - 23.2) < 1e-6
-                && bends.All(x => Summary.Fit(x.Deg, r1.PipeAt(x.S), r1.Std).Kind == Summary.FitKind.Standard) && Math.Abs(gap - r1.Std.BendGap) < 1e-6,
-                $"나누기 전 «{text0}» → {msg} · 꺾인 각 {string.Join(" · ", bends.Select(x => x.Deg.ToString("0.0") + "°"))} · 단관 {gap:0.00} m · 제원 " + string.Join(" | ", bends.Select(x => Summary.FitText(x.Deg, r1.PipeAt(x.S), r1.Std))));
+            // 주철관 D300: 45° 다리 0.175 + 단관 1.0 + 22½° 다리 0.110 = 꺾인 점 사이 1.285 m(이음이 0.7° 를 넷에 나눠 가져 mm 만큼 다르다)
+            Check("⑬ 한 굽은 점에 곡관 하나 — 안 되는 곳은 곡관 + 단관 + 곡관으로 나눔(실제 다리 길이)",
+                b0.Count == 1 && b0[0].Verdict.Status == BendStatus.Unresolved && b1.Count == 2 && b1.All(x => x.Verdict.Status == BendStatus.Ok)
+                && b1[0].Verdict.Chosen!.Product.Deg == 45 && b1[1].Verdict.Chosen!.Product.Deg == 22.5 && Math.Abs(gap - 1.285) < 0.01,
+                $"나누기 전 «{(b0.Count == 1 ? b0[0].Verdict.Text : "?")}» → {msg} · 꺾인 점 사이 {gap:0.000} m · 제원 " + string.Join(" | ", b1.Select(x => x.Verdict.Text)));
 
             // 노선(선형)을 도면에서 그냥 지우면 — 남은 평면 표시(측점 · 라벨)를 정리한다
             string g = CivilUtil.GroupName("MARK", r1.AlignHandle);

@@ -584,15 +584,18 @@ internal static class Ops
         // ★[JACK 1130 «지시선이 일반 2D 도면처럼 나오면서 라벨로 곡관 제원»] 굽은 점에서 바깥쪽으로 지시선을 빼고
         //   그 끝 가로줄 위 · 아래에 두 줄: «IP.n No.측점» / «관 곡관 조합 (I.A = 꺾인 각)». 종단 전이라 평면 꺾임의 제원이다.
         //   첫 줄 글이 손잡이다 — 그 글을 옮기면 다시 그릴 때 지시선 · 가로줄 · 둘째 줄이 함께 따라간다.
-        int ip = 0;
-        foreach (var (s, deg, curve) in plan.Bends())
+        //   ★[JACK 1130 · 자문 회신] 제원은 판정 엔진(BendPlan → BendJudge: 제품 · 이음 허용각 · 실제 다리 길이로 접합부마다)이 정한다.
+        //   미해결(⚠) · 자료 없음은 라벨 · 원을 빨간색으로. 곡관 없음(이음에서 꺾음)은 안 적는다.
+        foreach (var bp in DH.Pipe.Core.Fitting.BendPlan.Evaluate(route, plan))
         {
-            if (curve) continue;
-            ip++;
+            double s = bp.Sta, deg = bp.Deg;
+            int ip = bp.Ip;
             if (s < b.S0 - 1e-6 || s > b.S1 + 1e-6) continue;
-            var pipeAt = route.PipeAt(s);
-            if (Summary.Fit(deg, pipeAt, route.Std).Kind == Summary.FitKind.Joint) continue;
-            string fit = Summary.FitText(deg, pipeAt, route.Std);
+            var pipeAt = bp.Pipe;
+            var st = bp.Verdict.Status;
+            if (st == DH.Pipe.Core.Fitting.BendStatus.None) continue;
+            bool warn = st is DH.Pipe.Core.Fitting.BendStatus.Unresolved or DH.Pipe.Core.Fitting.BendStatus.NoData;
+            string fit = bp.Verdict.Text;
             var p = plan.PointAt(s);
             double eps = Math.Min(0.05, 0.25 * Math.Max(0.01, Math.Min(s - b.S0, b.S1 - s)));
             var r1 = plan.RightAt(Math.Max(b.S0, s - eps)); var r2 = plan.RightAt(Math.Min(b.S1, s + eps));
@@ -615,7 +618,8 @@ internal static class Ops
             string key = "ip:" + ip;
             var mv = MoveOf(key);
             var q = new Point3d(p.X + ox * 11 * f, p.Y + oy * 11 * f, 0) + mv;
-            Put(new Circle(new Point3d(p.X, p.Y, 0), Vector3d.ZAxis, 0.7 * f));
+            int first = ids.Count;
+            Put(new Circle(new Point3d(p.X, p.Y, 0), Vector3d.ZAxis, (warn ? 1.4 : 0.7) * f));
             // 지시선은 굽은 점에서 라벨 자리로(라벨을 옮겼으면 그 자리로 다시 긋는다)
             var from = new Point3d(p.X, p.Y, 0);
             var dir = q - from;
@@ -627,6 +631,10 @@ internal static class Ops
             var at2 = new Point3d(q.X + dx * 1.0 * f - ux * 1.5 * f, q.Y + dy * 1.0 * f - uy * 1.5 * f, 0);
             TextAt(at1, hText, l1, rot, TextHorizontalMode.TextLeft, key, at1 - mv);
             TextAt(at2, hText, l2, rot, TextHorizontalMode.TextLeft);
+            // 미해결은 빨간색(이 굽은 점의 원 · 지시선 · 글 전부)
+            if (warn)
+                for (int k = first; k < ids.Count; k++)
+                    ((Entity)tr.GetObject(ids[k], OpenMode.ForWrite)).ColorIndex = 1;
         }
         // 분기(T자) — 갈라지는 쪽으로 짧은 가지 + 이름
         foreach (var t in route.Tees)
