@@ -426,9 +426,18 @@ public sealed class PipeCommands
             if (w <= 0 || h <= 0) return;
             if (!string.Equals(LayoutManager.Current.CurrentLayout, "Model", StringComparison.OrdinalIgnoreCase)) LayoutManager.Current.CurrentLayout = "Model";
             using var v = doc.Editor.GetCurrentView();
-            v.CenterPoint = new Point2d((e.MinPoint.X + e.MaxPoint.X) / 2, (e.MinPoint.Y + e.MaxPoint.Y) / 2 + 0.15 * h);
-            v.Height = h * 1.6;
-            v.Width = w * 1.25;
+            // 보기의 가운데 · 크기는 화면 좌표(DCS)다 — 보기 기준점(Target)이 원점이 아니거나 보기가 돌아가 있으면 도면 좌표와 다르다.
+            //   도면 좌표를 그대로 넣으면 엉뚱한 곳으로 간다(JACK 1130 «화면이 이상한 곳으로 가서 꼭 Z E 를 해야»)
+            var toDcs = (Matrix3d.Rotation(-v.ViewTwist, v.ViewDirection, v.Target) * Matrix3d.Displacement(v.Target - Point3d.Origin) * Matrix3d.PlaneToWorld(v.ViewDirection)).Inverse();
+            double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+            foreach (var c in new[] { e.MinPoint, new Point3d(e.MaxPoint.X, e.MinPoint.Y, 0), e.MaxPoint, new Point3d(e.MinPoint.X, e.MaxPoint.Y, 0) })
+            {
+                var d = new Point3d(c.X, c.Y, 0).TransformBy(toDcs);
+                x0 = Math.Min(x0, d.X); y0 = Math.Min(y0, d.Y); x1 = Math.Max(x1, d.X); y1 = Math.Max(y1, d.Y);
+            }
+            v.CenterPoint = new Point2d((x0 + x1) / 2, (y0 + y1) / 2);
+            v.Height = (y1 - y0) * 1.12;
+            v.Width = (x1 - x0) * 1.12;
             doc.Editor.SetCurrentView(v);
         }
         catch (System.Exception ex) { PipeLog.Line("[화면] 옮기기 — " + ex.Message); }
