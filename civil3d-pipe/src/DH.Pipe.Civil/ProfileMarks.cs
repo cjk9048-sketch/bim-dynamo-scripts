@@ -509,12 +509,12 @@ internal static class ProfileMarks
                     string[] rows = { "구배", "토피", "관저고", "지반고", "누가거리", "구간거리", "측점" };
                     double cell = CellMm * f, top = yB - TopGapMm * f, bot = top - rows.Length * cell, tL = xL - cell;
                     for (int r = 1; r < rows.Length; r++) Put(new Line(new Point3d(tL, top - r * cell, 0), new Point3d(xR, top - r * cell, 0)), lineLay);
-                    Put(new Line(new Point3d(xL, top, 0), new Point3d(xL, bot, 0)), lineLay, 4);
+                    Put(new Line(new Point3d(xL, top, 0), new Point3d(xL, bot, 0)), lineLay, 7);
                     var frame = new Polyline();
                     frame.AddVertexAt(0, new Point2d(tL, top), 0, 0, 0); frame.AddVertexAt(1, new Point2d(xR, top), 0, 0, 0);
                     frame.AddVertexAt(2, new Point2d(xR, bot), 0, 0, 0); frame.AddVertexAt(3, new Point2d(tL, bot), 0, 0, 0);
                     frame.Closed = true;
-                    Put(frame, lineLay, 4);
+                    Put(frame, lineLay, 7);          // 띠 표 바깥 테 = 흰색/검은색(지시선의 청록과 구분 — JACK 1130)
                     for (int r = 0; r < rows.Length; r++)
                     {
                         double hi = top - r * cell, lo = hi - cell;
@@ -608,27 +608,37 @@ internal static class ProfileMarks
                     // 구배: PVI 구간마다 «S=%» · 넓으면 «H= , L=»
                     // ★[JACK 1130 «구배 표시도 샘플처럼 원형으로 · 넣을 공간이 부족하면 자동으로 지시선을 빼서»]
                     //   꺾이는 자리(PVI)마다 구배 칸에 세로 타원 · 글이 안 들어가는 좁은 구간은 띠 표 위 틈으로 지시선을 빼서 «S=%»를 적는다(앞 글과 겹치면 옆으로)
-                    double leadFree = double.NegativeInfinity;
+                    double leadFree = double.NegativeInfinity, lastEll = double.NegativeInfinity;
                     for (int i = 0; i + 1 < prof.Pvi.Count; i++)
                     {
                         double sa = Math.Max(a0, prof.Pvi[i].S), sb = Math.Min(a1, prof.Pvi[i + 1].S);
                         if (sb - sa < 1e-6) continue;
                         double xa = X(sa), xb = X(sb), dz = prof.Pvi[i + 1].Z - prof.Pvi[i].Z, dl = prof.Pvi[i + 1].S - prof.Pvi[i].S;
-                        if (i > 0 && sa > a0 + 1e-6)
+                        // ★[JACK 1130 스샷 «구배 원형 안에 관저고 값 · 원을 가로지르는 선은 없애고 · 구배선은 흰색/검은색»]
+                        //   꺾이는 자리(PVI)마다 세로 타원 + 그 안에 관저고(세로 글). 타원을 가로지르는 세로선은 긋지 않고, 경사선은 타원 가장자리에서 끊는다.
+                        //   타원끼리 겹칠 만큼 가까운 PVI(5 mm 안)는 뒤 것의 타원을 뺀다
+                        double ew = 2.4 * f;
+                        bool ellA = i > 0 && sa > a0 + 1e-6 && xa - lastEll >= 5 * f;
+                        bool ellB = i + 2 < prof.Pvi.Count && prof.Pvi[i + 1].S < a1 - 1e-6 && xb - (ellA ? xa : lastEll) >= 5 * f;
+                        if (ellA)
                         {
-                            Put(new Line(new Point3d(xa, top, 0), new Point3d(xa, top - cell, 0)), lineLay);
-                            Put(new Ellipse(new Point3d(xa, top - cell / 2, 0), Vector3d.ZAxis, new Vector3d(0, cell / 2 - 1.0 * f, 0), Math.Min(1.0, 2.2 * f / (cell / 2 - 1.0 * f)), 0, 2 * Math.PI), lineLay);
+                            Put(new Ellipse(new Point3d(xa, top - cell / 2, 0), Vector3d.ZAxis, new Vector3d(0, cell / 2 - 0.8 * f, 0), Math.Min(1.0, ew / (cell / 2 - 0.8 * f)), 0, 2 * Math.PI), lineLay);
+                            Text(new Point3d(xa, top - cell / 2, 0), prof.At(sa).ToString("0.00", inv), Math.PI / 2, TextHorizontalMode.TextCenter, 3, 2.2);
+                            lastEll = xa;
                         }
-                        // ★[JACK 1130 «구배에 경사 표시가 안 돼»] 칸을 가로지르는 경사선: 오르막 = 왼쪽 아래 → 오른쪽 위 · 내리막 = 왼쪽 위 → 오른쪽 아래 · 수평 = 가운데
+                        // 경사선(흰색/검은색): 오르막 = 왼쪽 아래 → 오른쪽 위 · 내리막 = 왼쪽 위 → 오른쪽 아래 · 수평 = 가운데
                         int dir = Math.Abs(dz) < 1e-6 ? 0 : dz > 0 ? 1 : -1;
                         double m2 = 1.5 * f;
-                        Put(new Line(new Point3d(xa, dir == 0 ? top - cell / 2 : dir > 0 ? top - cell + m2 : top - m2, 0), new Point3d(xb, dir == 0 ? top - cell / 2 : dir > 0 ? top - m2 : top - cell + m2, 0)), lineLay, 4);
+                        double ya = dir == 0 ? top - cell / 2 : dir > 0 ? top - cell + m2 : top - m2, yb = dir == 0 ? top - cell / 2 : dir > 0 ? top - m2 : top - cell + m2;
+                        double xs0 = xa + (ellA ? ew : 0), xs1 = xb - (ellB ? ew : 0);
+                        if (xs1 - xs0 > 0.5 * f)
+                            Put(new Line(new Point3d(xs0, ya + (yb - ya) * (xs0 - xa) / (xb - xa), 0), new Point3d(xs1, ya + (yb - ya) * (xs1 - xa) / (xb - xa), 0)), lineLay, 7);
                         if (xb - xa < 13 * f)
                         {
                             if (dl < 1.0) continue;                  // 추진 수직구처럼 거의 수직인 짧은 토막은 구배를 적지 않는다
                             // 좁은 구간: 구간 가운데에서 위 틈으로 지시선 · 글
                             string st2 = "S=" + Math.Abs(dz / dl * 100).ToString("0.00", inv) + "%";
-                            double tw2 = st2.Length * 2.0 * 0.62 * f, mx2 = (xa + xb) / 2;
+                            double tw2 = st2.Length * 2.0 * 0.8 * f, mx2 = (xa + xb) / 2;
                             double tx0 = Math.Max(mx2 + 1.5 * f, leadFree + 1.5 * f), ty0 = top + 5.2 * f;
                             if (tx0 + tw2 <= xR)
                             {
