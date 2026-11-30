@@ -311,6 +311,12 @@ internal static class Ops
         return PlanSheets.Ranges(s0, s1, n >= 1 ? n * iv : room);
     }
 
+    /// <summary>
+    /// 평면 조각을 끊는 기준(JACK 1130 2D 샘플): 노선이 평면 자리(띠) 안에 머무는 동안은 끊지 않는다 — 굽은 채로 한 조각.
+    /// 종단 측점과 위아래로 맞추거나 조각을 늘이는 일은 하지 않는다(그 한도를 풀어 둔다). 띠 가운데에서 높이의 36 % 넘게 벗어나면 그 앞에서 끊는다.
+    /// </summary>
+    internal static StripRule PlanRule() => new() { AlignTolMm = 1e9, MaxStretch = 0.45, MaxOffset = 0.36, MinPieceMm = 60 };
+
     /// <summary>평면 자리의 높이(종이 mm).</summary>
     internal static double PlanBandMm(RouteData route) => Math.Clamp(route.Std.PlanBandMm > 0 ? route.Std.PlanBandMm : 140, 60, 300);
 
@@ -328,12 +334,13 @@ internal static class Ops
             var p = flat[i];
             double len = Math.Max(1e-9, Math.Sqrt((p.Bx - p.Ax) * (p.Bx - p.Ax) + (p.By - p.Ay) * (p.By - p.Ay)));
             double ux = (p.Bx - p.Ax) / len, uy = (p.By - p.Ay) / len, nx = -uy, ny = ux;
-            double hh = bandMm * f / 2 / Math.Max(1, p.Stretch), maxRec = 0.45 * len;
+            double hh = bandMm * f / 2, maxRec = 0.45 * len;
             double Cut(int a, int c) => Math.Clamp(Math.Tan(Math.Clamp(Math.IEEERemainder(Ang(flat[c]) - Ang(flat[a]), 2 * Math.PI), -2.6, 2.6) / 2) * hh, -maxRec, maxRec);
             // 직선으로 끊는다(JACK 1130) — 이등분선 자르기는 쓰지 않는다. 꺾이는 곳에서 이웃 네모와 겹치거나 벌어진다(평면을 일자로 펴서 놓기 때문)
-            const bool Mitre = false;
+            const bool Mitre = true;      // 매치라인 = 앞뒤 조각이 돌아간 각의 이등분선(직선) — 배치탭의 비스듬한 매치라인과 같은 선
             double tin = Mitre && i > 0 ? Cut(i - 1, i) : 0, tout = Mitre && i + 1 < flat.Count ? Cut(i, i + 1) : 0;
-            Point2d P(double bx, double by, double side, double along) => new(bx + nx * hh * side + ux * along, by + ny * hh * side + uy * along);
+            double om = (p.OffMinM + p.OffMaxM) / 2;       // 노선이 띠의 가운데에 오게 옮긴 만큼(배치탭 뷰포트와 같게)
+            Point2d P(double bx, double by, double side, double along) => new(bx + nx * (hh * side + om) + ux * along, by + ny * (hh * side + om) + uy * along);
             polys.Add(new[]
             {
                 P(p.Ax, p.Ay, -1, -tin), new Point2d(p.Ax, p.Ay), P(p.Ax, p.Ay, 1, tin),

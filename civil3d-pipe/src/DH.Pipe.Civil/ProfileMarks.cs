@@ -82,28 +82,44 @@ internal static class ProfileMarks
             int total = 0;
             // 평면 조각(장마다) → 모형 좌표 테두리: 평면 위의 가상 경계 · 장마다의 키맵에 쓴다
             double planBand = Ops.PlanBandMm(route);
-            var sheetPieces = views.Select(v => DH.Pipe.Core.Draw.PlanStrip.Cut(b.Ctx.Plan, v.StationStart - b.StaBase, v.StationEnd - b.StaBase, Math.Max(1, route.Std.ProfileHScale), planBand)).ToList();
+            var sheetPieces = views.Select(v => DH.Pipe.Core.Draw.PlanStrip.Cut(b.Ctx.Plan, v.StationStart - b.StaBase, v.StationEnd - b.StaBase, Math.Max(1, route.Std.ProfileHScale), planBand, Ops.PlanRule())).ToList();
             var sheetPolys = Ops.PiecePolygons(sheetPieces, f, planBand);
             // ★[JACK 1130 스샷 «키맵은 이게 아니야 — 노선도를 중심으로 A1 같이 도면 사이즈로 샘플처럼 나눈 키맵»]
             //   키맵 = 노선 + 장마다 «도면 크기 네모»(한 장이 담는 길이 × 평면 자리 높이 · 그 장 구간의 시작 → 끝 방향으로 놓음). 조각 테두리는 평면 위 가상 경계에만 쓴다
             var keyPolys = new List<List<Point2d[]>>();
             var keyRoute = new List<Point2d>();
+            var keyOfSheet = new int[views.Count];
             {
-                double sheetLenM = (DH.Pipe.Core.Draw.SheetGeom.DrawR - DH.Pipe.Core.Draw.SheetGeom.KeyColMm - HeadMm - 4 - DH.Pipe.Core.Draw.SheetGeom.Pad) * f;
-                foreach (var v in views)
+                // ★[JACK 1130 스샷 «키맵은 종평면도를 그리려고 나눈 박스가 아니고 — 노선 구간을 자동으로 인식해 A1 사이즈 정도의 박스에 번호를 붙여 배치»]
+                //   네모 = A1 종이(841 × 594) × 가로 축척 · 반듯하게(돌리지 않는다). 시점을 가운데 둔 네모에서 시작해, 노선이 네모를 나가는 변에 다음 네모를 붙인다:
+                //   옆으로 나가면 같은 높이로 옆에 · 위아래로 나가면 나간 자리를 가운데로 위 · 아래에.
+                double bw = DH.Pipe.Core.Draw.SheetGeom.PaperW * f, bh = DH.Pipe.Core.Draw.SheetGeom.PaperH * f;
+                var plan = b.Ctx.Plan;
+                int nPt = Math.Max(2, (int)Math.Min(4000, Math.Ceiling(plan.Length / (Math.Min(bw, bh) / 40))));
+                var boxes = new List<(double X0, double Y0, double S0)>();
+                var p0 = plan.PointAt(0);
+                boxes.Add((p0.X - bw / 2, p0.Y - bh / 2, 0));
+                for (int q = 0; q <= nPt; q++)
                 {
-                    double ka = Math.Max(0, v.StationStart - b.StaBase), kb = Math.Min(b.Ctx.Plan.Length, v.StationEnd - b.StaBase);
-                    var pa = b.Ctx.Plan.PointAt(ka); var pb = b.Ctx.Plan.PointAt(kb);
-                    double dx = pb.X - pa.X, dy = pb.Y - pa.Y, dl = Math.Max(1e-9, Math.Sqrt(dx * dx + dy * dy));
-                    double ux = dx / dl, uy = dy / dl, hw = Math.Max(sheetLenM, dl) / 2, hh = planBand * f / 2, mx = (pa.X + pb.X) / 2, my = (pa.Y + pb.Y) / 2;
-                    keyPolys.Add(new List<Point2d[]> { new[]
-                    {
-                        new Point2d(mx - ux * hw + uy * hh, my - uy * hw - ux * hh), new Point2d(mx + ux * hw + uy * hh, my + uy * hw - ux * hh),
-                        new Point2d(mx + ux * hw - uy * hh, my + uy * hw + ux * hh), new Point2d(mx - ux * hw - uy * hh, my - uy * hw + ux * hh),
-                    } });
+                    double sv = plan.Length * q / nPt;
+                    var p = plan.PointAt(sv);
+                    keyRoute.Add(new Point2d(p.X, p.Y));
+                    var (cx0, cy0, _) = boxes[^1];
+                    double ox = p.X < cx0 ? cx0 - p.X : p.X > cx0 + bw ? p.X - (cx0 + bw) : 0, oy = p.Y < cy0 ? cy0 - p.Y : p.Y > cy0 + bh ? p.Y - (cy0 + bh) : 0;
+                    if (ox <= 0 && oy <= 0) continue;
+                    if (ox >= oy) boxes.Add((p.X < cx0 ? cx0 - bw : cx0 + bw, cy0, sv));
+                    else boxes.Add((p.X - bw / 2, p.Y < cy0 ? cy0 - bh : cy0 + bh, sv));
                 }
-                int nPt = Math.Max(2, (int)Math.Min(400, Math.Ceiling(b.Ctx.Plan.Length / (5 * f))));
-                for (int q = 0; q <= nPt; q++) { var p = b.Ctx.Plan.PointAt(b.Ctx.Plan.Length * q / nPt); keyRoute.Add(new Point2d(p.X, p.Y)); }
+                foreach (var (x0, y0, _) in boxes)
+                    keyPolys.Add(new List<Point2d[]> { new[] { new Point2d(x0, y0), new Point2d(x0 + bw, y0), new Point2d(x0 + bw, y0 + bh), new Point2d(x0, y0 + bh) } });
+                // 이 장(종단뷰)의 가운데 측점이 든 네모 = 지금 장
+                for (int v = 0; v < views.Count; v++)
+                {
+                    double mid = Math.Clamp((views[v].StationStart + views[v].StationEnd) / 2 - b.StaBase, 0, plan.Length);
+                    int at = 0;
+                    for (int q = 0; q < boxes.Count; q++) if (boxes[q].S0 <= mid + 1e-9) at = q;
+                    keyOfSheet[v] = at;
+                }
             }
             Polyline Box(double x0, double y0, double x1, double y1)
             {
@@ -136,7 +152,7 @@ internal static class ProfileMarks
                     Put(new Line(new Point3d(gx + G(colL + 1), gy + G(top - 10), 0), new Point3d(gx + G(colR - 1), gy + G(top - 10), 0)), lineLay, 4);
                     Text(new Point3d(gx + G((colL + colR) / 2), gy + G(top - 5.5), 0), title, 0, TextHorizontalMode.TextCenter, 2, 4.0);
                 }
-                // KEY PLAN: 모든 장의 조각 테두리를 칸에 맞춰 줄여 그린다(북쪽이 위) · 장 번호 · 지금 장은 빨강 굵게
+                // KEY PLAN: 노선 + 번호 붙은 A1 크기 네모(북쪽이 위 · 칸에 맞춰 줄임) · 지금 장이 든 네모는 빨강 굵게
                 var all = keyPolys.SelectMany(x => x).SelectMany(x => x).ToList();
                 if (all.Count > 0)
                 {
@@ -147,7 +163,7 @@ internal static class ProfileMarks
                     Point2d M(Point2d p) => new(cx + (p.X - (x0 + x1) / 2) * k, cy + (p.Y - (y0 + y1) / 2) * k);
                     for (int sIdx = 0; sIdx < keyPolys.Count; sIdx++)
                     {
-                        bool me = sIdx == sheet;
+                        bool me = sIdx == keyOfSheet[sheet];
                         double sx = 0, sy = 0; int cnt = 0;
                         foreach (var poly in keyPolys[sIdx])
                         {
@@ -175,38 +191,36 @@ internal static class ProfileMarks
                     Put(new Line(new Point3d(ax, ay + G(6), 0), new Point3d(ax + G(2), ay + G(1), 0)), lineLay, 7);
                     Text(new Point3d(ax, ay + G(9), 0), "N", 0, TextHorizontalMode.TextCenter, 7, 3.0);
                 }
-                // 범례: 이 노선에 쓰인 것만
+                // 범례 — ★[JACK 1130 범례 샘플 스샷 «여기에 소화전도 추가»] «명 칭 | 기 호» 표: 관로 · 제수밸브 · 공기밸브 · 이토밸브 · 소화전(+ 지장물이 있으면)
                 {
-                    var items = new List<(string Name, int Kind, string Tag)> { ("관로", 0, ""), ("수평곡관 지시선", 1, ""), ("수직곡관 지시선", 2, "") };
-                    foreach (var kind in route.Appts.Select(a => a.Kind).Distinct().OrderBy(x => x))
-                        items.Add((DH.Pipe.Core.Model.Appurtenance.NameOf(kind), 3, kind switch { DH.Pipe.Core.Model.ApptKind.AirValve => "AV", DH.Pipe.Core.Model.ApptKind.Drain => "DV", DH.Pipe.Core.Model.ApptKind.Hydrant => "FH", _ => "GV" }));
-                    if (route.Obstacles.Count > 0) items.Add(("지장물(횡단 관로)", 4, ""));
-                    double rowH = 12, y = keyB - 6 - 10 - 9;
-                    foreach (var (name, kind, tag) in items)
+                    var items = new List<(string Name, string Tag, short Color)> { ("관 로", "", 4), ("제 수 밸 브", "GV", 5), ("공 기 밸 브", "AV", 4), ("이 토 밸 브", "DV", 4), ("소 화 전", "FH", 1) };
+                    if (route.Obstacles.Count > 0) items.Add(("지 장 물", "*", 6));
+                    double tL = colL + 10, tR = colR - 10, tM = tL + (tR - tL) * 0.56, headH = 12;
+                    double tTop = keyB - 6 - 10 - 8, rowH = Math.Min(15, (tTop - headH - (legB + 8)) / items.Count), tBot = tTop - headH - rowH * items.Count;
+                    Put(Box(gx + G(tL), gy + G(tBot), gx + G(tR), gy + G(tTop)), lineLay, 7);
+                    Put(new Line(new Point3d(gx + G(tM), gy + G(tBot), 0), new Point3d(gx + G(tM), gy + G(tTop), 0)), lineLay, 7);
+                    Put(new Line(new Point3d(gx + G(tL), gy + G(tTop - headH), 0), new Point3d(gx + G(tR), gy + G(tTop - headH), 0)), lineLay, 7);
+                    Text(new Point3d(gx + G((tL + tM) / 2), gy + G(tTop - headH / 2), 0), "명    칭", 0, TextHorizontalMode.TextCenter, 7, 3.5);
+                    Text(new Point3d(gx + G((tM + tR) / 2), gy + G(tTop - headH / 2), 0), "기    호", 0, TextHorizontalMode.TextCenter, 7, 3.5);
+                    for (int r = 0; r < items.Count; r++)
                     {
-                        if (y < legB + 6) break;
-                        double sxm = colL + 8, exm = colL + 40, ym = gy + G(y);
-                        switch (kind)
+                        var (name, tag, color) = items[r];
+                        double yc = tTop - headH - rowH * (r + 0.5), ym = gy + G(yc), xc = gx + G((tM + tR) / 2);
+                        if (r > 0) Put(new Line(new Point3d(gx + G(tL), gy + G(yc + rowH / 2), 0), new Point3d(gx + G(tR), gy + G(yc + rowH / 2), 0)), lineLay, 7);
+                        Text(new Point3d(gx + G((tL + tM) / 2), ym, 0), name, 0, TextHorizontalMode.TextCenter, 7, 3.0);
+                        if (tag.Length == 0)
                         {
-                            case 0:
-                                Put(new Line(new Point3d(gx + G(sxm), ym + G(1), 0), new Point3d(gx + G(exm), ym + G(1), 0)), pipeLay);
-                                Put(new Line(new Point3d(gx + G(sxm), ym - G(1), 0), new Point3d(gx + G(exm), ym - G(1), 0)), pipeLay);
-                                break;
-                            case 1:
-                            case 2:
-                                Put(new Line(new Point3d(gx + G(sxm + 6), ym - G(4), 0), new Point3d(gx + G(sxm + 6), ym, 0)), lineLay);
-                                Put(new Line(new Point3d(gx + G(sxm + 6), ym, 0), new Point3d(gx + G(sxm + 6 + 22 * c30), ym + G(22 * s30) * 0.35, 0)), lineLay);
-                                break;
-                            case 3:
-                                Put(new Circle(new Point3d(gx + G(sxm + 16), ym, 0), Vector3d.ZAxis, G(3.2)), lineLay, 2);
-                                Text(new Point3d(gx + G(sxm + 16), ym, 0), tag, 0, TextHorizontalMode.TextCenter, 2, 2.2);
-                                break;
-                            default:
-                                Put(new Ellipse(new Point3d(gx + G(sxm + 16), ym, 0), Vector3d.ZAxis, new Vector3d(G(4.5), 0, 0), 0.55, 0, 2 * Math.PI), lineLay, 6);
-                                break;
+                            var pl3 = new Polyline();
+                            pl3.AddVertexAt(0, new Point2d(xc - G(16), ym), 0, 0, 0); pl3.AddVertexAt(1, new Point2d(xc + G(16), ym), 0, 0, 0);
+                            pl3.ConstantWidth = 0.8 * f;
+                            Put(pl3, pipeLay);
                         }
-                        Text(new Point3d(gx + G(colL + 48), ym, 0), name, 0, TextHorizontalMode.TextLeft, (short)(kind == 2 ? 3 : 7), 3.0);
-                        y -= rowH;
+                        else if (tag == "*") Put(new Ellipse(new Point3d(xc, ym, 0), Vector3d.ZAxis, new Vector3d(G(4.5), 0, 0), 0.55, 0, 2 * Math.PI), lineLay, color);
+                        else
+                        {
+                            Put(new Circle(new Point3d(xc, ym, 0), Vector3d.ZAxis, G(3.4)), lineLay, color);
+                            Text(new Point3d(xc, ym, 0), tag, 0, TextHorizontalMode.TextCenter, color, 2.2);
+                        }
                     }
                 }
                 // NOTE: 줄마다 · 칸보다 길면 다음 줄로 넘긴다
