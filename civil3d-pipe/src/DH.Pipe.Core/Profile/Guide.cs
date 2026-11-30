@@ -77,7 +77,9 @@ public static class ProfileCheck
         void Flush()
         {
             if (double.IsNaN(from)) return;
-            res.Add(new ProfileIssue { Kind = "토피", StaFrom = from, StaTo = prev, Text = $"토피 부족 {worst:0.00} < {need:0.00}" });
+            // 법: 도로법 시행령 별표 2 제1호 마목 3) — 수도관 본선은 노면에서 관 윗부분까지 1.2 m 이상(부득이하면 0.6 m 이상)
+            string law = worst < 0.6 - 0.005 ? " · 도로법 시행령 별표 2: 0.6 m 미만은 불가(보호공 · 관리기관 협의)" : worst < 1.2 - 0.005 ? " · 도로법 시행령 별표 2: 도로에서는 1.2 m 이상(부득이하면 0.6 m)" : "";
+            res.Add(new ProfileIssue { Kind = "토피", StaFrom = from, StaTo = prev, Text = $"토피 부족 {worst:0.00} < {need:0.00}{law}" });
             from = double.NaN; worst = double.MaxValue;
         }
         foreach (double s in xs)
@@ -85,7 +87,8 @@ public static class ProfileCheck
             var m = route.MethodAt(s);
             var pipe = route.PipeAt(s);
             double c = PipeGeom.Cover(pipe, line.At(s), ground.At(s));
-            double min = route.Std.MinCover(pipe);
+            // 설정한 최소 토피와 관계없이 0.6 m 미만은 늘 잡는다(도로법 시행령 별표 2 — 부득이한 경우의 하한)
+            double min = Math.Max(route.Std.MinCover(pipe), 0.6);
             bool bad = m.Kind != MethodKind.Jacking && c < min - 0.005;
             if (bad)
             {
@@ -103,6 +106,11 @@ public static class ProfileCheck
             string how = oc.Gap < 0 ? "겹침" : $"이격 {oc.Gap:0.00} < {oc.Need:0.00}";
             res.Add(new ProfileIssue { Kind = "이격", StaFrom = oc.Obstacle.Sta, StaTo = oc.Obstacle.Sta, Text = $"{oc.Obstacle.Kind} {how}" });
         }
+
+        // 하천 횡단: 압력관은 이중구조 · 제방은 직각으로(하천점용허가 세부기준 제19조 제1항) — 알림
+        foreach (var m in route.Methods)
+            if (m.Kind == MethodKind.RiverOpen && m.StaTo > line.S0 && m.StaFrom < line.S1)
+                res.Add(new ProfileIssue { Kind = "알림", StaFrom = m.StaFrom, StaTo = m.StaTo, Bad = false, Text = "하천 횡단 — 압력관은 이중구조 · 제방 중심선에 직각 · 관 보호공(하천점용허가 세부기준 제19조)" });
 
         // 역사이펀(하천 횡단) 앞뒤 경사 45° 이하 — KDS 57 50 00 4.1.20 (2)
         for (int i = 0; i + 1 < line.Pvi.Count; i++)
@@ -236,7 +244,14 @@ public static class Guide
             }
         }
 
-        // ---- 소화전: 배수관일 때만 · 관경 150 이상
+        // ---- 관말(배수관의 끝): 물이 머무는 곳 → 제수밸브(종점에 이미 있음)와 배수설비(수도법 시행규칙 별표 3 제5호 사목 3)
+        if (std.Use == PipeUse.Distribution && len > 20 && !res.Any(x => x.Kind == ApptKind.Drain && x.Sta > s1 - 20))
+        {
+            var pipe = route.PipeAt(s1 - 2);
+            res.Add(new Appurtenance { Sta = s1 - 2, Kind = ApptKind.Drain, Spec = $"이토관 D{DrainSize(pipe.Dn, std.DrainRatio)}", Reason = "관말 — 배수설비 · 역류방지(수도법 시행규칙 별표 3)" });
+        }
+
+        // ---- 소화전: 배수관일 때만 · 관경 150 이상 · 간격 = 소방대상물까지 수평거리 100 m(주거 · 상업 · 공업) / 140 m(그 밖) 이하 — 소방기본법 시행규칙 별표 3
         if (std.Use == PipeUse.Distribution && std.HydrantSpacing > 0)
         {
             for (double s = s0 + std.HydrantSpacing * 0.5; s < s1; s += std.HydrantSpacing)
@@ -246,7 +261,7 @@ public static class Guide
                 if (pipe.Dn < 150) continue;
                 res.Add(new Appurtenance
                 {
-                    Sta = s, Kind = ApptKind.Hydrant, Reason = $"간격 {std.HydrantSpacing:0} m",
+                    Sta = s, Kind = ApptKind.Hydrant, Reason = $"간격 {std.HydrantSpacing:0} m(소방기본법 시행규칙 별표 3 — 주거 · 상업 · 공업 100 m, 그 밖 140 m 이하)",
                     Spec = pipe.Dn >= 300 ? "쌍구 소화전" : "단구 소화전",
                 });
             }
