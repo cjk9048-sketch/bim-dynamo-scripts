@@ -84,6 +84,14 @@ internal static class PipeStore
     }
 
     /// <summary>저장(문서 잠금은 부르는 쪽이).</summary>
+    /// <summary>노선 값만 저장한다(«지금 노선»은 안 바꾼다 — 평면 표시가 라벨 자리를 적어 둘 때).</summary>
+    internal static void SaveKeep(Transaction tr, Database db, RouteData r)
+    {
+        if (string.IsNullOrEmpty(r.AlignHandle)) return;
+        var d = OpenDict(db, tr, true)!;
+        WriteText(tr, d, RoutePrefix + r.AlignHandle, PipeJson.Save(r));
+    }
+
     internal static void Save(Database db, RouteData r)
     {
         if (string.IsNullOrEmpty(r.AlignHandle)) throw new InvalidOperationException("노선 손잡이 없음");

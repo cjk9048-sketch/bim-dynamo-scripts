@@ -538,7 +538,42 @@ public sealed class PipeCommands
 
     /// <summary>평면 표시(측점 · 곡관 · 분기 · 밸브 · 이름표)를 다시 그린다 — 매개변수를 바꾼 뒤.</summary>
     [CommandMethod("DH_PIPE", "DHPIPEMARKS", CommandFlags.Modal)]
-    public void RedrawMarks() => Run("평면 표시", doc => Say($"평면 표시 {Ops.DrawMarks(doc, NeedRoute(doc))}개 다시 그림"));
+    public void RedrawMarks() => Run("평면 표시", doc =>
+    {
+        var route = NeedRoute(doc);
+        // 창의 «라벨 글» 칸이 넘긴 글 꼴(종류 → «{필드}»가 든 글)을 저장한다 — 비우면 기본값으로
+        bool any = false;
+        foreach (var (key, _, _) in DH.Pipe.Core.Draw.LabelFormat.Kinds)
+        {
+            if (_args == null || !_args.TryGetValue("lbl." + key, out string? t)) continue;
+            any = true;
+            if (string.IsNullOrWhiteSpace(t) || t.Trim() == DH.Pipe.Core.Draw.LabelFormat.Defaults[key]) route.Std.Labels.Remove(key);
+            else route.Std.Labels[key] = t.Trim();
+        }
+        if (any) PipeStore.Save(doc.Database, route);
+        int n = Ops.DrawMarks(doc, route);
+        var (labels, moved, orphans) = Ops.LastLabels;
+        Say($"평면 표시 {n}개 다시 그림 · 라벨 {labels}" + (moved > 0 ? $" · 손으로 옮긴 것 {moved}(자리 그대로)" : "") + (orphans > 0 ? $" · 원본 없는 옮긴 기록 {orphans} 정리" : ""));
+    });
+
+    /// <summary>손으로 옮긴 라벨을 저절로 놓이는 자리로 되돌린다(전부).</summary>
+    [CommandMethod("DH_PIPE", "DHPIPELABELRESET", CommandFlags.Modal)]
+    public void ResetLabels() => Run("라벨 자리", doc =>
+    {
+        var db = doc.Database;
+        var route = NeedRoute(doc);
+        // 도면의 라벨을 지운 뒤(옮긴 자리를 다시 읽지 않게) 기록을 비우고 새로 그린다
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            CivilUtil.EraseGroup(db, tr, CivilUtil.GroupName("MARK", route.AlignHandle));
+            tr.Commit();
+        }
+        int had = route.LabelMoves.Count;
+        route.LabelMoves.Clear();
+        PipeStore.Save(db, route);
+        Ops.DrawMarks(doc, route);
+        Say($"라벨 자리 되돌림 · 옮겼던 것 {had}개");
+    });
 
     // ================================================================ 지장물(JACK 1130): SHP 가져오기 · 그리기
     /// <summary>지장물 선의 레이어 — 종류마다.</summary>

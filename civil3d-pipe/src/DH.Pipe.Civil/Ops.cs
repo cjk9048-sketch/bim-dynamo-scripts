@@ -435,39 +435,103 @@ internal static class Ops
         return msg;
     }
 
-    // ================================================================ 평면 표시(지장물 · 부속)
-    /// <summary>평면에 지장물 · 부속 자리를 표시한다(다시 부르면 옛 표시를 지우고).</summary>
+    /// <summary>평면 라벨의 확장 자료 이름 — 라벨마다 «열쇠 · 저절로 놓이는 자리»를 적어 둔다.</summary>
+    internal const string LabelApp = "DH_PIPE_LBL";
+
+    /// <summary>마지막 평면 표시의 라벨 셈(관리 라벨 · 손으로 옮긴 것 · 원본이 없어져 정리한 것).</summary>
+    internal static (int Labels, int Moved, int Orphans) LastLabels;
+
+    /// <summary>
+    /// 도면의 평면 라벨에서 «손으로 옮긴 만큼»을 읽어 노선 자료에 적는다(기획서 5.7 — 수동 이동된 라벨은 위치를 보존하고 값만 갱신).
+    /// 라벨의 글은 그릴 때 «열쇠 · 저절로 놓이는 자리»를 확장 자료로 달고 있다 — 지금 자리와의 차이가 옮긴 만큼이다.
+    /// </summary>
+    private static void HarvestLabelMoves(Database db, Transaction tr, string group, Dictionary<string, double[]> moves)
+    {
+        var gd = (DBDictionary)tr.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+        if (!gd.Contains(group)) return;
+        foreach (ObjectId id in ((Group)tr.GetObject(gd.GetAt(group), OpenMode.ForRead)).GetAllEntityIds())
+        {
+            if (id.IsErased || tr.GetObject(id, OpenMode.ForRead) is not DBText t) continue;
+            using var rb = t.GetXDataForApplication(LabelApp);
+            if (rb == null) continue;
+            var v = rb.AsArray();
+            if (v.Length < 4 || v[1].Value is not string key) continue;
+            double ax = Convert.ToDouble(v[2].Value), ay = Convert.ToDouble(v[3].Value);
+            double dx = t.AlignmentPoint.X - ax, dy = t.AlignmentPoint.Y - ay;
+            if (Math.Abs(dx) < 1e-4 && Math.Abs(dy) < 1e-4) moves.Remove(key);
+            else moves[key] = new[] { Math.Round(dx, 4), Math.Round(dy, 4) };
+        }
+    }
+
+    // ================================================================ 평면 표시(측점 · 관 · 곡관 · 분기 · 밸브 · 지장물)
+    /// <summary>
+    /// 평면에 측점 · 이름표 · 곡관 제원 · 분기 · 밸브 · 지장물을 표시한다(다시 부르면 옛 표시를 지우고 새로).
+    /// ★[JACK 1130 · 기획서 5장] 글은 «관리 라벨»이다: 원본(굽은 점 · 밸브 · 지장물 …)의 열쇠를 달고 있어
+    ///   ① 값이 바뀌면 글만 바뀌고 ② 손으로 옮긴 자리는 다시 그려도 그대로이며 ③ 원본이 없어진 라벨의 옮긴 기록은 정리된다.
+    ///   글 꼴은 «{필드}»로 바꿀 수 있다(<see cref="LabelFormat"/> · 노선의 기준값 Labels).
+    /// </summary>
     internal static int DrawMarks(Document doc, RouteData route)
     {
         var db = doc.Database;
         var b = RouteBuilder.Build(db, route, needProfile: false);
         using var tr = db.TransactionManager.StartTransaction();
         string g = CivilUtil.GroupName("MARK", route.AlignHandle);
+        // 지우기 전에: 손으로 옮긴 라벨의 자리를 읽어 둔다
+        var moves = route.LabelMoves;
+        string movesBefore = string.Join(";", moves.OrderBy(k => k.Key).Select(k => $"{k.Key}={k.Value[0]},{k.Value[1]}"));
+        try { HarvestLabelMoves(db, tr, g, moves); } catch (System.Exception ex) { PipeLog.Line("[라벨] 옮긴 자리 읽기 실패 — " + ex.Message); }
         CivilUtil.EraseGroup(db, tr, g);
+        var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
+        if (!rat.Has(LabelApp))
+        {
+            rat.UpgradeOpen();
+            var rec = new RegAppTableRecord { Name = LabelApp };
+            rat.Add(rec);
+            tr.AddNewlyCreatedDBObject(rec, true);
+        }
         var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
         ObjectId lay = CivilUtil.EnsureLayer(db, tr, PipeLayers.MarkOf(route), 6);       // 노선마다 따로(옆 노선의 도면에서는 얼린다)
         ObjectId style = CivilUtil.EnsureTextStyle(db, tr);
         var ids = new ObjectIdCollection();
         void Put(Entity e) { e.LayerId = lay; ids.Add(ms.AppendEntity(e)); tr.AddNewlyCreatedDBObject(e, true); }
+        // ── 관리 라벨: 열쇠마다 «옮긴 만큼»을 얹고, 글에 열쇠와 저절로 놓이는 자리를 적어 둔다
+        var seen = new HashSet<string>();
+        int nLabels = 0;
+        Vector3d MoveOf(string key)
+        {
+            seen.Add(key);
+            return moves.TryGetValue(key, out var m) && m.Length >= 2 ? new Vector3d(m[0], m[1], 0) : new Vector3d(0, 0, 0);
+        }
+        // 글 하나를 놓는다. key 를 주면 관리 라벨(auto = 저절로 놓이는 자리 · 실제 자리는 at)
+        void TextAt(Point3d at, double h, string text, double rot, TextHorizontalMode mode, string? key = null, Point3d? auto = null)
+        {
+            var t = new DBText { TextString = text, Height = h, TextStyleId = style, Rotation = rot, Position = at, HorizontalMode = mode, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at };
+            Put(t);
+            try { t.AdjustAlignment(db); } catch { }
+            if (key == null) return;
+            var a = auto ?? at;
+            using var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, LabelApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, key),
+                new TypedValue((int)DxfCode.ExtendedDataReal, a.X), new TypedValue((int)DxfCode.ExtendedDataReal, a.Y));
+            t.XData = rb;
+            nLabels++;
+        }
+        string Fmt(string kind, Dictionary<string, object?> v) => LabelFormat.Apply(LabelFormat.Of(route.Std.Labels, kind), v);
         // 크기는 평면도 축척(종단 가로 축척과 같게 쓴다)의 종이 mm 로 — 1:1000 이면 글자 2.2 mm = 2.2 m
         double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
         var plan = b.Ctx.Plan;
-        // 노선 방향으로 눕힌 글(거꾸로 서지 않게 뒤집음). side: 왼쪽(+) · 오른쪽(−)으로 띄울 거리
         // 글은 노선의 진행 방향으로 눕힌다 — 세계 좌표 기준으로 «거꾸로 서지 않게» 뒤집지 않는다.
         // «평면 및 종단면도»의 직선화 평면은 조각마다 진행 방향이 종이 오른쪽이라, 진행 방향으로 쓴 글은 어느 조각에서나 바로 선다.
         // 뒤집어 두면 서쪽으로 가는 구간의 글이 도면에서 거꾸로 선다(1128 검토 보통). 모형에서는 노선을 따라 읽는다.
         // toward: 0 = 그 자리에 가운데 · +1 = 그 자리에서 뒤(진행 방향)로 적음 · −1 = 앞으로 적음 — 시점 · 종점의 글이 노선 밖으로 반쯤 나가지 않게
         // lead = 진행 방향으로 띄울 거리 · side = 왼쪽(+) · 오른쪽(−)으로 띄울 거리
-        void Along(double sta, double side, double h, string text, int toward = 0, double lead = 0)
+        void Along(double sta, double side, double h, string text, int toward = 0, double lead = 0, string? key = null)
         {
             var p = plan.PointAt(sta);
             var r = plan.RightAt(sta);
             double ang = Math.Atan2(r.X, -r.Y);          // 진행 방향 = 오른쪽 직각을 왼쪽으로 90° 돌린 것
             var q = new Point3d(p.X - r.X * side - r.Y * lead, p.Y - r.Y * side + r.X * lead, 0);
             var mode = toward > 0 ? TextHorizontalMode.TextLeft : toward < 0 ? TextHorizontalMode.TextRight : TextHorizontalMode.TextCenter;
-            var t = new DBText { TextString = text, Height = h, TextStyleId = style, Rotation = ang, Position = q, HorizontalMode = mode, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = q };
-            Put(t);
-            try { t.AdjustAlignment(db); } catch { }
+            TextAt(key == null ? q : q + MoveOf(key), h, text, ang, mode, key, q);
         }
         void Tick(double sta, double half)
         {
@@ -478,44 +542,48 @@ internal static class Ops
         // 측점 눈금 · 이름(간격 측점 + 시점 · 종점) — «평면 및 종단면도»에서 위 평면의 측점이 아래 종단의 측점 바로 위에 오는지 보는 눈금이다.
         // 이름은 종이에서 9 mm 보다 촘촘하면 건너뛴다(눈금은 다 긋는다).
         double iv = route.Std.StationInterval > 0 ? route.Std.StationInterval : 20;
+        string StaLabel(double s) => Fmt("Sta", new() { ["측점"] = StationPlan.Name(s, iv) });
         int nameEvery = Math.Max(1, (int)Math.Ceiling(9 * f / iv - 1e-9));
         Tick(b.S0, 2.5 * f);
-        Along(b.S0 + 0.8 * f, -3.2 * f, 1.8 * f, "No." + StationPlan.Name(b.S0, iv), +1);
+        Along(b.S0 + 0.8 * f, -3.2 * f, 1.8 * f, StaLabel(b.S0), +1, 0, "sta:S");
         for (long k = (long)Math.Floor(b.S0 / iv + 1e-9) + 1; k * iv < b.S1 - 0.3 * iv; k++)
         {
             double s = k * iv;
             if (s - b.S0 < 0.3 * iv) continue;
             Tick(s, 1.5 * f);
             // 시점 · 종점 이름(글이 길다)에서 종이 14 mm 안의 이름은 건너뛴다
-            if (k % nameEvery == 0 && s - b.S0 > 14 * f && b.S1 - s > 14 * f) Along(s, -3.2 * f, 1.8 * f, $"No.{k}");
+            if (k % nameEvery == 0 && s - b.S0 > 14 * f && b.S1 - s > 14 * f) Along(s, -3.2 * f, 1.8 * f, Fmt("Sta", new() { ["측점"] = k.ToString(System.Globalization.CultureInfo.InvariantCulture) }), 0, 0, "sta:" + k);
         }
         Tick(b.S1, 2.5 * f);
-        Along(b.S1 - 0.8 * f, -3.2 * f, 1.8 * f, "No." + StationPlan.Name(b.S1, iv), -1);
+        Along(b.S1 - 0.8 * f, -3.2 * f, 1.8 * f, StaLabel(b.S1), -1, 0, "sta:E");
         // 더한 측점(간격 측점 말고 꼭 단면을 볼 자리) — 눈금을 조금 길게 · 이름은 왼쪽에
         foreach (double es in route.ExtraStations)
         {
             if (es < b.S0 + 1e-6 || es > b.S1 - 1e-6) continue;
             Tick(es, 2.2 * f);
-            Along(es, 3.2 * f, 1.6 * f, "No." + StationPlan.Name(es, iv));
+            Along(es, 3.2 * f, 1.6 * f, StaLabel(es), 0, 0, "xsta:" + es.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
         }
         // 공법 구간(왼쪽) · 관(오른쪽) 이름표
-        foreach (var m in route.Methods)
+        for (int i = 0; i < route.Methods.Count; i++)
         {
+            var m = route.Methods[i];
             double a0 = Math.Max(b.S0, m.StaFrom), a1 = Math.Min(b.S1, m.StaTo);
             if (a1 - a0 < 1e-6) continue;
             Tick(a0, 4 * f);
             Tick(a1, 4 * f);
-            Along(0.5 * (a0 + a1), 6 * f, 2.2 * f, $"{MethodSpan.NameOf(m.Kind)} L={a1 - a0:0.0}m");
+            Along(0.5 * (a0 + a1), 6 * f, 2.2 * f, Fmt("Method", new() { ["공법"] = MethodSpan.NameOf(m.Kind), ["연장"] = a1 - a0 }), 0, 0, "mth:" + i);
         }
-        foreach (var run in route.Runs)
+        for (int i = 0; i < route.Runs.Count; i++)
         {
+            var run = route.Runs[i];
             double a0 = Math.Max(b.S0, run.StaFrom), a1 = Math.Min(b.S1, run.StaTo);
             if (a1 - a0 < 1e-6) continue;
-            Along(a0 + 0.25 * (a1 - a0), -7.5 * f, 2.2 * f, $"{run.Pipe.Name} L={a1 - a0:0.0}m");
+            Along(a0 + 0.25 * (a1 - a0), -7.5 * f, 2.2 * f,
+                Fmt("Run", new() { ["관종"] = run.Pipe.Material, ["관경"] = run.Pipe.Dn, ["연장"] = a1 - a0, ["외경"] = run.Pipe.Od * 1000 }), 0, 0, "run:" + i);
         }
-        // ★[JACK 1130 평면 단계] 곡관 — 굽은 점마다 꺾인 각에 맞는 곡관 조합(이음에서 조정할 작은 각 · 곡선은 안 적는다)
         // ★[JACK 1130 «지시선이 일반 2D 도면처럼 나오면서 라벨로 곡관 제원»] 굽은 점에서 바깥쪽으로 지시선을 빼고
         //   그 끝 가로줄 위 · 아래에 두 줄: «IP.n No.측점» / «관 곡관 조합 (I.A = 꺾인 각)». 종단 전이라 평면 꺾임의 제원이다.
+        //   첫 줄 글이 손잡이다 — 그 글을 옮기면 다시 그릴 때 지시선 · 가로줄 · 둘째 줄이 함께 따라간다.
         int ip = 0;
         foreach (var (s, deg, curve) in plan.Bends())
         {
@@ -538,22 +606,27 @@ internal static class Ops
             if (dx * -r2.Y + dy * r2.X < 0) { dx = -dx; dy = -dy; }
             double ux = -dy, uy = dx;                                   // 글의 위쪽
             double hText = 1.8 * f;
-            string l1 = $"IP.{ip}  No.{StationPlan.Name(s, iv)}";
-            string l2 = $"{pipeAt.Name} 곡관 {fit}";
-            double shelf = Math.Max(l1.Length, l2.Length) * hText * 0.72 + 2 * f;
-            var q = new Point3d(p.X + ox * 11 * f, p.Y + oy * 11 * f, 0);
-            Put(new Circle(new Point3d(p.X, p.Y, 0), Vector3d.ZAxis, 0.7 * f));
-            Put(new Line(new Point3d(p.X + ox * 0.7 * f, p.Y + oy * 0.7 * f, 0), q));
-            Put(new Line(q, new Point3d(q.X + dx * shelf, q.Y + dy * shelf, 0)));
-            void Label(string text, double up)
+            var fields = new Dictionary<string, object?>
             {
-                var at = new Point3d(q.X + dx * 1.0 * f + ux * up, q.Y + dy * 1.0 * f + uy * up, 0);
-                var t = new DBText { TextString = text, Height = hText, TextStyleId = style, Rotation = Math.Atan2(dy, dx), Position = at, HorizontalMode = TextHorizontalMode.TextLeft, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at };
-                Put(t);
-                try { t.AdjustAlignment(db); } catch { }
-            }
-            Label(l1, 1.5 * f);
-            Label(l2, -1.5 * f);
+                ["번호"] = ip, ["측점"] = StationPlan.Name(s, iv), ["꺾인각"] = Math.Abs(deg), ["관종"] = pipeAt.Material, ["관경"] = pipeAt.Dn, ["곡관"] = fit,
+            };
+            string l1 = Fmt("Bend1", fields), l2 = Fmt("Bend2", fields);
+            double shelf = Math.Max(l1.Length, l2.Length) * hText * 0.72 + 2 * f;
+            string key = "ip:" + ip;
+            var mv = MoveOf(key);
+            var q = new Point3d(p.X + ox * 11 * f, p.Y + oy * 11 * f, 0) + mv;
+            Put(new Circle(new Point3d(p.X, p.Y, 0), Vector3d.ZAxis, 0.7 * f));
+            // 지시선은 굽은 점에서 라벨 자리로(라벨을 옮겼으면 그 자리로 다시 긋는다)
+            var from = new Point3d(p.X, p.Y, 0);
+            var dir = q - from;
+            if (dir.Length > 0.7 * f) from += dir.GetNormal() * 0.7 * f;
+            Put(new Line(from, q));
+            Put(new Line(q, new Point3d(q.X + dx * shelf, q.Y + dy * shelf, 0)));
+            double rot = Math.Atan2(dy, dx);
+            var at1 = new Point3d(q.X + dx * 1.0 * f + ux * 1.5 * f, q.Y + dy * 1.0 * f + uy * 1.5 * f, 0);
+            var at2 = new Point3d(q.X + dx * 1.0 * f - ux * 1.5 * f, q.Y + dy * 1.0 * f - uy * 1.5 * f, 0);
+            TextAt(at1, hText, l1, rot, TextHorizontalMode.TextLeft, key, at1 - mv);
+            TextAt(at2, hText, l2, rot, TextHorizontalMode.TextLeft);
         }
         // 분기(T자) — 갈라지는 쪽으로 짧은 가지 + 이름
         foreach (var t in route.Tees)
@@ -563,25 +636,41 @@ internal static class Ops
             var r = plan.RightAt(t.Sta);
             double len = 9 * f, sgn = t.Side > 0 ? -1 : 1;          // 오른쪽 직각 r · 왼쪽 = −r
             Put(new Line(new Point3d(p.X, p.Y, 0), new Point3d(p.X + r.X * sgn * len, p.Y + r.Y * sgn * len, 0)));
-            Along(t.Sta, t.Side * (len + 2.4 * f), 2.0 * f, t.NameOn(route.PipeAt(t.Sta).Dn));
+            Along(t.Sta, t.Side * (len + 2.4 * f), 2.0 * f,
+                Fmt("Tee", new() { ["관경"] = route.PipeAt(t.Sta).Dn, ["분기관경"] = t.Dn, ["측점"] = StationPlan.Name(t.Sta, iv), ["방향"] = t.Side > 0 ? "왼쪽" : "오른쪽" }), 0, 0, "tee:" + t.Id);
         }
         foreach (var o in route.Obstacles)
         {
             var p = plan.PointAt(o.Sta);
             Put(new Circle(new Point3d(p.X, p.Y, 0), Vector3d.ZAxis, Math.Max(1.0 * f, o.Width * 0.5)));
-            Along(o.Sta, 2.6 * f, 2.0 * f, o.Kind, +1, Math.Max(1.0 * f, o.Width * 0.5) + 0.6 * f);
+            string size = o.Round ? $"D{o.Width * 1000:0}" : $"{o.Width:0.##}×{o.Height:0.##}";
+            Along(o.Sta, 2.6 * f, 2.0 * f, Fmt("Obst", new() { ["종류"] = o.Kind, ["크기"] = size, ["깊이"] = o.Depth, ["측점"] = StationPlan.Name(o.Sta, iv) }),
+                +1, Math.Max(1.0 * f, o.Width * 0.5) + 0.6 * f, "obs:" + o.Id);
         }
+        // 밸브 · 소화전 — 노선에서 가지를 빼고 원 안에 약호. 약호 글을 옮기면 원 · 가지가 따라간다
         foreach (var a in route.Appts)
         {
             var p = plan.PointAt(a.Sta);
             var r = plan.RightAt(a.Sta);
             string tag = a.Kind switch { ApptKind.AirValve => "AV", ApptKind.Drain => "DV", ApptKind.GateValve => "GV", _ => "FH" };
-            var q = new Point3d(p.X - r.X * 12 * f, p.Y - r.Y * 12 * f, 0);
+            string key = "apt:" + a.Id;
+            var mv = MoveOf(key);
+            var q = new Point3d(p.X - r.X * 12 * f, p.Y - r.Y * 12 * f, 0) + mv;
             Put(new Line(new Point3d(p.X, p.Y, 0), q));
             Put(new Circle(q, Vector3d.ZAxis, 2.2 * f));
-            Along(a.Sta, 12 * f, 1.8 * f, tag);          // 원 안의 글도 진행 방향으로
+            TextAt(q, 1.8 * f, Fmt("Appt", new() { ["약호"] = tag, ["이름"] = Appurtenance.NameOf(a.Kind), ["측점"] = StationPlan.Name(a.Sta, iv) }),
+                Math.Atan2(r.X, -r.Y), TextHorizontalMode.TextCenter, key, q - mv);          // 원 안의 글도 진행 방향으로
         }
+        // 원본이 없어진 라벨의 «옮긴 기록»은 정리한다(기획서 5.7 고아 라벨)
+        var orphans = moves.Keys.Where(k => !seen.Contains(k)).ToList();
+        foreach (string k in orphans) moves.Remove(k);
+        LastLabels = (nLabels, moves.Count, orphans.Count);
         CivilUtil.MakeGroup(db, tr, g, ids, route.Name + " 표시");
+        // 옮긴 자리 · 새로 매긴 고유 번호를 노선 자료에 적어 둔다(«지금 노선»은 안 바꾼다)
+        string movesAfter = string.Join(";", moves.OrderBy(k => k.Key).Select(k => $"{k.Key}={k.Value[0]},{k.Value[1]}"));
+        try { PipeStore.SaveKeep(tr, db, route); } catch (System.Exception ex) { PipeLog.Line("[라벨] 저장 실패 — " + ex.Message); }
+        if (movesAfter != movesBefore || orphans.Count > 0)
+            PipeLog.Line($"[라벨] «{route.Name}» 관리 라벨 {nLabels} · 손으로 옮긴 것 {moves.Count}" + (orphans.Count > 0 ? $" · 원본 없는 기록 {orphans.Count} 정리({string.Join(" ", orphans)})" : ""));
         tr.Commit();
         return ids.Count;
     }

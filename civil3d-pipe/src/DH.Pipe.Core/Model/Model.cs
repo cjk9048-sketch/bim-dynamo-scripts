@@ -197,6 +197,8 @@ public sealed class StrataPoint
 /// <summary>지장물(기존 매설관 · 구조물).</summary>
 public sealed class Obstacle
 {
+    /// <summary>바뀌지 않는 고유 번호 — 평면 라벨이 이 번호로 제 원본을 찾는다(기획서 2.2 · 5.7).</summary>
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public double Sta { get; set; }
     /// <summary>종류: 상수 · 하수 · 우수 · 가스 · 통신 · 전력 · 구조물 · 기타.</summary>
     public string Kind { get; set; } = "기타";
@@ -217,6 +219,8 @@ public enum ApptKind { AirValve = 0, Drain = 1, GateValve = 2, Hydrant = 3 }
 /// <summary>분기(T자관) — 노선에서 갈라지는 자리 · 분기 관경 · 어느 쪽으로.</summary>
 public sealed class Tee
 {
+    /// <summary>바뀌지 않는 고유 번호 — 평면 라벨이 이 번호로 제 원본을 찾는다(기획서 2.2 · 5.7).</summary>
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public double Sta { get; set; }
     /// <summary>분기 관경(mm).</summary>
     public int Dn { get; set; } = 150;
@@ -230,6 +234,8 @@ public sealed class Tee
 /// <summary>부속(밸브 · 소화전). 가이드안이 만들거나 사용자가 넣는다.</summary>
 public sealed class Appurtenance
 {
+    /// <summary>바뀌지 않는 고유 번호 — 평면 라벨이 이 번호로 제 원본을 찾는다(기획서 2.2 · 5.7).</summary>
+    public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public double Sta { get; set; }
     public ApptKind Kind { get; set; }
     public string Spec { get; set; } = "";
@@ -279,6 +285,8 @@ public sealed class Standards
     public double AbsorbDegSp { get; set; } = 1.0;
     /// <summary>강관에서 규격으로 안 되는 곳은 제작 곡관(그린 각 그대로)으로 잡는다.</summary>
     public bool SpFabricate { get; set; } = true;
+    /// <summary>라벨 글 꼴(종류 → «{필드}»가 든 글) — 비면 기본값(<see cref="DH.Pipe.Core.Draw.LabelFormat.Defaults"/>).</summary>
+    public Dictionary<string, string> Labels { get; set; } = new();
     /// <summary>PVI 최소 간격(m) — 관 한 본.</summary>
     public double MinPviSpacing { get; set; } = 6.0;
     /// <summary>다른 매설물과의 이격(m). 0 = 용도에 따름(도 · 송수 0.5 · 배수 0.3).</summary>
@@ -420,6 +428,11 @@ public sealed class RouteData
     public List<Appurtenance> Appts { get; set; } = new();
     /// <summary>분기(T자) — 평면 단계에서 넣는다.</summary>
     public List<Tee> Tees { get; set; } = new();
+    /// <summary>
+    /// 손으로 옮긴 평면 라벨(기획서 5.7 «수동 이동된 라벨은 위치를 보존하고 값만 갱신») — 라벨 열쇠 → 저절로 놓이는 자리에서 옮긴 만큼 [dx, dy].
+    /// 평면 표시를 다시 그릴 때 도면에서 읽어 채우고, 다시 그린 라벨에 그대로 얹는다.
+    /// </summary>
+    public Dictionary<string, double[]> LabelMoves { get; set; } = new();
     public List<double> ExtraStations { get; set; } = new();
     /// <summary>시점 · 종점 관저고 고정(없으면 자동).</summary>
     public double? StartInvert { get; set; }

@@ -634,6 +634,90 @@ public sealed class SelfTest
                 "꺾인 각 " + string.Join(" · ", bends.Select(x => x.Deg.ToString("0.000") + "°")) + " · 제원 " + string.Join(" | ", bends.Select(x => Summary.FitText(x.Deg, r2.PipeAt(x.S), r2.Std))));
         });
 
+        // ---------------------------------------------------------------- 관리 라벨(기획서 5장 · JACK 1130): 손으로 옮긴 자리 보존 · 값만 갱신 · 원본 없는 기록 정리 · 글 꼴
+        Step("⑫ 관리 라벨", () =>
+        {
+            var _all = new List<(string Text, Point3d At)>();
+            var r = PipeStore.Load(db, PipeStore.All(db).First(x => x.Name.StartsWith("평면시험", StringComparison.Ordinal)).AlignHandle)!;
+            Ops.DrawMarks(doc, r);
+            string g = CivilUtil.GroupName("MARK", r.AlignHandle);
+            // 평면 표시의 글(내용 → 자리) · 열쇠 달린 글 수
+            Dictionary<string, Point3d> Texts(out int tagged)
+            {
+                var d = new Dictionary<string, Point3d>();
+                _all = new List<(string, Point3d)>();
+                tagged = 0;
+                using var tr = db.TransactionManager.StartTransaction();
+                var gd = (DBDictionary)tr.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+                foreach (ObjectId id in ((Group)tr.GetObject(gd.GetAt(g), OpenMode.ForRead)).GetAllEntityIds())
+                {
+                    if (id.IsErased || tr.GetObject(id, OpenMode.ForRead) is not DBText t) continue;
+                    d[t.TextString] = t.AlignmentPoint;
+                    _all.Add((t.TextString, t.AlignmentPoint));
+                    using var rb = t.GetXDataForApplication(Ops.LabelApp);
+                    if (rb != null) tagged++;
+                }
+                tr.Commit();
+                return d;
+            }
+            // 글 하나를 손으로 옮긴다(MOVE 와 같은 일)
+            void MoveText(string starts, Vector3d by)
+            {
+                using var tr = db.TransactionManager.StartTransaction();
+                var gd = (DBDictionary)tr.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+                foreach (ObjectId id in ((Group)tr.GetObject(gd.GetAt(g), OpenMode.ForRead)).GetAllEntityIds())
+                    if (!id.IsErased && tr.GetObject(id, OpenMode.ForRead) is DBText t && t.TextString.StartsWith(starts, StringComparison.Ordinal))
+                    { t.UpgradeOpen(); t.TransformBy(Matrix3d.Displacement(by)); break; }
+                tr.Commit();
+            }
+            var t0 = Texts(out int tagged0);
+            string ip1 = t0.Keys.First(k => k.StartsWith("IP.1 ", StringComparison.Ordinal));
+            // IP.1 의 둘째 줄 = 첫 줄에 가장 가까운 «곡관» 글(두 굽은 점의 둘째 줄은 글이 같을 수 있어 자리로 가린다)
+            var line2Delta = _all.Where(x => x.Text.Contains(" 곡관 ")).OrderBy(x => x.At.DistanceTo(t0[ip1])).First().At - t0[ip1];
+            string teeText = r.Tees[0].NameOn(300);
+            MoveText("IP.1 ", new Vector3d(7, 4, 0));
+            MoveText(teeText, new Vector3d(-3, 5, 0));
+            // 값을 바꾸고(관경 300 → 400) 다시 그린다: 옮긴 자리는 그대로 · 글만 바뀜 · 곡관 둘째 줄은 첫 줄을 따라감
+            Ops.SetRun(r, 0, 1e9, PipeCatalog.Make("DCIP", 400), RouteBuilder.Build(db, r, needProfile: false).Ctx.Plan.Length);
+            PipeStore.Save(db, r);
+            Ops.DrawMarks(doc, r);
+            var t1 = Texts(out int tagged1);
+            var (labels, movedN, _) = Ops.LastLabels;
+            var line2 = _all.Where(x => x.Text.Contains(" 곡관 ") && x.Text.Contains("D400")).OrderBy(x => x.At.DistanceTo(t0[ip1] + new Vector3d(7, 4, 0) + line2Delta)).FirstOrDefault();
+            string bend2New = line2.Text ?? "";
+            string teeNew = r.Tees[0].NameOn(400);
+            bool ipKept = t1.TryGetValue(ip1, out var pIp) && pIp.DistanceTo(t0[ip1] + new Vector3d(7, 4, 0)) < 1e-6;
+            bool line2Follows = bend2New != "" && line2.At.DistanceTo(t0[ip1] + new Vector3d(7, 4, 0) + line2Delta) < 1e-6;
+            bool teeKept = t1.TryGetValue(teeNew, out var pTee) && pTee.DistanceTo(t0[teeText] + new Vector3d(-3, 5, 0)) < 1e-6;
+            Check("⑫ 손으로 옮긴 라벨은 자리 그대로 · 값만 갱신", ipKept && line2Follows && teeKept && movedN == 2 && tagged0 > 10 && tagged1 == labels,
+                $"관리 라벨 {labels} · 옮긴 것 {movedN} · IP.1 {(ipKept ? "그대로" : "어긋남")} · 곡관 둘째 줄 {(line2Follows ? "따라감" : "어긋남")}({bend2New}) · 분기 {(teeKept ? "그대로" : "어긋남")}({teeNew})");
+
+            // 원본(분기)을 지우면 그 라벨의 옮긴 기록은 정리된다 · 한 번 더 그려도 IP.1 은 그 자리
+            r.Tees.Clear();
+            PipeStore.Save(db, r);
+            Ops.DrawMarks(doc, r);
+            int orphans = Ops.LastLabels.Orphans;
+            Ops.DrawMarks(doc, r);
+            var t2 = Texts(out _);
+            Check("⑫ 원본 없는 옮긴 기록 정리 · 여러 번 그려도 자리 그대로", orphans == 1 && r.LabelMoves.Count == 1 && t2[ip1].DistanceTo(t0[ip1] + new Vector3d(7, 4, 0)) < 1e-6,
+                $"정리 {orphans} · 남은 옮긴 기록 {r.LabelMoves.Count}({string.Join(" ", r.LabelMoves.Keys)})");
+
+            // 글 꼴을 바꾼다 → 라벨 글이 그 꼴로(자리는 그대로) · 되돌리기 → 저절로 놓이는 자리
+            r.Std.Labels["Bend1"] = "굽은 점 {번호} ({측점})";
+            PipeStore.Save(db, r);
+            Ops.DrawMarks(doc, r);
+            var t3 = Texts(out _);
+            string custom = t3.Keys.FirstOrDefault(k => k.StartsWith("굽은 점 1 (", StringComparison.Ordinal)) ?? "";
+            bool fmtOk = custom != "" && t3[custom].DistanceTo(t0[ip1] + new Vector3d(7, 4, 0)) < 1e-6;
+            PipeStore.SetCurrent(db, r.AlignHandle);
+            PipeArgs.Set(new Dictionary<string, string>());
+            new Commands.PipeCommands().ResetLabels();
+            var t4 = Texts(out _);
+            var r4 = PipeStore.Load(db, r.AlignHandle)!;
+            Check("⑫ 글 꼴 바꾸기 · 옮긴 라벨 되돌리기", fmtOk && r4.LabelMoves.Count == 0 && custom != "" && t4.TryGetValue(custom, out var back) && back.DistanceTo(t0[ip1]) < 1e-6,
+                $"바꾼 글 «{custom}» · 되돌린 뒤 옮긴 기록 {r4.LabelMoves.Count}");
+        });
+
         Finish(dir);
     }
 

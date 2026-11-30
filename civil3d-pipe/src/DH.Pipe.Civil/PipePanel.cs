@@ -45,6 +45,8 @@ internal sealed class PipePanel : UserControl
     private readonly StackPanel _staList = new(), _apptList = new();
     private readonly ComboBox _aKind = Pick(96, "제수밸브", "공기밸브", "이토밸브", "소화전");
     private readonly Dictionary<string, TextBox> _par = new();
+    private readonly Dictionary<string, TextBox> _lbl = new();
+    private readonly TextBlock _lblText = Status();
     private readonly CheckBox _spFab = new() { Content = "강관: 규격으로 안 되는 곳은 제작 곡관", IsChecked = true, Margin = new Thickness(0, 0, 0, 8), ToolTip = "강관에서 가장 가까운 규격과의 차이가 허용 차이를 넘는 굽은 점만 제작 곡관(그린 각 그대로)으로 잡음 — 끄면 ⚠" };
     private string _shpPath = "";
     private readonly TextBlock _shpName = new() { Text = "파일 없음", Foreground = DhBrand.Sub, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
@@ -282,6 +284,39 @@ internal sealed class PipePanel : UserControl
         }
         var parApply = A("적용", "DHPIPEMARKS", "매개변수를 이 노선에 저장하고 평면 표시(측점 · 곡관 제원 · 이름표)를 다시 그림", null, null, primary: true, send: false, demo: "param");
         parApply.Click += (_, _) => { if (ApplyStd(_par)) Send("DHPIPEMARKS"); };
+        // 라벨 — 글 꼴(«{필드}»)을 바꾸고, 손으로 옮긴 라벨을 본다(기획서 5장: 원본과 연결된 관리 라벨)
+        var lblBody = new StackPanel();
+        lblBody.Children.Add(_lblText);
+        foreach (var (key, name, fields) in LabelFormat.Kinds)
+        {
+            var tb = new TextBox { Height = 26, Margin = new Thickness(0, 0, 0, 4), ToolTip = "쓸 수 있는 필드: " + fields + " — 예 {관경} · 숫자 꼴 {연장:0.0} · 비우면 기본값" };
+            tb.TextChanged += (_, _) => { if (!_filling) _stdDirty = true; };
+            _lbl[key] = tb;
+            var row = new DockPanel();
+            var lab = new TextBlock { Text = name, Width = 78, Foreground = DhBrand.Sub, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(lab, Dock.Left);
+            row.Children.Add(lab);
+            row.Children.Add(tb);
+            lblBody.Children.Add(row);
+        }
+        Dictionary<string, string> lblArgs()
+        {
+            var a = new Dictionary<string, string>();
+            foreach (var (key, tb) in _lbl) a["lbl." + key] = tb.Text;
+            return a;
+        }
+        var lblApply = A("라벨 다시 쓰기", "DHPIPEMARKS", "위 글 꼴로 평면 라벨을 다시 씀 — 손으로 옮긴 라벨의 자리는 그대로 · 값만 바뀜", lblArgs, null, primary: true);
+        lblApply.Click += (_, _) => _stdDirty = false;
+        var lblReset = new Button { Content = "옮긴 라벨 되돌리기", Height = 24, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 0, 6), HorizontalAlignment = HorizontalAlignment.Left, ToolTip = "손으로 옮긴 라벨을 전부 저절로 놓이는 자리로(DHPIPELABELRESET)" };
+        DateTime resetArmed = DateTime.MinValue;
+        lblReset.Click += (_, _) =>
+        {
+            if ((DateTime.UtcNow - resetArmed).TotalSeconds > 5) { resetArmed = DateTime.UtcNow; lblReset.Content = "전부 되돌림 — 한 번 더"; return; }
+            resetArmed = DateTime.MinValue; lblReset.Content = "옮긴 라벨 되돌리기";
+            Send("DHPIPELABELRESET");
+        };
+        Add(2, Card("라벨", lblBody, lblApply, lblReset));
+
         var parBody = new StackPanel();
         parBody.Children.Add(parGrid);
         _spFab.Click += (_, _) => _stdDirty = true;
@@ -998,6 +1033,7 @@ internal sealed class PipePanel : UserControl
                     _rDn.Text = rt.Runs[0].Pipe.Dn.ToString("0", CultureInfo.InvariantCulture);
                 }
             }
+            _lblText.Text = "라벨 글을 끌어 옮기면 다시 그려도 그 자리(곡관 · 밸브는 첫 글을 옮기면 지시선이 따라감)" + (rt.LabelMoves.Count > 0 ? $" · 옮긴 라벨 {rt.LabelMoves.Count}" : "");
             _staText.Text = $"간격 {rt.Std.StationInterval:0.##} m마다 눈금 · 이름(매개변수에서 바꿈)" + (rt.ExtraStations.Count > 0 ? $" · 더한 측점 {rt.ExtraStations.Count}곳" : "");
             _staList.Children.Clear();
             for (int i = 0; i < rt.ExtraStations.Count; i++)
@@ -1060,6 +1096,7 @@ internal sealed class PipePanel : UserControl
         {
             foreach (var (key, _) in StdFields) _std[key].Text = Get(s, key).ToString("0.##", CultureInfo.InvariantCulture);
             foreach (var (key, tb) in _par) tb.Text = Get(s, key).ToString("0.##", CultureInfo.InvariantCulture);
+            foreach (var (key, tb) in _lbl) tb.Text = LabelFormat.Of(s.Labels, key);
             _snapOn.IsChecked = s.BendSnap; _snapOff.IsChecked = !s.BendSnap;
             _spFab.IsChecked = s.SpFabricate;
             _paveVert.IsChecked = s.PaveVertical;
