@@ -14,7 +14,7 @@ namespace DH.Pipe.Civil;
 /// </summary>
 internal static class ProfileStyles
 {
-    internal const string ViewName = "DHP-종단뷰", GroundName = "DHP-지반", PipeName = "DHP-관";
+    internal const string ViewName = "DHP-종단뷰", GroundName = "DHP-지반", PipeName = "DHP-관", PipeHiddenName = "DHP-관(감춤)";
 
     private static ObjectId Ensure(CivilStyles.StyleCollectionBase col, string name)
     {
@@ -57,7 +57,7 @@ internal static class ProfileStyles
                 var d = st.GetDisplayStyleProfile(t);
                 string n = t.ToString();
                 d.Visible = !n.Contains("Extension", StringComparison.OrdinalIgnoreCase) && !n.Contains("Arrow", StringComparison.OrdinalIgnoreCase) && !n.Contains("Hatch", StringComparison.OrdinalIgnoreCase);
-                d.Color = Color.FromColorIndex(ColorMethod.ByAci, aci);
+                d.Color = aci < 0 ? Color.FromRgb(16, 18, 20) : Color.FromColorIndex(ColorMethod.ByAci, aci);
             }
             catch { }
         }
@@ -65,12 +65,46 @@ internal static class ProfileStyles
         return id;
     }
 
+    internal const string BannerName = "DH_축척배너";
+
+    /// <summary>
+    /// 축척 화살표(ㄴ자 V · H) 블록 — 부지정지 애드인의 템플릿(DHT)에 있는 그 블록을 그대로 쓴다(JACK 1130 «VH 축척 화살표 등 모두 부지정지 그대로»).
+    /// 도면에 없으면 DLL 안의 작은 도면에서 들인다. 못 들이면 Null.
+    /// </summary>
+    internal static ObjectId BannerBlock(Database db)
+    {
+        try
+        {
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+                ObjectId have = bt.Has(BannerName) ? bt[BannerName] : ObjectId.Null;
+                tr.Commit();
+                if (!have.IsNull) return have;
+            }
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "DH.Pipe.ScaleBanner.dwg");
+            using (var rs = typeof(ProfileStyles).Assembly.GetManifestResourceStream("DH.Pipe.ScaleBanner.dwg"))
+            {
+                if (rs == null) { PipeLog.Line("[스타일] 축척 화살표 블록 자료 없음"); return ObjectId.Null; }
+                using var fs = new System.IO.FileStream(path, System.IO.FileMode.Create, System.IO.FileAccess.Write);
+                rs.CopyTo(fs);
+            }
+            using var src = new Database(false, true);
+            src.ReadDwgFile(path, System.IO.FileShare.Read, true, "");
+            return db.Insert(BannerName, src, true);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[스타일] 축척 화살표 블록 못 들임 — " + ex.Message); return ObjectId.Null; }
+    }
+
     /// <summary>그 노선의 종단뷰 · 지반 종단 · 설계 종단에 우리 스타일을 입힌다(이미 만든 것에도).</summary>
     internal static void Apply(Database db, DH.Pipe.Core.Model.RouteData route)
     {
         try
         {
-            ObjectId vs = View(db, route.Std.ProfileHScale, route.Std.ProfileVScale), gs = Line(db, GroundName, 8), ps = Line(db, PipeName, 4);
+            ObjectId vs = View(db, route.Std.ProfileHScale, route.Std.ProfileVScale), gs = Line(db, GroundName, 8);
+            // ★[JACK 1130 «관 중심으로 했을 경우 선이 3개로 보여 헷갈림 — 가운데 갖다 댔을 때 잡히고 평소엔 감춰»]
+            //   PVI 선 = 관 중심이면 배경에 묻히는 색으로 그린다(커서를 대면 강조되어 보이고, 관을 눌러도 이 선이 잡힌다)
+            ObjectId ps = route.Std.ProfileRef == 1 ? Line(db, PipeHiddenName, -1) : Line(db, PipeName, 4);
             using var tr = db.TransactionManager.StartTransaction();
             ObjectId gid = CivilUtil.FromHandle(db, route.GroundProfileHandle), pid = CivilUtil.FromHandle(db, route.PipeProfileHandle);
             if (!vs.IsNull) foreach (ObjectId vid in Ops.ProfileViews(db, route)) ((CivilDb.ProfileView)tr.GetObject(vid, OpenMode.ForWrite)).StyleId = vs;

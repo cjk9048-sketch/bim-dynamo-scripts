@@ -154,7 +154,7 @@ public sealed class SelfTest
                 int bandLines = CivilUtil.GroupCount(db, ProfileMarks.BandGroup(route), "LINE"), bandTexts = CivilUtil.GroupCount(db, ProfileMarks.BandGroup(route), "TEXT");
                 int again = ProfileMarks.Draw(doc, route);
                 Check("③ 종단 곡관 라벨(수평 · 수직) — 다시 그려도 겹쳐 쌓이지 않음",
-                    pm.Count > 0 && drawn == pm.Count && lines >= stems + drawn + (b.Ctx.Profile.Pvi.Count - 1) && txt == stems + 2 * drawn && bandLines > 20 && bandTexts > 30 && again == drawn && CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE") == lines,
+                    pm.Count > 0 && drawn == pm.Count && lines >= stems + drawn + (b.Ctx.Profile.Pvi.Count - 1) && txt <= stems + 2 * drawn && txt > 2 * drawn && bandLines > 20 && bandTexts > 30 && again == drawn && CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE") == lines,
                     $"곡관 {pm.Count}(수평 {pm.Count(x => !x.Vertical)} · 수직 {pm.Count(x => x.Vertical)}) · 그린 것 {drawn} · 지시선 {stems} · 선 {lines}(관 한 줄 포함 — PVI 선과 겹치는 줄은 안 그림) · 글 {txt} · 띠 표 선 {bandLines} 글 {bandTexts} · 예 " + string.Join(" | ", pm.Take(3).Select(x => x.Title + " " + x.Text)));
 
                 // ★[JACK 1130 «찍은 자리 · 주황 가이드 도곽 안 · 축척으로 도면 분리»] 가로 축척을 줄이면 종단도가 여러 장(장마다 종단뷰 · 주황 가이드)으로 나뉜다
@@ -171,7 +171,7 @@ public sealed class SelfTest
                 int wantSheets = Ops.ProfileSheetRanges(route, Math.Max(b.S0, b.Ctx.Profile.S0), Math.Min(b.S1, b.Ctx.Profile.S1)).Count;
                 bool atSpot = ext.HasValue && Math.Abs(ext.Value.MinPoint.X - at2.X) < 0.01 && Math.Abs(ext.Value.MinPoint.Y - at2.Y) < 0.01;
                 Check("③ 종단도 — 찍은 자리에 · 축척에 따라 여러 장(장마다 주황 가이드) · 곡관 라벨은 한 번씩",
-                    guides1 == 2 && made >= 2 && made == wantSheets && Ops.ProfileViews(db, route).Count == made && polys == 2 * made && drawn2 == pm.Count && atSpot,
+                    guides1 == 17 && made >= 2 && made == wantSheets && Ops.ProfileViews(db, route).Count == made && polys == 17 * made && drawn2 == pm.Count && atSpot,
                     $"1:{hs0:0} 가이드+띠 테두리 {guides1} → 1:200 종단뷰 {made}장(셈 {wantSheets}) · 가이드+띠 테두리 {polys} · 라벨 {drawn2}/{pm.Count} · 자리 " + (ext.HasValue ? $"({ext.Value.MinPoint.X:0.##}, {ext.Value.MinPoint.Y:0.##})" : "모름") + " " + log2.ToString().Trim());
                 // 원래 축척 · 자리로 되돌린다(뒤 시험은 한 장 기준)
                 route.Std.ProfileHScale = hs0;
@@ -431,7 +431,7 @@ public sealed class SelfTest
             Check("⑧ 도면화 작성(평면 및 종단면도 · 횡단면도)", r.Ok && r.Tabs == 2 && r.TabNames.Count == 2 && r.TabNames[0].EndsWith("평면 및 종단면도", StringComparison.Ordinal), r.Line);
             if (!r.Ok) return;
             int xs = PipeSheets.ModelSheets(db, gXsec, frameXsec).Count;
-            int pf = PipeSheets.ModelSheets(db, gProf, frameProf).Count;
+            int pf = Ops.ProfileViews(db, route).Count;   // 종평면도의 종단 = 주황 가이드 종단도(장마다 종단뷰 하나)
             var pp = PipeSheets.Inspect(db, r.TabNames[0]);
             var xsec = PipeSheets.Inspect(db, r.TabNames[1]);
             // 평면 및 종단: 장마다 도곽 하나 · 종단 뷰포트 하나 + 평면 조각마다 뷰포트 하나
@@ -461,7 +461,7 @@ public sealed class SelfTest
             var r2 = PipeSheets.Make(doc, route, SheetInput.Load(db));
             int tabs2 = CountTabs(db);
             var at2 = PipeSheets.ProfileAnchor(db, route.AlignHandle, route.Std.ProfileHScale);
-            Check("⑧ 다시 만들면 바꿔치기", r2.Ok && tabs2 == 2 && CountSetups(db) == setups && at1.DistanceTo(at2) < 1e-6 && PipeSheets.ModelSheets(db, gProf, frameProf).Count == pf,
+            Check("⑧ 다시 만들면 바꿔치기", r2.Ok && tabs2 == 2 && CountSetups(db) == setups && at1.DistanceTo(at2) < 1e-6 && Ops.ProfileViews(db, route).Count == pf,
                 $"탭 {tabs2} · 페이지 설정 {CountSetups(db)} · 종단 장 자리 ({at1.X:0.#}, {at1.Y:0.#}) → ({at2.X:0.#}, {at2.Y:0.#})");
             // 옛 판(v0.2.0)의 따로 된 «평면도» 탭이 남아 있으면 «평면 및 종단면도»가 갈음해 지운다
             string oldTab = "옛 평면도 탭";

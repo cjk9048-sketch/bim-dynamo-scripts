@@ -436,6 +436,8 @@ public sealed class RouteData
     public List<string> ProfileViewHandles { get; set; } = new();
     /// <summary>종단도를 놓은 자리(첫 장 주황 가이드의 왼쪽 아래 — X · Y). 없으면 null.</summary>
     public double[]? ProfileSheetAt { get; set; }
+    /// <summary>종단도를 만든 축척(가로 · 세로). 지금 축척과 다르면 종평면도를 만들 때 종단도를 다시 놓는다.</summary>
+    public double[]? ProfileSheetScale { get; set; }
 
     public Standards Std { get; set; } = new();
     public List<PipeRun> Runs { get; set; } = new();

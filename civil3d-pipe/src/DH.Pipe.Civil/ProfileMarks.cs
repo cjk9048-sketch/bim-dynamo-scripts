@@ -16,11 +16,13 @@ namespace DH.Pipe.Civil;
 /// </summary>
 internal static class ProfileMarks
 {
-    internal const string LineLayer = "DHP-종단-지시선", TextLayer = "DHP-종단-지시글", PipeLayer = "DHP-종단-관", GuideLayer = "DHP-종단-도곽범위";
-    /// <summary>주황 가이드(A1 종이) 왼쪽 끝에서 종단뷰의 구간 시작까지(종이 mm) = 그림 자리 왼쪽 + 띄움 + 띠 표 제목 칸.</summary>
-    internal const double HeadMm = DH.Pipe.Core.Draw.SheetGeom.DrawL + DH.Pipe.Core.Draw.SheetGeom.Pad + 24;
-    /// <summary>주황 가이드 아래 끝에서 종단뷰의 바닥(가장 낮은 표고)까지(종이 mm) = 표제란 자리 50 + 띠 표 109 + 여유.</summary>
-    internal const double BaseMm = 168;
+    internal const string LineLayer = "DHP-종단-지시선", TextLayer = "DHP-종단-지시글", PipeLayer = "DHP-종단-관", GuideLayer = "DHP-종단-도곽범위", GroundLayer = "DHP-종단-지반";
+    /// <summary>주황 가이드(A1 종이) 왼쪽 끝에서 종단뷰의 구간 시작까지(종이 mm) = 그림 자리 왼쪽 + 띄움 + 축척 화살표 10 + 띠 표 제목 칸 20 + 여유.</summary>
+    internal const double HeadMm = DH.Pipe.Core.Draw.SheetGeom.DrawL + DH.Pipe.Core.Draw.SheetGeom.Pad + 32;
+    /// <summary>주황 가이드 아래 끝에서 종단뷰의 바닥(가장 낮은 표고)까지(종이 mm) = 표제란 자리 50 + 띄움 3 + 축척 화살표 10 + 띠 표 140 + 틈 10 + 여유.</summary>
+    internal const double BaseMm = 215;
+    /// <summary>띠 표 한 칸(정사각 · 종이 mm) · 그래프와 띠 표 사이 — 부지정지 종단도와 같은 값.</summary>
+    internal const double CellMm = 20, TopGapMm = 10;
     internal static string Group(RouteData route) => CivilUtil.GroupName("PMARK", route.AlignHandle);
     internal static string BandGroup(RouteData route) => CivilUtil.GroupName("PBAND", route.AlignHandle);
 
@@ -43,6 +45,8 @@ internal static class ProfileMarks
             var views = viewIds.Select(id => (CivilDb.ProfileView)tr.GetObject(id, OpenMode.ForRead)).OrderBy(v => v.StationStart).ToList();
             var ms = (BlockTableRecord)tr.GetObject(views[0].OwnerId, OpenMode.ForWrite);
             ObjectId guideLay = CivilUtil.EnsureLayer(db, tr, GuideLayer, 30);
+            ObjectId banner = ProfileStyles.BannerBlock(db);
+            ObjectId groundLay = CivilUtil.EnsureLayer(db, tr, GroundLayer, 8);
             ObjectId lineLay = CivilUtil.EnsureLayer(db, tr, LineLayer, 1), textLay = CivilUtil.EnsureLayer(db, tr, TextLayer, 7), pipeLay = CivilUtil.EnsureLayer(db, tr, PipeLayer, 4);
             ObjectId style = CivilUtil.EnsureTextStyle(db, tr);
             var ids = new ObjectIdCollection();
@@ -91,10 +95,25 @@ internal static class ProfileMarks
                 double za = pl[i].Z + (pl[i + 1].Z - pl[i].Z) * (ca - pl[i].S) / dS, zb = pl[i].Z + (pl[i + 1].Z - pl[i].Z) * (cb - pl[i].S) / dS;
                 if (!pv.FindXYAtStationAndElevation(b.StaBase + ca, za, ref x1, ref y1) || !pv.FindXYAtStationAndElevation(b.StaBase + cb, zb, ref x2, ref y2)) continue;
                 if (!pv.FindXYAtStationAndElevation(b.StaBase + ca, za + od, ref x3, ref y3) || !pv.FindXYAtStationAndElevation(b.StaBase + cb, zb + od, ref x4, ref y4)) continue;
-                // PVI 선(Civil 종단 — 끌어 고치는 설계선)과 겹치는 줄은 그리지 않는다. 겹쳐 그리면 찍을 때 이 선이 잡혀 PVI 를 못 건드린다(JACK 1130 스샷).
-                //   PVI 선 = 관 하단이면 상단만 · 관 상단이면 하단만 · 관 중심이면 둘 다
-                if (route.Std.ProfileRef != 0) { Put(new Line(new Point3d(x1, y1, 0), new Point3d(x2, y2, 0)), pipeLay); if (!pipeProfile.IsNull) _pipeOf[cur[cur.Count - 1]] = pipeProfile; }
-                if (route.Std.ProfileRef != 2) { Put(new Line(new Point3d(x3, y3, 0), new Point3d(x4, y4, 0)), pipeLay); if (!pipeProfile.IsNull) _pipeOf[cur[cur.Count - 1]] = pipeProfile; }
+                // 관 하단 · 상단 두 줄을 늘 그린다 — 배치탭(종평면도)에서는 Civil 종단뷰를 숨기고 이 선을 본다.
+                //   PVI 선(Civil 종단)과 겹치는 줄을 눌러도 그 자리에서 Civil 설계 종단이 대신 골라진다(_pipeOf) → PVI 손잡이가 나온다
+                if (true) { Put(new Line(new Point3d(x1, y1, 0), new Point3d(x2, y2, 0)), pipeLay); if (!pipeProfile.IsNull) _pipeOf[cur[cur.Count - 1]] = pipeProfile; }
+                if (true) { Put(new Line(new Point3d(x3, y3, 0), new Point3d(x4, y4, 0)), pipeLay); if (!pipeProfile.IsNull) _pipeOf[cur[cur.Count - 1]] = pipeProfile; }
+            }
+
+            // 지반선(회색) — Civil 지반 종단과 같은 자리에 일반 선으로도 그린다(배치탭에서 보이는 것은 이 선)
+            {
+                var gp = new Polyline();
+                void GAdd(double sv)
+                {
+                    double gx = 0, gy = 0;
+                    if (pv.FindXYAtStationAndElevation(b.StaBase + sv, Math.Clamp(b.Ground.At(sv), pv.ElevationMin, pv.ElevationMax), ref gx, ref gy)) gp.AddVertexAt(gp.NumberOfVertices, new Point2d(gx, gy), 0, 0, 0);
+                }
+                double ga = Math.Max(va, b.S0), gb = Math.Min(vb, b.S1);
+                GAdd(ga);
+                foreach (var p in b.Ground.Points()) if (p.X > ga + 1e-6 && p.X < gb - 1e-6) GAdd(p.X);
+                GAdd(gb);
+                if (gp.NumberOfVertices >= 2) Put(gp, groundLay); else gp.Dispose();
             }
 
             // ── 곡관 라벨. 같은 자리(수평 · 수직이 한 측점)의 곡관은 지시선 하나에서 위아래로 갈라 적는다(JACK 1130 «1개 지시선에서 위아래로 분기»).
@@ -123,13 +142,15 @@ internal static class ProfileMarks
                 stems.Add((x, y, st, grp, "No." + DH.Pipe.Core.Quantity.StationPlan.Name(grp[0].Sta, iv)));
             }
             // 측점 글 자리: 옆 지시선과 4.2 보다 가까우면 앞 글의 위로 올린다
+            // ★[JACK 1130 스샷 «측점이 너무 떡질 경우 2D 처럼 생략 — 지금은 앞 선까지 겹쳐 그려짐»]
+            //   측점 글은 지시선 왼쪽에 세로로 쓴다 → 앞 지시선과의 사이가 글 한 줄(4.2)보다 좁으면 그 측점 글은 안 쓴다(띠 표에 측점이 있다)
             var textLo = new double[stems.Count];
             var textHi = new double[stems.Count];
+            var skipSta = new bool[stems.Count];
             for (int k = 0; k < stems.Count; k++)
             {
                 double lo = stems[k].Y + 2.5 * f, lenT = stems[k].Sta.Length * 2.5 * f;
-                for (int q = k - 1; q >= 0 && stems[k].X - stems[q].X < 4.2 * f; q--)
-                    if (lo < textHi[q] + 1.5 * f && lo + lenT > textLo[q] - 1.5 * f) lo = textHi[q] + 1.5 * f;
+                skipSta[k] = k > 0 && stems[k].X - stems[k - 1].X < 4.2 * f;
                 textLo[k] = lo; textHi[k] = lo + lenT;
             }
             // 무리 짓기: 선반(가로로 40 쯤)이 다음 지시선에 닿는 거리 안이면 한 무리
@@ -196,7 +217,7 @@ internal static class ProfileMarks
                 var (x, y, _, grp, staText) = stems[k];
                 double stemTop = lows[k] + Step * (grp.Count - 1) * f;
                 StemLine(k, x, y, stemTop);
-                Text(new Point3d(x - 2.0 * f, textLo[k], 0), staText, Math.PI / 2, TextHorizontalMode.TextLeft);
+                if (!skipSta[k]) Text(new Point3d(x - 2.0 * f, textLo[k], 0), staText, Math.PI / 2, TextHorizontalMode.TextLeft);
                 double ax = left[k] ? -c30 : c30, ay = s30;            // 선반이 뻗는 방향
                 double ux = left[k] ? s30 : -s30, uy = c30;            // 선반의 위쪽
                 double rot = left[k] ? -Math.PI / 6 : Math.PI / 6;
@@ -221,31 +242,84 @@ internal static class ProfileMarks
             cur = bandIds;
             try
             {
+                // ── 축 · 띠 표 · 꾸밈 — ★[JACK 1130 «그래프 축 · 밴드 꾸미는 것 · 글상자 꾸민 것 · 축척바 · VH 축척 화살표 등 모두 부지정지 애드인 그대로»]
+                //    부지정지 종단도의 치수 · 색: 띠 표 칸 20 mm 정사각 · 그래프와 10 mm 띄움 · 제목칸 이중 테두리(0.5 · 1.0 mm 안쪽) ·
+                //    체스판 표고바(폭 2.1 mm · 축선에 붙임) · 표고 숫자를 받치는 눈금선 · 표 왼쪽 아래 4 mm 밖에 ㄴ자 V · H 화살표(블록 DH_축척배너) ·
+                //    지반에서 내린 세로줄 · 색 = 굵은 표선 청록(4) · 가는 선 빨강(1) · 제목 글 자홍(6) · 값 글 초록(3) · 글 높이 4.0 / 2.5
                 double xL = 0, yB = 0, xR = 0, yT = 0;
                 double e0 = pv.ElevationMin, e1 = pv.ElevationMax, st0 = pv.StationStart, st1 = pv.StationEnd;
                 if (pv.FindXYAtStationAndElevation(st0, e0, ref xL, ref yB) && pv.FindXYAtStationAndElevation(st1, e1, ref xR, ref yT) && yT > yB && xR > xL)
                 {
                     double perM = (yT - yB) / Math.Max(1e-9, e1 - e0);
-                    Put(new Line(new Point3d(xL, yB, 0), new Point3d(xL, yT, 0)), lineLay);
-                    Put(new Line(new Point3d(xL - 1.2 * f, yB, 0), new Point3d(xL - 1.2 * f, yT, 0)), lineLay);
-                    double step = new[] { 1.0, 2, 5, 10, 20, 50, 100 }.FirstOrDefault(v => v * perM >= 12 * f, 100);
-                    for (double z = Math.Ceiling(e0 / step - 1e-9) * step; z <= e1 + 1e-9; z += step)
+                    var inv = System.Globalization.CultureInfo.InvariantCulture;
+                    // 표고바(체스판) + 표고 숫자
+                    double major = new[] { 1.0, 2, 5, 10, 20, 50, 100 }.FirstOrDefault(v => v * perM >= 12 * f, 100);
+                    int rowsPer = 5;
+                    double RowMm(int k) => major / k * perM / f;
+                    if (RowMm(rowsPer) < 3.0 || RowMm(rowsPer) > 15.0) rowsPer = new[] { 1, 2, 4, 5, 8, 10, 20 }.OrderBy(k => Math.Abs(RowMm(k) - 8.0)).First();
+                    double rowM = major / rowsPer, barW = 2.1 * f, bxR = xL, bxL = xL - barW, bxM = (bxL + bxR) / 2;
+                    double YofE(double z) => yB + (z - e0) * perM;
+                    double zStart = Math.Floor(e0 / rowM + 1e-9) * rowM;
+                    for (double z = zStart; z < e1 - 1e-9; z += rowM)
                     {
-                        double yy = yB + (z - e0) * perM;
-                        Put(new Line(new Point3d(xL - 3 * f, yy, 0), new Point3d(xL, yy, 0)), lineLay);
-                        Text(new Point3d(xL - 4 * f, yy, 0), z.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), 0, TextHorizontalMode.TextRight);
+                        double a = Math.Max(z, e0), b2 = Math.Min(z + rowM, e1);
+                        if (b2 - a < rowM * 0.05) continue;
+                        int r = (int)Math.Round((z - zStart) / rowM);
+                        for (int c = 0; c < 2; c++)
+                        {
+                            if ((r + c) % 2 != 0) continue;
+                            double cl = c == 0 ? bxL : bxM, cr = c == 0 ? bxM : bxR;
+                            Put(new Solid(new Point3d(cl, YofE(a), 0), new Point3d(cr, YofE(a), 0), new Point3d(cl, YofE(b2), 0), new Point3d(cr, YofE(b2), 0)), lineLay);
+                        }
                     }
+                    var bar = new Polyline();
+                    bar.AddVertexAt(0, new Point2d(bxL, yB), 0, 0, 0); bar.AddVertexAt(1, new Point2d(bxR, yB), 0, 0, 0);
+                    bar.AddVertexAt(2, new Point2d(bxR, yT), 0, 0, 0); bar.AddVertexAt(3, new Point2d(bxL, yT), 0, 0, 0);
+                    bar.Closed = true;
+                    Put(bar, lineLay);
+                    for (double z = Math.Ceiling(e0 / major - 1e-9) * major; z <= e1 + 1e-9; z += major)
+                    {
+                        string zt = z.ToString("0.00", inv);
+                        double tw = zt.Length * 2.5 * 0.62 * f, yy = YofE(z);
+                        Put(new Line(new Point3d(bxL - 1.5 * f - tw, yy, 0), new Point3d(bxL, yy, 0)), lineLay);          // 숫자를 받치는 눈금선
+                        Text(new Point3d(bxL - 1.5 * f - tw, yy + 1.8 * f, 0), zt, 0, TextHorizontalMode.TextLeft, 1, 2.5);
+                    }
+                    Put(new Line(new Point3d(xL, yB, 0), new Point3d(xR, yB, 0)), lineLay);                                // 그래프 바닥선
+
                     string[] rows = { "구배", "토피", "관저고", "지반고", "누가거리", "구간거리", "측점" };
-                    double rowH = 15 * f, titleW = 24 * f, top = yB - 4 * f, bot = top - rows.Length * rowH;
-                    for (int r = 1; r < rows.Length; r++) Put(new Line(new Point3d(xL - titleW, top - r * rowH, 0), new Point3d(xR, top - r * rowH, 0)), lineLay);
-                    Put(new Line(new Point3d(xL, top, 0), new Point3d(xL, bot, 0)), lineLay);
+                    double cell = CellMm * f, top = yB - TopGapMm * f, bot = top - rows.Length * cell, tL = xL - cell;
+                    for (int r = 1; r < rows.Length; r++) Put(new Line(new Point3d(tL, top - r * cell, 0), new Point3d(xR, top - r * cell, 0)), lineLay);
+                    Put(new Line(new Point3d(xL, top, 0), new Point3d(xL, bot, 0)), lineLay, 4);
                     var frame = new Polyline();
-                    frame.AddVertexAt(0, new Point2d(xL - titleW, top), 0, 0, 0); frame.AddVertexAt(1, new Point2d(xR, top), 0, 0, 0);
-                    frame.AddVertexAt(2, new Point2d(xR, bot), 0, 0, 0); frame.AddVertexAt(3, new Point2d(xL - titleW, bot), 0, 0, 0);
+                    frame.AddVertexAt(0, new Point2d(tL, top), 0, 0, 0); frame.AddVertexAt(1, new Point2d(xR, top), 0, 0, 0);
+                    frame.AddVertexAt(2, new Point2d(xR, bot), 0, 0, 0); frame.AddVertexAt(3, new Point2d(tL, bot), 0, 0, 0);
                     frame.Closed = true;
                     Put(frame, lineLay, 4);
-                    for (int r = 0; r < rows.Length; r++) Text(new Point3d(xL - titleW / 2, top - (r + 0.5) * rowH, 0), rows[r], 0, TextHorizontalMode.TextCenter, 256, 3.5);
-                    Text(new Point3d(xL - titleW, bot - 4 * f, 0), $"H = {route.Std.ProfileHScale:0}   V = {route.Std.ProfileVScale:0}", 0, TextHorizontalMode.TextLeft, 256, 2.5);
+                    for (int r = 0; r < rows.Length; r++)
+                    {
+                        double hi = top - r * cell, lo = hi - cell;
+                        for (int k = 1; k <= 2; k++)                                   // 제목칸 이중 테두리
+                        {
+                            double d = 0.5 * k * f;
+                            var deco = new Polyline();
+                            deco.AddVertexAt(0, new Point2d(tL + d, lo + d), 0, 0, 0); deco.AddVertexAt(1, new Point2d(xL - d, lo + d), 0, 0, 0);
+                            deco.AddVertexAt(2, new Point2d(xL - d, hi - d), 0, 0, 0); deco.AddVertexAt(3, new Point2d(tL + d, hi - d), 0, 0, 0);
+                            deco.Closed = true;
+                            Put(deco, lineLay);
+                        }
+                        Text(new Point3d(tL + cell / 2, lo + cell / 2, 0), rows[r], 0, TextHorizontalMode.TextCenter, 6, rows[r].Length >= 4 ? 3.0 : 4.0);
+                    }
+                    // 축척 화살표(ㄴ자) — 표 왼쪽 아래에서 4 mm 밖 · 기둥 안에 V · H 글
+                    {
+                        var bp = new Point3d(tL - 4 * f, bot - 4 * f, 0);
+                        if (!banner.IsNull)
+                        {
+                            var br = new BlockReference(bp, banner) { ScaleFactors = new Scale3d(f) };
+                            Put(br, lineLay);
+                        }
+                        Text(new Point3d(bp.X - 1.94 * f, bp.Y + 8.0 * f, 0), $"V = 1:{route.Std.ProfileVScale:0}", Math.PI / 2, TextHorizontalMode.TextCenter, 1, 1.75);
+                        Text(new Point3d(bp.X + 9.1 * f, bp.Y - 1.94 * f, 0), $"H = 1:{route.Std.ProfileHScale:0}", 0, TextHorizontalMode.TextCenter, 1, 1.75);
+                    }
                     // 주황 가이드 = 이 장의 종이(A1 · 가로 축척) — 종단 · 라벨 · 띠 표가 이 안에 들어와야 한 장에 찍힌다(부지정지의 도곽범위와 같은 꼴)
                     {
                         double gx = xL - HeadMm * f, gy = yB - BaseMm * f, gw = DH.Pipe.Core.Draw.SheetGeom.PaperW * f, gh = DH.Pipe.Core.Draw.SheetGeom.PaperH * f;
@@ -265,33 +339,34 @@ internal static class ProfileMarks
                     for (long k = (long)Math.Ceiling(a0 / iv - 1e-9); k * iv <= a1 + 1e-9; k++) want.Add(k * iv);
                     foreach (var p in prof.Pvi) if (p.S > a0 && p.S < a1) want.Add(p.S);
                     foreach (var m in marks) if (m.Sta > a0 && m.Sta < a1) want.Add(m.Sta);
-                    double X(double s) { double xx = 0, yy = 0; pv.FindXYAtStationAndElevation(b.StaBase + s, e0, ref xx, ref yy); return xx; }
+                    double X(double sv) { double xx = 0, yy = 0; pv.FindXYAtStationAndElevation(b.StaBase + sv, e0, ref xx, ref yy); return xx; }
                     var cols = new List<double>();
-                    foreach (double s in want)
+                    foreach (double sv in want)
                     {
-                        if (cols.Count > 0 && X(s) - X(cols[^1]) < 3.6 * f)
+                        if (cols.Count > 0 && X(sv) - X(cols[^1]) < 3.6 * f)
                         {
-                            if (s >= a1 - 1e-9 && cols.Count > 1) cols[^1] = s;      // 종점은 꼭 적는다
+                            if (sv >= a1 - 1e-9 && cols.Count > 1) cols[^1] = sv;      // 종점은 꼭 적는다
                             continue;
                         }
-                        cols.Add(s);
+                        cols.Add(sv);
                     }
-                    var inv = System.Globalization.CultureInfo.InvariantCulture;
                     double prev = a0;
-                    foreach (double s in cols)
+                    foreach (double sv in cols)
                     {
-                        double xx = X(s);
-                        for (int r = 0; r <= rows.Length; r++) Put(new Line(new Point3d(xx, top - r * rowH - (r == 0 ? 1.2 : 1.0) * f, 0), new Point3d(xx, top - r * rowH + (r == rows.Length ? 1.2 : r == 0 ? 0 : 1.0) * f, 0)), lineLay);
-                        double gz = b.Ground.At(s), pz = prof.At(s), od = route.PipeAt(s).Od;
-                        long kk = (long)Math.Round(s / iv);
-                        bool whole = Math.Abs(s - kk * iv) < 1e-6;
+                        double xx = X(sv);
+                        double gz = b.Ground.At(sv), pz = prof.At(sv), od = route.PipeAt(sv).Od;
+                        // 지반에서 띠 표까지 내린 세로줄(빨강)
+                        Put(new Line(new Point3d(xx, YofE(Math.Clamp(gz, e0, e1)), 0), new Point3d(xx, top, 0)), lineLay);
+                        for (int r = 1; r <= rows.Length; r++) Put(new Line(new Point3d(xx, top - r * cell - 1.0 * f, 0), new Point3d(xx, top - r * cell + (r == rows.Length ? 0 : 1.0) * f, 0)), lineLay);
+                        long kk = (long)Math.Round(sv / iv);
+                        bool whole = Math.Abs(sv - kk * iv) < 1e-6;
                         string[] val =
                         {
-                            "", (gz - pz - od).ToString("0.00", inv), pz.ToString("0.00", inv), gz.ToString("0.00", inv), s.ToString("0.00", inv), (s - prev).ToString("0.00", inv),
-                            whole ? "No. " + kk.ToString(inv) : "+" + (s - Math.Floor(s / iv + 1e-9) * iv).ToString("0.00", inv),
+                            "", (gz - pz - od).ToString("0.00", inv), pz.ToString("0.00", inv), gz.ToString("0.00", inv), sv.ToString("0.00", inv), (sv - prev).ToString("0.00", inv),
+                            whole ? "No. " + kk.ToString(inv) : "+" + (sv - Math.Floor(sv / iv + 1e-9) * iv).ToString("0.00", inv),
                         };
-                        for (int r = 1; r < rows.Length; r++) Text(new Point3d(xx, top - (r + 0.5) * rowH, 0), val[r], Math.PI / 2, TextHorizontalMode.TextCenter, 256, 2.5);
-                        prev = s;
+                        for (int r = 1; r < rows.Length; r++) Text(new Point3d(xx, top - (r + 0.5) * cell, 0), val[r], Math.PI / 2, TextHorizontalMode.TextCenter, 3, 2.5);
+                        prev = sv;
                     }
                     // 구배: PVI 구간마다 «S=%» · 넓으면 «H= , L=»
                     for (int i = 0; i + 1 < prof.Pvi.Count; i++)
@@ -299,11 +374,11 @@ internal static class ProfileMarks
                         double sa = Math.Max(a0, prof.Pvi[i].S), sb = Math.Min(a1, prof.Pvi[i + 1].S);
                         if (sb - sa < 1e-6) continue;
                         double xa = X(sa), xb = X(sb), dz = prof.Pvi[i + 1].Z - prof.Pvi[i].Z, dl = prof.Pvi[i + 1].S - prof.Pvi[i].S;
-                        if (i > 0) Put(new Line(new Point3d(xa, top, 0), new Point3d(xa, top - rowH, 0)), lineLay);
+                        if (i > 0 && sa > a0 + 1e-6) Put(new Line(new Point3d(xa, top, 0), new Point3d(xa, top - cell, 0)), lineLay);
                         if (xb - xa < 13 * f) continue;
                         bool two = xb - xa >= 24 * f;
-                        Text(new Point3d((xa + xb) / 2, top - (two ? 0.3 : 0.5) * rowH, 0), "S=" + Math.Abs(dz / dl * 100).ToString("0.00", inv) + "%", 0, TextHorizontalMode.TextCenter, 256, 2.5);
-                        if (two) Text(new Point3d((xa + xb) / 2, top - 0.72 * rowH, 0), "H=" + Math.Abs(dz).ToString("0.00", inv) + ",L=" + dl.ToString("0.00", inv), 0, TextHorizontalMode.TextCenter, 256, 2.5);
+                        Text(new Point3d((xa + xb) / 2, top - (two ? 0.33 : 0.5) * cell, 0), "S=" + Math.Abs(dz / dl * 100).ToString("0.00", inv) + "%", 0, TextHorizontalMode.TextCenter, 3, 2.5);
+                        if (two) Text(new Point3d((xa + xb) / 2, top - 0.7 * cell, 0), "H=" + Math.Abs(dz).ToString("0.00", inv) + ",L=" + dl.ToString("0.00", inv), 0, TextHorizontalMode.TextCenter, 3, 2.5);
                     }
                 }
             }

@@ -594,9 +594,9 @@ internal static class PipeSheets
             // 그 장 나눔(측점 구간 · 측점의 가로 자리 · 평면 띠)으로 평면을 끊는다. 평면의 측점 눈금 · 이름표도 지금 것으로 다시 그린다.
             try
             {
-                var at = ProfileAnchor(db, h, hs);
-                var (msg, set, plan) = Ops.DrawProfileSheetSet(doc, route, at);
-                log.AppendLine($"  종단 장 다시 그림({at.X:0.#}, {at.Y:0.#}) — {msg}");
+                // ★[JACK 1130 «그걸 기반으로 종단면도도 작성되게»] 종단은 주황 가이드 종단도(Civil 종단뷰 + 띠 표 · 라벨)를 그대로 본다
+                var (msg, set, plan, at) = Ops.ProfileSheetSetFromViews(doc, route, () => ProfileAnchor(db, h, hs));
+                log.AppendLine($"  종단도({at.X:0.#}, {at.Y:0.#}) — {msg}");
                 foreach (string note in set.Notes) R.Warns.Add(note);
                 try { Ops.DrawMarks(doc, route); } catch (System.Exception ex) { log.AppendLine("  평면 표시 실패 — " + ex.Message); }
                 if (HasCivilLabels(db, route)) R.Warns.Add("선형에 Civil 측점 라벨 있음 — 평면의 측점 글과 겹침 → 선형 라벨 지우기");
@@ -697,7 +697,9 @@ internal static class PipeSheets
                     bool boreName = string.Equals(l.Name, PipeBore.NameLayer, StringComparison.OrdinalIgnoreCase);
                     if (xsecLay || profLay || view3d || otherMark || boreName) freezeInPlan.Add(lid);
                     // 종단 · 횡단: 서로의 그림 · Civil 종단뷰 · 3D 는 늘 얼림
-                    if (xsecLay || view3d) freezeInProf.Add(lid);
+                    //   종단 뷰포트: 주황 가이드는 안 찍는다 · Civil 종단(지반 · PVI 선)은 숨기고 우리가 그린 지반선 · 관 두 줄을 본다
+                    bool guideLay = string.Equals(l.Name, ProfileMarks.GuideLayer, StringComparison.OrdinalIgnoreCase) || l.Name == PipeLayers.Profile;
+                    if (xsecLay || view3d || guideLay) freezeInProf.Add(lid);
                     if (profLay || view3d) freezeInXsec.Add(lid);
                 }
                 // 그 밖에는 «그 장 자리에 걸친 객체의 레이어»만 얼린다 — 레이어 수천 개를 장마다 다 얼리면 도면이 무거워진다(검토 낮음)

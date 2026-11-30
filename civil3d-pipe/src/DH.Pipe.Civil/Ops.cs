@@ -284,6 +284,7 @@ internal static class Ops
         var pvi = b.Ctx.Profile.Pvi.Select(p => (S: Math.Clamp(p.S + b.StaBase, b.StaBase, staMax), Z: p.Z + route.Std.RefDrop(route.PipeAt(p.S)))).ToList();
         ReplacePvis(db, pid, pvi);
         PipeStore.Save(db, route);
+        ProfileStyles.Apply(db, route);          // 관 중심이면 PVI 선을 감춘다
         return $"PVI 선 = {name}(관은 제자리 · PVI {pvi.Count}개 옮김)";
     }
 
@@ -375,6 +376,7 @@ internal static class Ops
             route.ProfileViewHandles = made.Select(CivilUtil.Handle).ToList();
             route.ProfileViewHandle = route.ProfileViewHandles[0];
             route.ProfileSheetAt = new[] { at.X, at.Y };
+            route.ProfileSheetScale = new[] { hs, vs };
             PipeStore.Save(db, route);
             ProfileStyles.Apply(db, route);           // 세로 과장이 뷰의 크기를 정한다 → 먼저 입히고 자리를 맞춘다
             // 뷰의 격자 왼쪽 아래(구간 시작 · 가장 낮은 표고)가 가이드 안의 정한 자리에 오게 옮긴다
@@ -405,6 +407,90 @@ internal static class Ops
             }
         }
         return made.Count;
+    }
+
+    /// <summary>
+    /// ★[JACK 1130 «그걸 기반으로 종단면도도 작성되게»] 종평면도(배치탭)가 쓸 장 묶음을 주황 가이드 종단도에서 만든다 —
+    /// 장 자리 · 측점 구간 · 측점의 가로 자리 · 평면 띠(종단 그림 위의 빈 자리). 종단도가 없거나 축척 · 노선 길이가 달라졌으면 먼저 다시 놓는다(PVI 는 그대로).
+    /// 옛 «종단도면»(따로 그리던 그림)은 지운다.
+    /// </summary>
+    internal static (string Msg, SheetSet Set, PlanLine Plan, Point3d At) ProfileSheetSetFromViews(Document doc, RouteData route, Func<Point3d> fallbackAt)
+    {
+        var db = doc.Database;
+        var b = RouteBuilder.Build(db, route, needProfile: true);
+        var prof = b.Ctx.Profile;
+        double hs = Math.Max(1, route.Std.ProfileHScale), vs = Math.Max(1, route.Std.ProfileVScale), f = hs / 1000.0;
+        var set = new SheetSet { SheetW = SheetGeom.PaperW * f, SheetH = SheetGeom.PaperH * f, Scale = hs };
+        set.PlanT = SheetGeom.ContentT - SheetGeom.Pad;
+        set.PlanB = SheetGeom.DrawB + SheetGeom.Pad;
+        if (prof.IsEmpty) return ("종단 없음", set, b.Ctx.Plan, Point3d.Origin);
+        var want = ProfileSheetRanges(route, Math.Max(b.S0, prof.S0), Math.Min(b.S1, prof.S1));
+        var views = ProfileViews(db, route);
+        bool stale = views.Count != want.Count || route.ProfileSheetScale is not { Length: 2 } sc || Math.Abs(sc[0] - hs) > 1e-6 || Math.Abs(sc[1] - vs) > 1e-6;
+        if (!stale)
+        {
+            using var tr0 = db.TransactionManager.StartTransaction();
+            var got = views.Select(id => (CivilDb.ProfileView)tr0.GetObject(id, OpenMode.ForRead)).OrderBy(v => v.StationStart).Select(v => (A: v.StationStart - b.StaBase, B: v.StationEnd - b.StaBase)).ToList();
+            for (int k = 0; k < want.Count; k++) if (Math.Abs(got[k].A - want[k].A) > 0.01 || Math.Abs(got[k].B - want[k].B) > 0.01) stale = true;
+            tr0.Commit();
+        }
+        var log = new StringBuilder();
+        string how = "있는 종단도";
+        if (stale)
+        {
+            Point3d at0 = route.ProfileSheetAt is { Length: 2 } sp ? new Point3d(sp[0], sp[1], 0) : fallbackAt();
+            if (views.Count > 0) EraseProfileView(db, route);
+            MakeViews(db, route, b, prof, at0, log);
+            how = views.Count > 0 ? "종단도 다시 놓음(축척 · 길이 바뀜)" : "종단도 새로 놓음";
+        }
+        ProfileMarks.Draw(doc, route);
+        using var tr = db.TransactionManager.StartTransaction();
+        CivilUtil.EraseGroup(db, tr, CivilUtil.GroupName("PROF", route.AlignHandle));        // 옛 «종단도면»
+        var pvs = ProfileViews(db, route).Select(id => (CivilDb.ProfileView)tr.GetObject(id, OpenMode.ForRead)).OrderBy(v => v.StationStart).ToList();
+        if (pvs.Count == 0) { tr.Commit(); return ("종단도 못 만듦 — " + log.ToString().Trim(), set, b.Ctx.Plan, Point3d.Origin); }
+        var cells = new List<(double Gx, double Gy, double XL, double A, double B, double Top)>();
+        foreach (var pv in pvs)
+        {
+            double xL = 0, yB = 0, xR = 0, yT = 0;
+            if (!pv.FindXYAtStationAndElevation(pv.StationStart, pv.ElevationMin, ref xL, ref yB) || !pv.FindXYAtStationAndElevation(pv.StationEnd, pv.ElevationMax, ref xR, ref yT)) continue;
+            cells.Add((xL - ProfileMarks.HeadMm * f, yB - ProfileMarks.BaseMm * f, xL, pv.StationStart - b.StaBase, pv.StationEnd - b.StaBase, yT));
+        }
+        if (cells.Count == 0) { tr.Commit(); return ("종단도 자리를 못 읽음", set, b.Ctx.Plan, Point3d.Origin); }
+        // 종단 그림의 꼭대기 = 그래프 위 끝과 곡관 라벨 가운데 높은 쪽(장마다 그 가이드 안의 것만)
+        var tops = cells.Select(c => c.Top).ToArray();
+        var gd = (DBDictionary)tr.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+        string gname = ProfileMarks.Group(route);
+        if (gd.Contains(gname))
+            foreach (ObjectId id in ((Group)tr.GetObject(gd.GetAt(gname), OpenMode.ForRead)).GetAllEntityIds())
+            {
+                try
+                {
+                    if (id.IsErased || tr.GetObject(id, OpenMode.ForRead) is not Entity e) continue;
+                    var x = e.GeometricExtents;
+                    double cx = (x.MinPoint.X + x.MaxPoint.X) / 2;
+                    for (int k = 0; k < cells.Count; k++)
+                        if (cx >= cells[k].Gx && cx <= cells[k].Gx + set.SheetW) { tops[k] = Math.Max(tops[k], x.MaxPoint.Y); break; }
+                }
+                catch { }
+            }
+        tr.Commit();
+        var at = new Point3d(cells[0].Gx, cells[0].Gy, 0);
+        double tallest = 0;
+        for (int k = 0; k < cells.Count; k++)
+        {
+            set.Origins.Add((cells[k].Gx - at.X, cells[k].Gy - at.Y));
+            set.Ranges.Add((cells[k].A, cells[k].B));
+            set.StaShift.Add(cells[k].XL - at.X - cells[k].A);
+            tallest = Math.Max(tallest, (tops[k] - cells[k].Gy) / f);
+        }
+        set.Sheets = cells.Count;
+        set.PlanB = tallest + SheetGeom.PlanGap;
+        double band = set.PlanT - set.PlanB;
+        if (band < SheetGeom.PlanMin - 1e-6)
+            set.Notes.Add(band < 20 ? $"종단이 용지보다 높음 → 세로 축척 1:{vs:0} 을 키울 것" : $"종단이 높아 평면 자리 {band:0} mm → 세로 축척 1:{vs:0} 을 키울 것");
+        string msg = $"{how} {set.Sheets}장 · 평면 자리 {Math.Max(0, band):0} mm" + (log.Length > 0 ? " · " + log.ToString().Trim() : "");
+        PipeLog.Line($"[종평면도] «{route.Name}» {msg}");
+        return (msg, set, b.Ctx.Plan, at);
     }
 
     /// <summary>종단뷰(모든 장)와 그 곡관 라벨 · 띠 표 · 가이드를 지운다(다시 만들 때 — 종단 · PVI 는 그대로).</summary>
