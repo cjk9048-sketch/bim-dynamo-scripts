@@ -50,6 +50,7 @@ internal static class PipePalette
             _hooked = true;
             try { AcadApp.DocumentManager.DocumentActivated += (_, _) => RefreshSoon(); } catch { }
         }
+        HookErase();
         DhDock.ShowRight(_ps, Title, (int)(PipePanel.PanelWidth * k));
         RefreshSoon();
     }
@@ -82,8 +83,30 @@ internal static class PipePalette
             _hooked = true;
             try { AcadApp.DocumentManager.DocumentActivated += (_, _) => RefreshSoon(); } catch { }
         }
+        HookErase();
         DhDock.ShowRight(w.Ps, title, (int)(PipePanel.PanelWidth * k));
         RefreshSoon();
+    }
+
+    private static readonly HashSet<IntPtr> _eraseHooked = new();
+
+    /// <summary>
+    /// 지우기 · 되돌리기 뒤에 창을 다시 읽게 한다 — 사용자가 노선(선형)을 그냥 지웠을 때 남은 평면 표시를 정리하는 계기(JACK 1130 «노선을 지워도 측점이 안 지워져»).
+    /// 도면마다 한 번 건다.
+    /// </summary>
+    private static void HookErase()
+    {
+        try
+        {
+            var doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null || !_eraseHooked.Add(doc.UnmanagedObject)) return;
+            doc.CommandEnded += (_, e) =>
+            {
+                string c = (e.GlobalCommandName ?? "").ToUpperInvariant();
+                if (c is "ERASE" or "U" or "UNDO" or "REDO" or "MREDO" or "OOPS" or "CUTCLIP") RefreshSoon();
+            };
+        }
+        catch (System.Exception ex) { PipeLog.Line("[창] 지우기 지켜보기 실패 — " + ex.Message); }
     }
 
     /// <summary>그 단계의 창을 연다 — 평면 · 지장물은 따로 뜨는 창 · 나머지는 «DH 관로» 창.</summary>
@@ -108,6 +131,7 @@ internal static class PipePalette
     internal static void RefreshSoon()
     {
         if ((_ps == null || _panel == null) && _wins.Count == 0) return;
+        HookErase();
         if (_pending) return;
         _pending = true;
         AcadApp.Idle += OnIdle;

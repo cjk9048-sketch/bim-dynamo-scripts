@@ -100,35 +100,39 @@ public sealed class Summary
     /// <summary>이 각보다 작으면 곡관 없이 이음에서 조정하는 것으로 본다(도). 관종별 허용각은 확인 못 해 낮게 잡음.</summary>
     public const double JointAdjustDeg = 2.5;
 
-    public static string FittingOf(double deg, double jointAdjustDeg = JointAdjustDeg)
+    /// <summary>규격 곡관의 각(도) — 한 굽은 점에는 이 가운데 하나만 쓴다(JACK 1130 «한 곳에 두 개 곡관이 아니고 단관을 넣어서라도»).</summary>
+    public static readonly (double Deg, string Name)[] StdBends = { (90, "90°"), (45, "45°"), (22.5, "22½°"), (11.25, "11¼°") };
+
+    /// <summary>꺾인 각에 가장 가까운 규격 곡관 하나.</summary>
+    public static (double Deg, string Name) NearestBend(double deg)
     {
         double a = Math.Abs(deg);
-        if (a < jointAdjustDeg) return "이음 조정";
-        int units = (int)Math.Round(a / 11.25, MidpointRounding.AwayFromZero);
-        if (units < 1) units = 1;
-        var parts = new List<string>();
-        foreach (var (u, name) in new[] { (8, "90°"), (4, "45°"), (2, "22½°"), (1, "11¼°") })
-        {
-            while (units >= u) { parts.Add(name); units -= u; }
-        }
-        return string.Join(" + ", parts);
+        var best = StdBends[0];
+        foreach (var b in StdBends) if (Math.Abs(a - b.Deg) < Math.Abs(a - best.Deg) - 1e-12) best = b;
+        return best;
     }
+
+    /// <summary>꺾인 각 → 곡관 이름(가장 가까운 규격 하나) · 작으면 «이음 조정».</summary>
+    public static string FittingOf(double deg, double jointAdjustDeg = JointAdjustDeg)
+        => Math.Abs(deg) < jointAdjustDeg ? "이음 조정" : NearestBend(deg).Name;
 
     /// <summary>곡관을 어떻게 잡았나.</summary>
     public enum FitKind { Joint, Standard, Fabricate, Over }
 
     /// <summary>
-    /// 꺾임 하나의 곡관 제원(JACK 1130): 가장 가까운 규격 조합을 쓰고 남는 각은
-    /// 주철관 = 이음에서 흡수(한도 안이면 정상 · 넘으면 «초과» 알림) / 강관 = 한도 안이면 규격 · 넘으면 제작 곡관(허용했을 때 · 아니면 «초과»).
+    /// 꺾임 하나의 곡관 제원(JACK 1130): <b>한 굽은 점에 곡관 하나</b> — 가장 가까운 규격 하나를 쓰고 남는 각은
+    /// 주철관 = 이음에서 흡수(한도 안이면 정상 · 넘으면 «나누기» 알림) / 강관 = 한도 안이면 규격 · 넘으면 제작 곡관(허용했을 때 · 아니면 «나누기»).
+    /// 곡관 하나로 안 되는 굽은 점은 단관을 사이에 넣어 굽은 점 둘로 나눈다(<see cref="BendSnap.Split"/>).
+    /// 한 점에 곡관 둘을 붙여 맞추지 않는다.
     /// 평면 꺾임 · 종단 꺾임이 같은 규칙을 쓴다.
     /// </summary>
     public static (FitKind Kind, string Fitting, double Residual) Fit(double deg, PipeSpec pipe, Standards std)
     {
         double a = Math.Abs(deg);
         if (a < std.JointAdjustDeg) return (FitKind.Joint, "이음 조정", a);
-        string std11 = FittingOf(deg, std.JointAdjustDeg);
-        int units = Math.Max(1, (int)Math.Round(a / 11.25, MidpointRounding.AwayFromZero));
-        double res = Math.Abs(a - units * 11.25);
+        var near = NearestBend(deg);
+        string std11 = near.Name;
+        double res = Math.Abs(a - near.Deg);
         bool steel = pipe.Material == "SP";
         double limit = steel ? std.AbsorbDegSp : std.AbsorbDegDcip;
         if (res <= limit + 1e-9) return (FitKind.Standard, std11, res);
@@ -146,7 +150,7 @@ public sealed class Summary
             FitKind.Joint => fit,
             FitKind.Fabricate => fit,
             FitKind.Standard => res < 0.05 ? $"{fit} (I.A={a:0.0}°)" : $"{fit} (I.A={a:0.0}° · {(pipe.Material == "SP" ? "차이" : "이음")} {res:0.0}°)",
-            _ => $"{fit} (I.A={a:0.0}° · {(pipe.Material == "SP" ? "차이" : "이음")} {res:0.0}° 초과)",
+            _ => $"{fit} (I.A={a:0.0}° · 차이 {res:0.0}° → 굽은 점 나누기)",
         };
     }
 

@@ -621,14 +621,14 @@ public sealed class SelfTest
                 r1.Obstacles.Count == before + 1 && added.Count == 1 && Math.Abs(added[0].Width - 0.6) < 1e-9 && Math.Abs(added[0].Depth - 1.8) < 1e-9 && lines == 1,
                 $"지장물 {before} → {r1.Obstacles.Count} · x = 300 의 하수 {added.Count}개" + (added.Count == 1 ? $"(D{added[0].Width * 1000:0} · 깊이 {added[0].Depth:0.0})" : "") + $" · 그린 선 {lines}");
 
-            // 규격 보정: 36.87° 꺾임 둘 → 33.75°(22½° + 11¼°) 로 · 굽은 점은 허용폭(넉넉히 50 m) 안에서만 옮김
+            // 규격 보정: 36.87° 꺾임 둘 → 가장 가까운 규격 각 하나(45°)로 · 굽은 점은 허용폭(넉넉히 50 m) 안에서만 옮김
             r1.Std.SnapTol = 50;
             PipeStore.Save(db, r1);
             PipeArgs.Set(new Dictionary<string, string> { ["snap"] = "Y" });
             new Commands.PipeCommands().SnapBends();
             var r2 = PipeStore.Load(db, r.AlignHandle)!;
             var bends = RouteBuilder.Build(db, r2, needProfile: false).Ctx.Plan.Bends();
-            bool allStd = bends.Count == 2 && bends.All(x => Math.Abs(Math.Abs(x.Deg) - 33.75) < 1e-6);
+            bool allStd = bends.Count == 2 && bends.All(x => Math.Abs(Math.Abs(x.Deg) - 45.0) < 1e-6);
             // 허용폭 0.01 m 로 다시 그리면(그대로 모드에서 고친 뒤) 못 맞춘다 — 여기서는 보정된 노선이 그대로인지만 본다
             Check("⑪ 곡관 규격 보정 — 꺾인 각이 규격 각", allStd && r2.Std.BendSnap,
                 "꺾인 각 " + string.Join(" · ", bends.Select(x => x.Deg.ToString("0.000") + "°")) + " · 제원 " + string.Join(" | ", bends.Select(x => Summary.FitText(x.Deg, r2.PipeAt(x.S), r2.Std))));
@@ -716,6 +716,48 @@ public sealed class SelfTest
             var r4 = PipeStore.Load(db, r.AlignHandle)!;
             Check("⑫ 글 꼴 바꾸기 · 옮긴 라벨 되돌리기", fmtOk && r4.LabelMoves.Count == 0 && custom != "" && t4.TryGetValue(custom, out var back) && back.DistanceTo(t0[ip1]) < 1e-6,
                 $"바꾼 글 «{custom}» · 되돌린 뒤 옮긴 기록 {r4.LabelMoves.Count}");
+        });
+
+        // ---------------------------------------------------------------- 한 굽은 점에 곡관 하나 · 굽은 점 나누기 · 노선을 지우면 표시도(JACK 1130)
+        Step("⑬ 굽은 점 나누기 · 노선 지움", () =>
+        {
+            var log = new StringBuilder();
+            // 68.2° 로 꺾이는 노선 — 곡관 하나(가장 가까운 90° 와 21.8° 차이)로는 안 된다
+            double rad = 68.2 * Math.PI / 180;
+            var pts = new List<Point3d> { new(20, -120, 0), new(200, -120, 0), new(200 + 150 * Math.Cos(rad), -120 + 150 * Math.Sin(rad), 0) };
+            var r = PlanOps.DrawRoute(doc, pts, surfId, "나누기시험", log);
+            var plan0 = RouteBuilder.Build(db, r, needProfile: false).Ctx.Plan;
+            var kind0 = Summary.Fit(plan0.Bends()[0].Deg, r.PipeAt(180), r.Std).Kind;
+            string text0 = Summary.FitText(plan0.Bends()[0].Deg, r.PipeAt(180), r.Std);
+            string msg = PlanOps.SplitAll(doc, r);
+            var r1 = PipeStore.Load(db, r.AlignHandle)!;
+            var plan1 = RouteBuilder.Build(db, r1, needProfile: false).Ctx.Plan;
+            var bends = plan1.Bends();
+            var pv = PlanOps.Vertices(db, r1);
+            double gap = pv.Count == 4 ? Math.Sqrt(Math.Pow(pv[2].X - pv[1].X, 2) + Math.Pow(pv[2].Y - pv[1].Y, 2)) : -1;
+            Check("⑬ 한 굽은 점에 곡관 하나 — 안 되는 곳은 곡관 + 단관 + 곡관으로 나눔",
+                kind0 == Summary.FitKind.Over && !text0.Contains('+') && bends.Count == 2 && Math.Abs(bends[0].Deg - 45) < 1e-6 && Math.Abs(bends[1].Deg - 23.2) < 1e-6
+                && bends.All(x => Summary.Fit(x.Deg, r1.PipeAt(x.S), r1.Std).Kind == Summary.FitKind.Standard) && Math.Abs(gap - r1.Std.BendGap) < 1e-6,
+                $"나누기 전 «{text0}» → {msg} · 꺾인 각 {string.Join(" · ", bends.Select(x => x.Deg.ToString("0.0") + "°"))} · 단관 {gap:0.00} m · 제원 " + string.Join(" | ", bends.Select(x => Summary.FitText(x.Deg, r1.PipeAt(x.S), r1.Std))));
+
+            // 노선(선형)을 도면에서 그냥 지우면 — 남은 평면 표시(측점 · 라벨)를 정리한다
+            string g = CivilUtil.GroupName("MARK", r1.AlignHandle);
+            int marks = CivilUtil.GroupCount(db, g);
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                tr.GetObject(CivilUtil.FromHandle(db, r1.AlignHandle), OpenMode.ForWrite).Erase();
+                tr.Commit();
+            }
+            int cleaned = PlanOps.CleanOrphanMarks(db);
+            Check("⑬ 노선을 지우면 측점 · 라벨도 지워짐", marks > 10 && cleaned == 1 && CivilUtil.GroupCount(db, g) == 0 && PlanOps.CleanOrphanMarks(db) == 0,
+                $"표시 {marks}개 → 정리 {cleaned}묶음 · 남은 것 {CivilUtil.GroupCount(db, g)}");
+            // [이 노선 지우기] — 선형 · 표시 · 노선 자료
+            var r2 = PlanOps.DrawRoute(doc, new List<Point3d> { new(300, 30, 0), new(380, 30, 0) }, surfId, "지움시험", log);
+            Ops.DrawMarks(doc, r2);
+            string h = r2.AlignHandle;
+            PlanOps.DeleteRoute(doc, r2);
+            Check("⑬ 노선 지우기 — 선형 · 표시 · 노선 자료", CivilUtil.FromHandle(db, h).IsNull && CivilUtil.GroupCount(db, CivilUtil.GroupName("MARK", h)) == 0 && PipeStore.Load(db, h) == null,
+                $"선형 {(CivilUtil.FromHandle(db, h).IsNull ? "없음" : "남음")} · 표시 {CivilUtil.GroupCount(db, CivilUtil.GroupName("MARK", h))} · 자료 {(PipeStore.Load(db, h) == null ? "없음" : "남음")}");
         });
 
         Finish(dir);

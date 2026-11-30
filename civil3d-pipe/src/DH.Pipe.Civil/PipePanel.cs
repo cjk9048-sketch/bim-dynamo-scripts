@@ -40,7 +40,7 @@ internal sealed class PipePanel : UserControl
     private readonly int _fixed;
     private readonly PipeDemoView _demo = new();
     private readonly RadioButton _snapOff = new() { Content = "그린 그대로", IsChecked = true, GroupName = "곡관방식" + Guid.NewGuid().ToString("N"), Margin = new Thickness(0, 0, 12, 6), VerticalAlignment = VerticalAlignment.Center, ToolTip = "노선은 그린 그대로 두고 가장 가까운 규격 각으로 수량만 잡음(남는 각은 이음에서 조정)" };
-    private readonly RadioButton _snapOn = new() { Content = "규격 보정", Margin = new Thickness(0, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center, ToolTip = "굽은 점의 꺾인 각이 규격 각(11¼° 의 배수 = 90° · 45° · 22½° · 11¼° 조합)이 되게 노선을 고침" };
+    private readonly RadioButton _snapOn = new() { Content = "규격 보정", Margin = new Thickness(0, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center, ToolTip = "굽은 점의 꺾인 각이 가장 가까운 규격 각 하나(90° · 45° · 22½° · 11¼°)가 되게 허용폭 안에서 노선을 고침" };
     private readonly TextBlock _staText = Status();
     private readonly StackPanel _staList = new(), _apptList = new();
     private readonly ComboBox _aKind = Pick(96, "제수밸브", "공기밸브", "이토밸브", "소화전");
@@ -58,6 +58,7 @@ internal sealed class PipePanel : UserControl
         ("JointAdjustDeg", "이음 조정 각(°)", "이 각보다 작은 꺾임은 곡관 없이 이음에서 조정 — 곡관 제원에 안 적음"), ("PaveCutExtra", "포장 절단 여유(m)", "터파기 윗폭 바깥 한쪽"),
         ("AbsorbDegDcip", "주철관 이음 흡수각(°)", "규격 곡관과 실제 꺾인 각의 차이를 이음에서 흡수할 수 있는 한도 — 넘으면 ⚠"), ("AbsorbDegSp", "강관 허용 차이(°)", "이 안이면 규격 곡관 · 넘으면 제작 곡관(아래 체크) 또는 ⚠"),
         ("SnapTol", "규격 보정 허용폭(m)", "규격 보정 때 굽은 점을 옮겨도 되는 거리 — 넘어야 맞는 곳은 그대로 두고 알림"),
+        ("BendGap", "나눌 때 단관 길이(m)", "굽은 점을 나눌 때 두 곡관 사이에 넣는 단관의 길이"),
     };
     private readonly StackPanel _bendList = new(), _teeList = new();
     private readonly ComboBox _tDn = DnPick("150");
@@ -233,6 +234,15 @@ internal sealed class PipePanel : UserControl
             A("관 바꾸기 — 전체", "DHPIPERUN", "노선 전체를 위의 관으로", () => { var a = pipeArgs(); a["range"] = "all"; return a; }, null, demo: "run"),
             A("관 바꾸기 — 구간", "DHPIPERUN", "평면에서 두 점을 찍은 구간만 위의 관으로", pipeArgs, "두 점 찍기", demo: "run"),
             A("다룰 노선 고르기", "DHPIPEPICK", "노선이 여럿일 때 — 다룰 선형을 고름", null, "선형 고르기")));
+        var delRoute = new Button { Content = "이 노선 지우기", Height = 24, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 2, 0, 6), HorizontalAlignment = HorizontalAlignment.Left, ToolTip = "지금 노선을 통째로 지움 — 선형 · 종단 · 평면 표시 · 노선 자료(DHPIPEROUTEDEL)" };
+        DateTime delArmed = DateTime.MinValue;
+        delRoute.Click += (_, _) =>
+        {
+            if ((DateTime.UtcNow - delArmed).TotalSeconds > 5) { delArmed = DateTime.UtcNow; delRoute.Content = "노선 지움 — 한 번 더"; return; }
+            delArmed = DateTime.MinValue; delRoute.Content = "이 노선 지우기";
+            Send("DHPIPEROUTEDEL");
+        };
+        b2.Children.Add(delRoute);
         Add(2, Card("계획노선", b2));
 
         var b2s = new StackPanel();
@@ -246,7 +256,9 @@ internal sealed class PipePanel : UserControl
         b2v.Children.Add(Btns(
             A("굽은 점 옮기기", "DHPIPEVTX", "굽은 점 가까이 찍고 → 새 자리 찍기", () => D(("op", "M")), "두 점 찍기", demo: "vtx"),
             A("굽은 점 더하기", "DHPIPEVTX", "새 굽은 점 자리를 찍기 — 가장 가까운 변에 끼움", () => D(("op", "A")), "자리 찍기", demo: "vtx"),
-            A("굽은 점 빼기", "DHPIPEVTX", "뺄 굽은 점 가까이 찍기", () => D(("op", "D")), "자리 찍기", demo: "vtx")));
+            A("굽은 점 빼기", "DHPIPEVTX", "뺄 굽은 점 가까이 찍기", () => D(("op", "D")), "자리 찍기", demo: "vtx"),
+            A("굽은 점 나누기", "DHPIPEVTX", "곡관 하나로 안 되는 굽은 점 가까이 찍기 → 규격 곡관 + 단관 + 곡관으로 나눔(앞 · 뒤 변은 그대로)", () => D(("op", "S")), "자리 찍기", demo: "split"),
+            A("안 맞는 곳 모두 나누기", "DHPIPEVTX", "⚠ 표시된 굽은 점(곡관 하나로 안 되는 곳)을 모두 나눔", () => D(("op", "X")), null, primary: true, demo: "split")));
         var bendCard = Card("굽은 점 · 곡관 제원", b2v);
         HookDemo(bendCard, "bend", only: _bendList);
         Add(2, bendCard);
@@ -816,7 +828,7 @@ internal sealed class PipePanel : UserControl
         "ZoneTop" => s.ZoneTop, "Clearance" => s.Clearance, "SlopeSoil" => s.SlopeSoil, "SlopeWr" => s.SlopeWr,
         "SlopeRock" => s.SlopeRock, "DepthLimit" => s.DepthLimit, "StationInterval" => s.StationInterval, "PaveCutExtra" => s.PaveCutExtra,
         "ProfileHScale" => s.ProfileHScale, "JointAdjustDeg" => s.JointAdjustDeg,
-        "AbsorbDegDcip" => s.AbsorbDegDcip, "AbsorbDegSp" => s.AbsorbDegSp, "SnapTol" => s.SnapTol,
+        "AbsorbDegDcip" => s.AbsorbDegDcip, "AbsorbDegSp" => s.AbsorbDegSp, "SnapTol" => s.SnapTol, "BendGap" => s.BendGap,
         _ => 0,
     };
 
@@ -841,6 +853,7 @@ internal sealed class PipePanel : UserControl
             case "AbsorbDegDcip": s.AbsorbDegDcip = Math.Clamp(v, 0, 5.625); break;
             case "AbsorbDegSp": s.AbsorbDegSp = Math.Clamp(v, 0, 5.625); break;
             case "SnapTol": s.SnapTol = Math.Clamp(v, 0, 1000); break;
+            case "BendGap": s.BendGap = Math.Clamp(v, 0.1, 50); break;
         }
     }
 
@@ -929,6 +942,8 @@ internal sealed class PipePanel : UserControl
     {
         var d = new PanelData();
         var db = doc.Database;
+        // 노선(선형)을 도면에서 지웠으면 남은 평면 표시(측점 · 라벨)를 지운다 — 창이 다시 읽을 때마다 본다
+        try { PlanOps.CleanOrphanMarks(db); } catch (System.Exception ex) { PipeLog.Line("[창] 남은 표시 정리 실패 — " + ex.Message); }
         var surfs = RouteBuilder.Surfaces(db);
         var route = PipeStore.Current(db);
         d.Route = route;

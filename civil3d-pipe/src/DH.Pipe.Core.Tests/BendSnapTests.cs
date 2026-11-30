@@ -22,12 +22,12 @@ public class BendSnapTests
         {
             double deg = Math.Abs(after[i].Deg);
             if (Math.Abs(before[i].Deg) < Summary.JointAdjustDeg) { Assert.Equal(Math.Abs(before[i].Deg), deg, 6); continue; }   // 이음 조정은 그대로
-            double k = deg / BendSnap.UnitDeg;
-            Assert.True(Math.Abs(k - Math.Round(k)) < 1e-6 && k >= 1 - 1e-6, $"[{i}] {deg}°");
-            Assert.True(Math.Abs(deg - Math.Abs(before[i].Deg)) <= BendSnap.UnitDeg / 2 + 1e-6, $"[{i}] {before[i].Deg} → {after[i].Deg}");
+            // 규격 각 하나(90 · 45 · 22½ · 11¼) — 한 굽은 점에 곡관 하나
+            Assert.Contains(Summary.StdBends, x => Math.Abs(x.Deg - deg) < 1e-6);
+            Assert.Equal(Summary.NearestBend(before[i].Deg).Deg, deg, 6);
         }
         // 굽은 점이 멀리 달아나지 않는다
-        Assert.True(BendSnap.MaxShift(pts, s) < 25, $"가장 많이 옮겨진 거리 {BendSnap.MaxShift(pts, s):0.0} m");
+        Assert.True(BendSnap.MaxShift(pts, s) < 80, $"가장 많이 옮겨진 거리 {BendSnap.MaxShift(pts, s):0.0} m");
     }
 
     [Fact]
@@ -54,11 +54,42 @@ public class BendSnapTests
         Assert.Equal(2.2, a.Residual, 6);
         Assert.Equal("45° (I.A=47.2° · 이음 2.2°)", Summary.FitText(47.2, dcip, std));
         Assert.Equal(Summary.FitKind.Over, Summary.Fit(-50.0, dcip, std).Kind);      // 45° 와 5° 차이 — 한도 초과
-        Assert.Contains("초과", Summary.FitText(-50.0, dcip, std));
+        Assert.Contains("나누기", Summary.FitText(-50.0, dcip, std));
+        // 한 굽은 점에 곡관 하나 — 68° 를 45° + 22½° 로 붙여 적지 않는다
+        Assert.Equal(Summary.FitKind.Over, Summary.Fit(68.2, dcip, std).Kind);
+        Assert.DoesNotContain("+", Summary.FitText(68.2, dcip, std));
+        Assert.Equal("90°", Summary.FittingOf(68.2));
         Assert.Equal("45° (I.A=45.0°)", Summary.FitText(45.0, sp, std));
         Assert.Equal("제작 47.2°", Summary.FitText(47.2, sp, std));                   // 강관: 1° 넘으면 제작
         std.SpFabricate = false;
         Assert.Equal(Summary.FitKind.Over, Summary.Fit(47.2, sp, std).Kind);
+    }
+
+    [Fact]
+    public void 굽은_점_나누기_곡관_단관_곡관()
+    {
+        // 68.2° 꺾임 하나 → 45° + 단관 1 m + 23.2°(22½° 에 0.7° 차이 — 이음에서 흡수)
+        double rad = 68.2 * Math.PI / 180;
+        var pts = new[] { new P2(0, 0), new P2(100, 0), new P2(100 + 80 * Math.Cos(rad), 80 * Math.Sin(rad)) };
+        var two = BendSnap.Split(pts, 1, 1.0, out double a1, out double a2);
+        Assert.NotNull(two);
+        Assert.Equal(4, two!.Count);
+        Assert.Equal(45.0, a1, 9);
+        Assert.Equal(23.2, a2, 6);
+        var def = new PlanLine(two).Deflections();
+        Assert.Equal(2, def.Count);
+        Assert.Equal(45.0, def[0].Deg, 6);
+        Assert.Equal(23.2, def[1].Deg, 6);
+        // 단관 길이 1 m · 앞 · 뒤 변은 제자리(새 두 점이 옛 변 위에 있다)
+        Assert.Equal(1.0, Math.Sqrt(Math.Pow(two[2].X - two[1].X, 2) + Math.Pow(two[2].Y - two[1].Y, 2)), 9);
+        Assert.Equal(0.0, two[1].Y, 9);
+        Assert.Equal(0.0, (two[2].X - 100) * Math.Sin(rad) - two[2].Y * Math.Cos(rad), 9);
+        // 둘 다 곡관 하나로 된다
+        var std = new DH.Pipe.Core.Model.Standards();
+        var dcip = DH.Pipe.Core.Model.PipeCatalog.Make("DCIP", 300);
+        Assert.All(def, x => Assert.Equal(Summary.FitKind.Standard, Summary.Fit(x.Deg, dcip, std).Kind));
+        // 변이 짧으면 못 나눈다
+        Assert.Null(BendSnap.Split(new[] { new P2(0, 0), new P2(0.3, 0), new P2(0.3 + Math.Cos(rad), Math.Sin(rad)) }, 1, 1.0, out _, out _));
     }
 
     [Fact]

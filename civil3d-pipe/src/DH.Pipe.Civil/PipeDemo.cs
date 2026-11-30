@@ -30,7 +30,8 @@ internal sealed class PipeDemoView : Border
         ["run"] = (4.0, "관 바꾸기 — 두 점을 찍은 구간만 다른 관종 · 관경"),
         ["sta"] = (3.8, "측점 — 간격마다 눈금 · 이름 · 꼭 볼 자리는 측점 더하기"),
         ["vtx"] = (4.4, "굽은 점 고치기 — 굽은 점 가까이 찍고 새 자리 · 지장물 · 분기 · 밸브는 제자리"),
-        ["bend"] = (4.0, "곡관 — 굽은 점마다 꺾인 각에 맞는 곡관 조합(90° · 45° · 22½° · 11¼°) 자동"),
+        ["bend"] = (4.0, "곡관 — 굽은 점마다 가장 가까운 규격 곡관 하나(90° · 45° · 22½° · 11¼°) · 안 맞으면 ⚠"),
+        ["split"] = (4.4, "굽은 점 나누기 — 곡관 하나로 안 되는 곳을 곡관 + 단관 + 곡관으로(앞 · 뒤 변은 그대로)"),
         ["tee"] = (3.8, "분기(T자) — 갈라지는 쪽에 찍음 → 그 쪽으로 분기 · T 본관×분기"),
         ["valve"] = (3.8, "밸브 자리 — 종류를 고르고 평면에서 찍음(여러 곳 · Enter 로 끝)"),
         ["zone"] = (3.8, "포장 구역 — 닫힌 폴리선 = 아스콘 · 콘크리트 · 보도블록 / 선 = 연석"),
@@ -274,6 +275,27 @@ internal sealed class PipeDemoView : Border
                     Dot(R[b[k].I], 7, Fz(0xE0, 0x7B, 0x1A, 0.18), Orange, 1.6, op);
                     Tx(b[k].X, b[k].Y, "곡관 " + b[k].T, 10.5, Orange, true, op);
                 }
+                break;
+            }
+            case "split":
+            {
+                Base(false);
+                // 68° 꺾임 하나 → 45° + 단관 + 22½°
+                var a = new Point(40, 150); var v = new Point(230, 150); var c = new Point(300, 30);
+                double g = Seg(t, 1.4, 2.8);
+                var v1 = new Point(v.X - 34 * g, v.Y); var dir = c - v; dir.Normalize(); var v2 = v + dir * 52 * g;
+                Pl(new[] { a, v, c }, Dim, 1.4, g > 0.02 ? 1 : 0, true);
+                Pl(new[] { a, v1, v2, c }, Teal, 2.6);
+                if (g < 0.02) { Dot(v, 7, Fz(0xD9, 0x34, 0x2B, 0.18), Red, 1.6); Tx(v.X - 96, v.Y + 12, "⚠ 68° — 곡관 하나로 안 됨", 10, Red, true); }
+                else
+                {
+                    double op = Seg(t, 2.8, 3.4);
+                    Dot(v1, 6, Fz(0xE0, 0x7B, 0x1A, 0.18), Orange, 1.6, op); Dot(v2, 6, Fz(0xE0, 0x7B, 0x1A, 0.18), Orange, 1.6, op);
+                    Tx(v1.X - 46, v1.Y + 10, "곡관 45°", 10.5, Orange, true, op);
+                    Tx(v2.X + 10, v2.Y - 6, "곡관 22½°", 10.5, Orange, true, op);
+                    Tx((v1.X + v2.X) / 2 + 8, (v1.Y + v2.Y) / 2 + 2, "단관", 10, Teal, true, op);
+                }
+                if (t < 1.4) Clicks(new[] { v }, t, 0.2, 1.1, new Point(330, 180));
                 break;
             }
             case "tee":

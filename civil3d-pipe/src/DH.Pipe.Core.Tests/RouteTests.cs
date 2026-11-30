@@ -177,7 +177,7 @@ public class RouteTests
         Assert.Equal("이음 조정", Summary.FittingOf(1.2));
         Assert.Equal("11¼°", Summary.FittingOf(-10));
         Assert.Equal("45°", Summary.FittingOf(44));
-        Assert.Equal("45° + 11¼°", Summary.FittingOf(57));
+        Assert.Equal("45°", Summary.FittingOf(57));          // 한 굽은 점에 곡관 하나(JACK 1130) — 붙여 맞추지 않는다
         Assert.Equal("90°", Summary.FittingOf(90));
     }
 

@@ -370,6 +370,27 @@ public sealed class PipeCommands
         Say("곡관 = 규격 보정 · " + PlanOps.SetVertices(doc, route, fixedPts) + $" · 굽은 점 최대 {shift:0.00} m 옮김" + keptMsg);
     });
 
+    /// <summary>지금 노선을 통째로 지운다(선형 · 평면 표시 · 노선 자료).</summary>
+    [CommandMethod("DH_PIPE", "DHPIPEROUTEDEL", CommandFlags.Modal)]
+    public void DeleteRoute() => Run("노선 지우기", doc =>
+    {
+        var route = NeedRoute(doc);
+        if (!FromPanel)
+        {
+            string? yn = Keyword(doc, "yes", $"노선 «{route.Name}» 을 지울까요(선형 · 종단 · 평면 표시)", "N", ("Y", "지움"), ("N", "그대로"));
+            if (yn != "Y") return;
+        }
+        Say(PlanOps.DeleteRoute(doc, route));
+    });
+
+    /// <summary>선형이 지워진 노선의 남은 평면 표시를 지운다(창이 저절로 부른다).</summary>
+    [CommandMethod("DH_PIPE", "DHPIPECLEAN", CommandFlags.Modal)]
+    public void CleanOrphans() => Run("남은 표시 정리", doc =>
+    {
+        int n = PlanOps.CleanOrphanMarks(doc.Database);
+        Say(n > 0 ? $"노선이 지워진 평면 표시 {n}묶음 지움" : "남은 평면 표시 없음");
+    });
+
     /// <summary>굽은 점 고치기 — 옮기기(M) · 더하기(A) · 빼기(D). 선형은 그대로 두고 꼭짓점만 바꾼다.</summary>
     [CommandMethod("DH_PIPE", "DHPIPEVTX", CommandFlags.Modal)]
     public void EditVertex() => Run("굽은 점", doc =>
@@ -377,9 +398,10 @@ public sealed class PipeCommands
         var db = doc.Database;
         var ed = doc.Editor;
         var route = NeedRoute(doc);
-        string? op = Keyword(doc, "op", "굽은 점", "M", ("M", "옮기기"), ("A", "더하기"), ("D", "빼기"));
+        string? op = Keyword(doc, "op", "굽은 점", "M", ("M", "옮기기"), ("A", "더하기"), ("D", "빼기"), ("S", "나누기"), ("X", "안맞는곳모두나누기"));
         if (op == null) return;
         var pts = PlanOps.Vertices(db, route);
+        if (op == "X") { Say(PlanOps.SplitAll(doc, route)); return; }
         var ucs = ed.CurrentUserCoordinateSystem;
         P2? Pick(string prompt, P2? from = null)
         {
@@ -398,10 +420,17 @@ public sealed class PipeCommands
         }
         else
         {
-            var near = Pick(op == "M" ? "옮길 굽은 점 가까이 찍기: " : "뺄 굽은 점 가까이 찍기: ");
+            var near = Pick(op == "M" ? "옮길 굽은 점 가까이 찍기: " : op == "S" ? "나눌 굽은 점 가까이 찍기: " : "뺄 굽은 점 가까이 찍기: ");
             if (near == null) return;
             int i = PlanRemap.NearestVertex(pts, near.Value);
             if (i < 0) return;
+            if (op == "S")
+            {
+                var two = BendSnap.Split(pts, i, route.Std.BendGap, out double s1, out double s2)
+                    ?? throw new InvalidOperationException("못 나눔 — 변이 짧거나 꺾인 각이 작음(단관 " + route.Std.BendGap.ToString("0.##") + " m)");
+                Say(PlanOps.SetVertices(doc, route, two) + $" · 굽은 점 나눔: {s1:0.##}° + 단관 {route.Std.BendGap:0.##} m + {s2:0.#}°");
+                return;
+            }
             if (op == "D")
             {
                 if (pts.Count <= 2) throw new InvalidOperationException("점 2개뿐 → 못 뺌");

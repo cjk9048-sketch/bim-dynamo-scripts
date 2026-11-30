@@ -53,7 +53,10 @@ internal static class PipeStore
     }
 
     /// <summary>도면의 모든 노선(선형이 지워진 것은 뺀다).</summary>
-    internal static List<RouteData> All(Database db)
+    internal static List<RouteData> All(Database db) => All(db, false);
+
+    /// <param name="withErased">선형이 지워진 노선의 자료도 넣는다(남은 평면 표시를 정리할 때).</param>
+    internal static List<RouteData> All(Database db, bool withErased)
     {
         var res = new List<RouteData>();
         using var tr = db.TransactionManager.StartTransaction();
@@ -65,7 +68,7 @@ internal static class PipeStore
                 if (!e.Key.StartsWith(RoutePrefix, StringComparison.Ordinal)) continue;
                 var r = PipeJson.Load<RouteData>(ReadText(tr, d, e.Key));
                 if (r == null) continue;
-                if (CivilUtil.FromHandle(db, r.AlignHandle).IsNull) continue;
+                if (!withErased && CivilUtil.FromHandle(db, r.AlignHandle).IsNull) continue;
                 res.Add(r);
             }
         }

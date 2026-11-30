@@ -279,6 +279,8 @@ public sealed class Standards
     public bool BendSnap { get; set; }
     /// <summary>규격 보정 때 굽은 점(종단은 PVI 높이)을 옮겨도 되는 폭(m) — 넘어야 맞는 곳은 그대로 두고 알린다.</summary>
     public double SnapTol { get; set; } = 1.0;
+    /// <summary>굽은 점을 나눌 때 두 곡관 사이에 넣는 단관의 길이(m).</summary>
+    public double BendGap { get; set; } = 1.0;
     /// <summary>주철관: 규격 곡관과 실제 꺾인 각의 차이를 이음에서 흡수할 수 있는 한도(도). 내가 정한 기본값 — 관경 · 이음 형식의 허용 굴곡각으로 고칠 것.</summary>
     public double AbsorbDegDcip { get; set; } = 3.0;
     /// <summary>강관: 규격 곡관으로 볼 수 있는 각 차이 한도(도). 넘으면 제작 곡관(허용했을 때).</summary>
