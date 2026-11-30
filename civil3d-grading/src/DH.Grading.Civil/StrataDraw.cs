@@ -362,10 +362,17 @@ public static class StrataDraw
     /// <param name="shows">층마다 <b>도면에 그릴까</b>. 비거나 짧으면 그린다.
     /// <para>★[JACK 0831] 지표면은 <b>늘 만든다</b> — 수량은 모든 층이 있어야 갈리기 때문이다.
     /// 이 값은 <b>보일지</b>만 정하고 설명란(<c>DH_SHOW=</c>)에 적혀 도면과 함께 저장된다.</para></param>
+    /// <param name="make">★[JACK 1129] 층마다 <b>지층면을 만들까</b>. 비거나 짧으면 만든다.
+    /// <para><c>false</c> = 이 현장에 없는 층(모든 공이 비웠고 그 아래 층에 값이 있다 — <see cref="StrataClean.Result.Unused"/>).
+    /// 어느 자리에서나 두께 0이라 그 면이 아래 층 면과 <b>똑같다</b> — 만들면 종단 · 횡단에 선 둘이 겹친다.
+    /// 번호는 그대로 둔다(뒤 층의 색 · 차례가 안 바뀐다).</para></param>
     internal static string BuildSurfaces(StrataModel model, out int made, out string note,
-                                         System.Collections.Generic.IReadOnlyList<bool> shows = null)
+                                         System.Collections.Generic.IReadOnlyList<bool> shows = null,
+                                         System.Collections.Generic.IReadOnlyList<bool> make = null)
     {
         shows ??= System.Array.Empty<bool>();
+        make ??= System.Array.Empty<bool>();
+        bool Skip(int i) => i < make.Count && !make[i];
         made = 0; note = "";
         var log = new System.Text.StringBuilder();
         log.AppendLine($"\n■ 지층 만들기 {DateTime.Now:yyyy-MM-dd HH:mm:ss}  [DH.Grading {GradingSettings.Version}]");
@@ -529,8 +536,10 @@ public static class StrataDraw
             if (nOld > 0) log.AppendLine($"  옛 지층면 {nOld}장을 먼저 지웠다 — 이름을 고치거나 층을 줄여도 남지 않는다");
 
             var why2 = new System.Text.StringBuilder();
+            var skipped = new List<string>();
             for (int i = 0; i < model.Defs.Count; i++)
             {
+                if (Skip(i)) { skipped.Add(model.Defs[i].Name); continue; }   // ★[JACK 1129] 이 현장에 없는 층 — 면을 안 만든다(위 <paramref name="make"/>)
                 string nm = $"{SurfPrefix}{i + 1}_{model.Defs[i].Name}";
                 if (MakeSurface(db, nm, x0, y0, dx, dy, N, zs[i], ok, out string w))
                 {
@@ -551,6 +560,8 @@ public static class StrataDraw
             { made++; names.Add(WaterSurfName); }
             else why2.Append($"\n      {WaterSurfName} — {ww}");
             if (why2.Length > 0) log.AppendLine("  ⚠못 만든 것:" + why2);
+            if (skipped.Count > 0)
+                log.AppendLine($"  없는 층 {skipped.Count}개는 면을 안 만들었다(모든 공이 비웠고 아래 층에 값이 있다): {string.Join(" · ", skipped)}");
 
             // ★ 평면에서 숨긴다 — 만드는 순간부터. 나중에 사람이 끄는 것이 아니다.
             int nHid = HideInPlan(db, names);
@@ -593,6 +604,7 @@ public static class StrataDraw
                 var onN = new System.Text.StringBuilder(); var offN = new System.Text.StringBuilder();
                 for (int i = 0; i < model.Defs.Count; i++)
                 {
+                    if (Skip(i)) continue;   // 면을 안 만든 층은 그림도 숨김도 아니다
                     bool on = i >= shows.Count || shows[i];
                     (on ? onN : offN).Append(' ').Append(model.Defs[i].Name);
                 }

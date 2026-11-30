@@ -15,7 +15,8 @@ namespace DH.Grading.Civil;
 /// <c>stGl</c> · <c>stTh</c> = 두 선택지 각자 장면(층 상단 표고 · 지반에서 두께) · <c>stPick</c> · <c>stMake</c> = 단추 장면.
 /// ★[JACK 1121] stLive · stGl · stTh = 평면 미니맵(실제 X · Y 자리) + 공마다 독립 주상도 기둥(같은 표고 축 · 공끼리 안 이음).
 /// 단추 · 선택지 장면은 한 번 돌고 끝 그림에서 멈춤(되감기 없음).</para>
-/// <para>AutoCAD 타입 없음 · 지표면 · 지층 모델 셈 없음 — <see cref="Source"/>가 넘긴 표 숫자만 그린다(가벼움).
+/// <para>AutoCAD 타입 없음 · 지표면 · 지층 모델 셈 없음 — <see cref="Source"/>가 넘긴 표 숫자만 그린다(가벼움 ·
+/// ★[JACK 1129] 빈칸 · 높은 값은 [확인]과 같은 규칙 Core <c>StrataClean.Row</c>로 다듬어 그린다).
 /// 색 = 종단 · 횡단 지층선 색표(ACI 30 · 42 · 2 · 224 · 190 · 22 · 94 · 214 — 층 차례 k의 상단선 = k+1번 색) · 원지반 초록 · 지하수위 파랑.</para></summary>
 internal sealed class StrataDemoView : Border
 {
@@ -298,7 +299,8 @@ internal sealed class StrataDemoView : Border
     // ══ stLive · stGl · stTh — 평면 미니맵 + 공마다 따로 선 주상도 기둥 ══
     // ★★[JACK 1121 «보링공을 가로로 늘어놓고 선으로 이으니 평면에 흩어진 공이 한 줄 단면처럼 보여 지층이 이상»]
     //   왼쪽 = 작은 평면도(보링공 실제 X · Y 상대 자리) · 오른쪽 = 공마다 독립 기둥(층 색 띠) — 같은 표고 축 하나로 높이만 비교.
-    //   ★공끼리 선 · 띠로 잇지 않는다(단면처럼 안 보이게). 빈칸(NaN)은 이웃 공에서 채우지 않는다 — 친 값만 그린다.
+    //   ★공끼리 선 · 띠로 잇지 않는다(단면처럼 안 보이게). 맨 뒤 빈칸(모름)은 이웃 공에서 채우지 않는다 — 그 공의 값만 그린다.
+    //   ★[JACK 1129] 값의 앞 · 사이 빈칸 = 그 공에 없는 층 · 높게 넣은 암선 = 눌러 내림 — [확인]과 같은 규칙(Columns).
 
     /// <summary>기둥 한 칸(층 띠) — <c>K</c> = 색 · 이름 차례(GL 모드: 0 = 토사(자동) · j+1 = 암층 j / 두께 모드: j).
     /// <c>Open</c> = 아래 경계를 모름(GL 모드 맨 아래 암층) — 그림 바닥 쪽으로 흐리게.</summary>
@@ -334,51 +336,44 @@ internal sealed class StrataDemoView : Border
     static bool AnyValue(Input? inp) => inp != null && inp.Bores.Any(b => b.V != null && b.V.Any(double.IsFinite));
 
     /// <summary>표 값 → 공마다 기둥(공끼리 섞지 않음).
-    /// <para>맞지 않는 값(GL 모드 = 지반 위 · 위 암층보다 높은 상단 / 두께 모드 = 음수) = 뺌(<paramref name="bad"/>).
-    /// 빈칸 = 모름 → 그 층은 그 기둥에 안 그림(Core 모델은 다른 공에서 채우지만 이 그림은 친 값 확인용).
+    /// <para>★[JACK 1129] [확인]이 쓰는 값과 <b>같은 규칙</b>으로 다듬어 그린다(Core <c>StrataClean.Row</c>) — 보이는 대로 만들어진다.
+    /// 값의 앞 · 사이 빈칸 = 그 공에 없는 층(띠 없음 — 위층이 아래 값까지 내려감) · 맨 뒤 빈칸 = 모름(안 그림 · Core 모델은 다른 공에서 채움).
+    /// 맞지 않는 값(GL 모드 = 지반 · 위 암층보다 높은 상단 → 눌러 내림 / 두께 모드 = 음수 → 0) = <paramref name="bad"/>칸.
     /// 층 값이 하나도 없으면 <c>Waiting</c> = 지반고만 있는 빈 기둥.</para></summary>
     static List<Col> Columns(Input inp, out int bad)
     {
         bad = 0;
         int n = inp.Names.Length;
         var cols = new List<Col>();
+        var mode = inp.ByGl ? DH.Grading.Core.StrataHeightMode.Elevation : DH.Grading.Core.StrataHeightMode.Thickness;
         foreach (var b in inp.Bores)
         {
             var c = new Col { Name = b.Name ?? "", X = b.X, Y = b.Y, G = b.Gl, GlKnown = double.IsFinite(b.Gl) };
-            double V(int j) => b.V != null && j < b.V.Length ? b.V[j] : double.NaN;
+            var pressed = new List<(int Layer, double From, double To)>();
+            double[] v = DH.Grading.Core.StrataClean.Row(mode, b.V, n, b.Gl, null, pressed);
+            bad += pressed.Count;
+            int last = Array.FindLastIndex(v, double.IsFinite);   // 값이 있는 가장 아래 층(그 위로는 빈칸이 안 남는다)
             if (inp.ByGl)
             {
-                double lim = c.GlKnown ? c.G : double.PositiveInfinity;
-                var known = new List<(int J, double T)>();
-                for (int j = 0; j < n; j++)
-                {
-                    double v = V(j);
-                    if (!double.IsFinite(v)) continue;
-                    if (v > lim + 1e-6) { bad++; continue; }
-                    known.Add((j, v)); lim = v;
-                }
-                if (known.Count == 0) c.Waiting = true;
+                if (last < 0) c.Waiting = true;
                 else
                 {
-                    if (c.GlKnown && c.G - known[0].T > 1e-6) c.Bands.Add(new Band { K = 0, Top = c.G, Bot = known[0].T });
-                    for (int q = 0; q < known.Count; q++)
-                        c.Bands.Add(new Band { K = known[q].J + 1, Top = known[q].T, Bot = q + 1 < known.Count ? known[q + 1].T : double.NaN, Open = q + 1 == known.Count });
+                    if (c.GlKnown && c.G - v[0] > 1e-6) c.Bands.Add(new Band { K = 0, Top = c.G, Bot = v[0] });
+                    for (int j = 0; j <= last; j++)
+                    {
+                        bool open = j == last;
+                        if (!open && v[j] - v[j + 1] <= 1e-6) continue;   // 그 공에 없는 층(두께 0) — 띠 · 글 없음
+                        c.Bands.Add(new Band { K = j + 1, Top = v[j], Bot = open ? double.NaN : v[j + 1], Open = open });
+                    }
                 }
                 c.WaterZ = double.IsFinite(b.Water) ? b.Water : double.NaN;
             }
             else
             {
-                bool any = false;
                 double cur = c.G;
-                for (int j = 0; j < n; j++)
-                {
-                    double v = V(j);
-                    if (!double.IsFinite(v)) continue;
-                    if (v < 0) { bad++; continue; }
-                    any = true;
-                    if (v > 0 && c.GlKnown) { c.Bands.Add(new Band { K = j, Top = cur, Bot = cur - v }); cur -= v; }
-                }
-                c.Waiting = !any || !c.GlKnown;   // 지반고를 모르면 두께를 어디서부터 쌓을지 모름
+                for (int j = 0; j <= last; j++)
+                    if (v[j] > 0 && c.GlKnown) { c.Bands.Add(new Band { K = j, Top = cur, Bot = cur - v[j] }); cur -= v[j]; }
+                c.Waiting = last < 0 || !c.GlKnown;   // 지반고를 모르면 두께를 어디서부터 쌓을지 모름
                 c.WaterZ = double.IsFinite(b.Water) && c.GlKnown ? c.G - b.Water : double.NaN;
             }
             cols.Add(c);
@@ -624,7 +619,12 @@ internal sealed class StrataDemoView : Border
         }
 
         if (example) { Rc(MX0 + 4, MY0 + 4, 34, 16, A(ChipBgC, 1), Fz(ChipLineC), 1); Tx(MX0 + 10, MY0 + 5, "예시", 10, Fz(ChipInkC), true); }
-        if (bad > 0) Tx(CX1 - 118, CB + 2, $"⚠ 부적합 값 {bad}개 제외", 9.5, Fz(RedC), true);
+        if (bad > 0)
+        {
+            // ★[JACK 1129] [확인]과 같은 처리를 말한다 — 빼는 것이 아니라 눌러 내린다(음수 두께는 0)
+            string warn = inp.ByGl ? $"⚠ 높은 값 {bad}칸 눌러 내림" : $"⚠ 음수 {bad}칸 → 0";
+            Tx(CX1 - Measure(warn, 9.5, true), CB + 2, warn, 9.5, Fz(RedC), true);
+        }
         else if (anyWait && !example) Tx(CX1 - 92, CB + 2, "층 값 입력 대기", 9.5, Fz(RedC), true, mapA);
         var leg = shown.Select(kv => (kv.Value.Item1, kv.Value.Item2, false)).ToList();
         if (anyWater) leg.Add(("지하수위", WaterC, true));

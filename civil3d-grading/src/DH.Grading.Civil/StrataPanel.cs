@@ -1122,53 +1122,31 @@ public sealed class StrataPanel : UserControl
         // ★★★[JACK 0901] <b>두 모드는 치는 값의 뜻이 다르다.</b>
         //   두께 모드 — 표에 친 것이 그대로 두께다.
         //   GL 모드   — 표에 친 것은 <b>암층 상단 표고</b>이고, 토사층은 <b>저절로</b> 생긴다.
-        //   옮기는 셈은 <see cref="StrataInput"/> 한 곳에 있다(하니스 S90이 지킨다).
-        List<StratumDef> defs;
-        List<BoreLog> logs;
-        List<bool> shows;
+        //   옮기는 셈은 Core 한 곳에 있다(<see cref="StrataInput"/> · 하니스 S90이 지킨다).
+        // ★★★[JACK 1129 «부지정지 창 고쳐»] <b>표 → 모델 입력</b>을 통째로 Core <see cref="StrataTable"/>로 옮겼다 —
+        //   빈칸의 뜻(값의 앞 · 사이 = 그 공에 없는 층 · 맨 뒤 = 모름)과 높게 넣은 암선 누름을 거기서 정한다(<see cref="StrataClean"/>).
+        //   종전엔 빈칸(NaN)이 그대로 넘어가, 층별 GL값에서 가운데 암층을 비우면 <b>그 아래 지층면이 안 서고</b>
+        //   첫 암층을 비우면 <b>아래 면이 어긋났다</b>(1128 관로 지층 창 검토에서 찾음). 알림도 없었다.
+        //   · 암층만 그린다(토사는 안 그린다 — JACK 0901) · 값의 뜻은 위 스위치를 따른다(지하수위 표고 / 심도 — JACK 0908)
+        //   · 이름을 비운 층은 열 머리와 같은 «층N»으로 만든다(종전엔 칸 수가 안 맞아 [확인]이 늘 거절됐다)
+        if (Bores.Count == 0) { Say("보링공 없음 → [평면에서 찍기]"); return; }
+        var plan = StrataTable.Build(Mode,
+            Layers.Select(l => new StrataTable.Layer(l.Name, l.Rock)).ToList(),
+            Bores.Select(b => new StrataTable.Bore(b.Name, b.X, b.Y, b.Gl, b.Water, b.Th.ToArray())).ToList(),
+            out string cw);
+        if (plan == null) { Say("만들 수 없습니다 — " + cw); return; }
+        if (plan.Log.Count > 0)
+            try { DiagLog.Append("\n[지층구성] 표 값 다듬음 — " + string.Join(" / ", plan.Log)); } catch { }
 
-        if (Mode == StrataHeightMode.Elevation)
-        {
-            var rocks = Layers.Where(l => !string.IsNullOrWhiteSpace(l.Name))
-                              .Select(l => (l.Name, l.Rock)).ToList();
-            var tops = Bores.Select(b => b.Th.ToArray()).ToList();
-            var gls = Bores.Select(b => b.Gl).ToList();
-            if (!StrataInput.FromRockTops(rocks, tops, gls, out defs, out var thRows, out string cw))
-            { Say("만들 수 없습니다 — " + cw); return; }
-            logs = new List<BoreLog>();
-            for (int i = 0; i < Bores.Count; i++)
-                logs.Add(new BoreLog(Bores[i].Name, Bores[i].X, Bores[i].Y, Bores[i].Gl, thRows[i], Bores[i].Water));
-            // ★토사는 도면에 안 그린다 — 그 상단이 곧 원지반이다. 암층만 그린다.
-            shows = new List<bool> { false };
-            for (int i = 0; i < rocks.Count; i++) shows.Add(true);
-        }
-        else
-        {
-            defs = Layers.Where(l => !string.IsNullOrWhiteSpace(l.Name))
-                         .Select(l => new StratumDef(l.Name, l.Rock, InterpMode.Thickness)).ToList();
-            // ★★[JACK 0901] 도면표시 스위치를 없앴다 — <b>암층만</b> 그린다.
-            //   값이 하나뿐인 스위치는 사람을 헷갈리게만 한다.
-            shows = Layers.Where(l => !string.IsNullOrWhiteSpace(l.Name))
-                          .Select(l => l.Rock != RockClass.Soil).ToList();
-            // ★★★[JACK 0901] <b>만들기 전에 짝이 맞는지 묻는다.</b>
-            //   두께가 층과 어긋난 채 만들면 두께가 <b>엉뚱한 층</b>에 붙어
-            //   조용히 틀린 지층면이 나온다 — 표는 멀쩡해 보인다.
-            if (!StrataEdit.Aligned(defs.Count, Bores.Select(b => b.Th), out string alignWhy))
-            { Say("만들지 않았습니다 — " + alignWhy + " (층을 다시 확인해 주세요)"); return; }
-            logs = Bores.Select(b => new BoreLog(b.Name, b.X, b.Y, b.Gl, b.Th.ToArray(), b.Water)).ToList();
-        }
-
-        // ★★★[JACK 0908] 지하수위 값의 <b>뜻</b>을 넘긴다 — 위 스위치가 정한 그대로.
-        //   표고 모드면 친 값이 <b>표고</b>이고, 두께 모드면 <b>심도</b>다.
-        //   어느 쪽이든 잇는 것은 <b>표고</b>다(원지반 경향을 무시한다 — JACK 0908 확정).
-        var model = StrataModel.Build(defs, logs, out string why,
-            Mode == StrataHeightMode.Elevation ? WaterInput.Elevation : WaterInput.Depth);
+        var model = StrataModel.Build(plan.Defs, plan.Logs, out string why, plan.Water);
         if (model == null) { Say("만들 수 없습니다 — " + why); return; }
 
-        string r = StrataDraw.BuildSurfaces(model, out int made, out string note, shows);
+        string r = StrataDraw.BuildSurfaces(model, out int made, out string note, plan.Shows, plan.Make);
         // ★[JACK 0901 문구 확정] <b>어디서 보이는지</b>를 같이 말한다 —
         //   평면에서는 안 보이므로, 안 그러면 "만들었다는데 왜 안 보이지"가 된다.
+        // ★[JACK 1129] 다듬은 것(없는 층 · 눌러 내린 값)은 말한다 — 조용히 고치지 않는다.
         Say($"지층 {made}개를 작성하였습니다. (지층은 종단, 횡단에서만 보입니다.)"
+          + (plan.Note.Length > 0 ? " · " + plan.Note : "")
           + (note.Length > 0 ? " · " + note : "")
           + (r.Length > 0 ? " · " + r : ""));
     }
