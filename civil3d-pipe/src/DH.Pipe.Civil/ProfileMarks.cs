@@ -593,7 +593,8 @@ internal static class ProfileMarks
                         double gz = b.Ground.At(sv), pz = prof.At(sv), od = route.PipeAt(sv).Od;
                         // 지반에서 띠 표까지 내린 세로줄(빨강)
                         Put(new Line(new Point3d(xx, YofE(Math.Clamp(gz, e0, e1)), 0), new Point3d(xx, top, 0)), lineLay);
-                        for (int r = 1; r <= rows.Length; r++) Put(new Line(new Point3d(xx, top - r * cell - 1.0 * f, 0), new Point3d(xx, top - r * cell + (r == rows.Length ? 0 : 1.0) * f, 0)), lineLay);
+                        // 줄마다 눈금(줄 선의 위아래 1 mm) — 맨 아래 테두리에서는 표 안쪽으로만(JACK 1130 스샷 «밴드 아래도 눈금이 있어»)
+                        for (int r = 1; r <= rows.Length; r++) Put(new Line(new Point3d(xx, top - r * cell - (r == rows.Length ? 0 : 1.0) * f, 0), new Point3d(xx, top - r * cell + 1.0 * f, 0)), lineLay);
                         long kk = (long)Math.Round(sv / iv);
                         bool whole = Math.Abs(sv - kk * iv) < 1e-6;
                         string[] val =
