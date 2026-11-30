@@ -64,6 +64,8 @@ internal static class PipeSheets
         public int Tabs, Sheets;
         /// <summary>직선화 평면: 조각(뷰포트) 수 · 매치라인 수 · 폭 맞춤으로 가장 크게 키운 비율 · 조각 안에 남은 가장 큰 측점 어긋남(종이 mm).</summary>
         public int PlanPieces, MatchLines, BoreNames;
+        /// <summary>비스듬히 잘라 다각형이 된 평면 조각(뷰포트) 수.</summary>
+        public int Mitres;
         public double MaxStretch, MaxErrMm;
         /// <summary>시험이 되짚어 보는 값: 뷰포트를 만든 조각들(장 번호와 함께) · 종단 장 묶음 · 종단 첫 장의 왼쪽 아래.</summary>
         public List<(int Sheet, StripPiece Piece)> Pieces = new();
@@ -879,6 +881,37 @@ internal static class PipeSheets
                                     vp.ViewCenter = new Point2d(((px0 + px1) - (qx0 + qx1)) / 2 / pcs, ((py0 + py1) - (qy0 + qy1)) / 2 / pcs);
                                     if (planAnno != null) vp.AnnotationScale = planAnno;
                                     FinishVp(vp, pcs, freezeInPlan);
+                                    // ★[JACK 1130 «매치라인이 딱딱 붙었는데 — 노선을 따라 일정 폭의 경계를 만들고 매치라인에서 갈라 V 자든 A 자든 잘린 모양이 나와야»]
+                                    //   조각의 양 끝을 꺾인 각의 이등분선(띠를 비스듬히 자른 선)으로 자른다. 조각마다 곧게 돌려 놓았으니
+                                    //   꺾이는 안쪽은 두 조각이 서로 물러나 V(또는 A) 꼴로 벌어지고, 바깥쪽은 매치라인에서 맞닿는다.
+                                    //   뷰포트를 그 다각형으로 자르고(네모가 아닌 뷰포트), 그 다각형이 곧 띠의 테두리다.
+                                    {
+                                        double yMidP = Math.Clamp((qy0 + qy1) / 2, py0, py1), ht = py1 - yMidP, hb = yMidP - py0, maxRec = 0.45 * (px1 - px0);
+                                        double Turn(int a, int b2) => Math.IEEERemainder(pieces[a].RotRad - pieces[b2].RotRad, 2 * Math.PI);     // 앞 조각에서 뒤 조각으로 꺾인 각(종이에서 반시계 +)
+                                        double topL = px0, botL = px0, topR = px1, botR = px1;
+                                        if (q > 0 && qx0 >= cl - 1e-6)
+                                        {
+                                            double tn = Math.Tan(Math.Clamp(Turn(q - 1, q), -2.6, 2.6) / 2);
+                                            topL = px0 + Math.Min(maxRec, Math.Max(0, tn * ht)); botL = px0 + Math.Min(maxRec, Math.Max(0, -tn * hb));
+                                        }
+                                        if (q < pieces.Count - 1 && qx1 <= cr + 1e-6)
+                                        {
+                                            double tn = Math.Tan(Math.Clamp(Turn(q, q + 1), -2.6, 2.6) / 2);
+                                            topR = px1 - Math.Min(maxRec, Math.Max(0, tn * ht)); botR = px1 - Math.Min(maxRec, Math.Max(0, -tn * hb));
+                                        }
+                                        var clip = new Polyline(6);
+                                        clip.AddVertexAt(0, new Point2d(botL, py0), 0, 0, 0); clip.AddVertexAt(1, new Point2d(px0, yMidP), 0, 0, 0);
+                                        clip.AddVertexAt(2, new Point2d(topL, py1), 0, 0, 0); clip.AddVertexAt(3, new Point2d(topR, py1), 0, 0, 0);
+                                        clip.AddVertexAt(4, new Point2d(px1, yMidP), 0, 0, 0); clip.AddVertexAt(5, new Point2d(botR, py0), 0, 0, 0);
+                                        clip.Closed = true;
+                                        Put(clip, layTitle);
+                                        bool shaped = Math.Abs(topL - px0) + Math.Abs(botL - px0) + Math.Abs(topR - px1) + Math.Abs(botR - px1) > 0.05;
+                                        if (shaped)
+                                        {
+                                            try { vp.NonRectClipEntityId = clip.ObjectId; vp.NonRectClipOn = true; R.Mitres++; }
+                                            catch (System.Exception ex) { log.AppendLine("    조각 " + (q + 1) + " 다각형 자르기 못 함 — " + ex.Message); }
+                                        }
+                                    }
                                     // 이 조각에 보이는 보링공의 이름을 종이에 바로 적는다(모형 점 → 종이: 보는 곳에서 잰 거리를 돌린 각만큼 돌리고 축척을 곱한다)
                                     double vcx = vp.ViewCenter.X, vcy = vp.ViewCenter.Y, cosT = Math.Cos(pc.RotRad), sinT = Math.Sin(pc.RotRad);
                                     foreach (var bh in bores.Holes)
@@ -906,15 +939,10 @@ internal static class PipeSheets
                                 // 노선(조각의 현)은 자르기 전 띠의 가운데 높이에 온다 → 거기서 잘린 띠의 위 · 아래까지 남은 높이와 견준다
                                 double yMid = (qy0 + qy1) / 2;
                                 if (worstOff > Math.Min(py1 - yMid, yMid - py0) - 5) R.Warns.Add($"평면 {i + 1}장: 굽은 노선이 평면 띠를 벗어남");
-                                // 띠 테두리
-                                var box = new Polyline(4);
-                                box.AddVertexAt(0, new Point2d(bx0, py0), 0, 0, 0); box.AddVertexAt(1, new Point2d(bx1, py0), 0, 0, 0);
-                                box.AddVertexAt(2, new Point2d(bx1, py1), 0, 0, 0); box.AddVertexAt(3, new Point2d(bx0, py1), 0, 0, 0);
-                                box.Closed = true;
-                                Put(box, layTitle);
+                                // 띠 테두리 = 조각마다의 다각형(위에서 그렸다)
                                 // 매치라인(굵은 일점쇄선) + 측점 — 조각과 조각 사이 · 앞뒤 장과 이어지는 곳(이어지는 도면번호도)
                                 double lastMatchX = double.NegativeInfinity;
-                                void Match(double x, double sv, string? sheetNo)
+                                void Match(double x, double sv, string? sheetNo, bool line = true)
                                 {
                                     x = Math.Clamp(x, cl, cr);        // 도곽의 그림 자리가 좁아 잘렸으면 잘린 변에 적는다(이어지는 도면번호가 빠지지 않게)
                                     const double dash = 9, gap = 1.6, dot = 0.9;
@@ -925,7 +953,8 @@ internal static class PipeSheets
                                         pl.ConstantWidth = 0.4;
                                         Put(pl, layTitle);
                                     }
-                                    for (double y = py0; y < py1 - 1e-6;)
+                                    // 조각 사이(꺾이는 곳)는 비스듬히 자른 테두리가 매치라인이다 — 세로 선을 따로 긋지 않고 측점만 적는다
+                                    for (double y = py0; line && y < py1 - 1e-6;)
                                     {
                                         double a = Math.Min(py1, y + dash);
                                         Seg(y, a);
@@ -942,7 +971,7 @@ internal static class PipeSheets
                                     R.MatchLines++;
                                 }
                                 if (ra > routeS0 + 1e-6) Match(PX(ra), ra, DrawingNo(inp.NoPrefix, inp.NoStart, noBase + i - 1));
-                                for (int q = 1; q < pieces.Count; q++) Match(PX(pieces[q].StaFrom), pieces[q].StaFrom, null);
+                                for (int q = 1; q < pieces.Count; q++) Match(PX(pieces[q].StaFrom), pieces[q].StaFrom, null, line: false);
                                 if (rb < routeS1 - 1e-6) Match(PX(rb), rb, DrawingNo(inp.NoPrefix, inp.NoStart, noBase + i + 1));
                                 // 띠 왼쪽 빈 자리(표고 막대 위): 작은 제목 · 축척 · 측점 구간
                                 if (bx0 - cl >= 20)

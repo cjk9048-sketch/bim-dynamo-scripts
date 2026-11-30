@@ -552,6 +552,7 @@ public sealed class SelfTest
                 tr.Commit();
             }
             Check("⑨ 옆 노선의 평면 표시는 숨김", vpAll == rw.Pieces.Count && vpHidOther == vpAll && vpShowMine == vpAll, $"평면 뷰포트 {vpAll} · 옆 노선 표시 얼림 {vpHidOther} · 제 표시 보임 {vpShowMine}");
+            Check("⑨ 꺾이는 곳의 평면 조각은 비스듬히 잘린 다각형(V · A 꼴)", rw.Mitres >= 2, $"조각 {rw.Pieces.Count} · 다각형으로 자른 것 {rw.Mitres}");
             Check("⑨ 서쪽으로 가는 노선 — 평면 글이 바로 섬 · 측점이 맞음", turned && texts > 20 && upside == 0 && e9 < 1e-6 && m9 <= 0.5 + 0.011 && y9 < 1e-6,
                 $"조각 {rw.Pieces.Count} · 돌림 {string.Join(" / ", rw.Pieces.Select(p => (p.Piece.RotRad * 180 / Math.PI).ToString("0.#") + "°"))} · 글 {texts}개 가운데 거꾸로 {upside} · 가장 기운 글 {worstTilt * 180 / Math.PI:0.#}° · 어긋남 끝 {e9:0.######} · 안 {m9:0.###} mm · {rw.Line}");
             try { _out.AppendLine("      PDF 서쪽 노선 — " + PlotFirstSheet(doc, rw.TabNames[0], Path.Combine(dir, "sheet_west.pdf"))); }
