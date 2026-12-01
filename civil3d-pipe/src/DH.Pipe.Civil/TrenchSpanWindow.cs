@@ -30,6 +30,12 @@ internal sealed class TrenchSpanWindow : Window
     private readonly RouteMap _map = new();
     private readonly TextBlock _state = new() { Foreground = PipeUi.Sub, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _total = PipeUi.Note("");
+    /// <summary>작성기에서 만든 횡단들(올리거나 누르면 작은 미리보기).</summary>
+    private readonly WrapPanel _types = new();
+    private readonly CheckBox _showMap = new() { Content = "노선도", IsChecked = true, Foreground = PipeUi.Ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 6), ToolTip = "노선도(위성지도 · 범례)를 열고 닫음 — 닫으면 창이 간략해짐" };
+    private readonly DrawCanvas _peekCanvas = new() { Width = 400, Height = 330 };
+    private System.Windows.Controls.Primitives.Popup? _peek;
+    private double _fullW = 1320, _leftW = 590;
     private RouteData? _route;
     private List<(double S, double X, double Y)> _pts = new();
     private List<MapSpan> _spans = new();
@@ -96,13 +102,13 @@ internal sealed class TrenchSpanWindow : Window
         listBody.Children.Add(_total);
         listBody.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _rows });
 
-        var left = new DockPanel { Width = 590, Margin = new Thickness(0, 0, 10, 0) };
+        var left = new DockPanel();
         var cardNew = PipeUi.CardOf("새 구간", cNew);
         DockPanel.SetDock(cardNew, Dock.Top);
         left.Children.Add(cardNew);
-        left.Children.Add(PipeUi.CardOf("구간 목록 — 줄을 누르면 도면이 그 구간으로", listBody, new Thickness(0)));
 
-        // ════ 오른쪽: 위 바 + 노선도 + 범례
+        // ════ 구간 목록 아래: 바(전체 구간 기본 · 노선도 열고 닫기 · 횡단 작성기) + 작성기에서 만든 횡단 목록
+        //   ★[JACK 1202 «위쪽 바는 구간 목록 아래로 · 노선도 쪽은 체크로 닫고 열기 · 작성기 아래로는 만든 횡단 목록(올리면 미리보기)»]
         _default.ToolTip = "구간을 따로 안 정한 곳에 쓰는 터파기 — 방식(Open Cut · 흙막이) 또는 저장한 유형";
         _default.SelectionChanged += (_, _) =>
         {
@@ -115,32 +121,78 @@ internal sealed class TrenchSpanWindow : Window
         };
         var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
         var editor = PipeUi.Btn("터파기 횡단 작성기", "유형별 표준횡단(구배 · 포장 층 · 가시설 · 관보호공)을 만들고 저장하는 창", OpenEditor, primary: true);
-        var fit = PipeUi.Btn("전체 보기", "노선도를 창에 맞춤", () => _map.Fit());
         DockPanel.SetDock(editor, Dock.Right);
-        DockPanel.SetDock(fit, Dock.Right);
+        DockPanel.SetDock(_showMap, Dock.Right);
         bar.Children.Add(editor);
-        bar.Children.Add(fit);
+        bar.Children.Add(_showMap);
         var defRow = new WrapPanel();
         defRow.Children.Add(PipeUi.Lab("전체 구간 기본")); defRow.Children.Add(_default);
         bar.Children.Add(defRow);
+        var typesCard = PipeUi.CardOf("횡단 목록 — 올리거나 누르면 미리보기", new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = 96, Content = _types }, new Thickness(0));
+        DockPanel.SetDock(typesCard, Dock.Bottom);
+        left.Children.Add(typesCard);
+        var barCard = new Border { Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 9, 8, 3), Margin = new Thickness(0, 10, 0, 10), Child = bar };
+        DockPanel.SetDock(barCard, Dock.Bottom);
+        left.Children.Add(barCard);
+        left.Children.Add(PipeUi.CardOf("구간 목록 — 줄을 누르면 도면이 그 구간으로", listBody, new Thickness(0)));
+
+        // ════ 오른쪽: 노선도(위성지도 배경) + 범례
         var right = new DockPanel();
-        var barCard = new Border { Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 9, 8, 3), Margin = new Thickness(0, 0, 0, 10), Child = bar };
-        DockPanel.SetDock(barCard, Dock.Top);
-        right.Children.Add(barCard);
         var legendCard = PipeUi.CardOf("범례", _legend, new Thickness(0, 8, 0, 0));
         DockPanel.SetDock(legendCard, Dock.Bottom);
         right.Children.Add(legendCard);
-        right.Children.Add(PipeUi.Frame(_map));
+        var fit = PipeUi.Btn("전체 보기", "노선도를 창에 맞춤", () => _map.Fit());
+        fit.HorizontalAlignment = HorizontalAlignment.Right; fit.VerticalAlignment = VerticalAlignment.Top; fit.Margin = new Thickness(0, 10, 10, 0);
+        var mapBox = new Grid();
+        mapBox.Children.Add(PipeUi.Frame(_map));
+        mapBox.Children.Add(fit);
+        right.Children.Add(mapBox);
         _map.Picked += i => Select(i, zoom: false);
 
-        var root = new DockPanel();
-        DockPanel.SetDock(left, Dock.Left);
-        root.Children.Add(left);
-        root.Children.Add(right);
+        // 세로로 나뉜 곳은 끌어서 조절한다(JACK 1202)
+        var root = new Grid();
+        var c0 = new ColumnDefinition { Width = new GridLength(_leftW), MinWidth = 570 };
+        var c2 = new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 220 };
+        root.ColumnDefinitions.Add(c0);
+        root.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        root.ColumnDefinitions.Add(c2);
+        var split = new GridSplitter
+        {
+            Width = 10, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch, Background = Brushes.Transparent,
+            ResizeBehavior = GridResizeBehavior.PreviousAndNext, Cursor = System.Windows.Input.Cursors.SizeWE, ToolTip = "끌어서 좌우 너비 조절",
+        };
+        var grip = new Border { Width = 3, Height = 46, CornerRadius = new CornerRadius(1.5), Background = PipeUi.Line, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(left, 0); Grid.SetColumn(split, 1); Grid.SetColumn(grip, 1); Grid.SetColumn(right, 2);
+        root.Children.Add(left); root.Children.Add(split); root.Children.Add(grip); root.Children.Add(right);
+        _showMap.Click += (_, _) =>
+        {
+            bool on = _showMap.IsChecked == true;
+            if (on)
+            {
+                right.Visibility = split.Visibility = grip.Visibility = Visibility.Visible;
+                c2.MinWidth = 220; c2.Width = new GridLength(1, GridUnitType.Star);
+                c0.Width = new GridLength(_leftW);
+                MinWidth = 980;
+                Width = Math.Max(_fullW, 980);
+            }
+            else
+            {
+                // 닫기: 왼쪽(목록)만 남기고 창을 그만큼 줄인다
+                _fullW = ActualWidth > 0 ? ActualWidth : Width;
+                _leftW = c0.ActualWidth > 0 ? c0.ActualWidth : _leftW;
+                double cut = right.ActualWidth + split.ActualWidth;
+                right.Visibility = split.Visibility = grip.Visibility = Visibility.Collapsed;
+                c2.MinWidth = 0; c2.Width = new GridLength(0);
+                c0.Width = new GridLength(1, GridUnitType.Star);
+                MinWidth = 600;
+                Width = Math.Max(600, _fullW - cut);
+            }
+        };
         var close = PipeUi.Btn("닫기", "창 닫기 — 구간은 이미 저장돼 있음", Close);
         PipeUi.Shell(this, "터파기 구간 설정", "구간마다 터파기 방식 · 유형을 정함", root, _state, close);
 
-        Closed += (_, _) => { _open = null; try { PipePreview.ClearSpan(); } catch { } };
+        Closed += (_, _) => { _open = null; try { if (_peek != null) _peek.IsOpen = false; PipePreview.ClearSpan(); } catch { } };
+        Deactivated += (_, _) => { if (_peek != null) _peek.IsOpen = false; };
         Loaded += (_, _) => { if (_route == null) Reload(); };
     }
 
@@ -225,6 +277,8 @@ internal sealed class TrenchSpanWindow : Window
             _default.SelectedIndex = route.DefaultTrenchType.Length > 0 ? Math.Max(0, _default.Items.IndexOf(TypePrefix + route.DefaultTrenchType))
                 : Math.Clamp(Array.IndexOf(Kinds, route.DefaultKind), 0, DefaultKinds - 1);
 
+            FillTypes(route);
+
             // ---- 조각(구간 + 구간 사이의 기본) · 색 = 이름마다 하나
             double s0 = _pts[0].S, s1 = _pts[^1].S;
             var colors = new Dictionary<string, Color>();
@@ -269,6 +323,54 @@ internal sealed class TrenchSpanWindow : Window
             _state.Text = "";
         }
         finally { _filling = false; }
+    }
+
+    /// <summary>작성기에서 만든 횡단들 — 올리거나 누르면 그 횡단의 예시 그림이 작은 창으로 뜬다(구간에 정할 때 보고 고르는 용도).</summary>
+    private void FillTypes(RouteData route)
+    {
+        _types.Children.Clear();
+        if (route.TrenchTypes.Count == 0)
+        {
+            _types.Children.Add(new TextBlock { Text = "만든 횡단 없음 → [터파기 횡단 작성기]", Foreground = PipeUi.Sub, FontSize = 11.5, Margin = new Thickness(2, 2, 0, 6) });
+            return;
+        }
+        double mid = _pts.Count > 0 ? 0.5 * (_pts[0].S + _pts[^1].S) : 0;
+        double od = 0.3, cover = 1.2;
+        try { var pipe = route.PipeAt(mid); od = pipe.Od > 0.01 ? pipe.Od : od; cover = route.Std.MinCover(pipe); } catch { }
+        foreach (var t in route.TrenchTypes)
+        {
+            var one = t;
+            var txt = new StackPanel { Orientation = Orientation.Horizontal };
+            txt.Children.Add(new TextBlock { Text = t.Name, Foreground = PipeUi.Ink, FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            txt.Children.Add(new TextBlock { Text = "  " + MethodSpan.NameOf(t.IsShore ? t.Shore : MethodKind.Open) + (t.Name == route.DefaultTrenchType ? " · ✓ 기본" : ""), Foreground = PipeUi.Sub, FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+            var chip = new Border
+            {
+                Background = PipeUi.Field, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 6, 6), Cursor = System.Windows.Input.Cursors.Hand, Child = txt,
+            };
+            void Peek()
+            {
+                try
+                {
+                    var (draw, _) = DH.Pipe.Core.Draw.TrenchSketch.Build(one, route.Std, new DH.Pipe.Core.Draw.TrenchSketch.Cond { Od = od, Cover = cover, Surface = SurfaceKind.Asphalt });
+                    _peekCanvas.Set(draw);
+                    _peek ??= new System.Windows.Controls.Primitives.Popup
+                    {
+                        AllowsTransparency = true, StaysOpen = true, IsHitTestVisible = false, Placement = System.Windows.Controls.Primitives.PlacementMode.Top, VerticalOffset = -6,
+                        Child = new Border { Background = PipeUi.Card, BorderBrush = PipeUi.Accent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(5), Child = _peekCanvas },
+                    };
+                    _peek.IsOpen = false;
+                    _peek.PlacementTarget = chip;
+                    _peek.IsOpen = true;
+                    chip.BorderBrush = PipeUi.Accent;
+                }
+                catch (System.Exception ex) { PipeLog.Line("[구간 설정 창] 횡단 미리보기 — " + ex.Message); }
+            }
+            chip.MouseEnter += (_, _) => Peek();
+            chip.MouseLeftButtonUp += (_, _) => Peek();
+            chip.MouseLeave += (_, _) => { if (_peek != null) _peek.IsOpen = false; chip.BorderBrush = PipeUi.Line; };
+            _types.Children.Add(chip);
+        }
     }
 
     /// <summary>목록의 한 줄: 색 · 측점 · 길이 · 방식 · 유형 · 지우기.</summary>

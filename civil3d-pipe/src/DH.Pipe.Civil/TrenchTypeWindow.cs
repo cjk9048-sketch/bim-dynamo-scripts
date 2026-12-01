@@ -104,9 +104,11 @@ internal sealed class TrenchTypeWindow : Window
     /// <summary>창을 열 때의 이름(목록과 같은 순서 · 새로 만든 것은 "") — 이름이 바뀐 횡단을 쓰던 구간을 따라 고치는 데 쓴다.</summary>
     private readonly List<string> _orig = new();
     private int _defIx = -1;
-    private readonly ComboBox _pick = Combo(190);
+    /// <summary>아직 목록에 없는 새 횡단(«새 횡단 등록» 뒤 · 저장 전).</summary>
+    private TrenchType _draft;
+    private readonly StackPanel _listRows = new();
     private readonly ComboBox _kind = Combo(150);
-    private readonly CheckBox _isDefault = new() { Content = "기본으로 지정", Foreground = PipeUi.Ink, Margin = new Thickness(2, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center, ToolTip = "구간을 따로 안 정한 곳에 쓰는 횡단 — 하나만 지정됨" };
+    private readonly CheckBox _isDefault = new() { Content = "기본으로 저장", Foreground = PipeUi.Ink, Margin = new Thickness(2, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center, ToolTip = "구간을 따로 안 정한 곳에 쓰는 횡단 — 하나만 지정됨" };
     private readonly TextBox _name = new() { Width = 190, Height = 28, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6) };
     private readonly Dictionary<string, NumBox> _num = new();
     private readonly Dictionary<string, FrameworkElement> _cell = new();
@@ -120,8 +122,9 @@ internal sealed class TrenchTypeWindow : Window
     private readonly NumBox _od = new(0.05, 0.05, 5, 54), _cover = new(0.1, 0.1, 15, 54);
     private readonly DrawCanvas _canvas = new() { MinHeight = 320, Interactive = true };
     private readonly TextBlock _info = new() { Foreground = PipeUi.Ink, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
-    private readonly TextBlock _state = new() { Foreground = PipeUi.Warn, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    private int _cur;
+    private readonly TextBlock _state = new() { Foreground = PipeUi.Warn, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 6) };
+    /// <summary>칸에 올린 횡단의 목록 자리 · −1 = 새 횡단(저장 전).</summary>
+    private int _cur = -1;
     private bool _loading;
 
     /// <summary>유형 = 터파기 방식(횡단을 그릴 수 있는 것 — 하천 횡단 · 추진은 구간에서 정한다).</summary>
@@ -181,26 +184,25 @@ internal sealed class TrenchTypeWindow : Window
     {
         _std = std.Clone();
         foreach (var t in types) { _list.Add(t.Clone()); _orig.Add(t.Name); }
-        if (_list.Count == 0) { _list.Add(Fresh(BaseName)); _orig.Add(""); _defIx = 0; }
-        else _defIx = defaultName.Length > 0 ? _list.FindIndex(x => x.Name == defaultName) : -1;
+        _defIx = defaultName.Length > 0 ? _list.FindIndex(x => x.Name == defaultName) : -1;
         _od.Value = od > 0.01 ? od : 0.3;
         _cover.Value = cover > 0.01 ? cover : 1.2;
-        if (open != null) _cur = Math.Max(0, _list.FindIndex(x => x.Name == open));
-        else if (_defIx >= 0) _cur = _defIx;
+        _cur = open != null ? _list.FindIndex(x => x.Name == open) : -1;
+        if (_cur < 0) _cur = _defIx >= 0 ? _defIx : _list.Count > 0 ? 0 : -1;
+        _draft = Fresh(FreeName());
 
-        Width = 1560; Height = 860; MinWidth = 1180; MinHeight = 620;
+        Width = 1560; Height = 940; MinWidth = 1180; MinHeight = 620;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        // ════ 옵션 첫 줄: 횡단(목록 · 유형 · 이름) · 터파기 횡단 설정 · 관 보호공
-        var colA = new StackPanel { Width = 336, Margin = new Thickness(0, 0, 8, 0) };
-        var cType = new StackPanel();
-        cType.Children.Add(Row(Lab("횡단 목록"), _pick));
-        cType.Children.Add(Row(PipeUi.Btn("새 횡단", "지금 값으로 새 횡단을 만듦", AddType), PipeUi.Btn("지우기", "이 횡단을 지움 — 쓰던 구간은 기본으로", DelType)));
+        // ★[JACK 1202 «횡단 작성 한 상자(새 횡단 등록 · 이름 · 기본으로 저장 · 유형 · 설정 · 보호공 · 옆에 포장 층 · 저장) + 그 아래 목록 상자 · 아래에는 닫기만»]
+        var form = new StackPanel();
+        form.Children.Add(Row(PipeUi.Btn("새 횡단 등록", "빈 새 횡단 — 값을 넣고 [저장]을 누르면 목록에 오름", NewType)));
+        _name.ToolTip = "횡단 이름 — 구간에 지정할 때 이 이름으로 고름";
+        form.Children.Add(Row(Lab("횡단 이름"), _name, _isDefault));
         foreach (var k in Kinds) _kind.Items.Add(MethodSpan.NameOf(k));
         _kind.ToolTip = "터파기 방식 — 고른 방식에 따라 아래 «터파기 횡단 설정»의 항목이 바뀜";
-        cType.Children.Add(Row(Lab("유형"), _kind, _isDefault));
-        cType.Children.Add(Row(Lab("횡단 이름"), _name));
-        colA.Children.Add(PipeUi.CardOf("횡단", cType));
+        form.Children.Add(Row(Lab("유형"), _kind));
+        var colA = new StackPanel { Width = 316, Margin = new Thickness(0, 0, 10, 0) };
 
         // 유형에 따라 보이는 칸이 바뀐다: Open Cut = 구배 셋 · 흙막이 = 근입 깊이
         var g1 = new UniformGrid { Columns = 2 };
@@ -217,15 +219,15 @@ internal sealed class TrenchTypeWindow : Window
         Add("Embed", "근입 깊이(m)", 0.5, 20, "흙막이가 터파기 바닥 아래로 들어가는 깊이 — 0 = 기준값");
         Add("ZoneTop", "관 상단(m)", 0.05, 2, "관주위 되메우기(모래) 윗면 = 관 윗면 + 이 값");
         Add("Bedding", "관 하단(m)", 0.05, 2, "관 아래 모래부설 두께");
-        colA.Children.Add(PipeUi.CardOf("터파기 횡단 설정", g1));
+        colA.Children.Add(Part("터파기 횡단 설정", g1));
 
         foreach (var k in new[] { ProtectKind.None, ProtectKind.Full, ProtectKind.Half, ProtectKind.Slab }) _protect.Items.Add(Protect.NameOf(k));
         _grpProtect.Children.Add(_protect);
         _grpProtect.Children.Add(Row(Lab("두께(m)"), Num("ProtectT", 0.05, 0.05, 2, "보호공 콘크리트 두께")));
-        colA.Children.Add(PipeUi.CardOf("관 보호공", _grpProtect));
+        colA.Children.Add(Part("관 보호공", _grpProtect));
 
-        // ════ 옵션 둘째 줄: 지표 · 포장 층(층 줄 + 옆에 더하기 단추)
-        var colB = new StackPanel { Width = 506, Margin = new Thickness(0, 0, 10, 0) };
+        // 옆: 지표 · 포장 층(층 줄 + 옆에 더하기 단추)
+        var colB = new StackPanel { Width = 506 };
         foreach (string s in SurfaceNames) _surface.Items.Add(s);
         _grpPave.Children.Add(Row(Lab("지표"), _surface));
         _grpPave.Children.Add(Row(Lab("포장 절단 여유(m)"), Num("PaveCutExtra", 0.05, 0, 2, "포장을 자르는 선이 터파기 윗폭보다 바깥으로 나가는 거리(한쪽) — 그림 위쪽의 «절단 여유»"), Lab("윗폭 바깥으로 더 자르는 폭(한쪽)")));
@@ -233,7 +235,7 @@ internal sealed class TrenchTypeWindow : Window
         _layerAdd.Children.Add(new TextBlock { Text = "층 더하기", Foreground = PipeUi.Sub, FontSize = 11, Margin = new Thickness(0, 0, 0, 4) });
         foreach (var (name, thk, vert) in LayerKinds)
         {
-            var b = new Button { Content = "+ " + name, Height = 25, Padding = new Thickness(10, 0, 8, 0), Margin = new Thickness(0, 0, 0, 4), FontSize = 11.5, Foreground = PipeUi.Accent, HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "이 층을 맨 아래에 더함" };
+            var b = new Button { Content = "+ " + name, Height = 23, Padding = new Thickness(10, 0, 8, 0), Margin = new Thickness(0, 0, 0, 3), FontSize = 11.5, Foreground = PipeUi.Accent, HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "이 층을 맨 아래에 더함" };
             b.Click += (_, _) => { _layers.Add(new PaveLayer { Name = name == "직접 입력" ? "층" : name, Thk = thk, Vertical = vert && _layers.All(l => l.Vertical) }); FillLayers(); Preview(); };
             _layerAdd.Children.Add(b);
         }
@@ -242,11 +244,20 @@ internal sealed class TrenchTypeWindow : Window
         layerGrid.Children.Add(_layerAdd);
         layerGrid.Children.Add(_layerRows);
         _grpPave.Children.Add(layerGrid);
-        colB.Children.Add(PipeUi.CardOf("지표 · 포장 층", _grpPave));
+        colB.Children.Add(Part("지표 · 포장 층", _grpPave));
 
-        var options = new StackPanel { Orientation = Orientation.Horizontal };
-        options.Children.Add(colA);
-        options.Children.Add(colB);
+        var cols = new StackPanel { Orientation = Orientation.Horizontal };
+        cols.Children.Add(colA);
+        cols.Children.Add(colB);
+        form.Children.Add(cols);
+        var save = PipeUi.Btn("저장", "이 횡단을 목록에 저장 — 목록에서 고른 횡단이면 그 횡단을 고침", Save, primary: true);
+        save.MinWidth = 96;
+        form.Children.Add(Row(save, _state));
+
+        var listScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = 136, Content = _listRows };
+        var options = new StackPanel { Width = 862, Margin = new Thickness(0, 0, 10, 0) };
+        options.Children.Add(PipeUi.CardOf("횡단 작성", form));
+        options.Children.Add(PipeUi.CardOf("횡단 목록", listScroll));
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = options };
 
         // ════ 뷰: 그림(휠 = 확대 · 끌기 = 옮기기) + 그 안의 조건(관 외경 · 토피) + m당 수량
@@ -271,23 +282,13 @@ internal sealed class TrenchTypeWindow : Window
         root.Children.Add(infoCard);
         root.Children.Add(PipeUi.Frame(view));
 
-        var ok = PipeUi.Btn("저장", "횡단을 저장 — 구간에 지정한 횡단은 단면 · 평면 테두리 · 수량이 바로 바뀜", () => { if (Store()) { Ok = true; Close(); } }, primary: true);
-        var cancel = PipeUi.Btn("취소", "바꾸지 않고 닫기", Close);
-        cancel.IsCancel = true;
-        PipeUi.Shell(this, "터파기 횡단 작성기", "유형별 표준횡단 — 값을 고치면 그림 · 치수가 바로 바뀜", root, _state, cancel, ok);
+        var close = PipeUi.Btn("닫기", "닫기 — 저장한 횡단이 구간 · 단면 · 수량에 반영됨(저장 안 한 값은 버림)", Close);
+        close.IsCancel = true;
+        PipeUi.Shell(this, "터파기 횡단 작성기", "유형별 표준횡단 — 값을 고치면 그림 · 치수가 바로 바뀜", root, new TextBlock(), close);
 
         // ---- 사건
-        _pick.SelectionChanged += (_, _) =>
-        {
-            if (_loading || _pick.SelectedIndex < 0) return;
-            int to = _pick.SelectedIndex;
-            if (!Store()) { _loading = true; _pick.SelectedIndex = _cur; _loading = false; return; }
-            _cur = to;
-            Load();
-        };
-        _name.LostFocus += (_, _) => { if (!_loading && Store()) FillPick(); };
+        _name.TextChanged += (_, _) => { if (!_loading) Preview(); };
         _kind.SelectionChanged += (_, _) => { if (!_loading) { Shape(); Preview(); } };
-        _isDefault.Click += (_, _) => SetDefault(_isDefault.IsChecked == true);
         _protect.SelectionChanged += (_, _) => { if (!_loading) { Shape(); Preview(); } };
         _surface.SelectionChanged += (_, _) =>
         {
@@ -300,8 +301,27 @@ internal sealed class TrenchTypeWindow : Window
         };
         _od.Changed += () => { if (!_loading) Preview(); };
         _cover.Changed += () => { if (!_loading) Preview(); };
-        FillPick();
+        FillList();
         Load();
+    }
+
+    /// <summary>한 상자 안의 작은 묶음(제목 + 내용).</summary>
+    private static Border Part(string title, UIElement body)
+    {
+        var sp = new StackPanel();
+        sp.Children.Add(new TextBlock { Text = title, Foreground = PipeUi.Ink, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) });
+        sp.Children.Add(body);
+        return new Border
+        {
+            Background = PipeUi.Field, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10, 9, 8, 4), Margin = new Thickness(0, 0, 0, 8), Child = sp,
+        };
+    }
+
+    private void Say(string text, bool bad)
+    {
+        _state.Foreground = bad ? PipeUi.Warn : PipeUi.Accent;
+        _state.Text = text;
     }
 
     private NumBox Num(string key, double step, double min, double max, string tip)
@@ -329,45 +349,42 @@ internal sealed class TrenchTypeWindow : Window
         return w;
     }
 
-    private void FillPick()
+    /// <summary>저장한 횡단들의 목록 — 줄을 누르면 그 값이 위 칸에 다시 오른다.</summary>
+    private void FillList()
     {
-        _loading = true;
-        try
+        _listRows.Children.Clear();
+        if (_list.Count == 0) { _listRows.Children.Add(PipeUi.Note("저장한 횡단 없음 — 위에서 값을 넣고 [저장]")); return; }
+        for (int i = 0; i < _list.Count; i++)
         {
-            _pick.Items.Clear();
-            for (int i = 0; i < _list.Count; i++) _pick.Items.Add(_list[i].Name + (i == _defIx ? "  ✓ 기본" : ""));
-            _pick.SelectedIndex = Math.Clamp(_cur, 0, _list.Count - 1);
+            int ix = i;
+            var t = _list[i];
+            bool sel = i == _cur;
+            var line = new DockPanel { LastChildFill = false };
+            var del = Mini("✕", "이 횡단을 지움 — 쓰던 구간은 기본으로", true, () => DelType(ix));
+            del.Foreground = PipeUi.Warn;
+            del.Margin = new Thickness(0);
+            DockPanel.SetDock(del, Dock.Right);
+            line.Children.Add(del);
+            TextBlock T(string text, double w, Brush fg, bool bold = false) => new() { Text = text, Width = w, Foreground = fg, FontSize = 12, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+            line.Children.Add(T(t.Name, 210, PipeUi.Ink, true));
+            line.Children.Add(T(MethodSpan.NameOf(t.IsShore ? t.Shore : MethodKind.Open), 190, PipeUi.Sub));
+            line.Children.Add(T(SurfaceNames[Math.Max(0, Array.IndexOf(Surfaces, t.Surface ?? SurfaceKind.Asphalt))], 130, PipeUi.Sub));
+            if (i == _defIx) line.Children.Add(T("✓ 기본", 70, PipeUi.Accent, true));
+            var row = new Border
+            {
+                Background = sel ? PipeUi.Tint : PipeUi.Field, BorderBrush = sel ? PipeUi.Accent : PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 4, 4, 4), Margin = new Thickness(0, 0, 0, 4), Cursor = System.Windows.Input.Cursors.Hand, Child = line,
+                ToolTip = "누르면 이 횡단의 값이 위에 오름 — 고친 뒤 [저장]",
+            };
+            row.MouseLeftButtonUp += (_, _) => { _cur = ix; Say("", false); FillList(); Load(); };
+            _listRows.Children.Add(row);
         }
-        finally { _loading = false; }
     }
 
     /// <summary>아직 안 쓴 이름 «횡단 n».</summary>
     private string FreeName()
     {
         for (int n = 1; ; n++) { string s = $"횡단 {n}"; if (_list.All(x => x.Name != s)) return s; }
-    }
-
-    /// <summary>«기본으로 지정»을 켜고 끈다 — 기본은 하나뿐이고 이름은 «기본»으로 고정된다.</summary>
-    private void SetDefault(bool on)
-    {
-        if (on)
-        {
-            // 앞서 기본이던 횡단은 제 이름을 얻는다
-            if (_defIx >= 0 && _defIx != _cur && _defIx < _list.Count) _list[_defIx].Name = FreeName();
-            int other = _list.FindIndex(x => x.Name == BaseName);
-            if (other >= 0 && other != _cur) _list[other].Name = FreeName();
-            _defIx = _cur;
-            _name.Text = BaseName;
-        }
-        else
-        {
-            if (_defIx == _cur) _defIx = -1;
-            _list[_cur].Name = "";
-            _name.Text = FreeName();
-        }
-        _name.IsEnabled = !on;
-        if (Store()) FillPick();
-        Preview();
     }
 
     private static Button Mini(string glyph, string tip, bool enabled, Action run)
@@ -445,11 +462,10 @@ internal sealed class TrenchTypeWindow : Window
         _loading = true;
         try
         {
-            var t = _list[_cur];
-            bool def = _cur == _defIx;
-            _isDefault.IsChecked = def;
+            var t = _cur >= 0 ? _list[_cur] : _draft;
+            // 저장한 것이 하나도 없을 때의 첫 횡단은 «기본으로 저장»을 켜 둔다
+            _isDefault.IsChecked = _cur >= 0 ? _cur == _defIx : _list.Count == 0;
             _name.Text = t.Name;
-            _name.IsEnabled = !def;
             _kind.SelectedIndex = Math.Max(0, Array.IndexOf(Kinds, t.IsShore ? t.Shore : MethodKind.Open));
             _num["Clearance"].Value = t.Clearance;
             // 흙막이였던 횡단은 구배가 0 으로 저장돼 있다 → 칸에는 처음 구배를 넣어 둔다(Open Cut 으로 바꿀 때 쓰인다)
@@ -478,7 +494,7 @@ internal sealed class TrenchTypeWindow : Window
         bool shore = IsShore;
         var t = new TrenchType
         {
-            Name = _cur == _defIx ? BaseName : (_name.Text ?? "").Trim(),
+            Name = (_name.Text ?? "").Trim(),
             Clearance = _num["Clearance"].Value,
             SlopeSoil = shore ? 0 : _num["SlopeSoil"].Value,
             SlopeWr = shore ? 0 : _num["SlopeWr"].Value,
@@ -497,42 +513,49 @@ internal sealed class TrenchTypeWindow : Window
         return t;
     }
 
-    /// <summary>칸 → 목록. 이름이 비었거나 겹치면 false.</summary>
-    private bool Store()
+    /// <summary>[저장] 칸 → 목록(새 횡단은 더하고 · 목록에서 고른 횡단은 고친다). 이름이 비었거나 겹치면 안 한다.</summary>
+    private void Save()
     {
         var t = Read();
-        if (t.Name.Length == 0) { _state.Text = "횡단 이름 없음 → 이름 넣기"; return false; }
-        if (_cur != _defIx && t.Name == BaseName) { _state.Text = "«기본»은 기본으로 지정한 횡단의 이름 → 다른 이름"; return false; }
+        if (t.Name.Length == 0) { Say("횡단 이름 없음 → 이름 넣기", true); return; }
+        // «기본» = 구간 창에서 «횡단을 안 정함»을 뜻하는 말 → 횡단 이름으로는 못 쓴다(전부터 그 이름이던 것은 둔다)
+        if (t.Name == BaseName && !(_cur >= 0 && _orig[_cur] == BaseName)) { Say("«기본»은 이름으로 못 씀 → 다른 이름", true); return; }
         for (int i = 0; i < _list.Count; i++)
-            if (i != _cur && string.Equals(_list[i].Name, t.Name, StringComparison.OrdinalIgnoreCase)) { _state.Text = $"이름 겹침 «{t.Name}» → 다른 이름"; return false; }
-        _list[_cur] = t;
-        _state.Text = "";
-        return true;
+            if (i != _cur && string.Equals(_list[i].Name, t.Name, StringComparison.OrdinalIgnoreCase)) { Say($"이름 겹침 «{t.Name}» → 다른 이름", true); return; }
+        bool isNew = _cur < 0;
+        if (isNew) { _list.Add(t); _orig.Add(""); _cur = _list.Count - 1; }
+        else _list[_cur] = t;
+        if (_isDefault.IsChecked == true) _defIx = _cur;
+        else if (_defIx == _cur) _defIx = -1;
+        Ok = true;
+        FillList();
+        Say((isNew ? "등록 «" : "고침 «") + t.Name + "»" + (_defIx == _cur ? " · 기본" : ""), false);
     }
 
-    private void AddType()
+    /// <summary>[새 횡단 등록] 칸을 처음 값으로 비운다 — [저장]을 눌러야 목록에 오른다.</summary>
+    private void NewType()
     {
-        if (!Store()) return;
-        var t = _list[_cur].Clone();
-        t.Name = FreeName();
-        _list.Add(t);
-        _orig.Add("");
-        _cur = _list.Count - 1;
-        FillPick();
+        _cur = -1;
+        _draft = Fresh(FreeName());
+        Say("새 횡단 — 값을 넣고 [저장]", false);
+        FillList();
         Load();
         _name.Focus();
         _name.SelectAll();
     }
 
-    private void DelType()
+    private void DelType(int ix)
     {
-        if (_list.Count <= 1) { _state.Text = "횡단은 하나 이상 있어야 함"; return; }
-        _list.RemoveAt(_cur);
-        _orig.RemoveAt(_cur);
-        if (_defIx == _cur) _defIx = -1; else if (_defIx > _cur) _defIx--;
-        _cur = Math.Min(_cur, _list.Count - 1);
-        FillPick();
-        Load();
+        if (ix < 0 || ix >= _list.Count) return;
+        string gone = _list[ix].Name;
+        if (_cur == ix) { _draft = Read(); _cur = -1; }       // 칸의 값은 남겨 둔다(다시 [저장]하면 새 횡단으로)
+        else if (_cur > ix) _cur--;
+        _list.RemoveAt(ix);
+        _orig.RemoveAt(ix);
+        if (_defIx == ix) _defIx = -1; else if (_defIx > ix) _defIx--;
+        Ok = true;
+        FillList();
+        Say($"지움 «{gone}»", false);
     }
 
     private void Preview()
