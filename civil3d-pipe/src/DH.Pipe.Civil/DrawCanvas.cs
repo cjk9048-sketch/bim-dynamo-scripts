@@ -249,7 +249,8 @@ internal sealed class DrawCanvas : FrameworkElement
         foreach (var it in list.Items)
         {
             if (it.Kind != DrawKind.Text || string.IsNullOrEmpty(it.Text)) continue;
-            double size = it.H * k * 1.25;
+            // ★[JACK 1202 «확대 · 축소해도 라벨 크기는 고정»] 글씨는 창에 맞춘 크기 그대로 — 휠로 키워도 그림만 커진다
+            double size = it.H * k / _zoom * 1.25;
             if (!double.IsFinite(size) || size < 2.5 || size > 400) continue;     // 값이 이상하거나 점처럼 작은 글자는 뺀다
             size = Math.Max(size, it.Layer == TrenchSketch.Tag ? 7.5 : MinText);          // 넓거나 깊은 단면(하천 · 가시설)은 그림이 줄어 글자가 안 읽힌다 → 읽을 만한 크기로
             var (c, _) = StyleOf(it.Layer);

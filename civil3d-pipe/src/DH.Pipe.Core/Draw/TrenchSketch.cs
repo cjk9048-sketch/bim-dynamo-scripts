@@ -216,7 +216,9 @@ public static class TrenchSketch
         // ---- 이름표: 재료 안에 작게(지시선 없음)
         // ★[JACK 1201 «층 안의 라벨 때문에 가리는 층은 지시선으로 빼서 · 치수 글씨보다는 작게»]
         //   글이 들어갈 만큼 두꺼운 층은 안에, 얇은 층은 왼쪽 위로 지시선을 내어 차례로 적는다
-        double leadY = 1.6 * h, leadX = xa - 1.0 * h;
+        // ★[JACK 1202 «지시선이 크로스되면 헷갈려»] 위 층의 글이 위에 오게 한다 — 층 순서와 글 순서가 같으면 지시선이 서로 안 엇갈린다
+        int thinN = layers.Count(l => l.Thk < 1.25 * h);
+        double leadY = 1.6 * h + Math.Max(0, thinN - 1) * 1.35 * h, leadX = xa - 1.0 * h;
         foreach (var l in layers)
         {
             string lt = $"{l.Name} T={F(l.Thk)}" + (l.Vertical ? " · 수직" : "");
@@ -226,7 +228,7 @@ public static class TrenchSketch
             d.Poly(Lay.Leader, new[] { new P2(sx, zm), new P2(leadX + 1.2 * h, leadY + 0.3 * h), new P2(leadX, leadY + 0.3 * h) });
             d.Circle(Lay.Leader, sx, zm, 0.12 * h);
             d.Text(Lay.Leader, leadX - 0.3 * h, leadY, 0.78 * h, lt, 2);
-            leadY += 1.35 * h;
+            leadY -= 1.35 * h;
         }
         double upTop = -layTotal, upH = upTop - zt;
         // 가시설이면 버팀대와 겹치지 않게 아래쪽(관주위 바로 위)에 적는다

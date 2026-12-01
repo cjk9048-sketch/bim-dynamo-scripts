@@ -114,6 +114,29 @@ public class TrenchTypeTests
     }
 
     [Fact]
+    public void 얇은_층_지시선은_서로_안_엇갈림()
+    {
+        // 얇은 층 넷 → 지시선 넷. 위 층의 글이 위에 와야 선이 서로 안 엇갈린다(JACK 1202)
+        var t = Asp();
+        t.Layers.Clear();
+        foreach (string n in new[] { "표층", "중간층", "기층", "모래" }) t.Layers.Add(new PaveLayer { Name = n, Thk = 0.04, Vertical = true });
+        var (d, r) = TrenchSketch.Build(t, new Standards(), Cond);
+        Assert.True(r.Ok);
+        var leads = d.Items.Where(i => i.Kind == DrawKind.Poly && i.Layer == Lay.Leader && i.Pts.Count == 3).ToList();
+        Assert.Equal(4, leads.Count);
+        static double Cr(DH.Pipe.Core.Geom.P2 o, DH.Pipe.Core.Geom.P2 a, DH.Pipe.Core.Geom.P2 b) => (a.X - o.X) * (b.Y - o.Y) - (a.Y - o.Y) * (b.X - o.X);
+        for (int i = 0; i < leads.Count; i++)
+            for (int j = i + 1; j < leads.Count; j++)
+            {
+                var a = leads[i].Pts[0]; var b = leads[i].Pts[1]; var c = leads[j].Pts[0]; var e = leads[j].Pts[1];
+                bool cross = Cr(a, b, c) * Cr(a, b, e) < 0 && Cr(c, e, a) * Cr(c, e, b) < 0;
+                Assert.False(cross, $"지시선 {i} · {j} 엇갈림");
+                // 시작점(층)이 위면 글도 위
+                Assert.Equal(Math.Sign(a.Y - c.Y), Math.Sign(b.Y - e.Y));
+            }
+    }
+
+    [Fact]
     public void 예시_그림에_치수와_층_이름()
     {
         var (d, r) = TrenchSketch.Build(Asp(), new Standards(), Cond);
