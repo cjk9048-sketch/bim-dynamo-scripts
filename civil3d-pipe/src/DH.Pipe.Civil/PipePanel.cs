@@ -1089,14 +1089,15 @@ internal sealed class PipePanel : UserControl
             int i = (int)Math.Round(_slider.Value);
             var sample = i >= 0 && i < _secs.Count ? _secs[i] : null;
             double od = sample == null ? 0 : TableItems.Number(sample, TableItems.Od), cover = sample == null ? 0 : sample.L(Q.Cover);
-            var w = TrenchTypeWindow.ShowIt(now.Std, now.TrenchTypes, od, cover);
+            var w = TrenchTypeWindow.ShowIt(now.Std, now.TrenchTypes, now.DefaultTrenchType, od, cover);
             if (!w.Ok) return;
             using (doc.LockDocument())
             {
                 var route = PipeStore.Load(doc.Database, _routeData.AlignHandle);
                 if (route == null) { PipeCommands_Say("노선 없음 → [새로 고침]"); return; }
-                w.Base.ApplyTo(route.Std);
+                foreach (var m in route.Methods) if (m.TrenchType.Length > 0 && w.Renamed.TryGetValue(m.TrenchType, out string? nn)) m.TrenchType = nn;
                 route.TrenchTypes = w.Types;
+                route.DefaultTrenchType = w.DefaultName;
                 route.ApplyTrenchTypes();
                 PipeStore.Save(doc.Database, route);
             }

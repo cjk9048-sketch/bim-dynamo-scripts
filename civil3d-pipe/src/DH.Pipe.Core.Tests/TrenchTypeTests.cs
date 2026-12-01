@@ -104,6 +104,6 @@ public class TrenchTypeTests
         Assert.Contains("1 : 0.3", texts);
         Assert.Contains("바닥폭 B = 0.70", texts);
         Assert.Contains("토피 1.20", texts);
-        Assert.Contains("관 기초 0.10", texts);
+        Assert.Contains("관 하단 0.10", texts);
     }
 }

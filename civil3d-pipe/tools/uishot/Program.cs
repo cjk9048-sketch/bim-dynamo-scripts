@@ -130,7 +130,7 @@ internal static class Program
                 var tw = TrenchTypeWindow.Make(route.Std, types, t.Name);
                 Shot((FrameworkElement)tw.Content, 1560, 860, Path.Combine(outDir, $"trench_{types.IndexOf(t)}.png"), 1.5);
             }
-            var tw0 = TrenchTypeWindow.Make(route.Std, types);
+            var tw0 = TrenchTypeWindow.Make(route.Std, new List<TrenchType>());
             Shot((FrameworkElement)tw0.Content, 1560, 860, Path.Combine(outDir, "trench_base.png"), 1.5);
 
             var r2 = PipeJson.Clone(route);

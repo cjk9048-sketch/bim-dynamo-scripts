@@ -24,6 +24,8 @@ public sealed class DrawItem
     public int VAlign { get; set; }
     /// <summary>채움 무늬: SOLID · SAND · GRAVEL · CONC.</summary>
     public string Pattern { get; set; } = "";
+    /// <summary>배경(하늘 · 끝없는 땅)이라 그림 범위를 잴 때 빼는 것.</summary>
+    public bool Backdrop { get; set; }
     /// <summary>채움 안의 구멍(관) — 원 목록 (x, y, r).</summary>
     public List<(double X, double Y, double R)> Holes { get; set; } = new();
 }
@@ -115,7 +117,7 @@ public sealed class DrawList
             var it = new DrawItem
             {
                 Kind = o.Kind, Layer = o.Layer, Closed = o.Closed, R = o.R, Text = o.Text, H = o.H, Rot = o.Rot,
-                Align = o.Align, VAlign = o.VAlign, Pattern = o.Pattern,
+                Align = o.Align, VAlign = o.VAlign, Pattern = o.Pattern, Backdrop = o.Backdrop,
             };
             foreach (var p in o.Pts) it.Pts.Add(new P2(p.X + dx, p.Y + dy));
             foreach (var h in o.Holes) it.Holes.Add((h.X + dx, h.Y + dy, h.R));
@@ -136,6 +138,7 @@ public sealed class DrawList
         }
         foreach (var it in Items)
         {
+            if (it.Backdrop) continue;
             if (it.Kind == DrawKind.Circle) { Put(it.Pts[0].X - it.R, it.Pts[0].Y - it.R); Put(it.Pts[0].X + it.R, it.Pts[0].Y + it.R); continue; }
             if (it.Kind == DrawKind.Text)
             {

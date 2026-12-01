@@ -34,7 +34,7 @@ internal sealed class DrawCanvas : FrameworkElement
         [Lay.Table] = (Color.FromRgb(0x00, 0x8A, 0x3A), false),
         [Lay.Hatch] = (Color.FromRgb(0xB4, 0xB4, 0xB4), false),
         [Lay.Pave] = (Color.FromRgb(0x80, 0x80, 0x80), false),
-        [Lay.Dim] = (Color.FromRgb(0xC8, 0x28, 0x28), false),
+        [Lay.Dim] = (Color.FromRgb(0x1D, 0x56, 0x8C), false),          // 치수 = 짙은 청색(JACK 1201 «치수에 붉은 계열은 쓰지 마»)
         [Lay.Warn] = (Color.FromRgb(0xB0, 0x30, 0x28), false),
         [Lay.Title] = (Color.FromRgb(0x00, 0x48, 0x4E), false),
         [TrenchSketch.Tag] = (Color.FromRgb(0x3A, 0x45, 0x48), false),
@@ -47,7 +47,7 @@ internal sealed class DrawCanvas : FrameworkElement
     private static readonly Dictionary<string, Color> DarkColors = new()
     {
         [Lay.Ground] = Color.FromRgb(0xFF, 0x76, 0x66), [Lay.Trench] = Color.FromRgb(0x3F, 0xE0, 0x8A), [Lay.Pipe] = Color.FromRgb(0x3B, 0xCD, 0xEB),
-        [Lay.Text] = PipeUi.InkColor, [Lay.Leader] = PipeUi.InkColor, [Lay.Dim] = Color.FromRgb(0xFF, 0x9C, 0x8C), [Lay.Title] = PipeUi.AccentColor,
+        [Lay.Text] = PipeUi.InkColor, [Lay.Leader] = PipeUi.InkColor, [Lay.Dim] = Color.FromRgb(0x8F, 0xC8, 0xF4), [Lay.Title] = PipeUi.AccentColor,
         [Lay.Hatch] = Color.FromRgb(0x7C, 0x80, 0x84), [Lay.Pave] = Color.FromRgb(0x6C, 0x70, 0x74), [Lay.Strata] = Color.FromRgb(0xA0, 0xA6, 0xAB),
         [Lay.Warn] = Color.FromRgb(0xFF, 0x8A, 0x7C), [TrenchSketch.Steel] = Color.FromRgb(0x3A, 0x44, 0x54),
     };
@@ -63,80 +63,114 @@ internal sealed class DrawCanvas : FrameworkElement
     // ---------------------------------------------------------------- 질감(재료 무늬) — «T:종류[:짙기]»
     private static readonly Dictionary<string, Brush> _tex = new();
 
-    /// <summary>재료 질감 붓: 바탕색 위에 작은 무늬를 깐 타일. 짙기(alpha)가 낮으면 흰 바탕과 섞어 옅게.</summary>
-    private static Brush Texture(string key)
+    /// <summary>
+    /// 재료 질감 붓(JACK 1201 «부지정지 애드인처럼 질감이 나게») — 바탕색 위에 골재 알갱이 · 빗금을 흩뿌린 타일.
+    /// 짙기(alpha)가 낮으면 창 바탕색과 섞어 옅게(터파기 밖에 남는 포장).
+    /// </summary>
+    private static Brush Texture(string key, bool dark)
     {
-        if (_tex.TryGetValue(key, out var hit)) return hit;
+        string ck = key + (dark ? "|D" : "|L");
+        if (_tex.TryGetValue(ck, out var hit)) return hit;
         var p = key.Split(':');
         string kind = p.Length > 1 ? p[1] : "";
         double alpha = p.Length > 2 && double.TryParse(p[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double a) ? Math.Clamp(a, 0.1, 1) : 1;
-        Color Mix(uint rgb) { byte r = (byte)(rgb >> 16), g = (byte)(rgb >> 8), b = (byte)rgb; return Color.FromRgb((byte)(255 - (255 - r) * alpha), (byte)(255 - (255 - g) * alpha), (byte)(255 - (255 - b) * alpha)); }
-        (uint Bg, uint Fg, string Mark) = kind switch
+        _ = dark;
+        Color to = Colors.White;
+        Color Mix(uint rgb) { byte r = (byte)(rgb >> 16), g = (byte)(rgb >> 8), b = (byte)rgb; return Color.FromRgb((byte)(to.R + (r - to.R) * alpha), (byte)(to.G + (g - to.G) * alpha), (byte)(to.B + (b - to.B) * alpha)); }
+        // 바탕 · 알갱이(개수 · 반지름 범위 · 색들) · 빗금(간격 · 색) · 무늬
+        (uint Bg, int N, double R0, double R1, uint[] Dots, double Hatch, uint HatchC, string Extra) = kind switch
         {
-            "ASP1" => (0x7B8083u, 0x5E6367u, "dots"),
-            "ASP2" => (0x9DA2A5u, 0x7C8185u, "dots"),
-            "CONC" => (0xD3D7DAu, 0x9AA1A6u, "tri"),
-            "BLOCK" => (0xD2B4A6u, 0xA8887Au, "brick"),
-            "SAND" => (0xF4E9C4u, 0xCDBB82u, "fine"),
-            "BED" => (0xEAD79Fu, 0xBFA968u, "fine"),
-            "GRAVEL" => (0xD9CBA9u, 0x9C8C66u, "stone"),
-            "FROST" => (0xCFD3BFu, 0x8F9678u, "stone2"),
-            "SOIL" => (0xECE4D6u, 0xB9AA92u, "hatch"),
-            "NATIVE" => (0xF3EFE7u, 0xD2C8B6u, "hatch2"),
-            "STEEL" => (0x8E99AAu, 0xB9C2CFu, "shine"),
-            "WOOD" => (0xC39A66u, 0x9A7445u, "grain"),
-            _ => (0xE6E6E6u, 0xC0C0C0u, "fine"),
+            "ASP1" => (0x2E2E32u, 150, 0.35, 1.0, new[] { 0x8E8E92u, 0xC9C9CCu, 0x5A5A5Eu }, 0.0, 0u, ""),
+            "ASP2" => (0x3C3C41u, 95, 0.6, 1.7, new[] { 0x9A9A9Eu, 0xD0D0D2u, 0x6A6A6Eu }, 0.0, 0u, ""),
+            "GRAVEL" => (0x8A8A88u, 55, 1.0, 2.8, new[] { 0xB8B8B4u, 0xD6D6D0u, 0x6E6E6Cu }, 0.0, 0u, "oval"),
+            "FROST" => (0xA6A391u, 38, 1.3, 3.4, new[] { 0xCFCBB8u, 0x7F7C6Cu, 0xE0DCCAu }, 0.0, 0u, "oval"),
+            "CONC" => (0xC6CACDu, 34, 0.45, 1.1, new[] { 0x9EA3A8u, 0xE4E7E9u }, 0.0, 0u, "tri"),
+            "BLOCK" => (0xC9A696u, 20, 0.4, 0.8, new[] { 0xA8887Au }, 0.0, 0u, "brick"),
+            "SAND" => (0xEAD9A6u, 130, 0.3, 0.75, new[] { 0xC4AE6Eu, 0xF6ECC8u, 0xB59C58u }, 0.0, 0u, ""),
+            "BED" => (0xDCC27Eu, 130, 0.3, 0.8, new[] { 0xB89B50u, 0xF0DFA6u }, 0.0, 0u, ""),
+            "SOIL" => (0xE6D6B8u, 46, 0.35, 0.9, new[] { 0xB9A583u, 0x9A8766u }, 11.0, 0xC2AF8Eu, ""),
+            "NATIVE" => (0xE9DEC8u, 22, 0.35, 0.8, new[] { 0xBFAE90u }, 8.0, 0xCDBD9Eu, ""),
+            "STEEL" => (0x8E99AAu, 0, 0.0, 0.0, new[] { 0xB9C2CFu }, 9.0, 0xB4BECCu, ""),
+            "WOOD" => (0xC39A66u, 0, 0.0, 0.0, new[] { 0x9A7445u }, 0.0, 0u, "grain"),
+            _ => (0xE6E6E6u, 30, 0.4, 0.8, new[] { 0xC0C0C0u }, 0.0, 0u, ""),
         };
-        const double T = 16;
+        const double T = 64;
+        var rnd = new Random(kind.GetHashCode(StringComparison.Ordinal) & 0x7FFF);
+        int seed = 0; foreach (char ch in kind) seed = seed * 31 + ch;
+        rnd = new Random(seed);
         var g = new DrawingGroup();
         using (var dc = g.Open())
         {
             dc.DrawRectangle(new SolidColorBrush(Mix(Bg)), null, new Rect(0, 0, T, T));
-            var fg = new SolidColorBrush(Mix(Fg));
-            var pen = new Pen(fg, 0.9);
-            switch (Mark)
+            if (Hatch > 0)
             {
-                case "dots":
-                    foreach (var (x, y, r) in new[] { (3.0, 4.0, 0.9), (11.0, 2.5, 0.7), (7.5, 9.0, 1.0), (13.5, 12.0, 0.8), (2.5, 13.0, 0.7) }) dc.DrawEllipse(fg, null, new Point(x, y), r, r);
-                    break;
-                case "fine":
-                    foreach (var (x, y) in new[] { (2.0, 3.0), (9.0, 1.5), (13.0, 6.0), (5.5, 8.0), (11.0, 11.5), (3.0, 13.5), (15.0, 14.0) }) dc.DrawEllipse(fg, null, new Point(x, y), 0.55, 0.55);
-                    break;
-                case "tri":
-                    foreach (var (x, y) in new[] { (4.0, 4.0), (12.0, 11.0) })
-                    {
-                        var sg = new StreamGeometry();
-                        using (var c = sg.Open()) { c.BeginFigure(new Point(x, y - 1.8), false, true); c.LineTo(new Point(x + 1.8, y + 1.4), true, false); c.LineTo(new Point(x - 1.8, y + 1.4), true, false); }
-                        dc.DrawGeometry(null, pen, sg);
-                    }
-                    dc.DrawEllipse(fg, null, new Point(11, 3), 0.6, 0.6); dc.DrawEllipse(fg, null, new Point(4, 12), 0.6, 0.6);
-                    break;
-                case "stone":
-                    dc.DrawEllipse(null, pen, new Point(4, 4.5), 2.4, 1.8); dc.DrawEllipse(null, pen, new Point(11.5, 11), 2.6, 1.9); dc.DrawEllipse(fg, null, new Point(12, 3.5), 0.8, 0.8); dc.DrawEllipse(fg, null, new Point(4, 12.5), 0.8, 0.8);
-                    break;
-                case "stone2":
-                    dc.DrawEllipse(null, pen, new Point(5, 5), 3.2, 2.4); dc.DrawEllipse(null, pen, new Point(12, 12), 2.0, 1.5); dc.DrawEllipse(fg, null, new Point(12.5, 4), 0.6, 0.6);
-                    break;
-                case "hatch":
-                    dc.DrawLine(pen, new Point(2, 6), new Point(5, 3)); dc.DrawLine(pen, new Point(10, 13), new Point(13, 10)); dc.DrawEllipse(fg, null, new Point(12, 4), 0.5, 0.5); dc.DrawEllipse(fg, null, new Point(4, 12), 0.5, 0.5);
-                    break;
-                case "hatch2":
-                    dc.DrawLine(pen, new Point(0, 16), new Point(16, 0));
-                    break;
-                case "brick":
-                    dc.DrawLine(pen, new Point(0, 8), new Point(16, 8)); dc.DrawLine(pen, new Point(8, 0), new Point(8, 8)); dc.DrawLine(pen, new Point(0, 8), new Point(0, 16)); dc.DrawLine(pen, new Point(0, 0.4), new Point(16, 0.4));
-                    break;
-                case "shine":
-                    dc.DrawLine(new Pen(fg, 1.2), new Point(0, 12), new Point(12, 0));
-                    break;
-                case "grain":
-                    dc.DrawLine(pen, new Point(0, 5), new Point(16, 5)); dc.DrawLine(pen, new Point(0, 11), new Point(16, 11));
-                    break;
+                var hp = new Pen(new SolidColorBrush(Mix(HatchC)), 0.8);
+                dc.PushClip(new RectangleGeometry(new Rect(0, 0, T, T)));
+                for (double q = -T; q < T; q += Hatch) dc.DrawLine(hp, new Point(q, T), new Point(q + T, 0));
+                dc.Pop();
             }
+            var brushes = Dots.Select(c => (Brush)new SolidColorBrush(Mix(c))).ToArray();
+            for (int i = 0; i < N; i++)
+            {
+                double r = R0 + rnd.NextDouble() * (R1 - R0), x = r + rnd.NextDouble() * (T - 2 * r), y = r + rnd.NextDouble() * (T - 2 * r);
+                var br0 = brushes[rnd.Next(brushes.Length)];
+                if (Extra == "oval") { double ry = r * (0.55 + rnd.NextDouble() * 0.35); dc.PushTransform(new RotateTransform(rnd.NextDouble() * 180, x, y)); dc.DrawEllipse(br0, null, new Point(x, y), r, ry); dc.Pop(); }
+                else dc.DrawEllipse(br0, null, new Point(x, y), r, r);
+            }
+            var pen = new Pen(new SolidColorBrush(Mix(Dots[0])), 0.9);
+            if (Extra == "tri")
+                for (int i = 0; i < 7; i++)
+                {
+                    double x = 4 + rnd.NextDouble() * (T - 8), y = 4 + rnd.NextDouble() * (T - 8), q = 1.6 + rnd.NextDouble() * 1.2;
+                    var sg = new StreamGeometry();
+                    using (var c = sg.Open()) { c.BeginFigure(new Point(x, y - q), false, true); c.LineTo(new Point(x + q, y + q * 0.8), true, false); c.LineTo(new Point(x - q, y + q * 0.8), true, false); }
+                    dc.DrawGeometry(null, pen, sg);
+                }
+            else if (Extra == "brick")
+            {
+                for (double y = 0; y < T; y += 16) { dc.DrawLine(pen, new Point(0, y + 0.4), new Point(T, y + 0.4)); for (double x = ((int)(y / 16) % 2) * 16; x < T; x += 32) dc.DrawLine(pen, new Point(x + 0.4, y), new Point(x + 0.4, y + 16)); }
+            }
+            else if (Extra == "grain")
+                for (double y = 5; y < T; y += 9) dc.DrawLine(pen, new Point(0, y), new Point(T, y + 1.5));
         }
         var br = new DrawingBrush(g) { TileMode = TileMode.Tile, Viewport = new Rect(0, 0, T, T), ViewportUnits = BrushMappingMode.Absolute, Viewbox = new Rect(0, 0, T, T), ViewboxUnits = BrushMappingMode.Absolute, Stretch = Stretch.None };
         br.Freeze();
-        return _tex[key] = br;
+        return _tex[ck] = br;
+    }
+
+    // ---------------------------------------------------------------- 확대 · 축소 · 옮기기(작성기의 예시 그림)
+    private double _zoom = 1, _panX, _panY;
+    private Point _down;
+    private bool _drag;
+
+    /// <summary>휠 = 확대 · 축소 · 끌기(왼쪽 · 휠 단추) = 옮기기 · 두 번 누르기 = 맞춤(JACK 1201 «예시 이미지 확대 축소»).</summary>
+    internal bool Interactive
+    {
+        set
+        {
+            if (!value) return;
+            ClipToBounds = true;
+            MouseWheel += (_, e) =>
+            {
+                var p = e.GetPosition(this);
+                double z = Math.Clamp(_zoom * (e.Delta > 0 ? 1.25 : 0.8), 0.5, 20), k = z / _zoom;
+                _panX = p.X - (p.X - _panX) * k; _panY = p.Y - (p.Y - _panY) * k; _zoom = z;
+                InvalidateVisual();
+            };
+            MouseDown += (_, e) =>
+            {
+                if (e.ChangedButton == System.Windows.Input.MouseButton.Left && e.ClickCount == 2) { _zoom = 1; _panX = _panY = 0; InvalidateVisual(); return; }
+                if (e.ChangedButton is System.Windows.Input.MouseButton.Left or System.Windows.Input.MouseButton.Middle) { _down = e.GetPosition(this); _drag = true; CaptureMouse(); }
+            };
+            MouseMove += (_, e) =>
+            {
+                if (!_drag) return;
+                var p = e.GetPosition(this);
+                _panX += p.X - _down.X; _panY += p.Y - _down.Y; _down = p;
+                InvalidateVisual();
+            };
+            MouseUp += (_, _) => { if (_drag) { _drag = false; ReleaseMouseCapture(); } };
+        }
     }
 
     private static readonly Brush TagBack = Frozen(Color.FromArgb(0xC8, 0xFF, 0xFF, 0xFF));
@@ -165,6 +199,8 @@ internal sealed class DrawCanvas : FrameworkElement
         const double pad = 6;
         double k = Math.Min((w - 2 * pad) / bw, (h - 2 * pad) / bh);
         double ox = pad + ((w - 2 * pad) - bw * k) * 0.5, oy = pad + ((h - 2 * pad) - bh * k) * 0.5;
+        // 확대 · 옮기기(기본 = 창에 맞춤)
+        ox = _panX + ox * _zoom; oy = _panY + oy * _zoom; k *= _zoom;
         Point P(double x, double y) => new(ox + (x - x0) * k, oy + (y1 - y) * k);
         double dpi = 1.0;
         try { dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip; } catch { }
@@ -179,7 +215,15 @@ internal sealed class DrawCanvas : FrameworkElement
                 g.BeginFigure(P(it.Pts[0].X, it.Pts[0].Y), true, true);
                 for (int i = 1; i < it.Pts.Count; i++) g.LineTo(P(it.Pts[i].X, it.Pts[i].Y), true, false);
             }
-            Brush br = it.Pattern.StartsWith("T:") ? Texture(it.Pattern) : it.Pattern.StartsWith('#') && it.Pattern.Length == 7 && int.TryParse(it.Pattern.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb)
+            if (it.Pattern == "SKY")
+            {
+                // 하늘: 창 위 끝(짙은 하늘색) → 지표(옅은 색) — 창 크기 · 확대와 관계없이 지표 위를 다 채운다
+                double yh = P(0, 0).Y;
+                var sky = new LinearGradientBrush(Color.FromRgb(0x9C, 0xC8, 0xEE), Color.FromRgb(0xEA, 0xF4, 0xFB), new Point(0, Math.Min(0, yh - 1)), new Point(0, yh)) { MappingMode = BrushMappingMode.Absolute };
+                dc.DrawRectangle(sky, null, new Rect(0, 0, w, Math.Max(0, Math.Min(h, yh))));
+                continue;
+            }
+            Brush br = it.Pattern.StartsWith("T:") ? Texture(it.Pattern, Dark) : it.Pattern.StartsWith('#') && it.Pattern.Length == 7 && int.TryParse(it.Pattern.AsSpan(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb)
                 ? new SolidColorBrush(Color.FromRgb((byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb))     // «#RRGGBB» = 그 색(지층 창의 층 띠)
                 : it.Pattern switch
             {

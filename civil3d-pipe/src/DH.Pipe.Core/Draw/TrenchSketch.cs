@@ -97,8 +97,16 @@ public static class TrenchSketch
 
         // ---- 바탕: 원지반 + 남는 포장(옅게)
         P2[] Box(double x0, double y0, double x1, double y1) => new[] { new P2(x0, y0), new P2(x1, y0), new P2(x1, y1), new P2(x0, y1) };
-        d.Fill(Lay.Hatch, Box(xa, zFloor, xb, -layTotal), Tex("NATIVE"));
-        foreach (var l in layers) d.Fill(Lay.Pave, Box(xa, -(l.Top + l.Thk), xb, -l.Top), Tex(LayerTex(l.Name), 0.5));
+        // ★[JACK 1201 «검은 바탕 없이 — 창 크기와 관계없이 빈 곳은 땅으로 · 지표 위는 하늘로»] 배경은 끝없이 넓게 깐다(그림 범위에는 안 넣는다)
+        const double Far = 400;
+        d.Fill(Lay.Hatch, Box(-Far, 0, Far, Far), "SKY").Backdrop = true;
+        d.Fill(Lay.Hatch, Box(-Far, -Far, Far, -layTotal), Tex("NATIVE")).Backdrop = true;
+        foreach (var l in layers) d.Fill(Lay.Pave, Box(-Far, -(l.Top + l.Thk), Far, -l.Top), Tex(LayerTex(l.Name), 0.55)).Backdrop = true;
+        foreach (var l in layers)
+        {
+            var edge = new DrawItem { Kind = DrawKind.Line, Layer = Lay.Pave, Backdrop = true, Pts = { new P2(-Far, -(l.Top + l.Thk)), new P2(Far, -(l.Top + l.Thk)) } };
+            d.Items.Add(edge);
+        }
 
         // ---- 터파기 속: 되메우기 → 층 → 보호공
         foreach (string key in new[] { Q.Upper, Q.Zone, Q.Bed })
@@ -128,13 +136,13 @@ public static class TrenchSketch
             }
 
         // ---- 선: 지반 · 터파기 · 지층 · 관
-        d.Line(Lay.Ground, xa, 0, xb, 0);
+        d.Items.Add(new DrawItem { Kind = DrawKind.Line, Layer = Lay.Ground, Backdrop = true, Pts = { new P2(-Far, 0), new P2(Far, 0) } });
         foreach (var l in r.Lines)
         {
             if (l.Key == "TRENCH") d.Poly(Lay.Trench, l.Pts);
             else if (l.Key is "STRATA1" or "STRATA2")
             {
-                d.Line(Lay.Strata, xa, l.Pts[0].Y, xb, l.Pts[0].Y);
+                d.Items.Add(new DrawItem { Kind = DrawKind.Line, Layer = Lay.Strata, Backdrop = true, Pts = { new P2(-Far, l.Pts[0].Y), new P2(Far, l.Pts[0].Y) } });
                 d.Text(Lay.Strata, xa + 0.4 * h, l.Pts[0].Y + 0.3 * h, 0.8 * h, l.Label);
             }
         }
@@ -206,13 +214,19 @@ public static class TrenchSketch
         }
 
         // ---- 이름표: 재료 안에 작게(지시선 없음)
-        // 얇은 층이 잇달아 있으면 글이 위아래로 붙는다 → 얇은 층은 좌우로 번갈아 적는다
-        int thin = 0;
+        // ★[JACK 1201 «층 안의 라벨 때문에 가리는 층은 지시선으로 빼서 · 치수 글씨보다는 작게»]
+        //   글이 들어갈 만큼 두꺼운 층은 안에, 얇은 층은 왼쪽 위로 지시선을 내어 차례로 적는다
+        double leadY = 1.6 * h, leadX = xa - 1.0 * h;
         foreach (var l in layers)
         {
-            double lx = 0;
-            if (l.Thk < 1.3 * h) { lx = (thin % 2 == 0 ? -1 : 1) * Math.Min(tw, B + 2 * wt + (tw - B)) * 0.24; thin++; }
-            d.Text(Tag, lx, -(l.Top + l.Thk / 2), Math.Min(0.8 * h, l.Thk * 0.72), $"{l.Name} T={F(l.Thk)}" + (l.Vertical ? " · 수직" : ""), 1, 0, 1);
+            string lt = $"{l.Name} T={F(l.Thk)}" + (l.Vertical ? " · 수직" : "");
+            double zm = -(l.Top + l.Thk / 2);
+            if (l.Thk >= 1.25 * h) { d.Text(Tag, 0, zm, 0.72 * h, lt, 1, 0, 1); continue; }
+            double sx = Math.Max(r.XLeft + 0.6 * h, -tw / 2 + 0.6 * h);
+            d.Poly(Lay.Leader, new[] { new P2(sx, zm), new P2(leadX + 1.2 * h, leadY + 0.3 * h), new P2(leadX, leadY + 0.3 * h) });
+            d.Circle(Lay.Leader, sx, zm, 0.12 * h);
+            d.Text(Lay.Leader, leadX - 0.3 * h, leadY, 0.78 * h, lt, 2);
+            leadY += 1.35 * h;
         }
         double upTop = -layTotal, upH = upTop - zt;
         // 가시설이면 버팀대와 겹치지 않게 아래쪽(관주위 바로 위)에 적는다
@@ -242,15 +256,14 @@ public static class TrenchSketch
         d.Text(Lay.Dim, 0, y1 - 1.35 * h, h, "D " + N(od), 1);
         DimH(d, xbL, xbR, y2, "바닥폭 B = " + F(B), h);
         // ---- 치수: 위(윗폭 · 절단 여유) — 절단 여유 값은 바깥쪽에
-        double yTop = 4.4 * h;
+        double yTop = 4.4 * h + Math.Max(0, layers.Count(l => l.Thk < 1.25 * h) - 2) * 1.35 * h;
         DimH(d, -tw / 2, tw / 2, yTop, "윗폭 " + F(tw), h);
         double cutE = -tw / 2 - r.XLeft;
         if (cutE > 0.02)
         {
             DimH(d, r.XLeft, -tw / 2, yTop, "", h);
             DimH(d, tw / 2, r.XRight, yTop, "", h);
-            d.Text(Lay.Dim, r.XLeft - 0.6 * h, yTop - 0.4 * h, h, "절단 여유 " + F(cutE), 2);
-            d.Text(Lay.Dim, r.XRight + 0.6 * h, yTop - 0.4 * h, h, F(cutE));
+            d.Text(Lay.Dim, r.XRight + 0.6 * h, yTop - 0.4 * h, h, "절단 여유 " + F(cutE));
         }
         // ---- 치수: 오른쪽(토피 · 깊이) — 긴 치수라 글을 세워 적는다
         double cA = xb + 1.6 * h, cB = cA + 3.0 * h;
@@ -259,8 +272,8 @@ public static class TrenchSketch
         // ---- 치수: 왼쪽(관주위 위 · 관 기초 · 근입) — 짧은 치수라 글을 눕혀 선 왼쪽에, 서로 안 겹치게 민다
         double cL = xa - 1.6 * h, lastY = double.MaxValue;
         var shorts = new List<(double Z0, double Z1, string Text)>();
-        if (zt - zTopP > 0.005) shorts.Add((zTopP, zt, "관주위 위 " + F(zt - zTopP)));
-        if (zLow - zBot > 0.005) shorts.Add((zBot, zLow, "관 기초 " + F(zLow - zBot)));
+        if (zt - zTopP > 0.005) shorts.Add((zTopP, zt, "관 상단 " + F(zt - zTopP)));
+        if (zLow - zBot > 0.005) shorts.Add((zBot, zLow, "관 하단 " + F(zLow - zBot)));
         if (shore && emb > 0.05) shorts.Add((zBot - emb, zBot, "근입 " + F(emb)));
         foreach (var (z0, z1, text) in shorts.OrderByDescending(q => q.Z1))
         {

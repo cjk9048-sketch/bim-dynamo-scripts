@@ -91,39 +91,46 @@ internal sealed class NumBox : DockPanel
 }
 
 /// <summary>
-/// ★[JACK 1201 «터파기 횡단 작성기 — 유형별 횡단을 작성 · 구배 · 위아래 화살표 · 예시 그림에 치수 · 포장 층을 더하고 빼기 · 층 이름 ·
-///   가시설 체크(구배 0 · 수직 · 종류 선택) · 관보호공» → «창을 넓게: 옵션 두 줄 + 뷰 하나 · 층 단추는 옆으로 · 그림 조건은 뷰 안에 · 평면 구역을 따름은 뺌»]
-/// «기본»(노선 전체의 기준값) + 이름 붙인 유형들. 값을 고치면 오른쪽 표준횡단이 치수와 함께 바로 바뀐다.
-/// 여기서 저장한 유형을 [터파기 구간 설정] 창에서 구간마다 지정한다. 가시설 유형의 모양은 뒤에 3D 모형의 바탕이 된다.
+/// ★[JACK 1201 «터파기 횡단 작성기» → «유형 자체에 방식을 다 넣어(Open Cut · 가시설들) · 유형 옆에 "기본으로 지정" 체크 · 횡단 이름 ·
+///   "터파기 횡단 설정"은 유형에 따라 항목이 바뀌게 · 가시설 체크 · 종류는 뺌»]
+/// 횡단 = 이름 붙인 표준횡단 한 벌(유형 = 터파기 방식). 하나를 «기본»으로 지정하면 구간을 안 정한 곳에 쓰인다.
+/// 값을 고치면 오른쪽 그림이 치수와 함께 바로 바뀐다. 가시설 유형의 모양은 뒤에 3D 모형의 바탕이 된다.
 /// </summary>
 internal sealed class TrenchTypeWindow : Window
 {
+    private const string BaseName = "기본";
     private readonly Standards _std;
-    private readonly List<TrenchType> _list = new();        // [0] = 기본(노선 전체)
-    private readonly ComboBox _pick = Combo(200);
-    private readonly TextBox _name = new() { Width = 200, Height = 28, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6) };
+    private readonly List<TrenchType> _list = new();
+    /// <summary>창을 열 때의 이름(목록과 같은 순서 · 새로 만든 것은 "") — 이름이 바뀐 횡단을 쓰던 구간을 따라 고치는 데 쓴다.</summary>
+    private readonly List<string> _orig = new();
+    private int _defIx = -1;
+    private readonly ComboBox _pick = Combo(190);
+    private readonly ComboBox _kind = Combo(150);
+    private readonly CheckBox _isDefault = new() { Content = "기본으로 지정", Foreground = PipeUi.Ink, Margin = new Thickness(2, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center, ToolTip = "구간을 따로 안 정한 곳에 쓰는 횡단 — 하나만 지정됨" };
+    private readonly TextBox _name = new() { Width = 190, Height = 28, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6) };
     private readonly Dictionary<string, NumBox> _num = new();
-    private readonly CheckBox _shore = new() { Content = "가시설(수직 터파기)", Foreground = PipeUi.Ink, Margin = new Thickness(0, 2, 10, 6), VerticalAlignment = VerticalAlignment.Center };
-    private readonly ComboBox _shoreKind = Combo(170);
+    private readonly Dictionary<string, FrameworkElement> _cell = new();
     private readonly ComboBox _surface = Combo(140);
     private readonly ComboBox _protect = Combo(190);
     private readonly StackPanel _layerRows = new();
     private readonly StackPanel _layerAdd = new() { Width = 118, Margin = new Thickness(8, 0, 0, 0) };
-    private readonly StackPanel _grpShore = new(), _grpPave = new(), _grpProtect = new();
+    private readonly StackPanel _grpPave = new(), _grpProtect = new();
     private readonly TextBlock _paveNote = PipeUi.Note("");
     private readonly List<PaveLayer> _layers = new();
     private readonly NumBox _od = new(0.05, 0.05, 5, 54), _cover = new(0.1, 0.1, 15, 54);
-    private readonly DrawCanvas _canvas = new() { MinHeight = 320, Dark = true };
+    private readonly DrawCanvas _canvas = new() { MinHeight = 320, Interactive = true };
     private readonly TextBlock _info = new() { Foreground = PipeUi.Ink, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
     private readonly TextBlock _state = new() { Foreground = PipeUi.Warn, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
-    private readonly double[] _keepSlope = { 1.2, 1.0, 1.0 };
     private int _cur;
     private bool _loading;
 
-    private static readonly MethodKind[] ShoreKinds = { MethodKind.ShoreSk, MethodKind.ShoreTs, MethodKind.HPile, MethodKind.SheetPile };
+    /// <summary>유형 = 터파기 방식(횡단을 그릴 수 있는 것 — 하천 횡단 · 추진은 구간에서 정한다).</summary>
+    private static readonly MethodKind[] Kinds = { MethodKind.Open, MethodKind.ShoreSk, MethodKind.ShoreTs, MethodKind.HPile, MethodKind.SheetPile };
     private static readonly SurfaceKind[] Surfaces = { SurfaceKind.Asphalt, SurfaceKind.Concrete, SurfaceKind.Block, SurfaceKind.Unpaved };
     private static readonly string[] SurfaceNames = { "아스콘 포장", "콘크리트 포장", "보도블록", "비포장(토사)" };
     private static readonly string[] SlopeKeys = { "SlopeSoil", "SlopeWr", "SlopeRock" };
+    /// <summary>새 횡단의 처음 구배(JACK 1201 «디폴트 기본 구배는 1:0.3»).</summary>
+    private const double DefaultSlope = 0.3;
     /// <summary>층 더하기 단추: 이름 · 처음 두께 · 수직 절단.</summary>
     private static readonly (string Name, double Thk, bool Vert)[] LayerKinds =
     {
@@ -132,60 +139,85 @@ internal sealed class TrenchTypeWindow : Window
     };
 
     internal bool Ok { get; private set; }
-    /// <summary>«기본»의 값(노선 기준값에 넣는다).</summary>
-    internal TrenchType Base => _list[0];
-    /// <summary>이름 붙인 유형들.</summary>
-    internal List<TrenchType> Types => _list.Skip(1).ToList();
-
-    internal static TrenchTypeWindow ShowIt(Standards std, IEnumerable<TrenchType> types, double od, double cover, string? open = null)
+    /// <summary>모든 횡단(기본으로 지정한 것 포함).</summary>
+    internal List<TrenchType> Types => _list.ToList();
+    /// <summary>기본으로 지정한 횡단의 이름(없으면 "").</summary>
+    internal string DefaultName => _defIx >= 0 && _defIx < _list.Count ? _list[_defIx].Name : "";
+    /// <summary>이름이 바뀐 횡단(옛 이름 → 새 이름) — 그 횡단을 쓰던 구간을 따라 고친다.</summary>
+    internal Dictionary<string, string> Renamed
     {
-        var w = new TrenchTypeWindow(std, types, od, cover, open);
+        get
+        {
+            var d = new Dictionary<string, string>();
+            for (int i = 0; i < _list.Count; i++) if (_orig[i].Length > 0 && _orig[i] != _list[i].Name) d[_orig[i]] = _list[i].Name;
+            return d;
+        }
+    }
+
+    internal static TrenchTypeWindow ShowIt(Standards std, IEnumerable<TrenchType> types, string defaultName, double od, double cover, string? open = null)
+    {
+        var w = new TrenchTypeWindow(std, types, defaultName, od, cover, open);
         AcadApp.ShowModalWindow(w);
         return w;
     }
 
     /// <summary>화면 밖 그리기 · 시험용(Civil 없이).</summary>
-    internal static TrenchTypeWindow Make(Standards std, IEnumerable<TrenchType> types, string? open = null) => new(std, types, 0, 0, open);
+    internal static TrenchTypeWindow Make(Standards std, IEnumerable<TrenchType> types, string? open = null, string defaultName = "") => new(std, types, defaultName, 0, 0, open);
 
     private static ComboBox Combo(double w) => new() { MinWidth = w, Height = 28, Margin = new Thickness(0, 0, 6, 6) };
     private static TextBlock Lab(string t) => PipeUi.Lab(t);
 
-    private TrenchTypeWindow(Standards std, IEnumerable<TrenchType> types, double od, double cover, string? open)
+    /// <summary>처음 값의 횡단 하나(Open Cut · 아스콘 · 구배 1:0.3).</summary>
+    private TrenchType Fresh(string name)
+    {
+        var t = TrenchType.From(_std, name);
+        t.SlopeSoil = t.SlopeWr = t.SlopeRock = DefaultSlope;
+        t.Surface = SurfaceKind.Asphalt;
+        t.Layers = PaveLayer.Defaults(SurfaceKind.Asphalt, _std);
+        return t;
+    }
+
+    private TrenchTypeWindow(Standards std, IEnumerable<TrenchType> types, string defaultName, double od, double cover, string? open)
     {
         _std = std.Clone();
-        _list.Add(TrenchType.From(_std, "기본"));
-        foreach (var t in types) _list.Add(t.Clone());
+        foreach (var t in types) { _list.Add(t.Clone()); _orig.Add(t.Name); }
+        if (_list.Count == 0) { _list.Add(Fresh(BaseName)); _orig.Add(""); _defIx = 0; }
+        else _defIx = defaultName.Length > 0 ? _list.FindIndex(x => x.Name == defaultName) : -1;
         _od.Value = od > 0.01 ? od : 0.3;
         _cover.Value = cover > 0.01 ? cover : 1.2;
         if (open != null) _cur = Math.Max(0, _list.FindIndex(x => x.Name == open));
+        else if (_defIx >= 0) _cur = _defIx;
 
         Width = 1560; Height = 860; MinWidth = 1180; MinHeight = 620;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
-        // ════ 옵션 첫 줄: 유형 · 터파기 꼴 · 관 보호공
+        // ════ 옵션 첫 줄: 횡단(목록 · 유형 · 이름) · 터파기 횡단 설정 · 관 보호공
         var colA = new StackPanel { Width = 336, Margin = new Thickness(0, 0, 8, 0) };
         var cType = new StackPanel();
-        cType.Children.Add(Row(Lab("유형"), _pick));
-        cType.Children.Add(Row(Lab("이름"), _name));
-        cType.Children.Add(Row(PipeUi.Btn("새 유형", "지금 값으로 새 유형을 만듦", AddType), PipeUi.Btn("지우기", "이 유형을 지움 — 쓰던 구간은 기본으로", DelType)));
-        colA.Children.Add(PipeUi.CardOf("유형", cType));
+        cType.Children.Add(Row(Lab("횡단 목록"), _pick));
+        cType.Children.Add(Row(PipeUi.Btn("새 횡단", "지금 값으로 새 횡단을 만듦", AddType), PipeUi.Btn("지우기", "이 횡단을 지움 — 쓰던 구간은 기본으로", DelType)));
+        foreach (var k in Kinds) _kind.Items.Add(MethodSpan.NameOf(k));
+        _kind.ToolTip = "터파기 방식 — 고른 방식에 따라 아래 «터파기 횡단 설정»의 항목이 바뀜";
+        cType.Children.Add(Row(Lab("유형"), _kind, _isDefault));
+        cType.Children.Add(Row(Lab("횡단 이름"), _name));
+        colA.Children.Add(PipeUi.CardOf("횡단", cType));
 
-        var cShape = new StackPanel();
-        foreach (var k in ShoreKinds) _shoreKind.Items.Add(MethodSpan.NameOf(k));
-        _shoreKind.SelectedIndex = 0;
-        _grpShore.Children.Add(_shore);
-        _grpShore.Children.Add(Row(Lab("종류"), _shoreKind));
-        _grpShore.Children.Add(Row(Lab("근입 깊이(m)"), Num("Embed", 0.5, 0, 20, "흙막이가 터파기 바닥 아래로 들어가는 깊이 — 0 = 기준값"), Lab("0 = 기준값")));
-        cShape.Children.Add(_grpShore);
+        // 유형에 따라 보이는 칸이 바뀐다: Open Cut = 구배 셋 · 흙막이 = 근입 깊이
         var g1 = new UniformGrid { Columns = 2 };
-        g1.Children.Add(Cell("관 옆 여유(m)", Num("Clearance", 0.05, 0, 5, "관 바깥에서 터파기 바닥 끝까지(한쪽)")));
-        g1.Children.Add(Cell("토사 구배 1 :", Num("SlopeSoil", 0.1, 0, 5, "굴착 구배(토사) — 0 = 수직")));
-        g1.Children.Add(Cell("풍화암 구배 1 :", Num("SlopeWr", 0.1, 0, 5, "굴착 구배(풍화암)")));
-        g1.Children.Add(Cell("연암 구배 1 :", Num("SlopeRock", 0.1, 0, 5, "굴착 구배(연암 · 보통암)")));
-        g1.Children.Add(Cell("관 기초 두께(m)", Num("Bedding", 0.05, 0, 2, "관 아래 모래부설 두께")));
-        g1.Children.Add(Cell("관주위 위(m)", Num("ZoneTop", 0.05, 0, 2, "관주위 되메우기(모래) 윗면 = 관 윗면 + 이 값")));
-        cShape.Children.Add(g1);
-        colA.Children.Add(PipeUi.CardOf("터파기 꼴 · 구배", cShape));
+        void Add(string key, string label, double step, double max, string tip)
+        {
+            var c = Cell(label, Num(key, step, 0, max, tip));
+            _cell[key] = c;
+            g1.Children.Add(c);
+        }
+        Add("Clearance", "관 옆 여유(m)", 0.05, 5, "관 바깥에서 터파기 바닥 끝까지(한쪽)");
+        Add("SlopeSoil", "토사 구배 1 :", 0.1, 5, "굴착 구배(토사) — 0 = 수직");
+        Add("SlopeWr", "풍화암 구배 1 :", 0.1, 5, "굴착 구배(풍화암)");
+        Add("SlopeRock", "연암 구배 1 :", 0.1, 5, "굴착 구배(연암 · 보통암)");
+        Add("Embed", "근입 깊이(m)", 0.5, 20, "흙막이가 터파기 바닥 아래로 들어가는 깊이 — 0 = 기준값");
+        Add("ZoneTop", "관 상단(m)", 0.05, 2, "관주위 되메우기(모래) 윗면 = 관 윗면 + 이 값");
+        Add("Bedding", "관 하단(m)", 0.05, 2, "관 아래 모래부설 두께");
+        colA.Children.Add(PipeUi.CardOf("터파기 횡단 설정", g1));
 
         foreach (var k in new[] { ProtectKind.None, ProtectKind.Full, ProtectKind.Half, ProtectKind.Slab }) _protect.Items.Add(Protect.NameOf(k));
         _grpProtect.Children.Add(_protect);
@@ -201,8 +233,7 @@ internal sealed class TrenchTypeWindow : Window
         _layerAdd.Children.Add(new TextBlock { Text = "층 더하기", Foreground = PipeUi.Sub, FontSize = 11, Margin = new Thickness(0, 0, 0, 4) });
         foreach (var (name, thk, vert) in LayerKinds)
         {
-            var b = new Button { Content = "+ " + name, Height = 25, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 0, 4), FontSize = 11.5, Foreground = PipeUi.Accent, HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "이 층을 맨 아래에 더함" };
-            b.Padding = new Thickness(10, 0, 8, 0);
+            var b = new Button { Content = "+ " + name, Height = 25, Padding = new Thickness(10, 0, 8, 0), Margin = new Thickness(0, 0, 0, 4), FontSize = 11.5, Foreground = PipeUi.Accent, HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "이 층을 맨 아래에 더함" };
             b.Click += (_, _) => { _layers.Add(new PaveLayer { Name = name == "직접 입력" ? "층" : name, Thk = thk, Vertical = vert && _layers.All(l => l.Vertical) }); FillLayers(); Preview(); };
             _layerAdd.Children.Add(b);
         }
@@ -218,15 +249,15 @@ internal sealed class TrenchTypeWindow : Window
         options.Children.Add(colB);
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = options };
 
-        // ════ 뷰: 그림 + 그 안의 조건(관 외경 · 토피) + m당 수량
+        // ════ 뷰: 그림(휠 = 확대 · 끌기 = 옮기기) + 그 안의 조건(관 외경 · 토피) + m당 수량
         var cond = new StackPanel { Orientation = Orientation.Horizontal };
         cond.Children.Add(Lab("관 외경(m)")); cond.Children.Add(_od);
         cond.Children.Add(Lab("토피(m)")); cond.Children.Add(_cover);
         var condBox = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(0xF0, 0x22, 0x24, 0x27)), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 7, 4, 1), Margin = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Child = cond,
-            ToolTip = "예시 그림의 조건 — 유형에 저장되지 않음(그림만 바뀜)",
+            Padding = new Thickness(10, 7, 4, 1), Margin = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Child = cond,
+            ToolTip = "예시 그림의 조건 — 횡단에 저장되지 않음(그림만 바뀜) · 그림: 휠 = 확대 · 축소 · 끌기 = 옮기기 · 두 번 누르기 = 맞춤",
         };
         var view = new Grid();
         view.Children.Add(_canvas);
@@ -240,7 +271,7 @@ internal sealed class TrenchTypeWindow : Window
         root.Children.Add(infoCard);
         root.Children.Add(PipeUi.Frame(view));
 
-        var ok = PipeUi.Btn("저장", "유형을 저장 — 구간에 지정한 유형은 단면 · 평면 테두리 · 수량이 바로 바뀜", () => { if (Store()) { Ok = true; Close(); } }, primary: true);
+        var ok = PipeUi.Btn("저장", "횡단을 저장 — 구간에 지정한 횡단은 단면 · 평면 테두리 · 수량이 바로 바뀜", () => { if (Store()) { Ok = true; Close(); } }, primary: true);
         var cancel = PipeUi.Btn("취소", "바꾸지 않고 닫기", Close);
         cancel.IsCancel = true;
         PipeUi.Shell(this, "터파기 횡단 작성기", "유형별 표준횡단 — 값을 고치면 그림 · 치수가 바로 바뀜", root, _state, cancel, ok);
@@ -255,8 +286,8 @@ internal sealed class TrenchTypeWindow : Window
             Load();
         };
         _name.LostFocus += (_, _) => { if (!_loading && Store()) FillPick(); };
-        _shore.Click += (_, _) => { ShoreSlopes(_shore.IsChecked == true); Shape(); Preview(); };
-        _shoreKind.SelectionChanged += (_, _) => { if (!_loading) Preview(); };
+        _kind.SelectionChanged += (_, _) => { if (!_loading) { Shape(); Preview(); } };
+        _isDefault.Click += (_, _) => SetDefault(_isDefault.IsChecked == true);
         _protect.SelectionChanged += (_, _) => { if (!_loading) { Shape(); Preview(); } };
         _surface.SelectionChanged += (_, _) =>
         {
@@ -304,10 +335,39 @@ internal sealed class TrenchTypeWindow : Window
         try
         {
             _pick.Items.Clear();
-            for (int i = 0; i < _list.Count; i++) _pick.Items.Add(i == 0 ? "기본(노선 전체)" : _list[i].Name);
+            for (int i = 0; i < _list.Count; i++) _pick.Items.Add(_list[i].Name + (i == _defIx ? "  ✓ 기본" : ""));
             _pick.SelectedIndex = Math.Clamp(_cur, 0, _list.Count - 1);
         }
         finally { _loading = false; }
+    }
+
+    /// <summary>아직 안 쓴 이름 «횡단 n».</summary>
+    private string FreeName()
+    {
+        for (int n = 1; ; n++) { string s = $"횡단 {n}"; if (_list.All(x => x.Name != s)) return s; }
+    }
+
+    /// <summary>«기본으로 지정»을 켜고 끈다 — 기본은 하나뿐이고 이름은 «기본»으로 고정된다.</summary>
+    private void SetDefault(bool on)
+    {
+        if (on)
+        {
+            // 앞서 기본이던 횡단은 제 이름을 얻는다
+            if (_defIx >= 0 && _defIx != _cur && _defIx < _list.Count) _list[_defIx].Name = FreeName();
+            int other = _list.FindIndex(x => x.Name == BaseName);
+            if (other >= 0 && other != _cur) _list[other].Name = FreeName();
+            _defIx = _cur;
+            _name.Text = BaseName;
+        }
+        else
+        {
+            if (_defIx == _cur) _defIx = -1;
+            _list[_cur].Name = "";
+            _name.Text = FreeName();
+        }
+        _name.IsEnabled = !on;
+        if (Store()) FillPick();
+        Preview();
     }
 
     private static Button Mini(string glyph, string tip, bool enabled, Action run)
@@ -355,57 +415,42 @@ internal sealed class TrenchTypeWindow : Window
         foreach (var l in _layers) { if (!l.Vertical) lead = false; else if (!lead) l.Vertical = false; }
     }
 
-    /// <summary>가시설을 켜면 구배 칸을 0 으로(JACK «구배 0 · 비활성»), 끄면 앞서 쓰던 값으로.</summary>
-    private void ShoreSlopes(bool on)
-    {
-        bool was = _loading;
-        _loading = true;
-        try
-        {
-            for (int i = 0; i < 3; i++)
-            {
-                if (on) { if (_num[SlopeKeys[i]].Value > 0) _keepSlope[i] = _num[SlopeKeys[i]].Value; _num[SlopeKeys[i]].Value = 0; }
-                else if (_num[SlopeKeys[i]].Value <= 0) _num[SlopeKeys[i]].Value = _keepSlope[i];
-            }
-        }
-        finally { _loading = was; }
-    }
+    private bool IsShore => _kind.SelectedIndex > 0;
 
-    /// <summary>고른 것에 따라 칸을 켜고 끈다.</summary>
+    /// <summary>유형 · 지표에 따라 칸을 보이고 감춘다.</summary>
     private void Shape()
     {
-        bool isBase = _cur == 0, shore = !isBase && _shore.IsChecked == true;
-        _grpShore.IsEnabled = !isBase;
-        _shoreKind.IsEnabled = shore;
-        _num["Embed"].IsEnabled = shore;
-        foreach (string k in SlopeKeys) _num[k].IsEnabled = !shore;
-        _grpProtect.IsEnabled = !isBase;
-        _num["ProtectT"].IsEnabled = !isBase && _protect.SelectedIndex > 0;
-        _surface.IsEnabled = !isBase;
-        bool paved = !isBase && _surface.SelectedIndex >= 0 && Surfaces[_surface.SelectedIndex] != SurfaceKind.Unpaved;
+        bool shore = IsShore;
+        foreach (string k in SlopeKeys) _cell[k].Visibility = shore ? Visibility.Collapsed : Visibility.Visible;
+        _cell["Embed"].Visibility = shore ? Visibility.Visible : Visibility.Collapsed;
+        _num["ProtectT"].IsEnabled = _protect.SelectedIndex > 0;
+        bool paved = _surface.SelectedIndex >= 0 && Surfaces[_surface.SelectedIndex] != SurfaceKind.Unpaved;
         _layerRows.Visibility = _layerAdd.Visibility = paved ? Visibility.Visible : Visibility.Collapsed;
-        _paveNote.Text = isBase ? "기본은 평면에 그린 포장 구역과 기준값의 층 두께를 따름 — 층을 직접 정하려면 유형을 만들 것"
-            : paved ? "위에서 아래 순서 · «수직» = 수직으로 끊는 층(절단 · 깨기 · 복구)" : "비포장 — 포장 층 없음";
+        _paveNote.Text = paved ? "위에서 아래 순서 · «수직» = 수직으로 끊는 층(절단 · 깨기 · 복구)" : "비포장 — 포장 층 없음";
     }
 
-    /// <summary>고른 유형 → 칸.</summary>
+    /// <summary>고른 횡단 → 칸.</summary>
     private void Load()
     {
         _loading = true;
         try
         {
             var t = _list[_cur];
-            _name.Text = _cur == 0 ? "기본" : t.Name;
-            _name.IsEnabled = _cur != 0;
-            _num["Clearance"].Value = t.Clearance; _num["SlopeSoil"].Value = t.SlopeSoil; _num["SlopeWr"].Value = t.SlopeWr; _num["SlopeRock"].Value = t.SlopeRock;
+            bool def = _cur == _defIx;
+            _isDefault.IsChecked = def;
+            _name.Text = t.Name;
+            _name.IsEnabled = !def;
+            _kind.SelectedIndex = Math.Max(0, Array.IndexOf(Kinds, t.IsShore ? t.Shore : MethodKind.Open));
+            _num["Clearance"].Value = t.Clearance;
+            // 흙막이였던 횡단은 구배가 0 으로 저장돼 있다 → 칸에는 처음 구배를 넣어 둔다(Open Cut 으로 바꿀 때 쓰인다)
+            _num["SlopeSoil"].Value = t.IsShore && t.SlopeSoil <= 0 ? DefaultSlope : t.SlopeSoil;
+            _num["SlopeWr"].Value = t.IsShore && t.SlopeWr <= 0 ? DefaultSlope : t.SlopeWr;
+            _num["SlopeRock"].Value = t.IsShore && t.SlopeRock <= 0 ? DefaultSlope : t.SlopeRock;
             _num["Bedding"].Value = t.Bedding; _num["ZoneTop"].Value = t.ZoneTop; _num["PaveCutExtra"].Value = t.PaveCutExtra;
             _num["Embed"].Value = t.Embed; _num["ProtectT"].Value = t.ProtectT;
-            _shore.IsChecked = t.IsShore;
-            _shoreKind.SelectedIndex = Math.Max(0, Array.IndexOf(ShoreKinds, t.Shore));
-            if (t.IsShore) ShoreSlopes(true);
             _protect.SelectedIndex = (int)t.Protect;
             _layers.Clear();
-            // 지표를 안 정한 옛 유형 · 기본은 아스콘의 기준 층으로 보여 준다
+            // 지표를 안 정한 옛 횡단은 아스콘의 기준 층으로 보여 준다
             var kind = t.Surface ?? SurfaceKind.Asphalt;
             _surface.SelectedIndex = Array.IndexOf(Surfaces, kind);
             if (t.Surface.HasValue) _layers.AddRange(t.Layers.Select(l => l.Clone()));
@@ -417,13 +462,13 @@ internal sealed class TrenchTypeWindow : Window
         Preview();
     }
 
-    /// <summary>칸 → 유형 하나(저장 전 값 · 미리보기용).</summary>
+    /// <summary>칸 → 횡단 하나(저장 전 값 · 미리보기용).</summary>
     private TrenchType Read()
     {
-        bool isBase = _cur == 0, shore = !isBase && _shore.IsChecked == true;
+        bool shore = IsShore;
         var t = new TrenchType
         {
-            Name = isBase ? "기본" : (_name.Text ?? "").Trim(),
+            Name = _cur == _defIx ? BaseName : (_name.Text ?? "").Trim(),
             Clearance = _num["Clearance"].Value,
             SlopeSoil = shore ? 0 : _num["SlopeSoil"].Value,
             SlopeWr = shore ? 0 : _num["SlopeWr"].Value,
@@ -431,19 +476,14 @@ internal sealed class TrenchTypeWindow : Window
             Bedding = _num["Bedding"].Value,
             ZoneTop = _num["ZoneTop"].Value,
             PaveCutExtra = _num["PaveCutExtra"].Value,
-            PaveVertical = _list[_cur].PaveVertical,
-            Shore = shore ? ShoreKinds[Math.Max(0, _shoreKind.SelectedIndex)] : MethodKind.Open,
+            Shore = Kinds[Math.Max(0, _kind.SelectedIndex)],
             Embed = shore ? _num["Embed"].Value : 0,
-            Protect = isBase ? ProtectKind.None : (ProtectKind)Math.Max(0, _protect.SelectedIndex),
+            Protect = (ProtectKind)Math.Max(0, _protect.SelectedIndex),
             ProtectT = _num["ProtectT"].Value,
+            Surface = Surfaces[Math.Max(0, _surface.SelectedIndex)],
         };
-        if (!isBase)
-        {
-            // 유형은 늘 제 지표 · 층을 가진다(JACK 1201 «평면 구역을 따름은 안 맞다 — 그 과업에 맞는 유형을 만들어 두는 것»)
-            t.Surface = Surfaces[Math.Max(0, _surface.SelectedIndex)];
-            if (t.Surface != SurfaceKind.Unpaved) t.Layers = _layers.Where(l => l.Thk > 1e-9).Select(l => l.Clone()).ToList();
-            t.PaveVertical = t.Layers.Count > 0 && t.Layers[0].Vertical;
-        }
+        if (t.Surface != SurfaceKind.Unpaved) t.Layers = _layers.Where(l => l.Thk > 1e-9).Select(l => l.Clone()).ToList();
+        t.PaveVertical = t.Layers.Count > 0 && t.Layers[0].Vertical;
         return t;
     }
 
@@ -451,12 +491,10 @@ internal sealed class TrenchTypeWindow : Window
     private bool Store()
     {
         var t = Read();
-        if (_cur != 0)
-        {
-            if (t.Name.Length == 0) { _state.Text = "이름 없음 → 이름 넣기"; return false; }
-            for (int i = 1; i < _list.Count; i++)
-                if (i != _cur && string.Equals(_list[i].Name, t.Name, StringComparison.OrdinalIgnoreCase)) { _state.Text = $"이름 겹침 «{t.Name}» → 다른 이름"; return false; }
-        }
+        if (t.Name.Length == 0) { _state.Text = "횡단 이름 없음 → 이름 넣기"; return false; }
+        if (_cur != _defIx && t.Name == BaseName) { _state.Text = "«기본»은 기본으로 지정한 횡단의 이름 → 다른 이름"; return false; }
+        for (int i = 0; i < _list.Count; i++)
+            if (i != _cur && string.Equals(_list[i].Name, t.Name, StringComparison.OrdinalIgnoreCase)) { _state.Text = $"이름 겹침 «{t.Name}» → 다른 이름"; return false; }
         _list[_cur] = t;
         _state.Text = "";
         return true;
@@ -466,10 +504,9 @@ internal sealed class TrenchTypeWindow : Window
     {
         if (!Store()) return;
         var t = _list[_cur].Clone();
-        int n = _list.Count;
-        do { t.Name = $"유형 {n++}"; } while (_list.Skip(1).Any(x => x.Name == t.Name));
-        if (_cur == 0) { t.Surface = SurfaceKind.Asphalt; t.Layers = PaveLayer.Defaults(SurfaceKind.Asphalt, _std); }
+        t.Name = FreeName();
         _list.Add(t);
+        _orig.Add("");
         _cur = _list.Count - 1;
         FillPick();
         Load();
@@ -479,8 +516,10 @@ internal sealed class TrenchTypeWindow : Window
 
     private void DelType()
     {
-        if (_cur == 0) { _state.Text = "기본은 못 지움"; return; }
+        if (_list.Count <= 1) { _state.Text = "횡단은 하나 이상 있어야 함"; return; }
         _list.RemoveAt(_cur);
+        _orig.RemoveAt(_cur);
+        if (_defIx == _cur) _defIx = -1; else if (_defIx > _cur) _defIx--;
         _cur = Math.Min(_cur, _list.Count - 1);
         FillPick();
         Load();
@@ -492,7 +531,7 @@ internal sealed class TrenchTypeWindow : Window
         {
             var t = Read();
             var cond = new TrenchSketch.Cond { Od = _od.Value, Cover = _cover.Value, Surface = SurfaceKind.Asphalt };
-            var (draw, r) = TrenchSketch.Build(t, _std, cond, _cur == 0);
+            var (draw, r) = TrenchSketch.Build(t, _std, cond);
             _canvas.Set(draw);
             if (!r.Ok) { _info.Text = "단면 없음 — " + string.Join(" · ", r.Messages); return; }
             double pav = r.A(Q.PavAsp) + r.A(Q.PavCon) + r.A(Q.PavBlk), cut = r.L(Q.CutAsp) + r.L(Q.CutCon) + r.L(Q.CutBlk);

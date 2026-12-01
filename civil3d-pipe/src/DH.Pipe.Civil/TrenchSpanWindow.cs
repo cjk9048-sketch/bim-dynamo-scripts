@@ -22,7 +22,7 @@ internal sealed class TrenchSpanWindow : Window
     private const string KindCodes = "OSTHPRJ";
     /// <summary>«전체 구간 기본»에 넣는 방식의 수(Open Cut + 흙막이 넷 — 하천 횡단 · 추진은 구간으로만).</summary>
     private const int DefaultKinds = 5;
-    private const string TypePrefix = "유형: ";
+    private const string TypePrefix = "횡단: ";
 
     private readonly ComboBox _newKind = Combo(150), _newType = Combo(150), _default = Combo(190);
     private readonly StackPanel _rows = new();
@@ -77,7 +77,7 @@ internal sealed class TrenchSpanWindow : Window
         var cNew = new StackPanel();
         var newRow = new WrapPanel();
         newRow.Children.Add(PipeUi.Lab("방식")); newRow.Children.Add(_newKind);
-        newRow.Children.Add(PipeUi.Lab("유형")); newRow.Children.Add(_newType);
+        newRow.Children.Add(PipeUi.Lab("횡단")); newRow.Children.Add(_newType);
         cNew.Children.Add(newRow);
         var addRow = new DockPanel();
         DockPanel.SetDock(add, Dock.Left);
@@ -88,7 +88,7 @@ internal sealed class TrenchSpanWindow : Window
         var listHead = new Grid { Margin = new Thickness(0, 0, 0, 4) };
         RowCols(listHead);
         void H(string t, int c) { var tb = new TextBlock { Text = t, Foreground = PipeUi.Sub, FontSize = 11 }; Grid.SetColumn(tb, c); listHead.Children.Add(tb); }
-        H("구간", 1); H("길이", 2); H("방식", 3); H("유형", 4);
+        H("구간", 1); H("길이", 2); H("방식", 3); H("횡단", 4);
         var listBody = new DockPanel();
         DockPanel.SetDock(listHead, Dock.Top);
         DockPanel.SetDock(_total, Dock.Bottom);
@@ -460,9 +460,15 @@ internal sealed class TrenchSpanWindow : Window
             double mid = _pts.Count > 0 ? 0.5 * (_pts[0].S + _pts[^1].S) : 0;
             var pipe = now.PipeAt(_sel >= 0 && _sel < now.Methods.Count ? 0.5 * (now.Methods[_sel].StaFrom + now.Methods[_sel].StaTo) : mid);
             string? open = _sel >= 0 && _sel < now.Methods.Count && now.Methods[_sel].TrenchType.Length > 0 ? now.Methods[_sel].TrenchType : null;
-            var w = TrenchTypeWindow.ShowIt(now.Std, now.TrenchTypes, pipe.Od, now.Std.MinCover(pipe), open);
+            var w = TrenchTypeWindow.ShowIt(now.Std, now.TrenchTypes, now.DefaultTrenchType, pipe.Od, now.Std.MinCover(pipe), open);
             if (!w.Ok) return;
-            Edit(r => { w.Base.ApplyTo(r.Std); r.TrenchTypes = w.Types; }, $"터파기 유형 {w.Types.Count}개 저장");
+            Edit(r =>
+            {
+                // 이름이 바뀐 횡단을 쓰던 구간은 새 이름을 따라간다
+                foreach (var m in r.Methods) if (m.TrenchType.Length > 0 && w.Renamed.TryGetValue(m.TrenchType, out string? nn)) m.TrenchType = nn;
+                r.TrenchTypes = w.Types;
+                r.DefaultTrenchType = w.DefaultName;
+            }, $"터파기 횡단 {w.Types.Count}개 저장" + (w.DefaultName.Length > 0 ? " · 기본 지정" : ""));
             Reload();
         }
         catch (System.Exception ex)
