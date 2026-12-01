@@ -509,8 +509,13 @@ internal sealed class PipePanel : UserControl
             return a;
         }
         var b4m = new StackPanel();
-        b4m.Children.Add(Row(Lab("방식"), _mKind, _mOpen, _mShore, _mRiver, _mJack));
-        b4m.Children.Add(Btns(A("구간 더하기", "DHPIPEMETHOD", "평면이나 종단뷰에서 구간의 시작 · 끝 두 점을 찍기 — 측점 가까이 찍으면 그 측점에 맞춤", methodArgs, "두 점 찍기", primary: true)));
+        // ★[JACK 1201 «터파기 구간 설정이라는 버튼 → 팝업창 안에서 구간 설정 · 목록 · 노선도»] 구간은 팝업에서 정한다(여기는 요약만)
+        Func<Dictionary<string, string>> keepArgs = methodArgs; _ = keepArgs;
+        var spanBtn = new Button { Content = "터파기 구간 설정", Height = 32, Padding = new Thickness(16, 0, 16, 0), Margin = new Thickness(0, 0, 6, 6), HorizontalAlignment = HorizontalAlignment.Left,
+            ToolTip = "구간마다 터파기 방식 · 유형을 정하는 창 — 구간 목록 · 개략 노선도(색 · 길이) · 터파기 횡단 작성기" };
+        spanBtn.Click += (_, _) => { try { TrenchSpanWindow.ShowIt(); } catch (System.Exception ex) { PipeLog.Line("[터파기 구간 설정] 창 — " + ex.Message); } };
+        _primary.Add(spanBtn);
+        b4m.Children.Add(spanBtn);
         b4m.Children.Add(Scroll(_methods, 130));
         Add(4, Card("구간 공법", b4m));
 
@@ -528,8 +533,8 @@ internal sealed class PipePanel : UserControl
         }
         _xPaveVert.Click += (_, _) => _stdDirty = true;
         var b4x = new StackPanel();
-        var trenchBtn = new Button { Content = "터파기 설정", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 0, 4), HorizontalAlignment = HorizontalAlignment.Left,
-            ToolTip = "터파기 모양(여유 · 구배 · 기초 · 절단)을 단면을 보며 정하고 유형으로 저장하는 창 — 유형은 Open Cut 구간마다 지정" };
+        var trenchBtn = new Button { Content = "터파기 횡단 작성기", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 0, 4), HorizontalAlignment = HorizontalAlignment.Left,
+            ToolTip = "유형별 표준횡단(구배 · 포장 층 · 가시설 · 관보호공)을 그림 · 치수를 보며 만들고 저장하는 창 — 유형은 [터파기 구간 설정]에서 구간마다 지정" };
         trenchBtn.Click += (_, _) => EditTrench();
         b4x.Children.Add(trenchBtn);
         b4x.Children.Add(_trenchText);

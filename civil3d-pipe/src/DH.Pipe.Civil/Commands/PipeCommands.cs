@@ -58,7 +58,26 @@ public sealed class PipeCommands
 
     /// <summary>도킹 창 다시 읽기 — 화면 없는 Civil 에는 도킹 창 부품(AcWindows)이 없어 이 함수 자체를 안 부른다.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static void RefreshPanels() { try { PipePalette.RefreshSoon(); } catch { } }
+    private static void RefreshPanels() { try { PipePalette.RefreshSoon(); } catch { } try { TrenchSpanWindow.RefreshSoon(); } catch { } }
+
+    /// <summary>
+    /// [터파기 구간 설정] 창이 고른 구간을 도면에 보인다 — 굵은 선(임시 그림) + zoom 이면 화면을 그 구간으로.
+    /// xy = x, y, x, y …(평면 좌표).
+    /// </summary>
+    internal static void ShowSpan(double[] xy, bool zoom)
+    {
+        var doc = Doc;
+        if (doc == null || xy.Length < 4) return;
+        if (zoom)
+        {
+            double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+            for (int i = 0; i + 1 < xy.Length; i += 2) { x0 = Math.Min(x0, xy[i]); x1 = Math.Max(x1, xy[i]); y0 = Math.Min(y0, xy[i + 1]); y1 = Math.Max(y1, xy[i + 1]); }
+            double pad = Math.Max(Math.Max(x1 - x0, y1 - y0) * 0.25, 10);
+            try { using (doc.LockDocument()) ZoomTo(doc, new Extents3d(new Point3d(x0 - pad, y0 - pad, 0), new Point3d(x1 + pad, y1 + pad, 0))); }
+            catch (System.Exception ex) { PipeLog.Line("[화면] 구간으로 — " + ex.Message); }
+        }
+        PipePreview.Span(xy);
+    }
 
     /// <summary>
     /// 도킹 창이 넘긴 값(JACK 1130 «모든 기능이 도킹 창에») — 있으면 명령줄에서 묻지 않는다:
@@ -1379,12 +1398,6 @@ public sealed class PipeCommands
                 double? n = Number(doc, "slope", "토사 경사 1:", route.Std.SlopeSoil);
                 if (n == null) return;
                 if (Math.Abs(n.Value - route.Std.SlopeSoil) > 1e-9) m.SlopeSoil = n.Value;
-                // ★[JACK 1201] 저장해 둔 터파기 유형을 이 구간에 지정(창에서 고른 것) — 유형의 값이 경사 칸보다 먼저다
-                if (Arg("ttype") is string tt)
-                {
-                    var type = route.TrenchTypes.FirstOrDefault(x => x.Name == tt) ?? throw new InvalidOperationException($"터파기 유형 «{tt}» 없음 → [터파기 설정]");
-                    type.ApplyTo(m);
-                }
                 break;
             }
             case MethodKind.RiverOpen:
@@ -1423,6 +1436,12 @@ public sealed class PipeCommands
                 if (w.Value > 0) m.Width = w.Value;
                 break;
             }
+        }
+        // ★[JACK 1201] 저장해 둔 터파기 유형을 이 구간에 지정(창에서 고른 것) — 유형의 값 · 방식(가시설 유형이면 그 흙막이)이 먼저다
+        if (!m.IsLevel && Arg("ttype") is string tt)
+        {
+            var type = route.TrenchTypes.FirstOrDefault(x => x.Name == tt) ?? throw new InvalidOperationException($"터파기 유형 «{tt}» 없음 → [터파기 횡단 작성기]");
+            type.ApplyTo(m);
         }
         Ops.SetMethod(route, a.Value, e.Value, m);
         PipeStore.Save(db, route);

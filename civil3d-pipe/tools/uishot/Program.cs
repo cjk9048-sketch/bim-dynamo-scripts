@@ -116,6 +116,43 @@ internal static class Program
         empty.Fill(new PanelData { SurfText = "원지반 없음 → [원지반 만들기]", RouteText = "노선 없음 → [노선 만들기]" });
         Shot(empty, PipePanel.PanelWidth, 780, Path.Combine(outDir, "panel_empty.png"));
 
+        // ---------------------------------------------------------------- ①-1 터파기 횡단 작성기 · 터파기 구간 설정(JACK 1201)
+        {
+            var tAsp = new TrenchType { Name = "ASP 포장구간", Clearance = 0.2, SlopeSoil = 0.3, SlopeWr = 0.3, SlopeRock = 0.1, Bedding = 0.1, ZoneTop = 0.2, PaveCutExtra = 0.15, Surface = SurfaceKind.Asphalt };
+            tAsp.Layers.AddRange(new[] { new PaveLayer { Name = "표층", Thk = 0.05, Vertical = true }, new PaveLayer { Name = "기층", Thk = 0.10, Vertical = true }, new PaveLayer { Name = "보조기층", Thk = 0.20 }, new PaveLayer { Name = "동상방지층", Thk = 0.20 } });
+            var tShore = new TrenchType { Name = "가시설(조립식)", Clearance = 0.5, SlopeSoil = 0, SlopeWr = 0, SlopeRock = 0, Bedding = 0.1, ZoneTop = 0.2, Shore = MethodKind.ShoreSk, Surface = SurfaceKind.Asphalt };
+            tShore.Layers.AddRange(tAsp.Layers.Take(3).Select(l => l.Clone()));
+            var tSheet = new TrenchType { Name = "시트파일 + 보호공", Clearance = 0.6, SlopeSoil = 0, SlopeWr = 0, SlopeRock = 0, Bedding = 0.2, ZoneTop = 0.3, Shore = MethodKind.SheetPile, Embed = 2.5, Protect = ProtectKind.Full, ProtectT = 0.2 };
+            var tSoil = new TrenchType { Name = "토사 구간", Clearance = 0.2, SlopeSoil = 0.5, SlopeWr = 0.5, SlopeRock = 0.1, Bedding = 0.1, ZoneTop = 0.2, Surface = SurfaceKind.Unpaved, Protect = ProtectKind.Slab, ProtectT = 0.15 };
+            var types = new List<TrenchType> { tAsp, tShore, tSheet, tSoil };
+            foreach (var t in types)
+            {
+                var tw = TrenchTypeWindow.Make(route.Std, types, t.Name);
+                Shot((FrameworkElement)tw.Content, 1280, 800, Path.Combine(outDir, $"trench_{types.IndexOf(t)}.png"), 1.5);
+            }
+            var tw0 = TrenchTypeWindow.Make(route.Std, types);
+            Shot((FrameworkElement)tw0.Content, 1280, 800, Path.Combine(outDir, "trench_base.png"), 1.5);
+
+            var r2 = PipeJson.Clone(route);
+            r2.AlignHandle = "DEMO";
+            r2.TrenchTypes = types;
+            r2.Methods.Clear();
+            double len = c.Plan.Length;
+            void Span(double a, double b, TrenchType? t, MethodKind k = MethodKind.Open)
+            {
+                var m = new MethodSpan { StaFrom = len * a, StaTo = len * b, Kind = k };
+                t?.ApplyTo(m);
+                r2.Methods.Add(m);
+            }
+            Span(0.00, 0.22, tAsp); Span(0.22, 0.34, tShore); Span(0.34, 0.40, tSheet); Span(0.52, 0.60, null, MethodKind.Jacking); Span(0.60, 0.86, tAsp);
+            r2.DefaultTrenchType = tSoil.Name;
+            r2.ApplyTrenchTypes();
+            var mapPts = new List<(double S, double X, double Y)>();
+            for (int i = 0; i < c.Plan.Pts.Count; i++) mapPts.Add((c.Plan.Cum[i], c.Plan.Pts[i].X, c.Plan.Pts[i].Y));
+            var sw = TrenchSpanWindow.Make(r2, mapPts, 1);
+            Shot((FrameworkElement)sw.Content, 1320, 800, Path.Combine(outDir, "span_window.png"), 1.5);
+        }
+
         // ---------------------------------------------------------------- ①-2 지층 창(보링공 표 · 기둥 미리보기)
         double Gz(double x, double y) => DemoTerrain.Z(x, y);
         BoreHole Bh(string name, double x, double y, double? water, params double?[] v) => new() { Name = name, X = x, Y = y, Water = water, V = v.ToList() };

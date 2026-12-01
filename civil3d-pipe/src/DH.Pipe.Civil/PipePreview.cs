@@ -90,6 +90,65 @@ internal static class PipePreview
         catch (System.Exception ex) { PipeLog.Line("[표시] " + ex.Message); }
     }
 
+    private static readonly List<object> _span = new();
+
+    /// <summary>
+    /// [터파기 구간 설정] 창에서 고른 구간(JACK 1201 «목록을 누르면 해당 구간을 도면에 줌으로 가고 표시») — 굵은 주황 선 + 양 끝 원.
+    /// 다른 구간을 고르거나 창을 닫을 때까지 남는다(임시 그림 · 도면 자료는 안 건드린다).
+    /// </summary>
+    internal static void Span(double[] xy)
+    {
+        ClearSpan();
+        if (xy.Length < 4) return;
+        SpanCore(xy);
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void SpanCore(double[] xy)
+    {
+        try
+        {
+            double view = 100;
+            try { view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")); } catch { }
+            void Put(Drawable d)
+            {
+                TransientManager.CurrentTransientManager.AddTransient(d, TransientDrawingMode.Main, 128, new IntegerCollection());
+                _span.Add(d);
+            }
+            var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+            for (int i = 0; i + 1 < xy.Length; i += 2) pl.AddVertexAt(i / 2, new Point2d(xy[i], xy[i + 1]), 0, 0, 0);
+            pl.ColorIndex = 30;
+            pl.ConstantWidth = view / 160;
+            Put(pl);
+            foreach (int i in new[] { 0, xy.Length - 2 })
+                Put(new Circle(new Point3d(xy[i], xy[i + 1], 0), Vector3d.ZAxis, view / 60) { ColorIndex = 2 });
+            AcadApp.DocumentManager.MdiActiveDocument?.Editor.UpdateScreen();
+        }
+        catch (System.Exception ex) { PipeLog.Line("[표시] 구간 — " + ex.Message); }
+    }
+
+    internal static void ClearSpan()
+    {
+        if (_span.Count == 0) return;
+        ClearSpanCore();
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static void ClearSpanCore()
+    {
+        try
+        {
+            foreach (Drawable d in _span)
+            {
+                try { TransientManager.CurrentTransientManager.EraseTransient(d, new IntegerCollection()); } catch { }
+                try { d.Dispose(); } catch { }
+            }
+            _span.Clear();
+            AcadApp.DocumentManager.MdiActiveDocument?.Editor.UpdateScreen();
+        }
+        catch { _span.Clear(); }
+    }
+
     internal static void ClearMark()
     {
         if (_mark.Count == 0) return;

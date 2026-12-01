@@ -102,8 +102,8 @@ public static class SectionDrawing
         double step = span <= 6 ? 1 : span <= 14 ? 2 : 5;
         double poleB = Math.Floor(zmin / step) * step, poleT = Math.Ceiling(zmax / step) * step;
 
-        // ---- 채움
-        foreach (var fill in r.Fills)
+        // ---- 채움(보호공은 되메우기 위에 덮이게 맨 뒤에)
+        foreach (var fill in r.Fills.OrderBy(q => q.Key == Q.Encase ? 1 : 0))
         {
             string pat = fill.Key switch
             {
@@ -125,6 +125,7 @@ public static class SectionDrawing
         // 층 경계선(되메우기 조각 테두리)
         foreach (var fill in r.Fills)
         {
+            if (fill.Key.StartsWith("LAY.")) { foreach (var poly in fill.Polys) d.Poly(Lay.Pave, poly, true); continue; }
             if (fill.Key is not (Q.Zone or Q.Bed or Q.Upper or Q.Subbase)) continue;
             foreach (var poly in fill.Polys) d.Poly(Lay.Hatch, poly, true);
         }
@@ -135,7 +136,7 @@ public static class SectionDrawing
             switch (l.Key)
             {
                 case "TRENCH": d.Poly(Lay.Trench, l.Pts); break;
-                case "SHORE": d.Poly(Lay.Shore, l.Pts); break;
+                case "SHORE": case "SHORE2": case "STRUT": d.Poly(Lay.Shore, l.Pts); break;
                 case "WATER":
                     d.Poly(Lay.Water, l.Pts);
                     d.Text(Lay.Water, l.Pts[^1].X, l.Pts[^1].Y + 0.8 * f, 2.0 * f, "지하수위", 2);

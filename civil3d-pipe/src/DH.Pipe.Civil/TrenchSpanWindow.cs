@@ -1,0 +1,439 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using DH.Pipe.Core.Model;
+using DH.Pipe.Core.Quantity;
+using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
+
+namespace DH.Pipe.Civil;
+
+/// <summary>
+/// ★[JACK 1201 «터파기 구간 설정 — 팝업 안에 [구간 설정](지금의 구간 더하기) · 더할 때마다 아래 목록 · 목록을 누르면 그 구간으로 줌 + 표시 ·
+///   줄마다 드롭박스로 다시 고침 · 오른쪽엔 큰 개략 노선도(구간 색 · 길이 치수 · 범례) · 위 바에서 전체 구간 기본 방식 · [터파기 횡단 작성기]»]
+/// 띄운 채 쓰는 창이다 — [구간 설정]을 누르면 도면(평면 · 종단뷰)에서 두 점을 찍고, 명령이 끝나면 목록 · 노선도가 바로 바뀐다.
+/// </summary>
+internal sealed class TrenchSpanWindow : Window
+{
+    private static TrenchSpanWindow? _open;
+    private static bool _pending;
+
+    private static readonly MethodKind[] Kinds = { MethodKind.Open, MethodKind.ShoreSk, MethodKind.ShoreTs, MethodKind.HPile, MethodKind.SheetPile, MethodKind.RiverOpen, MethodKind.Jacking };
+    private const string KindCodes = "OSTHPRJ";
+
+    private readonly ComboBox _newKind = Combo(150), _newType = Combo(150), _default = Combo(190);
+    private readonly StackPanel _rows = new();
+    private readonly WrapPanel _legend = new();
+    private readonly RouteMap _map = new();
+    private readonly TextBlock _state = new() { Foreground = PipeUi.Sub, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock _total = PipeUi.Note("");
+    private RouteData? _route;
+    private List<(double S, double X, double Y)> _pts = new();
+    private List<MapSpan> _spans = new();
+    private string _mapFor = "";
+    private int _sel = -2;
+    private bool _filling;
+
+    internal static void ShowIt()
+    {
+        if (_open != null) { try { _open.Activate(); _open.Reload(); } catch { } return; }
+        _open = new TrenchSpanWindow();
+        AcadApp.ShowModelessWindow(_open);
+    }
+
+    /// <summary>명령이 끝난 뒤(다음 한가한 때) 창을 다시 읽는다 — 창이 없으면 아무 일도 안 한다.</summary>
+    internal static void RefreshSoon()
+    {
+        if (_open == null || _pending) return;
+        _pending = true;
+        AcadApp.Idle += OnIdle;
+    }
+
+    private static void OnIdle(object? sender, EventArgs e)
+    {
+        AcadApp.Idle -= OnIdle;
+        _pending = false;
+        try { _open?.Reload(); } catch (System.Exception ex) { PipeLog.Line("[구간 설정 창] " + ex.Message); }
+    }
+
+    private static ComboBox Combo(double w) => new() { MinWidth = w, Height = 26, Margin = new Thickness(0, 0, 6, 6) };
+
+    private TrenchSpanWindow()
+    {
+        Width = 1320; Height = 800; MinWidth = 980; MinHeight = 560;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+
+        // ════ 왼쪽: 새 구간 + 목록
+        foreach (var k in Kinds) _newKind.Items.Add(MethodSpan.NameOf(k));
+        _newKind.SelectedIndex = 0;
+        _newKind.ToolTip = "새 구간의 터파기 방식";
+        _newType.ToolTip = "[터파기 횡단 작성기]에서 저장한 유형 — 고르면 유형의 방식 · 값으로";
+        _newKind.SelectionChanged += (_, _) => { if (!_filling) _newType.IsEnabled = _newKind.SelectedIndex < 5; };
+        var add = PipeUi.Btn("구간 설정", "도면(평면 또는 종단뷰)에서 구간의 시작 · 끝 두 점을 찍기 — 측점 가까이 찍으면 그 측점에 맞춤", AddSpan, primary: true);
+        add.Height = 34; add.MinWidth = 120; add.FontSize = 13;
+        var cNew = new StackPanel();
+        var newRow = new WrapPanel();
+        newRow.Children.Add(PipeUi.Lab("방식")); newRow.Children.Add(_newKind);
+        newRow.Children.Add(PipeUi.Lab("유형")); newRow.Children.Add(_newType);
+        cNew.Children.Add(newRow);
+        var addRow = new DockPanel();
+        DockPanel.SetDock(add, Dock.Left);
+        addRow.Children.Add(add);
+        addRow.Children.Add(new TextBlock { Text = "누른 뒤 도면에서 두 점 찍기", Foreground = PipeUi.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 6) });
+        cNew.Children.Add(addRow);
+
+        var listHead = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+        RowCols(listHead);
+        void H(string t, int c) { var tb = new TextBlock { Text = t, Foreground = PipeUi.Sub, FontSize = 11 }; Grid.SetColumn(tb, c); listHead.Children.Add(tb); }
+        H("구간", 1); H("길이", 2); H("방식", 3); H("유형", 4);
+        var listBody = new DockPanel();
+        DockPanel.SetDock(listHead, Dock.Top);
+        DockPanel.SetDock(_total, Dock.Bottom);
+        listBody.Children.Add(listHead);
+        listBody.Children.Add(_total);
+        listBody.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _rows });
+
+        var left = new DockPanel { Width = 590, Margin = new Thickness(0, 0, 10, 0) };
+        var cardNew = PipeUi.CardOf("새 구간", cNew);
+        DockPanel.SetDock(cardNew, Dock.Top);
+        left.Children.Add(cardNew);
+        left.Children.Add(PipeUi.CardOf("구간 목록 — 줄을 누르면 도면이 그 구간으로", listBody, new Thickness(0)));
+
+        // ════ 오른쪽: 위 바 + 노선도 + 범례
+        _default.ToolTip = "구간을 따로 안 정한 곳에 쓰는 터파기 — Open Cut(기준값) 또는 저장한 유형";
+        _default.SelectionChanged += (_, _) =>
+        {
+            if (_filling || _route == null || _default.SelectedIndex < 0) return;
+            string name = _default.SelectedIndex == 0 ? "" : _default.SelectedItem as string ?? "";
+            Edit(r => r.DefaultTrenchType = name, "전체 구간 기본 = " + (name.Length > 0 ? name : "Open Cut"));
+        };
+        var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+        var editor = PipeUi.Btn("터파기 횡단 작성기", "유형별 표준횡단(구배 · 포장 층 · 가시설 · 관보호공)을 만들고 저장하는 창", OpenEditor, primary: true);
+        var fit = PipeUi.Btn("전체 보기", "노선도를 창에 맞춤", () => _map.Fit());
+        DockPanel.SetDock(editor, Dock.Right);
+        DockPanel.SetDock(fit, Dock.Right);
+        bar.Children.Add(editor);
+        bar.Children.Add(fit);
+        var defRow = new WrapPanel();
+        defRow.Children.Add(PipeUi.Lab("전체 구간 기본")); defRow.Children.Add(_default);
+        bar.Children.Add(defRow);
+        var right = new DockPanel();
+        var barCard = new Border { Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 6, 2), Margin = new Thickness(0, 0, 0, 8), Child = bar };
+        DockPanel.SetDock(barCard, Dock.Top);
+        right.Children.Add(barCard);
+        var legendCard = PipeUi.CardOf("범례", _legend, new Thickness(0, 8, 0, 0));
+        DockPanel.SetDock(legendCard, Dock.Bottom);
+        right.Children.Add(legendCard);
+        right.Children.Add(PipeUi.Frame(_map));
+        _map.Picked += i => Select(i, zoom: false);
+
+        var root = new DockPanel();
+        DockPanel.SetDock(left, Dock.Left);
+        root.Children.Add(left);
+        root.Children.Add(right);
+        var close = PipeUi.Btn("닫기", "창 닫기 — 구간은 이미 저장돼 있음", Close);
+        PipeUi.Shell(this, "터파기 구간 설정", "구간마다 터파기 방식 · 유형을 정함", root, _state, close);
+
+        Closed += (_, _) => { _open = null; try { PipePreview.ClearSpan(); } catch { } };
+        Loaded += (_, _) => { if (_route == null) Reload(); };
+    }
+
+    private static void RowCols(Grid g)
+    {
+        foreach (double w in new[] { 22.0, 148, 62, 150, 138, 28 })
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(w) });
+    }
+
+    private string Sta(double s) => StationPlan.Name(s, _route?.Std.StationInterval ?? 20);
+
+    private static string LabelOf(MethodSpan m) => MethodSpan.NameOf(m.Kind) + (m.TrenchType.Length > 0 ? $" ({m.TrenchType})" : "");
+
+    // ---------------------------------------------------------------- 읽기
+    /// <summary>도면에서 노선을 다시 읽어 목록 · 노선도 · 범례를 채운다.</summary>
+    internal void Reload()
+    {
+        var doc = AcadApp.DocumentManager.MdiActiveDocument;
+        RouteData? route = null;
+        try
+        {
+            if (doc != null)
+            {
+                route = PipeStore.Current(doc.Database);
+                if (route != null && _mapFor != route.AlignHandle + "|" + doc.Name)
+                {
+                    using (doc.LockDocument())
+                    {
+                        var b = RouteBuilder.Build(doc.Database, route, needProfile: false);
+                        var plan = b.Ctx.Plan;
+                        _pts = new List<(double, double, double)>();
+                        for (int i = 0; i < plan.Pts.Count; i++) _pts.Add((plan.Cum[i], plan.Pts[i].X, plan.Pts[i].Y));
+                    }
+                    _mapFor = route.AlignHandle + "|" + doc.Name;
+                    _sel = -2;
+                }
+            }
+        }
+        catch (System.Exception ex)
+        {
+            // 명령이 도는 중이면 못 읽는다 — 명령이 끝나면 다시 불린다
+            PipeLog.Line("[구간 설정 창] 읽기 미룸 — " + ex.Message);
+            if (_route == null) _state.Text = "명령 중 → 끝난 뒤 다시 읽음";
+            return;
+        }
+        Fill(route);
+    }
+
+    /// <summary>화면 밖 그리기 · 시험용(Civil 없이) — 노선 자료와 평면 꼭짓점을 직접 준다.</summary>
+    internal static TrenchSpanWindow Make(RouteData route, List<(double S, double X, double Y)> pts, int select = -2)
+    {
+        var w = new TrenchSpanWindow { _pts = pts, _sel = select };
+        w.Fill(route);
+        return w;
+    }
+
+    private void Fill(RouteData? route)
+    {
+        bool sameRoute = _route != null && route != null && _route.AlignHandle == route.AlignHandle;
+        _route = route;
+        if (route == null || _pts.Count < 2)
+        {
+            _rows.Children.Clear(); _legend.Children.Clear();
+            _map.Set(Array.Empty<(double, double, double)>(), new List<MapSpan>(), Sta, false);
+            _state.Text = "노선 없음 → [노선 만들기]";
+            return;
+        }
+
+        _filling = true;
+        try
+        {
+            string keepNew = _newType.SelectedIndex > 0 ? _newType.SelectedItem as string ?? "" : "";
+            _newType.Items.Clear(); _default.Items.Clear();
+            _newType.Items.Add("기본"); _default.Items.Add("Open Cut(기준값)");
+            foreach (var t in route.TrenchTypes) { _newType.Items.Add(t.Name); _default.Items.Add(t.Name); }
+            _newType.SelectedIndex = Math.Max(0, _newType.Items.IndexOf(keepNew));
+            _default.SelectedIndex = route.DefaultTrenchType.Length > 0 ? Math.Max(0, _default.Items.IndexOf(route.DefaultTrenchType)) : 0;
+
+            // ---- 조각(구간 + 구간 사이의 기본) · 색 = 이름마다 하나
+            double s0 = _pts[0].S, s1 = _pts[^1].S;
+            var colors = new Dictionary<string, Color>();
+            Color ColorOf(string label)
+            {
+                if (!colors.TryGetValue(label, out var c)) colors[label] = c = PipeUi.Palette[colors.Count % PipeUi.Palette.Length];
+                return c;
+            }
+            string baseLabel = "기본 — " + LabelOf(route.DefaultMethod);
+            _spans = new List<MapSpan>();
+            double at = s0;
+            var methods = route.Methods.Select((m, i) => (M: m, I: i)).OrderBy(q => q.M.StaFrom).ToList();
+            foreach (var (m, i) in methods)
+            {
+                double a = Math.Clamp(m.StaFrom, s0, s1), b = Math.Clamp(m.StaTo, s0, s1);
+                if (a - at > 0.01) _spans.Add(new MapSpan { From = at, To = a, Color = PipeUi.BaseColor, Label = baseLabel });
+                if (b - a > 0.01) _spans.Add(new MapSpan { From = a, To = b, Color = ColorOf(LabelOf(m)), Label = LabelOf(m), Index = i });
+                at = Math.Max(at, b);
+            }
+            if (s1 - at > 0.01) _spans.Add(new MapSpan { From = at, To = s1, Color = PipeUi.BaseColor, Label = baseLabel });
+            _map.Set(_pts, _spans, Sta, keepView: sameRoute);
+
+            // ---- 목록
+            _rows.Children.Clear();
+            foreach (var (m, i) in methods) _rows.Children.Add(RowOf(route, m, i, ColorOf(LabelOf(m))));
+            if (methods.Count == 0) _rows.Children.Add(new TextBlock { Text = "구간 없음 — 전 구간이 «전체 구간 기본»", Foreground = PipeUi.Sub, Margin = new Thickness(4, 8, 0, 8) });
+            double covered = route.Methods.Sum(m => Math.Max(0, Math.Min(m.StaTo, s1) - Math.Max(m.StaFrom, s0)));
+            _total.Text = $"노선 {s1 - s0:0.0} m · 구간 {route.Methods.Count}개 {covered:0.0} m · 기본 {Math.Max(0, s1 - s0 - covered):0.0} m";
+
+            // ---- 범례(색 · 이름 · 길이 합)
+            _legend.Children.Clear();
+            foreach (var g in _spans.GroupBy(s => s.Label))
+            {
+                var item = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 18, 6) };
+                item.Children.Add(PipeUi.Swatch(g.First().Color, 13));
+                item.Children.Add(new TextBlock { Text = g.Key, Foreground = PipeUi.Ink, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+                item.Children.Add(new TextBlock { Text = $"  {g.Sum(s => s.To - s.From):0.0} m", Foreground = PipeUi.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
+                _legend.Children.Add(item);
+            }
+            if (_sel >= route.Methods.Count) _sel = -2;
+            Mark();
+            _state.Text = "";
+        }
+        finally { _filling = false; }
+    }
+
+    /// <summary>목록의 한 줄: 색 · 측점 · 길이 · 방식 · 유형 · 지우기.</summary>
+    private Border RowOf(RouteData route, MethodSpan m, int index, Color color)
+    {
+        var g = new Grid();
+        RowCols(g);
+        void Put(UIElement e, int c) { Grid.SetColumn(e, c); g.Children.Add(e); }
+        Put(PipeUi.Swatch(color, 13), 0);
+        Put(new TextBlock { Text = $"{Sta(m.StaFrom)} ~ {Sta(m.StaTo)}", Foreground = PipeUi.Ink, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, 1);
+        Put(new TextBlock { Text = $"{m.StaTo - m.StaFrom:0.0} m", Foreground = PipeUi.Sub, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, 2);
+
+        var kind = new ComboBox { Height = 26, Margin = new Thickness(0, 0, 6, 0), ToolTip = "이 구간의 터파기 방식" };
+        foreach (var k in Kinds) kind.Items.Add(MethodSpan.NameOf(k));
+        kind.SelectedIndex = Math.Max(0, Array.IndexOf(Kinds, m.Kind));
+        var type = new ComboBox { Height = 26, Margin = new Thickness(0, 0, 6, 0), IsEnabled = !m.IsLevel, ToolTip = "이 구간의 터파기 유형([터파기 횡단 작성기]에서 저장한 것)" };
+        type.Items.Add("기본");
+        foreach (var t in route.TrenchTypes) type.Items.Add(t.Name);
+        type.SelectedIndex = m.TrenchType.Length > 0 ? Math.Max(0, type.Items.IndexOf(m.TrenchType)) : 0;
+        double from = m.StaFrom, to = m.StaTo;
+        kind.SelectionChanged += (_, _) =>
+        {
+            if (_filling || kind.SelectedIndex < 0) return;
+            var k = Kinds[kind.SelectedIndex];
+            Edit(r =>
+            {
+                var x = Find(r, from, to);
+                TrenchType.Clear(x);          // 방식을 직접 바꾸면 유형은 뗀다(유형이 방식을 정하므로)
+                x.Kind = k;
+                x.Width = null;
+            }, $"{Sta(from)} ~ {Sta(to)} = {MethodSpan.NameOf(k)}");
+        };
+        type.SelectionChanged += (_, _) =>
+        {
+            if (_filling || type.SelectedIndex < 0) return;
+            string name = type.SelectedIndex == 0 ? "" : type.SelectedItem as string ?? "";
+            Edit(r =>
+            {
+                var x = Find(r, from, to);
+                if (name.Length == 0)
+                {
+                    bool shoreType = r.TrenchTypes.FirstOrDefault(t => t.Name == x.TrenchType)?.IsShore == true;
+                    TrenchType.Clear(x);
+                    if (shoreType) x.Kind = MethodKind.Open;
+                }
+                else (r.TrenchTypes.FirstOrDefault(t => t.Name == name) ?? throw new InvalidOperationException($"유형 «{name}» 없음")).ApplyTo(x);
+            }, $"{Sta(from)} ~ {Sta(to)} 유형 = {(name.Length > 0 ? name : "기본")}");
+        };
+        Put(kind, 3);
+        Put(type, 4);
+        var del = new Button { Content = "✕", Width = 24, Height = 24, Padding = new Thickness(0), Foreground = PipeUi.Warn, ToolTip = "이 구간 지우기 → 전체 구간 기본으로" };
+        del.Click += (_, _) => Edit(r => r.Methods.Remove(Find(r, from, to)), $"{Sta(from)} ~ {Sta(to)} 구간 지움");
+        Put(del, 5);
+
+        var row = new Border { Padding = new Thickness(6, 5, 4, 5), Margin = new Thickness(0, 0, 0, 3), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(0, 0, 0, 1), Child = g, Tag = index, Cursor = System.Windows.Input.Cursors.Hand };
+        row.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is not ComboBox) Select(index, zoom: true); };
+        return row;
+    }
+
+    private static MethodSpan Find(RouteData r, double from, double to)
+        => r.Methods.FirstOrDefault(x => Math.Abs(x.StaFrom - from) < 1e-4 && Math.Abs(x.StaTo - to) < 1e-4) ?? throw new InvalidOperationException("그 구간 없음 → 다시 읽음");
+
+    // ---------------------------------------------------------------- 고르기 · 줌
+    private void Mark()
+    {
+        foreach (var c in _rows.Children)
+            if (c is Border b && b.Tag is int i) b.Background = i == _sel ? PipeUi.Tint : Brushes.Transparent;
+        _map.Select(_sel);
+    }
+
+    /// <summary>구간을 고른다 — 목록 · 노선도에 표시하고, zoom 이면 도면을 그 구간으로 옮겨 굵은 선으로 보인다.</summary>
+    private void Select(int index, bool zoom)
+    {
+        _sel = index;
+        Mark();
+        if (_route == null || index < 0 || index >= _route.Methods.Count) { try { PipePreview.ClearSpan(); } catch { } return; }
+        var m = _route.Methods[index];
+        var span = _spans.FirstOrDefault(s => s.Index == index);
+        try
+        {
+            var xy = new List<double>();
+            void Add(double s)
+            {
+                for (int i = 0; i + 1 < _pts.Count; i++)
+                {
+                    var a = _pts[i]; var b = _pts[i + 1];
+                    if (s > b.S && i + 2 < _pts.Count) continue;
+                    double t = Math.Clamp((s - a.S) / Math.Max(b.S - a.S, 1e-9), 0, 1);
+                    xy.Add(a.X + (b.X - a.X) * t); xy.Add(a.Y + (b.Y - a.Y) * t);
+                    return;
+                }
+            }
+            Add(m.StaFrom);
+            foreach (var p in _pts) if (p.S > m.StaFrom + 1e-6 && p.S < m.StaTo - 1e-6) { xy.Add(p.X); xy.Add(p.Y); }
+            Add(m.StaTo);
+            Commands.PipeCommands.ShowSpan(xy.ToArray(), zoom);
+            _state.Text = $"{Sta(m.StaFrom)} ~ {Sta(m.StaTo)} · {LabelOf(m)} · L = {m.StaTo - m.StaFrom:0.0} m";
+        }
+        catch (System.Exception ex) { PipeLog.Line("[구간 설정 창] 표시 — " + ex.Message); }
+    }
+
+    // ---------------------------------------------------------------- 고치기
+    /// <summary>노선 자료를 고쳐 저장하고 도면의 표시(평면 테두리 · 종단 화살표)를 다시 그린다.</summary>
+    private void Edit(Action<RouteData> change, string say)
+    {
+        var doc = AcadApp.DocumentManager.MdiActiveDocument;
+        if (doc == null || _route == null) return;
+        try
+        {
+            using (doc.LockDocument())
+            {
+                var route = PipeStore.Load(doc.Database, _route.AlignHandle) ?? throw new InvalidOperationException("노선 없음");
+                change(route);
+                route.ApplyTrenchTypes();
+                PipeStore.Save(doc.Database, route);
+            }
+            PipeLog.Line("[터파기 구간 설정] " + say);
+            _state.Text = say;
+            Send("DHPIPEMARKS", null);
+        }
+        catch (InvalidOperationException ex) { _state.Text = ex.Message; Reload(); }
+        catch (System.Exception ex)
+        {
+            _state.Text = "명령 중 → 끝낸 뒤 다시";
+            PipeLog.Line("[터파기 구간 설정] 실패 — " + ex.Message);
+            Reload();
+        }
+    }
+
+    private static void Send(string command, Dictionary<string, string>? args)
+    {
+        var doc = AcadApp.DocumentManager.MdiActiveDocument;
+        if (doc == null) return;
+        PipeArgs.Set(args ?? new Dictionary<string, string>());
+        doc.SendStringToExecute("\u0003\u0003" + command + " ", true, false, true);
+    }
+
+    /// <summary>[구간 설정] — 도면에서 두 점을 찍어 구간을 더한다(고른 방식 · 유형으로).</summary>
+    private void AddSpan()
+    {
+        if (_route == null) { _state.Text = "노선 없음 → [노선 만들기]"; return; }
+        int k = Math.Max(0, _newKind.SelectedIndex);
+        var args = new Dictionary<string, string>();
+        string tn = _newType.IsEnabled && _newType.SelectedIndex > 0 ? _newType.SelectedItem as string ?? "" : "";
+        var type = _route.TrenchTypes.FirstOrDefault(t => t.Name == tn);
+        if (type != null)
+        {
+            args["mkind"] = KindCodes[Math.Max(0, Array.IndexOf(Kinds, type.IsShore ? type.Shore : MethodKind.Open))].ToString();
+            args["ttype"] = type.Name;
+        }
+        else args["mkind"] = KindCodes[k].ToString();
+        _state.Text = "도면에서 구간의 시작 · 끝 두 점 찍기";
+        Send("DHPIPEMETHOD", args);
+        try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch { }
+    }
+
+    /// <summary>[터파기 횡단 작성기] — 유형을 만들고 저장한다.</summary>
+    private void OpenEditor()
+    {
+        var doc = AcadApp.DocumentManager.MdiActiveDocument;
+        if (doc == null || _route == null) { _state.Text = "노선 없음 → [노선 만들기]"; return; }
+        try
+        {
+            var now = PipeStore.Load(doc.Database, _route.AlignHandle);
+            if (now == null) { _state.Text = "노선 없음"; return; }
+            double mid = _pts.Count > 0 ? 0.5 * (_pts[0].S + _pts[^1].S) : 0;
+            var pipe = now.PipeAt(_sel >= 0 && _sel < now.Methods.Count ? 0.5 * (now.Methods[_sel].StaFrom + now.Methods[_sel].StaTo) : mid);
+            string? open = _sel >= 0 && _sel < now.Methods.Count && now.Methods[_sel].TrenchType.Length > 0 ? now.Methods[_sel].TrenchType : null;
+            var w = TrenchTypeWindow.ShowIt(now.Std, now.TrenchTypes, pipe.Od, now.Std.MinCover(pipe), open);
+            if (!w.Ok) return;
+            Edit(r => { w.Base.ApplyTo(r.Std); r.TrenchTypes = w.Types; }, $"터파기 유형 {w.Types.Count}개 저장");
+            Reload();
+        }
+        catch (System.Exception ex)
+        {
+            _state.Text = "명령 중 → 끝낸 뒤 다시";
+            PipeLog.Line("[터파기 횡단 작성기] 실패 — " + ex.Message);
+        }
+    }
+}

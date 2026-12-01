@@ -29,7 +29,8 @@ internal sealed class DrawCanvas : FrameworkElement
         [Lay.Strata] = (Color.FromRgb(0x80, 0x80, 0x80), true),
         [Lay.Pipe] = (Color.FromRgb(0x00, 0x90, 0xA8), false),
         [Lay.Pole] = (Color.FromRgb(0xC8, 0x28, 0x28), false),
-        [Lay.Text] = (Color.FromRgb(0x1B, 0x26, 0x28), false),
+        [Lay.Text] = (PipeUi.InkColor, false),
+        [Lay.Leader] = (PipeUi.InkColor, false),
         [Lay.Table] = (Color.FromRgb(0x00, 0x8A, 0x3A), false),
         [Lay.Hatch] = (Color.FromRgb(0xB4, 0xB4, 0xB4), false),
         [Lay.Pave] = (Color.FromRgb(0x80, 0x80, 0x80), false),
@@ -40,7 +41,7 @@ internal sealed class DrawCanvas : FrameworkElement
     /// <summary>미리보기 글자의 가장 작은 크기(화면 점).</summary>
     private const double MinText = 9.0;
 
-    private static readonly Typeface Face = new(new FontFamily("Malgun Gothic, 맑은 고딕, Segoe UI"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+    private static readonly Typeface Face = PipeUi.Face;
 
     protected override void OnRender(DrawingContext dc)
     {
@@ -89,7 +90,7 @@ internal sealed class DrawCanvas : FrameworkElement
         foreach (var it in list.Items)
         {
             if (it.Kind is DrawKind.Fill or DrawKind.Text) continue;
-            var (c, dash) = Styles.TryGetValue(it.Layer, out var st) ? st : (Colors.Black, false);
+            var (c, dash) = Styles.TryGetValue(it.Layer, out var st) ? st : (PipeUi.InkColor, false);
             var pen = new Pen(new SolidColorBrush(c), it.Layer is Lay.Trench or Lay.Shore or Lay.Pipe ? 1.6 : 1.0);
             if (dash) pen.DashStyle = new DashStyle(new double[] { 5, 3 }, 0);
             if (it.Kind == DrawKind.Circle) { dc.DrawEllipse(null, pen, P(it.Pts[0].X, it.Pts[0].Y), it.R * k, it.R * k); continue; }
@@ -103,7 +104,7 @@ internal sealed class DrawCanvas : FrameworkElement
             double size = it.H * k * 1.25;
             if (!double.IsFinite(size) || size < 2.5 || size > 400) continue;     // 값이 이상하거나 점처럼 작은 글자는 뺀다
             size = Math.Max(size, MinText);          // 넓거나 깊은 단면(하천 · 가시설)은 그림이 줄어 글자가 안 읽힌다 → 읽을 만한 크기로
-            var (c, _) = Styles.TryGetValue(it.Layer, out var st) ? st : (Colors.Black, false);
+            var (c, _) = Styles.TryGetValue(it.Layer, out var st) ? st : (PipeUi.InkColor, false);
             var ft = new FormattedText(it.Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Face, size, new SolidColorBrush(c), dpi);
             var p = P(it.Pts[0].X, it.Pts[0].Y);
             double dx = it.Align == 1 ? -ft.Width * 0.5 : it.Align == 2 ? -ft.Width : 0;

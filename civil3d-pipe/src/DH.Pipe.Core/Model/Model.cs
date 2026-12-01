@@ -133,6 +133,16 @@ public sealed class MethodSpan
     public double? PaveCutExtra { get; set; }
     /// <summary>이 구간에 지정한 터파기 유형의 이름(<see cref="RouteData.TrenchTypes"/>). 비면 기본(노선 기준값).</summary>
     public string TrenchType { get; set; } = "";
+    /// <summary>이 구간의 지표(포장 종류)를 유형이 정한다. null = 평면에 그린 포장 구역을 따른다.</summary>
+    public SurfaceKind? Surface { get; set; }
+    /// <summary>포장 층(위에서 아래) — <see cref="Surface"/> 가 있을 때만 쓴다.</summary>
+    public List<PaveLayer>? Layers { get; set; }
+    /// <summary>가시설 근입 깊이(m). null = 기준값.</summary>
+    public double? Embed { get; set; }
+    /// <summary>관 보호공.</summary>
+    public ProtectKind Protect { get; set; }
+    /// <summary>관 보호공 두께(m). null = 기준값(<see cref="Standards.EncaseT"/>).</summary>
+    public double? ProtectT { get; set; }
 
     /// <summary>하천 횡단 · 추진: 구간에서 가장 낮은 땅 아래 토피(m).</summary>
     public double? Cover { get; set; }
@@ -184,7 +194,22 @@ public sealed class TrenchType
     public double PaveCutExtra { get; set; }
     public bool PaveVertical { get; set; } = true;
 
-    public TrenchType Clone() => (TrenchType)MemberwiseClone();
+    // ★[JACK 1201 «가시설을 체크하면 구배 0 · 수직 · 가시설 종류 선택 / 표층 · 기층 · 보조기층 · 동상방지층을 더하고 빼고 값 입력 / 관보호공»]
+    /// <summary>가시설. Open = 없음(경사 터파기) · 그 밖 = 그 흙막이로 수직 터파기.</summary>
+    public MethodKind Shore { get; set; } = MethodKind.Open;
+    /// <summary>가시설 근입 깊이(m). 0 = 기준값.</summary>
+    public double Embed { get; set; }
+    /// <summary>지표(포장 종류). null = 평면에 그린 포장 구역을 따른다(층은 기준값).</summary>
+    public SurfaceKind? Surface { get; set; }
+    /// <summary>포장 층(위에서 아래) — <see cref="Surface"/> 를 정했을 때 쓴다.</summary>
+    public List<PaveLayer> Layers { get; set; } = new();
+    /// <summary>관 보호공 · 두께(m).</summary>
+    public ProtectKind Protect { get; set; }
+    public double ProtectT { get; set; } = 0.2;
+
+    [JsonIgnore] public bool IsShore => Shore is MethodKind.ShoreSk or MethodKind.ShoreTs or MethodKind.HPile or MethodKind.SheetPile;
+
+    public TrenchType Clone() => PipeJson.Clone(this);
 
     public static TrenchType From(Standards s, string name) => new()
     {
@@ -199,13 +224,91 @@ public sealed class TrenchType
         s.Bedding = Bedding; s.ZoneTop = ZoneTop; s.PaveCutExtra = PaveCutExtra; s.PaveVertical = PaveVertical;
     }
 
-    /// <summary>구간에 넣는다.</summary>
+    /// <summary>구간에 넣는다 — 가시설 유형이면 구간의 방식도 그 흙막이로, 아니면 Open Cut 으로.</summary>
     public void ApplyTo(MethodSpan m)
     {
         m.TrenchType = Name;
+        m.Kind = IsShore ? Shore : MethodKind.Open;
+        m.Width = null;
         m.Clearance = Clearance; m.SlopeSoil = SlopeSoil; m.SlopeWr = SlopeWr; m.SlopeRock = SlopeRock;
         m.Bedding = Bedding; m.ZoneTop = ZoneTop; m.PaveCutExtra = PaveCutExtra; m.PaveVertical = PaveVertical;
+        m.Embed = IsShore && Embed > 0 ? Embed : null;
+        m.Surface = Surface;
+        m.Layers = Surface.HasValue ? Layers.Select(l => l.Clone()).ToList() : null;
+        m.Protect = Protect;
+        m.ProtectT = Protect == ProtectKind.None ? null : ProtectT;
     }
+
+    /// <summary>구간에서 유형의 흔적을 지운다(기본으로).</summary>
+    public static void Clear(MethodSpan m)
+    {
+        m.TrenchType = "";
+        m.Clearance = m.SlopeSoil = m.SlopeWr = m.SlopeRock = m.Bedding = m.ZoneTop = m.PaveCutExtra = m.Embed = m.ProtectT = null;
+        m.PaveVertical = null;
+        m.Surface = null;
+        m.Layers = null;
+        m.Protect = ProtectKind.None;
+    }
+}
+
+/// <summary>포장 층 하나(이름 · 두께 · 수직 절단).</summary>
+public sealed class PaveLayer
+{
+    public string Name { get; set; } = "";
+    public double Thk { get; set; }
+    /// <summary>수직으로 끊는 층(묶인 층 = 절단 · 깨기 · 복구 대상). 위에서부터 이어진 층만 수직으로 본다.</summary>
+    public bool Vertical { get; set; }
+
+    public PaveLayer Clone() => (PaveLayer)MemberwiseClone();
+
+    /// <summary>지표 종류의 처음 층 구성 — 기준값의 두께를 층으로 나눈 것(아스콘 = 표층 0.05 + 기층 나머지).</summary>
+    public static List<PaveLayer> Defaults(SurfaceKind k, Standards s)
+    {
+        var p = s.Pavement(k);
+        var l = new List<PaveLayer>();
+        switch (k)
+        {
+            case SurfaceKind.Asphalt:
+            {
+                double top = Math.Min(0.05, p.Bound);
+                if (top > 1e-9) l.Add(new PaveLayer { Name = "표층", Thk = top, Vertical = true });
+                if (p.Bound - top > 1e-9) l.Add(new PaveLayer { Name = "기층", Thk = Math.Round(p.Bound - top, 3), Vertical = true });
+                break;
+            }
+            case SurfaceKind.Concrete:
+                if (p.Bound > 1e-9) l.Add(new PaveLayer { Name = "콘크리트 포장", Thk = p.Bound, Vertical = true });
+                break;
+            case SurfaceKind.Block:
+            {
+                double blk = Math.Min(0.06, p.Bound);
+                if (blk > 1e-9) l.Add(new PaveLayer { Name = "보도블록", Thk = blk, Vertical = true });
+                if (p.Bound - blk > 1e-9) l.Add(new PaveLayer { Name = "모래", Thk = Math.Round(p.Bound - blk, 3), Vertical = true });
+                break;
+            }
+        }
+        if (k != SurfaceKind.Unpaved && p.Subbase > 1e-9) l.Add(new PaveLayer { Name = "보조기층", Thk = p.Subbase });
+        return l;
+    }
+}
+
+/// <summary>관 보호공 꼴.</summary>
+public enum ProtectKind
+{
+    None = 0,
+    /// <summary>콘크리트로 관을 다 감싼다(360°).</summary>
+    Full = 1,
+    /// <summary>콘크리트 받침 — 관 아래에서 관 중심까지(180°).</summary>
+    Half = 2,
+    /// <summary>관 위에 콘크리트 보호판.</summary>
+    Slab = 3,
+}
+
+public static class Protect
+{
+    public static string NameOf(ProtectKind k) => k switch
+    {
+        ProtectKind.Full => "콘크리트 보호공(360°)", ProtectKind.Half => "콘크리트 받침(180°)", ProtectKind.Slab => "콘크리트 보호판", _ => "없음",
+    };
 }
 
 /// <summary>지표 종류(포장).</summary>
@@ -551,13 +654,21 @@ public sealed class RouteData
         foreach (var m in Methods)
         {
             if (m.TrenchType.Length == 0) continue;
-            var t = m.Kind == MethodKind.Open ? TrenchTypes.FirstOrDefault(x => x.Name == m.TrenchType) : null;
+            var t = m.IsLevel ? null : TrenchTypes.FirstOrDefault(x => x.Name == m.TrenchType);
             if (t != null) { t.ApplyTo(m); continue; }
-            m.TrenchType = "";
-            m.Clearance = m.SlopeSoil = m.SlopeWr = m.SlopeRock = m.Bedding = m.ZoneTop = m.PaveCutExtra = null;
-            m.PaveVertical = null;
+            bool wasShoreType = m.IsVertical && m.Clearance.HasValue;      // 가시설 유형이 지워졌으면 방식도 Open Cut 으로
+            TrenchType.Clear(m);
+            if (wasShoreType) m.Kind = MethodKind.Open;
         }
+        if (DefaultTrenchType.Length > 0 && TrenchTypes.All(x => x.Name != DefaultTrenchType)) DefaultTrenchType = "";
+        _default = null;
     }
+
+    /// <summary>
+    /// ★[JACK 1201 «기본적으로 전체 구간에 적용되는 터파기 방식을 고를 수 있게»] 구간을 따로 안 정한 곳에 쓰는 터파기 유형의 이름.
+    /// 비면 Open Cut + 노선 기준값.
+    /// </summary>
+    public string DefaultTrenchType { get; set; } = "";
 
     /// <summary>사용자가 잡은 토적표 모양(없으면 값이 있는 항목으로 저절로).</summary>
     public DH.Pipe.Core.Draw.TableDef? XsecTable { get; set; }
@@ -607,7 +718,22 @@ public sealed class RouteData
         return DefaultMethod;
     }
 
-    [JsonIgnore] public MethodSpan DefaultMethod { get; } = new() { Kind = MethodKind.Open, StaFrom = double.NegativeInfinity, StaTo = double.PositiveInfinity };
+    private MethodSpan? _default;
+    private string _defaultFor = "\0";
+
+    /// <summary>구간을 따로 안 정한 곳의 공법 — <see cref="DefaultTrenchType"/> 이 있으면 그 유형, 없으면 Open Cut + 기준값.</summary>
+    [JsonIgnore]
+    public MethodSpan DefaultMethod
+    {
+        get
+        {
+            if (_default != null && _defaultFor == DefaultTrenchType) return _default;
+            var m = new MethodSpan { Kind = MethodKind.Open, StaFrom = double.NegativeInfinity, StaTo = double.PositiveInfinity };
+            TrenchTypes.FirstOrDefault(x => x.Name == DefaultTrenchType && DefaultTrenchType.Length > 0)?.ApplyTo(m);
+            _defaultFor = DefaultTrenchType;
+            return _default = m;
+        }
+    }
 
     /// <summary>측점의 땅속 값(사이 직선 · 끝 수평).</summary>
     public StrataPoint StrataAt(double sta)

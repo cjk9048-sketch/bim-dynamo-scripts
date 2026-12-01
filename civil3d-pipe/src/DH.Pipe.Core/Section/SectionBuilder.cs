@@ -145,7 +145,8 @@ public static class SectionBuilder
         double zt = s.Pipes.Max(p => p.OuterTop) + (s.Method.ZoneTop ?? std.ZoneTop); // 관주위 윗면
         double pl = s.Pipes.Min(p => p.Dx - p.Od * 0.5), pr = s.Pipes.Max(p => p.Dx + p.Od * 0.5);
         double mid = 0.5 * (pl + pr), span = pr - pl;
-        double B = m.Kind switch
+        // 가시설 유형이 관 옆 여유를 정했으면 그 값(양쪽), 아니면 흙막이마다의 규칙
+        double B = m.IsVertical && m.Clearance.HasValue ? span + 2 * m.Clearance.Value : m.Kind switch
         {
             MethodKind.ShoreSk => s.Pipes.Count == 1 && main.Dn <= std.SkSmallDn ? std.SkSmallWidth : span + std.SkExtra,
             MethodKind.ShoreTs => span + std.TsExtra,
@@ -167,8 +168,18 @@ public static class SectionBuilder
         }
 
         // ---------------------------------------------------------------- 포장 층 · 지층 · 수위 · 깊이 선
-        var zones = FillZones(s, U.X0, U.X1);
-        var (tb, tt) = Thickness(zones, std, U.X0, U.X1);
+        // ★[JACK 1201] 터파기 유형이 지표 · 포장 층을 정했으면 그 구간은 평면의 포장 구역 대신 그 층으로 선다
+        var layers = m.Surface.HasValue ? (m.Layers ?? new List<PaveLayer>()).Where(l => l.Thk > 1e-9).ToList() : null;
+        if (m.Surface == SurfaceKind.Unpaved) layers!.Clear();
+        double layBound = 0, layTotal = 0;
+        if (layers != null)
+        {
+            bool lead = true;
+            foreach (var l in layers) { if (lead && l.Vertical) layBound += l.Thk; else lead = false; layTotal += l.Thk; }
+        }
+        PavementSpec PavOf(SurfaceKind k) => layers != null ? new PavementSpec { Bound = layBound, Subbase = layTotal - layBound } : std.Pavement(k);
+        var zones = layers != null ? new List<ZoneSpan> { new() { X0 = U.X0, X1 = U.X1, Kind = m.Surface!.Value } } : FillZones(s, U.X0, U.X1);
+        var (tb, tt) = Thickness(zones, PavOf, U.X0, U.X1);
         Pl P1 = tb == null ? U : U.Minus(tb);                   // 묶인 포장 밑
         Pl P2 = tt == null ? U : U.Minus(tt);                   // 보조기층 밑
         // S[k] = 암 분류 k 의 윗면(k = 1 풍화암 … 4 경암). null = 그 분류와 그보다 단단한 것이 없음.
@@ -197,7 +208,7 @@ public static class SectionBuilder
 
         // ---------------------------------------------------------------- 벽
         bool vertical = m.IsVertical;
-        bool paveVert = vertical || (m.PaveVertical ?? std.PaveVertical);
+        bool paveVert = vertical || (layers != null ? layBound > 1e-9 : m.PaveVertical ?? std.PaveVertical);
         double nSoil = m.SlopeSoil ?? (m.Kind == MethodKind.RiverOpen ? std.RiverSlope : std.SlopeSoil);
         double nWr = m.SlopeWr ?? std.SlopeWr, nRock = m.SlopeRock ?? std.SlopeRock;
         // 분류마다의 기울기: 토사 · 풍화암 · 연암 · 보통암(연암과 같게) · 경암
@@ -283,7 +294,7 @@ public static class SectionBuilder
         {
             foreach (var z in zones)
             {
-                if (std.Pavement(z.Kind).Bound <= 1e-9) continue;
+                if (PavOf(z.Kind).Bound <= 1e-9) continue;
                 double a0 = Math.Max(z.X0, xOutL), a1 = Math.Min(z.X1, xOutR);
                 if (a1 - a0 < 1e-6) continue;
                 double area = Pl.AreaBetween(boundLow, U, a0, a1);
@@ -297,6 +308,19 @@ public static class SectionBuilder
             if (pavedR) cutLines++;
             r.AddArea(Q.Subbase, Pl.AreaBetween(Pl.Max(L, P2), P1));
             AddFill(r, Q.Subbase, Pl.Max(L, P2), P1, xOutL, xOutR);
+            // 층마다의 넓이 · 테두리(이름표는 «LAY.이름») — 합계 항목(깨기 · 보조기층)은 위에서 이미 셌다
+            if (layers != null)
+            {
+                double a = 0;
+                foreach (var l in layers)
+                {
+                    Pl up = a < 1e-9 ? U : U.Shift(-a), lo = Pl.Max(L, U.Shift(-(a + l.Thk)));
+                    r.AddArea(Q.Lay(l.Name), Pl.AreaBetween(lo, up, xOutL, xOutR));
+                    AddFill(r, Q.Lay(l.Name), lo, up, xOutL, xOutR);
+                    r.Layers.Add(new SectionLayer { Name = l.Name, Thk = l.Thk, Top = a, Vertical = l.Vertical && a < layBound - 1e-9 });
+                    a += l.Thk;
+                }
+            }
         }
         if (cutLines > 0) r.SetLen(Q.CutLines, cutLines);
         int curbs = s.Curbs.Count(c => c > xOutL + 1e-6 && c < xOutR - 1e-6);
@@ -314,10 +338,16 @@ public static class SectionBuilder
         double aUp = Pl.AreaBetween(upLo, upUp);
         // 관 단면은 터파기 안(보조기층 밑 아래)에 든 부분만 공제한다 — 얕은 관은 원 전체가 아니다(검토 낮음)
         double pipeArea = s.Pipes.Sum(p => CircleBelow(p.CenterZ, p.Od * 0.5, P2.At(p.Dx)));
-        if (m.Kind == MethodKind.RiverOpen && m.Encase)
+        // ★[JACK 1201 «관보호공도 넣을 수 있게»] 보호공 꼴: 360° 감싸기 · 180° 받침 · 관 위 보호판(하천 횡단의 보호공 = 360°)
+        var protect = m.Protect != ProtectKind.None ? m.Protect : m.Kind == MethodKind.RiverOpen && m.Encase ? ProtectKind.Full : ProtectKind.None;
+        if (protect != ProtectKind.None)
         {
-            double t = std.EncaseT;
-            double ex0 = pl - t, ex1 = pr + t, ez0 = zLow - t, ez1 = s.Pipes.Max(p => p.OuterTop) + t;
+            double t = Math.Max(0.05, m.ProtectT ?? std.EncaseT);
+            double pTop = s.Pipes.Max(p => p.OuterTop);
+            double ex0 = pl - t, ex1 = pr + t;
+            double ez0 = protect == ProtectKind.Slab ? pTop + SlabGap : zLow - t;
+            double ez1 = protect == ProtectKind.Slab ? pTop + SlabGap + t : protect == ProtectKind.Half ? main.CenterZ : pTop + t;
+            ex0 = Math.Max(ex0, xbL); ex1 = Math.Min(ex1, xbR);     // 바닥폭을 넘지 않는다
             var c0 = Pl.Const(U.X0, U.X1, ez0);
             var c1 = Pl.Const(U.X0, U.X1, ez1);
             aBed -= Pl.AreaBetween(Pl.Max(bedLo, c0), Pl.Min(bedUp, c1), ex0, ex1);
@@ -325,9 +355,14 @@ public static class SectionBuilder
             aUp -= Pl.AreaBetween(Pl.Max(upLo, c0), Pl.Min(upUp, c1), ex0, ex1);
             // 보호공도 터파기 안에 든 부분만(상자가 터파기 밖으로 나가면 그만큼은 못 친다 — 검토 낮음)
             Pl encLo = Pl.Max(L, c0), encUp = Pl.Min(P2, c1);
-            r.AddArea(Q.Encase, Math.Max(0, Pl.AreaBetween(encLo, encUp, ex0, ex1) - pipeArea));
+            // 상자 안에 든 관 단면만 뺀다(받침 = 아래 반 · 보호판 = 없음) — 상자 밖 관 단면은 관주위 되메우기에서 뺀다
+            double pipeIn = s.Pipes.Sum(p => Math.Max(0, CircleBelow(p.CenterZ, p.Od * 0.5, Math.Min(ez1, P2.At(p.Dx))) - CircleBelow(p.CenterZ, p.Od * 0.5, ez0)));
+            r.AddArea(Q.Encase, Math.Max(0, Pl.AreaBetween(encLo, encUp, ex0, ex1) - pipeIn));
+            aZone -= Math.Min(Math.Max(0, pipeArea - pipeIn), Math.Max(0, aZone));
             var encPolys = Pl.Regions(encLo.Clip(ex0, ex1), encUp.Clip(ex0, ex1));
             if (encPolys.Count > 0) r.Fills.Add(new SectionFill { Key = Q.Encase, Polys = encPolys });
+            r.Protect = protect;
+            r.ProtectT = t;
         }
         else
         {
@@ -346,9 +381,17 @@ public static class SectionBuilder
         if (trench.Pts.Count > 1) r.Lines.Add(trench);
         if (vertical)
         {
-            double emb = m.Kind is MethodKind.HPile ? std.HPileEmbed : m.Kind is MethodKind.SheetPile ? std.SheetEmbed : 0.3;
+            double emb = m.Embed ?? (m.Kind is MethodKind.HPile ? std.HPileEmbed : m.Kind is MethodKind.SheetPile ? std.SheetEmbed : 0.3);
+            r.Embed = emb;
             r.Lines.Add(new SectionLine { Key = "SHORE", Pts = { new P2(xbL, U.At(xbL) + 0.2), new P2(xbL, zBot - emb) } });
             r.Lines.Add(new SectionLine { Key = "SHORE", Pts = { new P2(xbR, U.At(xbR) + 0.2), new P2(xbR, zBot - emb) } });
+            // 흙막이 모양(그림만 · 수량은 벽 높이로): 벽 두께 선 + 버팀대. 판넬 = 얇은 판 · H파일 = 굵은 말뚝 · 시트파일 = 널말뚝
+            double wt = m.Kind is MethodKind.HPile ? 0.30 : m.Kind is MethodKind.SheetPile ? 0.20 : 0.10;
+            r.Lines.Add(new SectionLine { Key = "SHORE2", Pts = { new P2(xbL - wt, U.At(xbL) + 0.2), new P2(xbL - wt, zBot - emb) } });
+            r.Lines.Add(new SectionLine { Key = "SHORE2", Pts = { new P2(xbR + wt, U.At(xbR) + 0.2), new P2(xbR + wt, zBot - emb) } });
+            double gTop = Math.Min(U.At(xbL), U.At(xbR)), sStep = m.Kind is MethodKind.HPile or MethodKind.SheetPile ? 2.5 : 1.5;
+            for (double zs = gTop - 0.5; zs > zt + 0.3; zs -= sStep)
+                r.Lines.Add(new SectionLine { Key = "STRUT", Pts = { new P2(xbL, zs), new P2(xbR, zs) } });
         }
         double lx0 = Math.Max(U.X0, xOutL - 1.0), lx1 = Math.Min(U.X1, xOutR + 1.0);
         if (W != null && W.At(mid) > zBot) r.Lines.Add(LineOf("WATER", W, lx0, lx1));
@@ -385,6 +428,9 @@ public static class SectionBuilder
         if (cover < 0) r.Messages.Add("케이싱이 지반 위");
         return r;
     }
+
+    /// <summary>관 위 보호판의 아래 = 관 윗면 + 이 값(모래 완충 m).</summary>
+    public const double SlabGap = 0.10;
 
     // ---------------------------------------------------------------- 도우미
     /// <summary>원(가운데 높이 cz · 반지름 r)에서 높이 y 아래에 든 넓이.</summary>
@@ -495,13 +541,13 @@ public static class SectionBuilder
     }
 
     /// <summary>구역별 포장 두께를 계단 함수로(묶인 층 · 전체). 포장이 하나도 없으면 null.</summary>
-    private static (Pl? Bound, Pl? Total) Thickness(List<ZoneSpan> zones, Standards std, double x0, double x1)
+    private static (Pl? Bound, Pl? Total) Thickness(List<ZoneSpan> zones, Func<SurfaceKind, PavementSpec> pav, double x0, double x1)
     {
-        if (zones.All(z => std.Pavement(z.Kind).Bound + std.Pavement(z.Kind).Subbase <= 1e-9)) return (null, null);
+        if (zones.All(z => pav(z.Kind).Bound + pav(z.Kind).Subbase <= 1e-9)) return (null, null);
         var bx = new List<double>(); var by = new List<double>(); var ty = new List<double>();
         foreach (var z in zones)
         {
-            var p = std.Pavement(z.Kind);
+            var p = pav(z.Kind);
             bx.Add(z.X0); by.Add(p.Bound); ty.Add(p.Bound + p.Subbase);
             bx.Add(z.X1); by.Add(p.Bound); ty.Add(p.Bound + p.Subbase);
         }

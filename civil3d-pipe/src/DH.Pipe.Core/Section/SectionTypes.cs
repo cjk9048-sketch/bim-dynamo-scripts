@@ -90,6 +90,8 @@ public static class Q
     public const string Zone = "BF.ZONE";         // 관주위 되메우기
     public const string Upper = "BF.UPPER";       // 관상단 되메우기
     public const string Encase = "ENCASE";        // 콘크리트 보호공
+    /// <summary>포장 층 하나의 넓이(터파기 유형이 층을 정한 구간). 예 «LAY.표층».</summary>
+    public static string Lay(string name) => "LAY." + name;
     public const string Bore = "JACK.BORE";       // 추진 굴착(케이싱 단면)
 
     // 길이(m) — 평균 × 거리 = ㎡ 또는 그대로 평균
@@ -129,6 +131,7 @@ public static class Q
             return $"터파기 {wet} {deep} {rock}".Replace("  ", " ");
         }
         if (AuxKind(key) is { } fk) return Feature.NameOf(fk);
+        if (key.StartsWith("LAY.")) return key[4..];
         return key switch
         {
             PavAsp => "아스콘 깨기", PavCon => "콘크리트 깨기", PavBlk => "보도블록 철거",
@@ -189,6 +192,15 @@ public sealed class FeatureShape
     } + (Feature.IsWall(Kind) && Height > 0.05 ? $" H={Height:0.0}" : "");
 }
 
+/// <summary>단면의 포장 층 하나(지반에서 잰 윗면 깊이 · 두께).</summary>
+public sealed class SectionLayer
+{
+    public string Name { get; set; } = "";
+    public double Top { get; set; }
+    public double Thk { get; set; }
+    public bool Vertical { get; set; }
+}
+
 /// <summary>한 측점 단면의 결과.</summary>
 public sealed class SectionResult
 {
@@ -220,6 +232,12 @@ public sealed class SectionResult
     /// <summary>횡단면도에 그리는 폭(관 중심에서 왼쪽 · 오른쪽 m · 0 = 터파기 둘레만).</summary>
     public double ViewLeft { get; set; }
     public double ViewRight { get; set; }
+    /// <summary>포장 층(터파기 유형이 정한 구간만).</summary>
+    public List<SectionLayer> Layers { get; } = new();
+    /// <summary>관 보호공 · 두께 / 가시설 근입 깊이.</summary>
+    public ProtectKind Protect { get; set; }
+    public double ProtectT { get; set; }
+    public double Embed { get; set; }
 
     public double A(string key) => Area.TryGetValue(key, out double v) ? v : 0;
     public double L(string key) => Len.TryGetValue(key, out double v) ? v : 0;
