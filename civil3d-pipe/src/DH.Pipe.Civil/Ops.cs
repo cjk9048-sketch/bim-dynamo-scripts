@@ -425,7 +425,7 @@ internal static class Ops
                 if (hi - lo > heightM + 1e-6) break;
                 best = t; bl = lo; bh = hi;
             }
-            if (double.IsNaN(best) || res.Count >= 4) return null;
+            if (double.IsNaN(best) || res.Count >= 60) return null;
             // 끝에 너무 짧은 꼬리가 남지 않게 한 눈금 물린다
             if (best < rb - 1e-6 && rb - best < minLen)
             {
@@ -458,19 +458,41 @@ internal static class Ops
         // 장마다의 조각(측점 구간 · 표고 범위 · 장 번호) — 표고 차가 종단 자리보다 크면 먼저 중간에 축을 다시 세워 나눠 보고, 그래도 안 되면 세로 축척을 줄인다
         var segs = new List<(double A, double B, double Lo, double Hi, int Sheet, double SheetA)>();
         {
-            double availMm = SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 - ProfileMarks.BaseMm - LabelRoomMm;
             double asked = Math.Max(1, route.Std.ProfileVScale), start = route.Std.ScaleAuto ? 200 : asked;
             double hs1 = Math.Max(1, route.Std.ProfileHScale);
+            double spaceMm = SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 - ProfileMarks.BaseMm;
+            // ★[JACK 1201 스샷 «라벨이 평면 칸을 침범»] 라벨이 설 자리는 고정 값이 아니라 장마다 잰다:
+            //   곡관 · 밸브 라벨은 가까이 모이면 한 단씩 높이 쌓인다 → 종이 60 mm 안에 모인 라벨 수가 가장 많은 곳의 단 수만큼 자리를 남긴다
+            var labelStas = new List<double>();
+            try { labelStas.AddRange(DH.Pipe.Core.Fitting.BendLabel.List(route, b.Ctx.Plan, line).Select(m => m.Sta)); } catch (System.Exception ex) { PipeLog.Line("[종단] 라벨 자리 셈 — " + ex.Message); }
+            labelStas.AddRange(route.Appts.Select(a => a.Sta));
+            labelStas.Sort();
+            double LabelRoom(double ra, double rb)
+            {
+                double win = 0.06 * hs1;
+                int most = 0;
+                for (int i = 0; i < labelStas.Count; i++)
+                {
+                    if (labelStas[i] < ra - 1e-6 || labelStas[i] > rb + 1e-6) continue;
+                    int n = 0;
+                    for (int j = i; j < labelStas.Count && labelStas[j] <= labelStas[i] + win; j++) n++;
+                    most = Math.Max(most, n);
+                }
+                return Math.Clamp(42 + 10.5 * most, LabelRoomMm, spaceMm * 0.6);
+            }
+            double availMm = spaceMm - LabelRoomMm;
             bool Plan(double v, bool split)
             {
                 segs.Clear();
-                double room = SpanRowsMm * v / 1000.0, heightM = availMm * v / 1000.0;
+                double room = SpanRowsMm * v / 1000.0;
                 for (int k = 0; k < ranges.Count; k++)
                 {
+                    double heightM = (spaceMm - LabelRoom(ranges[k].A, ranges[k].B)) * v / 1000.0;
                     var (lo, hi) = SheetElev(b, route, line, ranges[k].A, ranges[k].B, room);
                     if (hi - lo <= heightM + 1e-6) { segs.Add((ranges[k].A, ranges[k].B, lo, hi, k, ranges[k].A)); continue; }
                     if (!split) return false;
-                    var parts = SplitByRelief(b, route, line, ranges[k].A, ranges[k].B, heightM, room, 0.04 * hs1);
+                    // 넣은 축척을 지키고 필요한 만큼 끊는다 — 측점 한 간격(종이 20 mm 이상)조차 안 들어갈 때만 못 나눈다
+                    var parts = SplitByRelief(b, route, line, ranges[k].A, ranges[k].B, heightM, room, Math.Max(route.Std.StationInterval > 0 ? route.Std.StationInterval : 20, 0.02 * hs1));
                     if (parts == null) return false;
                     // 한 장의 조각들은 같은 높이의 그래프로(위 끝이 나란하게)
                     double hc = parts.Max(p => p.Hi - p.Lo);

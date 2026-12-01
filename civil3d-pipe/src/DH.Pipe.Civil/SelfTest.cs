@@ -353,7 +353,7 @@ public sealed class SelfTest
                     int sheetsS = 0, viewsS = 0;
                     double usedV = 0;
                     string logS = "";
-                    foreach (double v in new[] { 100.0, 80, 60, 50, 40, 30 })
+                    foreach (double v in new[] { 150.0, 125, 100, 80, 60, 50 })
                     {
                         route.Std.ScaleAuto = false; route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = v;
                         Ops.EraseProfileView(db, route);

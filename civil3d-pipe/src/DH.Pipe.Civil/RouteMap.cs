@@ -52,6 +52,17 @@ internal sealed class RouteMap : FrameworkElement
             if (e.ClickCount == 2) { Fit(); return; }
             _down = e.GetPosition(this); _drag = true; _moved = false; CaptureMouse();
         };
+        // ★[JACK 1201 «휠 버튼을 누른 상태로 끌면 뷰 이동»] 가운데 단추 끌기 = 옮기기(왼쪽 끌기와 같다 · 누르기로는 고르지 않는다)
+        MouseDown += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Middle) return;
+            _down = e.GetPosition(this); _drag = true; _moved = true; CaptureMouse(); e.Handled = true;
+        };
+        MouseUp += (_, e) =>
+        {
+            if (e.ChangedButton != MouseButton.Middle || !_drag) return;
+            _drag = false; ReleaseMouseCapture(); e.Handled = true;
+        };
         MouseMove += (_, e) =>
         {
             if (!_drag) return;
@@ -258,7 +269,7 @@ internal sealed class RouteMap : FrameworkElement
             var ft = Ft(name + "No." + _sta(s), 11.5, PipeUi.Ink, true);
             dc.DrawText(ft, new Point(p.X - ft.Width / 2, p.Y + 12));
         }
-        dc.DrawText(Ft("휠 = 확대 · 축소   끌기 = 옮기기   두 번 누르기 = 전체", 10.5, PipeUi.Sub), new Point(12, h - 22));
+        dc.DrawText(Ft("휠 = 확대 · 축소   끌기(왼쪽 · 휠 단추) = 옮기기   두 번 누르기 = 전체", 10.5, PipeUi.Sub), new Point(12, h - 22));
     }
 
     private static void Arrow(DrawingContext dc, Brush br, Point tip, double ux, double uy)

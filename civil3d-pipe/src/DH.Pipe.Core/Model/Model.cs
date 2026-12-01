@@ -674,6 +674,11 @@ public sealed class RouteData
     /// 비면 Open Cut + 노선 기준값.
     /// </summary>
     public string DefaultTrenchType { get; set; } = "";
+    /// <summary>
+    /// ★[JACK 1201 «전체 구간 기본이 오픈컷밖에 없어 — 다 있어야지 · 전부 가시설인 경우도»] 구간을 안 정한 곳의 방식(Open Cut 또는 흙막이 넷).
+    /// <see cref="DefaultTrenchType"/> 이 있으면 그 유형이 방식까지 정한다.
+    /// </summary>
+    public MethodKind DefaultKind { get; set; } = MethodKind.Open;
 
     /// <summary>사용자가 잡은 토적표 모양(없으면 값이 있는 항목으로 저절로).</summary>
     public DH.Pipe.Core.Draw.TableDef? XsecTable { get; set; }
@@ -732,10 +737,11 @@ public sealed class RouteData
     {
         get
         {
-            if (_default != null && _defaultFor == DefaultTrenchType) return _default;
-            var m = new MethodSpan { Kind = MethodKind.Open, StaFrom = double.NegativeInfinity, StaTo = double.PositiveInfinity };
+            string key = DefaultKind + "|" + DefaultTrenchType;
+            if (_default != null && _defaultFor == key) return _default;
+            var m = new MethodSpan { Kind = DefaultKind is MethodKind.RiverOpen or MethodKind.Jacking ? MethodKind.Open : DefaultKind, StaFrom = double.NegativeInfinity, StaTo = double.PositiveInfinity };
             TrenchTypes.FirstOrDefault(x => x.Name == DefaultTrenchType && DefaultTrenchType.Length > 0)?.ApplyTo(m);
-            _defaultFor = DefaultTrenchType;
+            _defaultFor = key;
             return _default = m;
         }
     }

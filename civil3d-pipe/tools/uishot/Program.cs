@@ -128,10 +128,10 @@ internal static class Program
             foreach (var t in types)
             {
                 var tw = TrenchTypeWindow.Make(route.Std, types, t.Name);
-                Shot((FrameworkElement)tw.Content, 1280, 800, Path.Combine(outDir, $"trench_{types.IndexOf(t)}.png"), 1.5);
+                Shot((FrameworkElement)tw.Content, 1560, 860, Path.Combine(outDir, $"trench_{types.IndexOf(t)}.png"), 1.5);
             }
             var tw0 = TrenchTypeWindow.Make(route.Std, types);
-            Shot((FrameworkElement)tw0.Content, 1280, 800, Path.Combine(outDir, "trench_base.png"), 1.5);
+            Shot((FrameworkElement)tw0.Content, 1560, 860, Path.Combine(outDir, "trench_base.png"), 1.5);
 
             var r2 = PipeJson.Clone(route);
             r2.AlignHandle = "DEMO";

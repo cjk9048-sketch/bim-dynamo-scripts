@@ -643,6 +643,9 @@ internal static class ProfileMarks
                     var want = new SortedSet<double> { a0, a1 };
                     for (long k = (long)Math.Ceiling(a0 / iv - 1e-9); k * iv <= a1 + 1e-9; k++) want.Add(k * iv);
                     foreach (var p in prof.Pvi) if (p.S > a0 && p.S < a1) want.Add(p.S);
+                    // ★[JACK 1201 «구간을 나눴을 때 종단에 측점 추가가 안 되고 있어»] 공법 구간의 경계 · 더한 측점도 띠 표의 칸으로
+                    foreach (var mm in route.Methods) foreach (double mbs in new[] { mm.StaFrom, mm.StaTo }) if (mbs > a0 && mbs < a1) want.Add(mbs);
+                    foreach (double xs in route.ExtraStations) if (xs > a0 && xs < a1) want.Add(xs);
                     foreach (var m in marks) if (m.Sta > a0 && m.Sta < a1) want.Add(m.Sta);
                     double X(double sv) { double xx = 0, yy = 0; pv.FindXYAtStationAndElevation(b.StaBase + sv, e0, ref xx, ref yy); return xx; }
                     // ★[JACK 1130 «종단 시점의 측점이 제목칸에 닿음 · 측점이 가까울 때 글씨 겹침 안 되게 — 부지정지 때 로직으로»]

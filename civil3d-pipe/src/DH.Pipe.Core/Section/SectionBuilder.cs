@@ -390,7 +390,8 @@ public static class SectionBuilder
             r.Lines.Add(new SectionLine { Key = "SHORE2", Pts = { new P2(xbL - wt, U.At(xbL) + 0.2), new P2(xbL - wt, zBot - emb) } });
             r.Lines.Add(new SectionLine { Key = "SHORE2", Pts = { new P2(xbR + wt, U.At(xbR) + 0.2), new P2(xbR + wt, zBot - emb) } });
             double gTop = Math.Min(U.At(xbL), U.At(xbR)), sStep = m.Kind is MethodKind.HPile or MethodKind.SheetPile ? 2.5 : 1.5;
-            for (double zs = gTop - 0.5; zs > zt + 0.3; zs -= sStep)
+            // 첫 버팀대는 포장 층 아래에서(층과 겹치지 않게)
+            for (double zs = Math.Min(gTop - 0.5, P2.At(mid) - 0.3); zs > zt + 0.3; zs -= sStep)
                 r.Lines.Add(new SectionLine { Key = "STRUT", Pts = { new P2(xbL, zs), new P2(xbR, zs) } });
         }
         double lx0 = Math.Max(U.X0, xOutL - 1.0), lx1 = Math.Min(U.X1, xOutR + 1.0);

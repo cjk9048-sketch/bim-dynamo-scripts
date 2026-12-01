@@ -20,6 +20,9 @@ internal sealed class TrenchSpanWindow : Window
 
     private static readonly MethodKind[] Kinds = { MethodKind.Open, MethodKind.ShoreSk, MethodKind.ShoreTs, MethodKind.HPile, MethodKind.SheetPile, MethodKind.RiverOpen, MethodKind.Jacking };
     private const string KindCodes = "OSTHPRJ";
+    /// <summary>«전체 구간 기본»에 넣는 방식의 수(Open Cut + 흙막이 넷 — 하천 횡단 · 추진은 구간으로만).</summary>
+    private const int DefaultKinds = 5;
+    private const string TypePrefix = "유형: ";
 
     private readonly ComboBox _newKind = Combo(150), _newType = Combo(150), _default = Combo(190);
     private readonly StackPanel _rows = new();
@@ -100,12 +103,15 @@ internal sealed class TrenchSpanWindow : Window
         left.Children.Add(PipeUi.CardOf("구간 목록 — 줄을 누르면 도면이 그 구간으로", listBody, new Thickness(0)));
 
         // ════ 오른쪽: 위 바 + 노선도 + 범례
-        _default.ToolTip = "구간을 따로 안 정한 곳에 쓰는 터파기 — Open Cut(기준값) 또는 저장한 유형";
+        _default.ToolTip = "구간을 따로 안 정한 곳에 쓰는 터파기 — 방식(Open Cut · 흙막이) 또는 저장한 유형";
         _default.SelectionChanged += (_, _) =>
         {
             if (_filling || _route == null || _default.SelectedIndex < 0) return;
-            string name = _default.SelectedIndex == 0 ? "" : _default.SelectedItem as string ?? "";
-            Edit(r => r.DefaultTrenchType = name, "전체 구간 기본 = " + (name.Length > 0 ? name : "Open Cut"));
+            // 앞쪽 다섯 = 방식(Open Cut · 흙막이 넷) · 그 뒤 = 저장한 유형
+            int ix = _default.SelectedIndex;
+            string name = ix < DefaultKinds ? "" : (_default.SelectedItem as string ?? "")[TypePrefix.Length..];
+            var kind = ix < DefaultKinds ? Kinds[ix] : MethodKind.Open;
+            Edit(r => { r.DefaultTrenchType = name; r.DefaultKind = kind; }, "전체 구간 기본 = " + (name.Length > 0 ? name : MethodSpan.NameOf(kind)));
         };
         var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
         var editor = PipeUi.Btn("터파기 횡단 작성기", "유형별 표준횡단(구배 · 포장 층 · 가시설 · 관보호공)을 만들고 저장하는 창", OpenEditor, primary: true);
@@ -208,10 +214,12 @@ internal sealed class TrenchSpanWindow : Window
         {
             string keepNew = _newType.SelectedIndex > 0 ? _newType.SelectedItem as string ?? "" : "";
             _newType.Items.Clear(); _default.Items.Clear();
-            _newType.Items.Add("기본"); _default.Items.Add("Open Cut(기준값)");
-            foreach (var t in route.TrenchTypes) { _newType.Items.Add(t.Name); _default.Items.Add(t.Name); }
+            _newType.Items.Add("기본");
+            for (int q = 0; q < DefaultKinds; q++) _default.Items.Add(MethodSpan.NameOf(Kinds[q]));
+            foreach (var t in route.TrenchTypes) { _newType.Items.Add(t.Name); _default.Items.Add(TypePrefix + t.Name); }
             _newType.SelectedIndex = Math.Max(0, _newType.Items.IndexOf(keepNew));
-            _default.SelectedIndex = route.DefaultTrenchType.Length > 0 ? Math.Max(0, _default.Items.IndexOf(route.DefaultTrenchType)) : 0;
+            _default.SelectedIndex = route.DefaultTrenchType.Length > 0 ? Math.Max(0, _default.Items.IndexOf(TypePrefix + route.DefaultTrenchType))
+                : Math.Clamp(Array.IndexOf(Kinds, route.DefaultKind), 0, DefaultKinds - 1);
 
             // ---- 조각(구간 + 구간 사이의 기본) · 색 = 이름마다 하나
             double s0 = _pts[0].S, s1 = _pts[^1].S;

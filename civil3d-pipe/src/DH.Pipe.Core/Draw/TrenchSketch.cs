@@ -6,8 +6,10 @@ using DH.Pipe.Core.Section;
 namespace DH.Pipe.Core.Draw;
 
 /// <summary>
-/// ★[JACK 1201 «터파기 횡단 작성기 — 값마다 예시 그림에 치수가 보이게 · 층 이름도 그림에»]
-/// 터파기 유형 한 벌을 평평한 땅 위의 표준횡단으로 세우고 치수 · 이름을 단다. 단면 자체는 실제 횡단면도와 같은 엔진(<see cref="SectionBuilder"/>)이 만든다.
+/// ★[JACK 1201 «터파기 횡단 작성기 — 값마다 예시 그림에 치수 · 층 이름도 그림에» → «지시선이 너무 많아 복잡 · 질감을 넣고 · 층 이름은 층 안에 작게 · 치수 값이 겹치지 않게 · 가시설이 치수선인지 헷갈림»]
+/// 터파기 유형 한 벌을 평평한 땅 위의 표준횡단으로 세운다. 단면 자체는 실제 횡단면도와 같은 엔진(<see cref="SectionBuilder"/>)이 만든다.
+/// 그림: 원지반 · 남는 포장(옅게) 위에 터파기 속을 재료 질감으로 채우고, 이름은 그 재료 안에 적는다(지시선 없음).
+/// 치수는 자리를 나눠 겹치지 않게 — 아래 = 바닥폭 · 관 옆 여유, 위 = 윗폭 · 절단 여유, 오른쪽 = 토피 · 깊이, 왼쪽 = 관주위 위 · 관 기초 · 근입.
 /// </summary>
 public static class TrenchSketch
 {
@@ -16,18 +18,36 @@ public static class TrenchSketch
     {
         public double Od { get; set; } = 0.3;
         public double Cover { get; set; } = 1.2;
-        /// <summary>유형이 지표를 안 정했을 때(평면 구역을 따름) 그림에 쓸 지표.</summary>
+        /// <summary>유형이 지표를 안 정했을 때(기본) 그림에 쓸 지표.</summary>
         public SurfaceKind Surface { get; set; } = SurfaceKind.Asphalt;
         /// <summary>풍화암이 시작하는 깊이 · 풍화암 두께(m). null = 전부 토사.</summary>
         public double? SoilThk { get; set; }
         public double? WrThk { get; set; }
     }
 
-    /// <summary>층 띠의 색(위에서 아래로 돌려 쓴다).</summary>
-    public static readonly string[] LayerColors = { "#5A5A5A", "#8C8C8C", "#C9B98F", "#E3D9B8", "#B9C4A5", "#D8C3B0", "#A9B7C4" };
+    /// <summary>재료 안에 적는 이름표의 레이어 열쇠(화면에서는 옅은 바탕 위에 작게 그린다).</summary>
+    public const string Tag = "이름표";
+    /// <summary>가시설 부재의 테두리.</summary>
+    public const string Steel = "강재";
 
     private static string F(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
     private static string N(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+
+    /// <summary>질감 열쇠 — 화면은 «T:종류[:짙기]» 를 무늬 붓으로 바꿔 칠한다.</summary>
+    private static string Tex(string kind, double alpha = 1) => alpha >= 0.999 ? "T:" + kind : "T:" + kind + ":" + alpha.ToString("0.##", CultureInfo.InvariantCulture);
+
+    /// <summary>층 이름 → 질감.</summary>
+    public static string LayerTex(string name)
+    {
+        if (name.Contains("보조") || name.Contains("혼합")) return "GRAVEL";
+        if (name.Contains("동상") || name.Contains("선택")) return "FROST";
+        if (name.Contains("콘크리트") || name.Contains("CON", StringComparison.OrdinalIgnoreCase)) return "CONC";
+        if (name.Contains("블록") || name.Contains("블럭")) return "BLOCK";
+        if (name.Contains("모래")) return "SAND";
+        if (name.Contains("중간") || name.Contains("기층")) return "ASP2";
+        if (name.Contains("표층") || name.Contains("아스") || name.Contains("칼라") || name.Contains("덧씌") || name.Contains("투수")) return "ASP1";
+        return "FROST";
+    }
 
     /// <summary>유형 → 구간 공법 + 기준값(미리보기 · 시험이 같은 길로).</summary>
     public static SectionInput Input(TrenchType t, Standards baseStd, Cond c, bool isBase = false)
@@ -54,12 +74,16 @@ public static class TrenchSketch
         var m = s.Method;
         var std = s.Std;
         var pipe = s.Pipes[0];
+        bool shore = m.IsVertical;
         double od = pipe.Od, zLow = pipe.OuterBottom, zTopP = pipe.OuterTop, zBot = r.Bottom;
         double B = r.L(Q.BotWidth), xbL = -B / 2, xbR = B / 2, tw = r.L(Q.TopWidth);
         double zt = zTopP + (m.ZoneTop ?? std.ZoneTop);
-        double size = Math.Max(r.XRight - r.XLeft, -zBot + r.Embed);
-        double h = Math.Clamp(size * 0.032, 0.06, 0.32);
-        double pad = 9 * h, xa = r.XLeft - pad, xb = r.XRight + pad;
+        double emb = shore ? r.Embed : 0;
+        double wt = !shore ? 0 : m.Kind is MethodKind.HPile ? 0.30 : m.Kind is MethodKind.SheetPile ? 0.16 : 0.09;     // 흙막이 벽 두께(그림)
+        double size = Math.Max(r.XRight - r.XLeft, -zBot + emb);
+        double h = Math.Clamp(size * 0.03, 0.055, 0.30);
+        double xL0 = r.XLeft - wt, xR0 = r.XRight + wt;                    // 터파기(벽 포함)의 바깥
+        double xa = xL0 - 11 * h, xb = xR0 + 9 * h, zFloor = zBot - emb - 1.2 * h;
 
         // ---- 층(유형이 안 정했으면 미리보기 지표의 기준 두께로 보여 준다)
         var layers = r.Layers.ToList();
@@ -70,139 +94,219 @@ public static class TrenchSketch
         }
         double layTotal = layers.Sum(l => l.Thk);
 
-        // ---- 채움: 층(색) → 되메우기 → 보호공
-        for (int i = 0; i < layers.Count; i++)
-        {
-            var l = layers[i];
-            // 터파기 밖(남는 포장)도 옅게 이어 그린다 — 층이 어디까지 수직으로 끊기는지 보이게
-            d.Line(Lay.Pave, xa, -(l.Top + l.Thk), xb, -(l.Top + l.Thk));
-            var fill = r.Fills.FirstOrDefault(q => q.Key == Q.Lay(l.Name));
-            if (fill != null) foreach (var poly in fill.Polys) d.Fill(Lay.Pave, poly, LayerColors[i % LayerColors.Length]);
-        }
-        if (r.Layers.Count == 0)
-            foreach (var fill in r.Fills)
-            {
-                string pat = fill.Key is Q.PavAsp or Q.PavCon or Q.PavBlk ? LayerColors[0] : fill.Key == Q.Subbase ? LayerColors[2] : "";
-                if (pat != "") foreach (var poly in fill.Polys) d.Fill(Lay.Pave, poly, pat);
-            }
-        foreach (string key in new[] { Q.Upper, Q.Zone, Q.Bed, Q.Encase })
+        // ---- 바탕: 원지반 + 남는 포장(옅게)
+        P2[] Box(double x0, double y0, double x1, double y1) => new[] { new P2(x0, y0), new P2(x1, y0), new P2(x1, y1), new P2(x0, y1) };
+        d.Fill(Lay.Hatch, Box(xa, zFloor, xb, -layTotal), Tex("NATIVE"));
+        foreach (var l in layers) d.Fill(Lay.Pave, Box(xa, -(l.Top + l.Thk), xb, -l.Top), Tex(LayerTex(l.Name), 0.5));
+
+        // ---- 터파기 속: 되메우기 → 층 → 보호공
+        foreach (string key in new[] { Q.Upper, Q.Zone, Q.Bed })
             foreach (var fill in r.Fills.Where(q => q.Key == key))
                 foreach (var poly in fill.Polys)
                 {
-                    var it = d.Fill(Lay.Hatch, poly, key == Q.Upper ? "#EDE7DC" : key == Q.Encase ? "CONC" : key == Q.Bed ? "#E6D49A" : "SAND");
+                    var it = d.Fill(Lay.Hatch, poly, Tex(key == Q.Upper ? "SOIL" : key == Q.Bed ? "BED" : "SAND"));
                     if (key != Q.Upper) it.Holes.Add((pipe.Dx, pipe.CenterZ, od / 2));
                     d.Poly(Lay.Hatch, poly, true);
                 }
+        if (r.Layers.Count > 0)
+            foreach (var l in layers)
+                foreach (var fill in r.Fills.Where(q => q.Key == Q.Lay(l.Name)))
+                    foreach (var poly in fill.Polys) { d.Fill(Lay.Pave, poly, Tex(LayerTex(l.Name))); d.Poly(Lay.Pave, poly, true); }
+        else
+            foreach (var fill in r.Fills)
+            {
+                string kind = fill.Key is Q.PavAsp ? "ASP1" : fill.Key is Q.PavCon ? "CONC" : fill.Key is Q.PavBlk ? "BLOCK" : fill.Key == Q.Subbase ? "GRAVEL" : "";
+                if (kind != "") foreach (var poly in fill.Polys) { d.Fill(Lay.Pave, poly, Tex(kind)); d.Poly(Lay.Pave, poly, true); }
+            }
+        foreach (var fill in r.Fills.Where(q => q.Key == Q.Encase))
+            foreach (var poly in fill.Polys)
+            {
+                var it = d.Fill(Lay.Hatch, poly, Tex("CONC"));
+                it.Holes.Add((pipe.Dx, pipe.CenterZ, od / 2));
+                d.Poly(Steel, poly, true);
+            }
 
-        // ---- 선
+        // ---- 선: 지반 · 터파기 · 지층 · 관
         d.Line(Lay.Ground, xa, 0, xb, 0);
         foreach (var l in r.Lines)
         {
-            switch (l.Key)
+            if (l.Key == "TRENCH") d.Poly(Lay.Trench, l.Pts);
+            else if (l.Key is "STRATA1" or "STRATA2")
             {
-                case "TRENCH": d.Poly(Lay.Trench, l.Pts); break;
-                case "SHORE": case "SHORE2": case "STRUT": d.Poly(Lay.Shore, l.Pts); break;
-                case "STRATA1": case "STRATA2":
-                    d.Line(Lay.Strata, xa, l.Pts[0].Y, xb, l.Pts[0].Y);
-                    d.Text(Lay.Strata, xa, l.Pts[0].Y + 0.3 * h, h, l.Label);
-                    break;
+                d.Line(Lay.Strata, xa, l.Pts[0].Y, xb, l.Pts[0].Y);
+                d.Text(Lay.Strata, xa + 0.4 * h, l.Pts[0].Y + 0.3 * h, 0.8 * h, l.Label);
             }
         }
         d.Circle(Lay.Pipe, pipe.Dx, pipe.CenterZ, od / 2);
-        d.Line(Lay.Dim, 0, 0.6 * h, 0, 2.6 * h);
-        d.Text(Lay.Dim, 0, 2.9 * h, h, "C/L", 1);
+        d.Circle(Lay.Pipe, pipe.Dx, pipe.CenterZ, od / 2 * 0.9);
+        d.Line(Lay.Dim, 0, 0.5 * h, 0, 2.2 * h);
+        d.Text(Lay.Dim, 0, 2.5 * h, h, "C/L", 1);
 
-        // ---- 치수: 아래(관 옆 여유 · 관 · 바닥폭)
-        double y1 = zBot - r.Embed - 2.2 * h, y2 = y1 - 2.6 * h;
-        if (xbR - od / 2 > 0.02)
+        // ---- 가시설: 벽(두께 있는 강재) · 버팀대 · 띠장 — 치수선과 헷갈리지 않게 채운 부재로 그린다
+        if (shore)
         {
-            DimH(d, xbL, -od / 2, y1, F(-od / 2 - xbL), h);
-            DimH(d, od / 2, xbR, y1, F(xbR - od / 2), h);
+            double top = 0.25, bot = zBot - emb;
+            var struts = r.Lines.Where(l => l.Key == "STRUT").Select(l => l.Pts[0].Y).ToList();
+            foreach (int sg in new[] { -1, 1 })
+            {
+                double xi = sg * B / 2, xo = xi + sg * wt;
+                d.Fill(Lay.Hatch, Box(Math.Min(xi, xo), bot, Math.Max(xi, xo), top), Tex("STEEL"));
+                d.Poly(Steel, Box(Math.Min(xi, xo), bot, Math.Max(xi, xo), top), true);
+                switch (m.Kind)
+                {
+                    case MethodKind.HPile:
+                        // H형강(플랜지 두 줄) + 안쪽 토류판
+                        d.Line(Steel, xi + sg * 0.035, bot, xi + sg * 0.035, top);
+                        d.Line(Steel, xo - sg * 0.035, bot, xo - sg * 0.035, top);
+                        d.Fill(Lay.Hatch, Box(Math.Min(xi, xi + sg * 0.06), zBot, Math.Max(xi, xi + sg * 0.06), 0), Tex("WOOD"));
+                        break;
+                    case MethodKind.SheetPile:
+                    {
+                        // 널말뚝의 굽은 꼴
+                        var zig = new List<P2>();
+                        int k = 0;
+                        for (double z = top; z > bot - 1e-9; z -= 0.2, k++) zig.Add(new P2(k % 2 == 0 ? xi + sg * 0.03 : xo - sg * 0.03, Math.Max(z, bot)));
+                        d.Poly(Steel, zig);
+                        break;
+                    }
+                    default:
+                        // 판넬 이음(0.5 m 마다) — 조립식 · 조절식
+                        for (double z = -0.5; z > bot + 0.1; z -= 0.5) d.Line(Steel, Math.Min(xi, xo), z, Math.Max(xi, xo), z);
+                        break;
+                }
+            }
+            bool heavy = m.Kind is MethodKind.HPile or MethodKind.SheetPile;
+            double sh = heavy ? 0.20 : 0.07;                    // 버팀대 굵기
+            for (int i = 0; i < struts.Count; i++)
+            {
+                double z = struts[i], x0 = xbL, x1 = xbR;
+                if (heavy)
+                {
+                    // 띠장(벽 안쪽의 네모) + 버팀보
+                    foreach (int sg in new[] { -1, 1 })
+                    {
+                        var wale = Box(sg < 0 ? xbL : xbR - 0.22, z - 0.15, sg < 0 ? xbL + 0.22 : xbR, z + 0.15);
+                        d.Fill(Lay.Hatch, wale, Tex("STEEL")); d.Poly(Steel, wale, true);
+                    }
+                    x0 += 0.22; x1 -= 0.22;
+                }
+                d.Fill(Lay.Hatch, Box(x0, z - sh / 2, x1, z + sh / 2), Tex("STEEL"));
+                d.Poly(Steel, Box(x0, z - sh / 2, x1, z + sh / 2), true);
+                if (!heavy)
+                {
+                    // 조절 나사(가운데 굵은 마디) + 양 끝 받침
+                    var jack = Box(-0.12, z - sh, 0.12, z + sh);
+                    d.Fill(Lay.Hatch, jack, Tex("STEEL")); d.Poly(Steel, jack, true);
+                    foreach (int sg in new[] { -1, 1 }) d.Poly(Steel, Box(sg < 0 ? x0 : x1 - 0.04, z - 0.1, sg < 0 ? x0 + 0.04 : x1, z + 0.1), true);
+                }
+                if (i == 0 && B > 8 * h) d.Text(Tag, B * 0.22, z - sh / 2 - 0.9 * h, 0.7 * h, heavy ? "버팀보 · 띠장" : "버팀대", 1);
+            }
+            d.Text(Tag, xbL - wt - 0.5 * h, 0.5 * (0 + zBot), 0.85 * h, MethodSpan.NameOf(m.Kind), 1, 90);
         }
-        DimH(d, -od / 2, od / 2, y1, "D " + N(od), h);
-        DimH(d, xbL, xbR, y2, "바닥폭 B = " + F(B), h);
-        // ---- 치수: 위(윗폭 · 절단 여유)
-        double yTop = 5.2 * h;
-        DimH(d, -tw / 2, tw / 2, yTop, "윗폭 " + F(tw), h);
-        if (-tw / 2 - r.XLeft > 0.02) { DimH(d, r.XLeft, -tw / 2, yTop, F(-tw / 2 - r.XLeft), h); DimH(d, tw / 2, r.XRight, yTop, F(r.XRight - tw / 2), h); }
-        // ---- 치수: 오른쪽(토피 · 관주위 위 · 관 기초 · 깊이)
-        double c1 = r.XRight + 2.2 * h, c2 = c1 + 2.6 * h, c3 = c2 + 2.6 * h;
-        DimV(d, c1, zTopP, 0, "토피 " + F(-zTopP), h);
-        if (zLow - zBot > 0.005) DimV(d, c1, zBot, zLow, "관 기초 " + F(zLow - zBot), h);
-        if (zt - zTopP > 0.005) DimV(d, c2, zTopP, zt, "관주위 위 " + F(zt - zTopP), h);
-        DimV(d, c3, zBot, 0, "터파기 깊이 H = " + F(-zBot), h);
-        if (m.IsVertical && r.Embed > 0.05) DimV(d, c1, zBot - r.Embed, zBot, "근입 " + F(r.Embed), h);
 
-        // ---- 구배(벽의 조각마다)
+        // ---- 이름표: 재료 안에 작게(지시선 없음)
+        // 얇은 층이 잇달아 있으면 글이 위아래로 붙는다 → 얇은 층은 좌우로 번갈아 적는다
+        int thin = 0;
+        foreach (var l in layers)
+        {
+            double lx = 0;
+            if (l.Thk < 1.3 * h) { lx = (thin % 2 == 0 ? -1 : 1) * Math.Min(tw, B + 2 * wt + (tw - B)) * 0.24; thin++; }
+            d.Text(Tag, lx, -(l.Top + l.Thk / 2), Math.Min(0.8 * h, l.Thk * 0.72), $"{l.Name} T={F(l.Thk)}" + (l.Vertical ? " · 수직" : ""), 1, 0, 1);
+        }
+        double upTop = -layTotal, upH = upTop - zt;
+        // 가시설이면 버팀대와 겹치지 않게 아래쪽(관주위 바로 위)에 적는다
+        if (upH > 1.1 * h) d.Text(Tag, 0, zt + (shore ? Math.Min(upH * 0.5, 1.1 * h) : upH / 2), 0.85 * h, "관상단 되메우기", 1, 0, 1);
+        double side = xbR - od / 2;                                // 관 옆 폭
+        if (r.Protect != ProtectKind.Full)
+        {
+            if (zt - zTopP > 0.9 * h) d.Text(Tag, 0, zTopP + (zt - zTopP) / 2, Math.Min(0.8 * h, (zt - zTopP) * 0.6), "관주위 되메우기(모래)", 1, 0, 1);
+            else if (side > 1.0 * h) d.Text(Tag, -(od / 2 + side / 2), pipe.CenterZ, Math.Min(0.75 * h, side * 0.55), "관주위(모래)", 1, 90, 1);
+        }
+        if (zLow - zBot > 0.035 && r.Protect is ProtectKind.None or ProtectKind.Slab)
+            d.Text(Tag, 0, (zLow + zBot) / 2, Math.Min(0.8 * h, (zLow - zBot) * 0.62), "모래부설(관 기초)", 1, 0, 1);
+        if (r.Protect != ProtectKind.None)
+        {
+            double pz = r.Protect == ProtectKind.Slab ? zTopP + SectionBuilder.SlabGap + r.ProtectT / 2 : zLow - r.ProtectT / 2;
+            d.Text(Tag, 0, pz, Math.Min(0.75 * h, r.ProtectT * 0.6), $"{Protect.NameOf(r.Protect)} t={F(r.ProtectT)}", 1, 0, 1);
+        }
+
+        // ---- 치수: 아래(관 옆 여유 · 관 · 바닥폭) — 여유 값은 선 위 · 관경은 선 아래
+        double y1 = zFloor - 1.6 * h, y2 = y1 - 3.2 * h;
+        if (side > 0.02)
+        {
+            DimH(d, xbL, -od / 2, y1, F(side), h);
+            DimH(d, od / 2, xbR, y1, F(side), h);
+        }
+        DimH(d, -od / 2, od / 2, y1, "", h);
+        d.Text(Lay.Dim, 0, y1 - 1.35 * h, h, "D " + N(od), 1);
+        DimH(d, xbL, xbR, y2, "바닥폭 B = " + F(B), h);
+        // ---- 치수: 위(윗폭 · 절단 여유) — 절단 여유 값은 바깥쪽에
+        double yTop = 4.4 * h;
+        DimH(d, -tw / 2, tw / 2, yTop, "윗폭 " + F(tw), h);
+        double cutE = -tw / 2 - r.XLeft;
+        if (cutE > 0.02)
+        {
+            DimH(d, r.XLeft, -tw / 2, yTop, "", h);
+            DimH(d, tw / 2, r.XRight, yTop, "", h);
+            d.Text(Lay.Dim, r.XLeft - 0.6 * h, yTop - 0.4 * h, h, "절단 여유 " + F(cutE), 2);
+            d.Text(Lay.Dim, r.XRight + 0.6 * h, yTop - 0.4 * h, h, F(cutE));
+        }
+        // ---- 치수: 오른쪽(토피 · 깊이) — 긴 치수라 글을 세워 적는다
+        double cA = xR0 + 2.4 * h, cB = cA + 3.0 * h;
+        DimV(d, cA, zTopP, 0, "토피 " + F(-zTopP), h);
+        DimV(d, cB, zBot, 0, "터파기 깊이 H = " + F(-zBot), h);
+        // ---- 치수: 왼쪽(관주위 위 · 관 기초 · 근입) — 짧은 치수라 글을 눕혀 선 왼쪽에, 서로 안 겹치게 민다
+        double cL = xL0 - 2.4 * h, lastY = double.MaxValue;
+        var shorts = new List<(double Z0, double Z1, string Text)>();
+        if (zt - zTopP > 0.005) shorts.Add((zTopP, zt, "관주위 위 " + F(zt - zTopP)));
+        if (zLow - zBot > 0.005) shorts.Add((zBot, zLow, "관 기초 " + F(zLow - zBot)));
+        if (shore && emb > 0.05) shorts.Add((zBot - emb, zBot, "근입 " + F(emb)));
+        foreach (var (z0, z1, text) in shorts.OrderByDescending(q => q.Z1))
+        {
+            d.Line(Lay.Dim, cL, z0, cL, z1);
+            d.Line(Lay.Dim, cL - 0.5 * h, z0, cL + 0.5 * h, z0);
+            d.Line(Lay.Dim, cL - 0.5 * h, z1, cL + 0.5 * h, z1);
+            double ty = Math.Min((z0 + z1) / 2 - 0.4 * h, lastY - 1.6 * h);
+            lastY = ty;
+            d.Text(Lay.Dim, cL - 0.9 * h, ty, h, text, 2);
+        }
+
+        // ---- 구배(왼쪽 벽 가운데 · 작은 삼각 표시)
         var trench = r.Lines.FirstOrDefault(l => l.Key == "TRENCH");
-        if (trench != null && !m.IsVertical)
+        if (trench != null && !shore)
         {
             for (int i = 0; i + 1 < trench.Pts.Count; i++)
             {
                 var p = trench.Pts[i]; var q = trench.Pts[i + 1];
                 double dz = q.Y - p.Y, dx = q.X - p.X;
-                if (p.X < 0 || dz < 0.25 || dx < -1e-6) continue;                 // 오른쪽 벽의 올라가는 조각만
-                double nn = dx / dz;
-                double ang = Math.Atan2(dz, dx) * 180 / Math.PI;
-                double mx = (p.X + q.X) / 2, my = (p.Y + q.Y) / 2;
-                _ = ang;
-                // 벽 가운데의 바깥쪽에 눕히지 않고 적는다(작은 삼각 표시와 함께)
-                d.Poly(Lay.Dim, new[] { new P2(mx + 0.5 * h, my - 0.5 * h), new P2(mx + 0.5 * h + nn * 1.2 * h, my - 0.5 * h), new P2(mx + 0.5 * h + nn * 1.2 * h, my + 0.7 * h) });
-                d.Text(Lay.Dim, mx + 0.9 * h + nn * 1.2 * h, my - 0.3 * h, h, nn < 0.005 ? "수직" : "1 : " + N(nn));
+                if (p.X < 0 || dz < 0.25 || dx < -1e-6) continue;                 // 오른쪽 벽의 올라가는 조각을 왼쪽에 비춰 적는다
+                double nn = dx / dz, mx = -(p.X + q.X) / 2, my = (p.Y + q.Y) / 2;
+                if (nn < 0.005) { d.Text(Tag, mx + 0.6 * h, my, 0.8 * h, "수직", 1, 90, 1); continue; }
+                double tx = mx + 0.5 * h, tri = 1.2 * h;
+                d.Poly(Lay.Dim, new[] { new P2(tx, my + tri / 2), new P2(tx, my - tri / 2), new P2(tx + nn * tri, my - tri / 2), new P2(tx, my + tri / 2) });
+                d.Text(Tag, tx + Math.Max(nn * tri, 0.2 * h) + 0.4 * h, my, 0.85 * h, "1 : " + N(nn), 0, 0, 1);
             }
         }
 
-        // ---- 층 이름(오른쪽에 쌓아 적는다)
-        double lx = xb + 0.6 * h, ly = 2.0 * h;
-        foreach (var l in layers)
-        {
-            double zy = -(l.Top + l.Thk / 2);
-            d.Poly(Lay.Text, new[] { new P2(c3 + 1.5 * h, zy), new P2(lx - 0.3 * h, ly + 0.4 * h), new P2(lx, ly + 0.4 * h) });
-            string lt = $"{l.Name} T={F(l.Thk)}" + (l.Vertical ? " · 수직 절단" : "");
-            d.Text(Lay.Text, lx + 0.2 * h, ly, h, lt);
-            Reserve(d, lx + 0.2 * h + DrawList.TextWidth(lt, h) * 1.4, ly);
-            ly -= 1.7 * h;
-        }
-
-        // ---- 이름표(왼쪽에 쌓아 적는다)
-        var tags = new List<(double X, double Z, string Text)>();
-        double zUp = 0.5 * (zt + -layTotal);
-        if (-layTotal - zt > 0.05) tags.Add((-B / 4 - Math.Max(0, tw / 2 - B / 2) * 0.3, zUp, "관상단 되메우기"));
-        if (r.Protect != ProtectKind.None)
-        {
-            double pz = r.Protect == ProtectKind.Slab ? zTopP + SectionBuilder.SlabGap + r.ProtectT / 2 : zLow - r.ProtectT / 2;
-            tags.Add((-od / 4, pz, $"{Protect.NameOf(r.Protect)} t={F(r.ProtectT)}"));
-        }
-        if (r.Protect != ProtectKind.Full && xbR - od / 2 > 0.03) tags.Add((-(od / 2 + (xbR - od / 2) / 2), 0.5 * (zLow + Math.Min(zt, zTopP)) + od * 0.25, "관주위 되메우기(모래)"));
-        if (zLow - zBot > 0.03 && r.Protect is ProtectKind.None or ProtectKind.Slab) tags.Add((-B / 4, 0.5 * (zLow + zBot), "모래부설(관 기초)"));
-        if (m.IsVertical) tags.Add((xbL, zBot + 0.35 * (0 - zBot), MethodSpan.NameOf(m.Kind)));
-        double tx = r.XLeft - 3.0 * h, last = double.MaxValue;
-        foreach (var (px, pz, text) in tags.OrderByDescending(q => q.Z))
-        {
-            double ty = Math.Min(pz, last - 1.7 * h);
-            last = ty;
-            d.Poly(Lay.Text, new[] { new P2(px, pz), new P2(tx + 0.3 * h, ty + 0.4 * h), new P2(tx, ty + 0.4 * h) });
-            d.Text(Lay.Text, tx - 0.2 * h, ty, h, text, 2);
-            Reserve(d, tx - 0.2 * h - DrawList.TextWidth(text, h) * 1.4, ty);
-        }
-
-        // ---- 제목
+        // ---- 제목 + 그림 범위(글이 화면에서 어림보다 넓어도 안 잘리게)
         string head = (t.Name.Length > 0 ? t.Name : "기본") + " — " + MethodSpan.NameOf(m.Kind);
-        d.Text(Lay.Text, r.XLeft - 3.0 * h, yTop + 3.2 * h, 1.3 * h, head);
+        d.Text(Lay.Title, 0, yTop + 3.0 * h, 1.3 * h, head, 1);
+        Reserve(d, xa - 1.5 * h, y2 - 1.0 * h);
+        Reserve(d, xb + 1.5 * h, yTop + 5.0 * h);
         return (d, r);
     }
 
-    /// <summary>글자가 화면에서 어림보다 넓게 그려져도 잘리지 않게 그림 범위에 자리를 잡아 둔다(길이 0 인 선).</summary>
+    /// <summary>그림 범위에 자리를 잡아 둔다(길이 0 인 선).</summary>
     private static void Reserve(DrawList d, double x, double y) => d.Line(Lay.Hatch, x, y, x, y);
 
-    /// <summary>가로 치수선(양 끝 눈금 + 가운데 위 글).</summary>
+    /// <summary>가로 치수선(양 끝 눈금 + 가운데 위 글 · 글이 비면 선만).</summary>
     public static void DimH(DrawList d, double x0, double x1, double y, string text, double h)
     {
         if (x1 < x0) (x0, x1) = (x1, x0);
         d.Line(Lay.Dim, x0, y, x1, y);
         d.Line(Lay.Dim, x0, y - 0.5 * h, x0, y + 0.5 * h);
         d.Line(Lay.Dim, x1, y - 0.5 * h, x1, y + 0.5 * h);
-        d.Text(Lay.Dim, (x0 + x1) / 2, y + 0.3 * h, h, text, 1);
+        if (text.Length > 0) d.Text(Lay.Dim, (x0 + x1) / 2, y + 0.3 * h, h, text, 1);
     }
 
     /// <summary>세로 치수선(글은 선 오른쪽에 세워 적는다).</summary>
