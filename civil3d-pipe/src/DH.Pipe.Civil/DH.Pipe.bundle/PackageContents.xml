@@ -13,6 +13,9 @@
         <Command Global="DHPIPEABOUT" Local="DHPIPEABOUT" />
         <Command Global="DHPIPEAPPT" Local="DHPIPEAPPT" />
         <Command Global="DHPIPEAPPTDEL" Local="DHPIPEAPPTDEL" />
+        <Command Global="DHPIPEBEND" Local="DHPIPEBEND" />
+        <Command Global="DHPIPEBENDFIX" Local="DHPIPEBENDFIX" />
+        <Command Global="DHPIPEBENDGO" Local="DHPIPEBENDGO" />
         <Command Global="DHPIPEBORE" Local="DHPIPEBORE" />
         <Command Global="DHPIPEBOREPICK" Local="DHPIPEBOREPICK" />
         <Command Global="DHPIPECHECK" Local="DHPIPECHECK" />
@@ -32,6 +35,8 @@
         <Command Global="DHPIPEOBSTSHP" Local="DHPIPEOBSTSHP" />
         <Command Global="DHPIPEPICK" Local="DHPIPEPICK" />
         <Command Global="DHPIPEPROFILE" Local="DHPIPEPROFILE" />
+        <Command Global="DHPIPEPROFMARKS" Local="DHPIPEPROFMARKS" />
+        <Command Global="DHPIPEPROFPLACE" Local="DHPIPEPROFPLACE" />
         <Command Global="DHPIPEPROFSHEET" Local="DHPIPEPROFSHEET" />
         <Command Global="DHPIPEQTY" Local="DHPIPEQTY" />
         <Command Global="DHPIPEROUTE" Local="DHPIPEROUTE" />
@@ -39,6 +44,8 @@
         <Command Global="DHPIPERUN" Local="DHPIPERUN" />
         <Command Global="DHPIPESELFTEST" Local="DHPIPESELFTEST" />
         <Command Global="DHPIPESHEET" Local="DHPIPESHEET" />
+        <Command Global="DHPIPESHEETDECO" Local="DHPIPESHEETDECO" />
+        <Command Global="DHPIPESHEETDECO2" Local="DHPIPESHEETDECO2" />
         <Command Global="DHPIPESHEETDEL" Local="DHPIPESHEETDEL" />
         <Command Global="DHPIPESNAP" Local="DHPIPESNAP" />
         <Command Global="DHPIPESTA" Local="DHPIPESTA" />
@@ -61,6 +68,9 @@
         <Command Global="DHPIPEABOUT" Local="DHPIPEABOUT" />
         <Command Global="DHPIPEAPPT" Local="DHPIPEAPPT" />
         <Command Global="DHPIPEAPPTDEL" Local="DHPIPEAPPTDEL" />
+        <Command Global="DHPIPEBEND" Local="DHPIPEBEND" />
+        <Command Global="DHPIPEBENDFIX" Local="DHPIPEBENDFIX" />
+        <Command Global="DHPIPEBENDGO" Local="DHPIPEBENDGO" />
         <Command Global="DHPIPEBORE" Local="DHPIPEBORE" />
         <Command Global="DHPIPEBOREPICK" Local="DHPIPEBOREPICK" />
         <Command Global="DHPIPECHECK" Local="DHPIPECHECK" />
@@ -80,6 +90,8 @@
         <Command Global="DHPIPEOBSTSHP" Local="DHPIPEOBSTSHP" />
         <Command Global="DHPIPEPICK" Local="DHPIPEPICK" />
         <Command Global="DHPIPEPROFILE" Local="DHPIPEPROFILE" />
+        <Command Global="DHPIPEPROFMARKS" Local="DHPIPEPROFMARKS" />
+        <Command Global="DHPIPEPROFPLACE" Local="DHPIPEPROFPLACE" />
         <Command Global="DHPIPEPROFSHEET" Local="DHPIPEPROFSHEET" />
         <Command Global="DHPIPEQTY" Local="DHPIPEQTY" />
         <Command Global="DHPIPEROUTE" Local="DHPIPEROUTE" />
@@ -87,6 +99,8 @@
         <Command Global="DHPIPERUN" Local="DHPIPERUN" />
         <Command Global="DHPIPESELFTEST" Local="DHPIPESELFTEST" />
         <Command Global="DHPIPESHEET" Local="DHPIPESHEET" />
+        <Command Global="DHPIPESHEETDECO" Local="DHPIPESHEETDECO" />
+        <Command Global="DHPIPESHEETDECO2" Local="DHPIPESHEETDECO2" />
         <Command Global="DHPIPESHEETDEL" Local="DHPIPESHEETDEL" />
         <Command Global="DHPIPESNAP" Local="DHPIPESNAP" />
         <Command Global="DHPIPESTA" Local="DHPIPESTA" />
