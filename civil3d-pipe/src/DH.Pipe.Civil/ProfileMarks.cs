@@ -95,13 +95,26 @@ internal static class ProfileMarks
             labelMarks = labelMarks.OrderBy(m => m.Sta).ThenBy(m => m.Pieces.Length == 0 ? 2 : m.Vertical ? 1 : 0).ToList();
             // 평면 조각(장마다) → 모형 좌표 테두리: 평면 위의 가상 경계 · 장마다의 키맵에 쓴다
             double planBand = Ops.PlanBandMm(route);
-            var sheetPieces = views.Select(v => DH.Pipe.Core.Draw.PlanStrip.Cut(b.Ctx.Plan, v.StationStart - b.StaBase, v.StationEnd - b.StaBase, Math.Max(1, route.Std.ProfileHScale), planBand, Ops.PlanRule())).ToList();
+            // 장 = 종단뷰 하나 또는 여럿(★[JACK 1201] 표고 차가 커서 중간에 축을 다시 세운 장은 뷰가 여럿) — 뷰마다 장 번호 · 그 장의 첫 뷰인지
+            var sheetMap = Ops.ViewSheets(db, route);
+            var sheetIx = new int[views.Count];
+            var headOf = new bool[views.Count];
+            for (int v = 0; v < views.Count; v++)
+            {
+                int me = sheetMap.TryGetValue(views[v].ObjectId, out int si) ? si : -1 - v;
+                int before = v == 0 ? int.MinValue : sheetMap.TryGetValue(views[v - 1].ObjectId, out int sj) ? sj : -v;
+                headOf[v] = v == 0 || me != before;
+                sheetIx[v] = v == 0 ? 0 : sheetIx[v - 1] + (headOf[v] ? 1 : 0);
+            }
+            int nSheets = sheetIx[^1] + 1;
+            var sheetRange = Enumerable.Range(0, nSheets).Select(q => (A: views.Where((_, v) => sheetIx[v] == q).Min(v => v.StationStart) - b.StaBase, B: views.Where((_, v) => sheetIx[v] == q).Max(v => v.StationEnd) - b.StaBase)).ToList();
+            var sheetPieces = sheetRange.Select(r => DH.Pipe.Core.Draw.PlanStrip.Cut(b.Ctx.Plan, r.A, r.B, Math.Max(1, route.Std.ProfileHScale), planBand, Ops.PlanRule())).ToList();
             var sheetPolys = Ops.PiecePolygons(sheetPieces, f, planBand);
             // ★[JACK 1130 스샷 «키맵은 이게 아니야 — 노선도를 중심으로 A1 같이 도면 사이즈로 샘플처럼 나눈 키맵»]
             //   키맵 = 노선 + 장마다 «도면 크기 네모»(한 장이 담는 길이 × 평면 자리 높이 · 그 장 구간의 시작 → 끝 방향으로 놓음). 조각 테두리는 평면 위 가상 경계에만 쓴다
             var keyPolys = new List<List<Point2d[]>>();
             var keyRoute = new List<Point2d>();
-            var keyOfSheet = new int[views.Count];
+            var keyOfSheet = new int[nSheets];
             {
                 // ★[JACK 1130 스샷 «키맵은 종평면도를 그리려고 나눈 박스가 아니고 — 노선 구간을 자동으로 인식해 A1 사이즈 정도의 박스에 번호를 붙여 배치»]
                 //   네모 = A1 종이(841 × 594) × 가로 축척 · 반듯하게(돌리지 않는다). 시점을 가운데 둔 네모에서 시작해, 노선이 네모를 나가는 변에 다음 네모를 붙인다:
@@ -126,9 +139,9 @@ internal static class ProfileMarks
                 foreach (var (x0, y0, _) in boxes)
                     keyPolys.Add(new List<Point2d[]> { new[] { new Point2d(x0, y0), new Point2d(x0 + bw, y0), new Point2d(x0 + bw, y0 + bh), new Point2d(x0, y0 + bh) } });
                 // 이 장(종단뷰)의 가운데 측점이 든 네모 = 지금 장
-                for (int v = 0; v < views.Count; v++)
+                for (int v = 0; v < nSheets; v++)
                 {
-                    double mid = Math.Clamp((views[v].StationStart + views[v].StationEnd) / 2 - b.StaBase, 0, plan.Length);
+                    double mid = Math.Clamp((sheetRange[v].A + sheetRange[v].B) / 2, 0, plan.Length);
                     int at = 0;
                     for (int q = 0; q < boxes.Count; q++) if (boxes[q].S0 <= mid + 1e-9) at = q;
                     keyOfSheet[v] = at;
@@ -333,56 +346,59 @@ internal static class ProfileMarks
                 if (gp.NumberOfVertices >= 2) Put(gp, groundLay); else gp.Dispose();
             }
 
-            // ── 구간 공법 — ★[JACK 1201 «종단도면에 해당 구간에 양쪽 화살표로 구간 공법명과 L»] 관 아래에 치수선처럼 잇대어 그린다
+            // ── 관경 · 구간 공법 — ★[JACK 1201 스샷 «오픈컷이나 구경 같은 것을 아래에 표현한 것도 참고 — 우리도 똑같이»]
+            //    샘플 양식: 그래프 바닥(띠 표 바로 위)에 두 줄 — 위 = 관경(관종) · 아래 = 공법. 줄마다 양쪽 화살표 치수선, 선 위에 이름 · 선 아래에 «L=…M».
             {
-                var cuts = new List<double> { b.S0, b.S1 };
-                foreach (var mm in route.Methods) { cuts.Add(Math.Clamp(mm.StaFrom, b.S0, b.S1)); cuts.Add(Math.Clamp(mm.StaTo, b.S0, b.S1)); }
-                cuts.Sort();
-                var spans = new List<(double A, double B, MethodSpan M)>();
-                for (int ci = 0; ci + 1 < cuts.Count; ci++)
-                {
-                    if (cuts[ci + 1] - cuts[ci] < 1e-3) continue;
-                    var mm = route.MethodAt((cuts[ci] + cuts[ci + 1]) / 2);
-                    if (spans.Count > 0 && ReferenceEquals(spans[^1].M, mm)) spans[^1] = (spans[^1].A, cuts[ci + 1], mm);
-                    else spans.Add((cuts[ci], cuts[ci + 1], mm));
-                }
+                double xq = 0, yBot = 0;
                 double msA = Math.Max(va, b.S0), msB = Math.Min(vb, b.S1);
-                double zLow = Math.Min(b.Ctx.Profile.At(msA), b.Ctx.Profile.At(msB));
-                foreach (var pp in pl) if (pp.S > msA && pp.S < msB) zLow = Math.Min(zLow, pp.Z);
-                double xq = 0, yLow = 0, yBot = 0;
-                if (msB - msA > 1e-6 && !double.IsNaN(zLow)
-                    && pv.FindXYAtStationAndElevation(b.StaBase + msA, Math.Clamp(zLow, pv.ElevationMin, pv.ElevationMax), ref xq, ref yLow)
-                    && pv.FindXYAtStationAndElevation(b.StaBase + msA, pv.ElevationMin, ref xq, ref yBot))
+                if (msB - msA > 1e-6 && pv.FindXYAtStationAndElevation(b.StaBase + msA, pv.ElevationMin, ref xq, ref yBot))
                 {
-                    const short mcol = 30;
-                    double yd = Math.Max(yLow - 7 * f, yBot + 2.5 * f);
-                    int mk = 0;
-                    foreach (var (sA, sB, sM) in spans)
+                    List<(double A, double B, string Name)> Merge(Func<double, string> nameAt, IEnumerable<double> breaks)
                     {
-                        double qa = Math.Max(sA, msA), qb = Math.Min(sB, msB);
-                        if (qb - qa < 1e-6) continue;
-                        double xa = 0, xb2 = 0, yq = 0;
-                        if (!pv.FindXYAtStationAndElevation(b.StaBase + qa, pv.ElevationMin, ref xa, ref yq) || !pv.FindXYAtStationAndElevation(b.StaBase + qb, pv.ElevationMin, ref xb2, ref yq)) continue;
-                        Put(new Line(new Point3d(xa, yd, 0), new Point3d(xb2, yd, 0)), lineLay, mcol);
-                        double ah = Math.Min(2.2 * f, (xb2 - xa) * 0.4), aw = ah * 0.3;
-                        if (qa <= sA + 1e-6)          // 구간의 진짜 시작(장이 잘라 낸 끝에는 화살표를 안 그린다)
+                        var cuts = new List<double> { b.S0, b.S1 };
+                        foreach (double c in breaks) cuts.Add(Math.Clamp(c, b.S0, b.S1));
+                        cuts.Sort();
+                        var res = new List<(double A, double B, string Name)>();
+                        for (int ci = 0; ci + 1 < cuts.Count; ci++)
                         {
-                            Put(new Line(new Point3d(xa, yd - 1.6 * f, 0), new Point3d(xa, yd + 1.6 * f, 0)), lineLay, mcol);
-                            Put(new Line(new Point3d(xa, yd, 0), new Point3d(xa + ah, yd + aw, 0)), lineLay, mcol);
-                            Put(new Line(new Point3d(xa, yd, 0), new Point3d(xa + ah, yd - aw, 0)), lineLay, mcol);
+                            if (cuts[ci + 1] - cuts[ci] < 1e-3) continue;
+                            string nm = nameAt((cuts[ci] + cuts[ci + 1]) / 2);
+                            if (res.Count > 0 && res[^1].Name == nm) res[^1] = (res[^1].A, cuts[ci + 1], nm);
+                            else res.Add((cuts[ci], cuts[ci + 1], nm));
                         }
-                        if (qb >= sB - 1e-6)
-                        {
-                            Put(new Line(new Point3d(xb2, yd - 1.6 * f, 0), new Point3d(xb2, yd + 1.6 * f, 0)), lineLay, mcol);
-                            Put(new Line(new Point3d(xb2, yd, 0), new Point3d(xb2 - ah, yd + aw, 0)), lineLay, mcol);
-                            Put(new Line(new Point3d(xb2, yd, 0), new Point3d(xb2 - ah, yd - aw, 0)), lineLay, mcol);
-                        }
-                        string mtxt = $"{MethodSpan.NameOf(sM.Kind)}{(sM.TrenchType.Length > 0 ? "(" + sM.TrenchType + ")" : "")} L={sB - sA:0.00}m";
-                        // 글이 구간보다 길면 이웃 글과 안 겹치게 위 · 아래로 번갈아 적는다
-                        bool narrow = mtxt.Length * 2.2 * f > xb2 - xa;
-                        Text(new Point3d((xa + xb2) / 2, yd + (narrow && mk % 2 == 1 ? -2.6 : 2.6) * f, 0), mtxt, 0, TextHorizontalMode.TextCenter, mcol, 2.5);
-                        mk++;
+                        return res;
                     }
+                    var pipeRows = Merge(sv => { var pp = route.PipeAt(sv); return $"D{pp.Dn}({pp.Material})"; }, route.Runs.SelectMany(r => new[] { r.StaFrom, r.StaTo }));
+                    var methodRows = Merge(sv => { var mm = route.MethodAt(sv); return MethodSpan.NameOf(mm.Kind) + (mm.TrenchType.Length > 0 ? "(" + mm.TrenchType + ")" : ""); },
+                        route.Methods.SelectMany(mm => new[] { mm.StaFrom, mm.StaTo }));
+                    void Row(List<(double A, double B, string Name)> spans, double yd)
+                    {
+                        foreach (var (sA, sB, name) in spans)
+                        {
+                            double qa = Math.Max(sA, msA), qb = Math.Min(sB, msB);
+                            if (qb - qa < 1e-6) continue;
+                            double xa = 0, xb2 = 0, yq = 0;
+                            if (!pv.FindXYAtStationAndElevation(b.StaBase + qa, pv.ElevationMin, ref xa, ref yq) || !pv.FindXYAtStationAndElevation(b.StaBase + qb, pv.ElevationMin, ref xb2, ref yq)) continue;
+                            Put(new Line(new Point3d(xa, yd, 0), new Point3d(xb2, yd, 0)), lineLay, 1);
+                            double ah = Math.Min(2.2 * f, (xb2 - xa) * 0.4), aw = ah * 0.3;
+                            if (qa <= sA + 1e-6)          // 구간의 진짜 시작(장 · 단차가 잘라 낸 끝에는 화살표를 안 그린다)
+                            {
+                                Put(new Line(new Point3d(xa, yd - 1.6 * f, 0), new Point3d(xa, yd + 1.6 * f, 0)), lineLay, 1);
+                                Put(new Solid(new Point3d(xa, yd, 0), new Point3d(xa + ah, yd + aw, 0), new Point3d(xa + ah, yd - aw, 0)), lineLay, 1);
+                            }
+                            if (qb >= sB - 1e-6)
+                            {
+                                Put(new Line(new Point3d(xb2, yd - 1.6 * f, 0), new Point3d(xb2, yd + 1.6 * f, 0)), lineLay, 1);
+                                Put(new Solid(new Point3d(xb2, yd, 0), new Point3d(xb2 - ah, yd + aw, 0), new Point3d(xb2 - ah, yd - aw, 0)), lineLay, 1);
+                            }
+                            // 글은 이 조각의 가운데에(구간이 여러 장 · 조각에 걸치면 조각마다 적힌다) — 좁으면 이름만
+                            double mx = (xa + xb2) / 2;
+                            Text(new Point3d(mx, yd + 2.3 * f, 0), name.ToUpperInvariant(), 0, TextHorizontalMode.TextCenter, 7, 2.5);
+                            if (xb2 - xa > 14 * f) Text(new Point3d(mx, yd - 2.3 * f, 0), $"L={sB - sA:0.00}M", 0, TextHorizontalMode.TextCenter, 7, 2.5);
+                        }
+                    }
+                    Row(pipeRows, yBot + 13.2 * f);
+                    Row(methodRows, yBot + 4.6 * f);
                 }
             }
 
@@ -571,7 +587,9 @@ internal static class ProfileMarks
                     Put(new Line(new Point3d(xL, yB, 0), new Point3d(xR, yB, 0)), lineLay);                                // 그래프 바닥선
 
                     string[] rows = { "구배", "토피", "관저고", "지반고", "누가거리", "구간거리", "측점" };
-                    double cell = CellMm * f, top = yB - TopGapMm * f, bot = top - rows.Length * cell, tL = xL - cell;
+                    // 장의 첫 조각만 제목 칸 · 축척 화살표 · 주황 가이드를 그린다(단차로 이어진 조각은 표의 몸통과 제 표고 축만)
+                    bool head = headOf[vi];
+                    double cell = CellMm * f, top = yB - TopGapMm * f, bot = top - rows.Length * cell, tL = head ? xL - cell : xL;
                     for (int r = 1; r < rows.Length; r++) Put(new Line(new Point3d(tL, top - r * cell, 0), new Point3d(xR, top - r * cell, 0)), lineLay);
                     Put(new Line(new Point3d(xL, top, 0), new Point3d(xL, bot, 0)), lineLay, 7);
                     var frame = new Polyline();
@@ -579,7 +597,7 @@ internal static class ProfileMarks
                     frame.AddVertexAt(2, new Point2d(xR, bot), 0, 0, 0); frame.AddVertexAt(3, new Point2d(tL, bot), 0, 0, 0);
                     frame.Closed = true;
                     Put(frame, lineLay, 7);          // 띠 표 바깥 테 = 흰색/검은색(지시선의 청록과 구분 — JACK 1130)
-                    for (int r = 0; r < rows.Length; r++)
+                    for (int r = 0; head && r < rows.Length; r++)
                     {
                         double hi = top - r * cell, lo = hi - cell;
                         for (int k = 1; k <= 2; k++)                                   // 제목칸 이중 테두리
@@ -594,6 +612,7 @@ internal static class ProfileMarks
                         Text(new Point3d(tL + cell / 2, lo + cell / 2, 0), rows[r], 0, TextHorizontalMode.TextCenter, 6, rows[r].Length >= 4 ? 3.0 : 4.0);
                     }
                     // 축척 화살표(ㄴ자) — 표 왼쪽 아래에서 4 mm 밖 · 기둥 안에 V · H 글
+                    if (head)
                     {
                         var bp = new Point3d(tL - 4 * f, bot - 4 * f, 0);
                         if (!banner.IsNull)
@@ -605,6 +624,7 @@ internal static class ProfileMarks
                         Text(new Point3d(bp.X + 9.1 * f, bp.Y - 1.94 * f, 0), $"H = 1:{route.Std.ProfileHScale:0}", 0, TextHorizontalMode.TextCenter, 1, 1.75);
                     }
                     // 주황 가이드 = 이 장의 종이(A1 · 가로 축척) — 종단 · 라벨 · 띠 표가 이 안에 들어와야 한 장에 찍힌다(부지정지의 도곽범위와 같은 꼴)
+                    if (head)
                     {
                         double gx = xL - HeadMm * f, gy = yB - BaseMm * f, gw = DH.Pipe.Core.Draw.SheetGeom.PaperW * f, gh = DH.Pipe.Core.Draw.SheetGeom.PaperH * f;
                         var guide = new Polyline();
@@ -612,9 +632,9 @@ internal static class ProfileMarks
                         guide.AddVertexAt(2, new Point2d(gx + gw, gy + gh), 0, 0, 0); guide.AddVertexAt(3, new Point2d(gx, gy + gh), 0, 0, 0);
                         guide.Closed = true;
                         Put(guide, guideLay);
-                        var gt = new DBText { TextString = $"{route.Name} 종단면도 {vi + 1} / {views.Count}   H = 1:{route.Std.ProfileHScale:0}  V = 1:{route.Std.ProfileVScale:0}", Height = 5 * f, TextStyleId = style, Position = new Point3d(gx + 6 * f, gy + gh + 3 * f, 0) };
+                        var gt = new DBText { TextString = $"{route.Name} 종단면도 {sheetIx[vi] + 1} / {nSheets}   H = 1:{route.Std.ProfileHScale:0}  V = 1:{route.Std.ProfileVScale:0}", Height = 5 * f, TextStyleId = style, Position = new Point3d(gx + 6 * f, gy + gh + 3 * f, 0) };
                         Put(gt, guideLay);
-                        RightColumn(gx, gy, vi);
+                        RightColumn(gx, gy, sheetIx[vi]);
                     }
 
                     // 칸: 시점 · 종점 · 간격 측점 · PVI · 곡관 자리 — 글이 겹칠 만큼 가까우면(3.6) 건너뛴다

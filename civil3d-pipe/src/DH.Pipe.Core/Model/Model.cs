@@ -639,6 +639,11 @@ public sealed class RouteData
     public string ProfileViewHandle { get; set; } = "";
     /// <summary>종단뷰가 여러 장일 때 모든 장의 손잡이(왼쪽부터). 비어 있으면 <see cref="ProfileViewHandle"/> 하나.</summary>
     public List<string> ProfileViewHandles { get; set; } = new();
+    /// <summary>
+    /// 종단뷰마다의 장 번호(<see cref="ProfileViewHandles"/> 와 같은 순서) — 한 장 안에서 표고 차가 커 축을 다시 세운 곳은 같은 번호의 뷰가 여럿이다.
+    /// 비어 있으면 뷰 하나 = 한 장.
+    /// </summary>
+    public List<int> ProfileViewSheets { get; set; } = new();
     /// <summary>종단도를 놓은 자리(첫 장 주황 가이드의 왼쪽 아래 — X · Y). 없으면 null.</summary>
     public double[]? ProfileSheetAt { get; set; }
     /// <summary>종단도를 만든 축척(가로 · 세로). 지금 축척과 다르면 종평면도를 만들 때 종단도를 다시 놓는다.</summary>

@@ -288,6 +288,24 @@ internal static class Ops
         return $"PVI 선 = {name}(관은 제자리 · PVI {pvi.Count}개 옮김)";
     }
 
+    /// <summary>종단뷰 → 장 번호(0부터 · 측점 순). 한 장을 여러 뷰로 나눈 곳(표고 단차)은 같은 번호.</summary>
+    internal static Dictionary<ObjectId, int> ViewSheets(Database db, RouteData route)
+    {
+        var res = new Dictionary<ObjectId, int>();
+        var hs = route.ProfileViewHandles.Count > 0 ? route.ProfileViewHandles : new List<string> { route.ProfileViewHandle };
+        bool known = route.ProfileViewSheets.Count == hs.Count;
+        for (int i = 0; i < hs.Count; i++)
+        {
+            ObjectId id = CivilUtil.FromHandle(db, hs[i]);
+            if (!id.IsNull && !id.IsErased && !res.ContainsKey(id)) res[id] = known ? route.ProfileViewSheets[i] : i;
+        }
+        return res;
+    }
+
+    /// <summary>장마다의 종단뷰 묶음(장 순 · 묶음 안은 저장한 순서 = 측점 순).</summary>
+    internal static List<List<ObjectId>> SheetViews(Database db, RouteData route)
+        => ViewSheets(db, route).GroupBy(kv => kv.Value).OrderBy(g => g.Key).Select(g => g.Select(kv => kv.Key).ToList()).ToList();
+
     /// <summary>그 노선의 종단뷰들(장마다 하나 · 왼쪽부터). 지워진 것은 뺀다.</summary>
     internal static List<ObjectId> ProfileViews(Database db, RouteData route)
     {
@@ -368,7 +386,7 @@ internal static class Ops
     }
 
     /// <summary>한 장의 표고 범위(지반 · 관) — 1 m 여유 · 정수.</summary>
-    private static (double Lo, double Hi) SheetElev(Built b, RouteData route, ProfileLine line, double ra, double rb)
+    private static (double Lo, double Hi) SheetElev(Built b, RouteData route, ProfileLine line, double ra, double rb, double roomM = 0)
     {
         double zLo = double.MaxValue, zHi = double.MinValue;
         void See(double sv)
@@ -379,8 +397,49 @@ internal static class Ops
         See(ra); See(rb);
         foreach (var p in b.Ground.Points()) if (p.X > ra && p.X < rb) See(p.X);
         foreach (var p in line.Pvi) if (p.S > ra && p.S < rb) See(p.S);
-        return (Math.Floor(zLo - 1.0), Math.Ceiling(zHi + 1.0));
+        return (Math.Floor(zLo - 1.0 - roomM), Math.Ceiling(zHi + 1.0));
     }
+
+    /// <summary>
+    /// ★[JACK 1201 스샷 «한 장에서 구배가 급하면 중간에 축척 바를 다시 넣어 새 종단이 이어서 나오게»]
+    /// 한 장의 측점 구간 [ra, rb] 를 표고 범위가 heightM 안에 드는 조각들로 나눈다(측점 간격의 눈금에서만 끊는다). 못 나누면 null.
+    /// </summary>
+    private static List<(double A, double B, double Lo, double Hi)>? SplitByRelief(Built b, RouteData route, ProfileLine line, double ra, double rb, double heightM, double roomM, double minLen)
+    {
+        var res = new List<(double, double, double, double)>();
+        var (l0, h0) = SheetElev(b, route, line, ra, rb, roomM);
+        if (h0 - l0 <= heightM + 1e-6) { res.Add((ra, rb, l0, h0)); return res; }
+        double iv = route.Std.StationInterval > 0 ? route.Std.StationInterval : 20;
+        var ticks = new List<double>();
+        for (double t = Math.Ceiling((ra + 1e-6) / iv) * iv; t < rb - 1e-6; t += iv) ticks.Add(t);
+        ticks.Add(rb);
+        double a = ra;
+        while (a < rb - 1e-6)
+        {
+            double best = double.NaN, bl = 0, bh = 0;
+            foreach (double t in ticks)
+            {
+                if (t <= a + 1e-6) continue;
+                if (t < a + minLen - 1e-6 && t < rb - 1e-6) continue;
+                var (lo, hi) = SheetElev(b, route, line, a, t, roomM);
+                if (hi - lo > heightM + 1e-6) break;
+                best = t; bl = lo; bh = hi;
+            }
+            if (double.IsNaN(best) || res.Count >= 4) return null;
+            // 끝에 너무 짧은 꼬리가 남지 않게 한 눈금 물린다
+            if (best < rb - 1e-6 && rb - best < minLen)
+            {
+                double back = ticks.Where(t => t > a + minLen - 1e-6 && rb - t >= minLen - 1e-6 && t < best).DefaultIfEmpty(double.NaN).Max();
+                if (!double.IsNaN(back)) { best = back; (bl, bh) = SheetElev(b, route, line, a, best, roomM); }
+            }
+            res.Add((a, best, bl, bh));
+            a = best;
+        }
+        return res;
+    }
+
+    /// <summary>종단 그래프 바닥에서 관경 · 공법 구간 표기 두 줄이 차지하는 높이(종이 mm).</summary>
+    internal const double SpanRowsMm = 18;
 
     /// <summary>곡관 라벨이 설 자리(종이 mm) — 종단 자리 높이를 따질 때 그래프 위에 남기는 몫.</summary>
     internal const double LabelRoomMm = 60;
@@ -396,18 +455,42 @@ internal static class Ops
         if (route.Std.ScaleAuto) route.Std.ProfileHScale = AutoHScale(route, s1 - s0);
         var ranges = ProfileSheetRanges(route, s0, s1);
         if (ranges.Count == 0) { log.AppendLine("종단뷰 못 만듦 — 종단 범위 없음"); return 0; }
+        // 장마다의 조각(측점 구간 · 표고 범위 · 장 번호) — 표고 차가 종단 자리보다 크면 먼저 중간에 축을 다시 세워 나눠 보고, 그래도 안 되면 세로 축척을 줄인다
+        var segs = new List<(double A, double B, double Lo, double Hi, int Sheet, double SheetA)>();
         {
-            double relief = ranges.Max(r => { var (lo, hi) = SheetElev(b, route, line, r.A, r.B); return hi - lo; });
             double availMm = SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 - ProfileMarks.BaseMm - LabelRoomMm;
             double asked = Math.Max(1, route.Std.ProfileVScale), start = route.Std.ScaleAuto ? 200 : asked;
+            double hs1 = Math.Max(1, route.Std.ProfileHScale);
+            bool Plan(double v, bool split)
+            {
+                segs.Clear();
+                double room = SpanRowsMm * v / 1000.0, heightM = availMm * v / 1000.0;
+                for (int k = 0; k < ranges.Count; k++)
+                {
+                    var (lo, hi) = SheetElev(b, route, line, ranges[k].A, ranges[k].B, room);
+                    if (hi - lo <= heightM + 1e-6) { segs.Add((ranges[k].A, ranges[k].B, lo, hi, k, ranges[k].A)); continue; }
+                    if (!split) return false;
+                    var parts = SplitByRelief(b, route, line, ranges[k].A, ranges[k].B, heightM, room, 0.04 * hs1);
+                    if (parts == null) return false;
+                    // 한 장의 조각들은 같은 높이의 그래프로(위 끝이 나란하게)
+                    double hc = parts.Max(p => p.Hi - p.Lo);
+                    foreach (var p in parts) segs.Add((p.A, p.B, p.Lo, p.Lo + hc, k, ranges[k].A));
+                }
+                return true;
+            }
             double pick = start;
-            if (relief * 1000.0 / pick > availMm + 1e-6)
-                pick = new[] { 100.0, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 5000 }.Where(v => v > start).FirstOrDefault(v => relief * 1000.0 / v <= availMm + 1e-6, 5000);
+            if (!Plan(pick, true))
+            {
+                pick = new[] { 100.0, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 5000 }.Where(v => v > start).FirstOrDefault(v => Plan(v, false), 5000);
+                if (segs.Count != ranges.Count) { segs.Clear(); for (int k = 0; k < ranges.Count; k++) { var (lo, hi) = SheetElev(b, route, line, ranges[k].A, ranges[k].B, SpanRowsMm * pick / 1000.0); segs.Add((ranges[k].A, ranges[k].B, lo, hi, k, ranges[k].A)); } }
+            }
             if (Math.Abs(pick - asked) > 1e-6)
             {
-                if (!route.Std.ScaleAuto) log.AppendLine($"세로 축척 1:{asked:0} → 1:{pick:0}(표고 차 {relief:0} m 가 종단 자리 {availMm:0} mm 에 들어가게)");
+                if (!route.Std.ScaleAuto) log.AppendLine($"세로 축척 1:{asked:0} → 1:{pick:0}(표고 차가 종단 자리 {availMm:0} mm 에 들어가게)");
                 route.Std.ProfileVScale = pick;
             }
+            int cutN = segs.Count - ranges.Count;
+            if (cutN > 0) log.AppendLine($"표고 차가 커서 종단을 {cutN}곳에서 끊어 축을 다시 세움");
         }
         double hs = Math.Max(1, route.Std.ProfileHScale), vs = Math.Max(1, route.Std.ProfileVScale), f = hs / 1000.0, ev = hs / vs;
         var made = new List<ObjectId>();
@@ -423,14 +506,16 @@ internal static class Ops
             catch (System.Exception ex) { PipeLog.Line("[종단] 빈 띠 묶음 못 만듦 → 기본으로 — " + ex.Message); }
             long stamp = DateTime.Now.Ticks / 10000000 % 100000;
             double staMax = Math.Max(b.StaBase, b.StaEnd - 1e-4);
-            for (int k = 0; k < ranges.Count; k++)
+            var spots = new List<(double X, double Y)>();
+            for (int q = 0; q < segs.Count; q++)
             {
-                var (ra, rb) = ranges[k];
-                var (zLo, zHi) = SheetElev(b, route, line, ra, rb);
+                var (ra, rb, zLo, zHi, k, sheetA) = segs[q];
                 double ox = at.X + SheetGeom.OriginX(k, f), oy = at.Y;
-                var target = new Point3d(ox + ProfileMarks.HeadMm * f, oy + ProfileMarks.BaseMm * f, 0);
+                // 조각의 왼쪽 = 장의 그래프 왼쪽 + 장 시작에서 온 거리(가로는 1 m = 도면 1 단위)
+                var target = new Point3d(ox + ProfileMarks.HeadMm * f + (ra - sheetA), oy + ProfileMarks.BaseMm * f, 0);
+                spots.Add((target.X, target.Y));
                 ObjectId vid = ObjectId.Null;
-                string name = $"{b.AlignName}-종단뷰-{stamp}-{k + 1}";
+                string name = $"{b.AlignName}-종단뷰-{stamp}-{q + 1}";
                 if (!bandSet.IsNull) try { vid = CivilDb.ProfileView.Create(cdoc, name, bandSet, b.AlignId, target); } catch (System.Exception ex) { PipeLog.Line("[종단] 빈 띠 묶음으로 못 만듦 → 기본으로 — " + ex.Message); }
                 if (vid.IsNull) vid = CivilDb.ProfileView.Create(b.AlignId, target);
                 made.Add(vid);
@@ -457,6 +542,7 @@ internal static class Ops
             }
             route.ProfileViewHandles = made.Select(CivilUtil.Handle).ToList();
             route.ProfileViewHandle = route.ProfileViewHandles[0];
+            route.ProfileViewSheets = segs.Take(made.Count).Select(s => s.Sheet).ToList();
             route.ProfileSheetAt = new[] { at.X, at.Y };
             route.ProfileSheetScale = new[] { hs, vs };
             PipeStore.Save(db, route);
@@ -469,14 +555,14 @@ internal static class Ops
                     using var tr = db.TransactionManager.StartTransaction();
                     var pv = (CivilDb.ProfileView)tr.GetObject(made[k], OpenMode.ForWrite);
                     double x = 0, y = 0;
-                    double tx = at.X + SheetGeom.OriginX(k, f) + ProfileMarks.HeadMm * f, ty = at.Y + ProfileMarks.BaseMm * f;
+                    double tx = spots[k].X, ty = spots[k].Y;
                     if (pv.FindXYAtStationAndElevation(pv.StationStart, pv.ElevationMin, ref x, ref y) && (Math.Abs(tx - x) > 1e-6 || Math.Abs(ty - y) > 1e-6))
                         pv.TransformBy(Matrix3d.Displacement(new Vector3d(tx - x, ty - y, 0)));
                     tr.Commit();
                 }
                 catch (System.Exception ex) { PipeLog.Line($"[종단] {k + 1}장 자리 맞추기 — {ex.Message}"); }
             }
-            PipeLog.Line($"[종단] «{route.Name}» 종단도 {made.Count}장 · H 1:{hs:0} V 1:{vs:0} · 자리 ({at.X:0.#}, {at.Y:0.#})");
+            PipeLog.Line($"[종단] «{route.Name}» 종단도 {ranges.Count}장(뷰 {made.Count}) · H 1:{hs:0} V 1:{vs:0} · 자리 ({at.X:0.#}, {at.Y:0.#})");
         }
         catch (System.Exception ex)
         {
@@ -488,7 +574,7 @@ internal static class Ops
                 PipeStore.Save(db, route);
             }
         }
-        return made.Count;
+        return made.Count == segs.Count ? ranges.Count : made.Count;
     }
 
     /// <summary>
@@ -509,11 +595,13 @@ internal static class Ops
         var want = ProfileSheetRanges(route, Math.Max(b.S0, prof.S0), Math.Min(b.S1, prof.S1));
         var views = ProfileViews(db, route);
         if (route.Std.ScaleAuto) { route.Std.ProfileHScale = AutoHScale(route, Math.Min(b.S1, prof.S1) - Math.Max(b.S0, prof.S0)); hs = route.Std.ProfileHScale; f = hs / 1000.0; set.Scale = hs; set.SheetW = SheetGeom.PaperW * f; set.SheetH = SheetGeom.PaperH * f; want = ProfileSheetRanges(route, Math.Max(b.S0, prof.S0), Math.Min(b.S1, prof.S1)); if (route.ProfileSheetScale is { Length: 2 } s0c) { route.Std.ProfileVScale = s0c[1]; vs = s0c[1]; } }
-        bool stale = views.Count != want.Count || route.ProfileSheetScale is not { Length: 2 } sc || Math.Abs(sc[0] - hs) > 1e-6 || Math.Abs(sc[1] - vs) > 1e-6;
+        var groups = SheetViews(db, route);
+        bool stale = groups.Count != want.Count || route.ProfileSheetScale is not { Length: 2 } sc || Math.Abs(sc[0] - hs) > 1e-6 || Math.Abs(sc[1] - vs) > 1e-6;
         if (!stale)
         {
             using var tr0 = db.TransactionManager.StartTransaction();
-            var got = views.Select(id => (CivilDb.ProfileView)tr0.GetObject(id, OpenMode.ForRead)).OrderBy(v => v.StationStart).Select(v => (A: v.StationStart - b.StaBase, B: v.StationEnd - b.StaBase)).ToList();
+            var got = groups.Select(g => g.Select(id => (CivilDb.ProfileView)tr0.GetObject(id, OpenMode.ForRead)).ToList())
+                .Select(g => (A: g.Min(v => v.StationStart) - b.StaBase, B: g.Max(v => v.StationEnd) - b.StaBase)).OrderBy(q => q.A).ToList();
             for (int k = 0; k < want.Count; k++) if (Math.Abs(got[k].A - want[k].A) > 0.01 || Math.Abs(got[k].B - want[k].B) > 0.01) stale = true;
             tr0.Commit();
         }
@@ -531,14 +619,18 @@ internal static class Ops
         ProfileMarks.Draw(doc, route);
         using var tr = db.TransactionManager.StartTransaction();
         CivilUtil.EraseGroup(db, tr, CivilUtil.GroupName("PROF", route.AlignHandle));        // 옛 «종단도면»
-        var pvs = ProfileViews(db, route).Select(id => (CivilDb.ProfileView)tr.GetObject(id, OpenMode.ForRead)).OrderBy(v => v.StationStart).ToList();
+        var pvs = SheetViews(db, route).Select(g => g.Select(id => (CivilDb.ProfileView)tr.GetObject(id, OpenMode.ForRead)).OrderBy(v => v.StationStart).ToList()).OrderBy(g => g[0].StationStart).ToList();
         if (pvs.Count == 0) { tr.Commit(); return ("종단도 못 만듦 — " + log.ToString().Trim(), set, b.Ctx.Plan, Point3d.Origin); }
         var cells = new List<(double Gx, double Gy, double XL, double A, double B, double Top)>();
-        foreach (var pv in pvs)
+        foreach (var g in pvs)
         {
-            double xL = 0, yB = 0, xR = 0, yT = 0;
-            if (!pv.FindXYAtStationAndElevation(pv.StationStart, pv.ElevationMin, ref xL, ref yB) || !pv.FindXYAtStationAndElevation(pv.StationEnd, pv.ElevationMax, ref xR, ref yT)) continue;
-            cells.Add((xL - ProfileMarks.HeadMm * f, yB - ProfileMarks.BaseMm * f, xL, pv.StationStart - b.StaBase, pv.StationEnd - b.StaBase, yT));
+            // 한 장 = 뷰 하나 또는 여럿(표고 단차) — 왼쪽 아래는 첫 뷰 · 꼭대기는 가장 높은 뷰
+            var pv = g[0];
+            double xL = 0, yB = 0, xR = 0, yT = 0, top = double.MinValue;
+            if (!pv.FindXYAtStationAndElevation(pv.StationStart, pv.ElevationMin, ref xL, ref yB)) continue;
+            foreach (var v in g) if (v.FindXYAtStationAndElevation(v.StationEnd, v.ElevationMax, ref xR, ref yT)) top = Math.Max(top, yT);
+            if (top == double.MinValue) continue;
+            cells.Add((xL - ProfileMarks.HeadMm * f, yB - ProfileMarks.BaseMm * f, xL, pv.StationStart - b.StaBase, g[^1].StationEnd - b.StaBase, top));
         }
         if (cells.Count == 0) { tr.Commit(); return ("종단도 자리를 못 읽음", set, b.Ctx.Plan, Point3d.Origin); }
         // 종단 그림의 꼭대기 = 그래프 위 끝과 곡관 라벨 가운데 높은 쪽(장마다 그 가이드 안의 것만)
@@ -676,6 +768,7 @@ internal static class Ops
         tr.Commit();
         route.ProfileViewHandle = "";
         route.ProfileViewHandles = new List<string>();
+        route.ProfileViewSheets = new List<int>();
         PipeStore.Save(db, route);
     }
 

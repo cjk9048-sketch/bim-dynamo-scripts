@@ -154,7 +154,7 @@ public sealed class SelfTest
                 int bandLines = CivilUtil.GroupCount(db, ProfileMarks.BandGroup(route), "LINE"), bandTexts = CivilUtil.GroupCount(db, ProfileMarks.BandGroup(route), "TEXT");
                 int again = ProfileMarks.Draw(doc, route);
                 Check("③ 종단 곡관 라벨(수평 · 수직) — 다시 그려도 겹쳐 쌓이지 않음",
-                    pm.Count > 0 && drawn == pm.Count && lines >= stems + drawn + (b.Ctx.Profile.Pvi.Count - 1) && txt <= stems + 2 * drawn + (2 * route.Methods.Count + 1) && txt > 2 * drawn && bandLines > 20 && bandTexts > 30 && again == drawn && CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE") == lines,
+                    pm.Count > 0 && drawn == pm.Count && lines >= stems + drawn + (b.Ctx.Profile.Pvi.Count - 1) && txt <= stems + 2 * drawn + 6 * (route.Methods.Count + route.Runs.Count + 2) && txt > 2 * drawn && bandLines > 20 && bandTexts > 30 && again == drawn && CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE") == lines,
                     $"곡관 {pm.Count}(수평 {pm.Count(x => !x.Vertical)} · 수직 {pm.Count(x => x.Vertical)}) · 그린 것 {drawn} · 지시선 {stems} · 선 {lines}(관 한 줄 포함 — PVI 선과 겹치는 줄은 안 그림) · 글 {txt} · 띠 표 선 {bandLines} 글 {bandTexts} · 예 " + string.Join(" | ", pm.Take(3).Select(x => x.Title + " " + x.Text)));
 
                 // ★[JACK 1130 «찍은 자리 · 주황 가이드 도곽 안 · 축척으로 도면 분리»] 가로 축척을 줄이면 종단도가 여러 장(장마다 종단뷰 · 주황 가이드)으로 나뉜다
@@ -307,10 +307,10 @@ public sealed class SelfTest
                         string gn = ProfileMarks.Group(route);
                         if (gd.Contains(gn))
                             foreach (ObjectId id in ((Group)trq.GetObject(gd.GetAt(gn), OpenMode.ForRead)).GetAllEntityIds())
-                                if (!id.IsErased && trq.GetObject(id, OpenMode.ForRead) is DBText dt && dt.TextString.Contains(" L=")) mt.Add(dt.TextString);
+                                if (!id.IsErased && trq.GetObject(id, OpenMode.ForRead) is DBText dt && dt.TextString.StartsWith("L=")) mt.Add(dt.TextString);
                         trq.Commit();
                     }
-                    string want = $"{MethodSpan.NameOf(MethodKind.ShoreSk)} L={snapB - snapA:0.00}m";
+                    string want = $"L={snapB - snapA:0.00}M";
                     var stas2 = RouteEngine.Stations(RouteBuilder.Build(db, route).Ctx, b.S0, b.S1);
                     Check("④ 구간 공법 — 측점 가까이는 그 측점 · 아니면 새 측점 · 종단에 화살표(공법명 + L)",
                         Math.Abs(snapA - 40) < 1e-9 && Math.Abs(snapB - 73.3) < 1e-9 && stas2.Any(x => Math.Abs(x - 73.3) < 1e-6) && mt.Contains(want) && mt.Count >= 3,
@@ -335,7 +335,7 @@ public sealed class SelfTest
                         string gn = ProfileMarks.Group(routeT);
                         if (gd.Contains(gn))
                             foreach (ObjectId id in ((Group)trq.GetObject(gd.GetAt(gn), OpenMode.ForRead)).GetAllEntityIds())
-                                if (!id.IsErased && trq.GetObject(id, OpenMode.ForRead) is DBText dt && dt.TextString.StartsWith("Open Cut(완경사) L=")) typeLabel = true;
+                                if (!id.IsErased && trq.GetObject(id, OpenMode.ForRead) is DBText dt && dt.TextString == "OPEN CUT(완경사)") typeLabel = true;
                         trq.Commit();
                     }
                     double topN = rN.L(DH.Pipe.Core.Section.Q.TopWidth), topT = rT.L(DH.Pipe.Core.Section.Q.TopWidth);
@@ -347,6 +347,54 @@ public sealed class SelfTest
                     route.Methods = keepM;
                     PipeStore.Save(db, route);
                     ProfileMarks.Draw(doc, route);
+                }
+                // ★[JACK 1201 스샷 «한 장에서 구배가 급하면 중간에 축척 바를 다시 넣어 새 종단이 이어서»] 표고 차가 종단 자리보다 크면 뷰를 나눠 축을 다시 세운다(세로 축척은 그대로)
+                {
+                    int sheetsS = 0, viewsS = 0;
+                    double usedV = 0;
+                    string logS = "";
+                    foreach (double v in new[] { 100.0, 80, 60, 50, 40, 30 })
+                    {
+                        route.Std.ScaleAuto = false; route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = v;
+                        Ops.EraseProfileView(db, route);
+                        var lg = new StringBuilder();
+                        sheetsS = Ops.MakeViews(db, route, b, b.Ctx.Profile, at2, lg);
+                        viewsS = Ops.ProfileViews(db, route).Count; usedV = v; logS = lg.ToString().Trim();
+                        if (viewsS > sheetsS) break;
+                    }
+                    int drawnS = ProfileMarks.Draw(doc, route);
+                    bool keptV = Math.Abs(route.Std.ProfileVScale - usedV) < 1e-6;
+                    int groupsS = Ops.SheetViews(db, route).Count;
+                    bool joined = true;
+                    string datums = "";
+                    int guidesS = 0, spanTexts = 0;
+                    using (var trs = db.TransactionManager.StartTransaction())
+                    {
+                        var vs2 = Ops.ProfileViews(db, route).Select(id => (CivilDb.ProfileView)trs.GetObject(id, OpenMode.ForRead)).OrderBy(v => v.StationStart).ToList();
+                        var sheetOf = Ops.ViewSheets(db, route);
+                        for (int i = 0; i < vs2.Count; i++)
+                        {
+                            datums += $"{vs2[i].StationStart - b.StaBase:0}~{vs2[i].StationEnd - b.StaBase:0} m = EL {vs2[i].ElevationMin:0}~{vs2[i].ElevationMax:0} / ";
+                            if (i + 1 >= vs2.Count || sheetOf[vs2[i].ObjectId] != sheetOf[vs2[i + 1].ObjectId]) continue;
+                            double x1 = 0, y1 = 0, x2 = 0, y2 = 0;
+                            if (!vs2[i].FindXYAtStationAndElevation(vs2[i].StationEnd, vs2[i].ElevationMin, ref x1, ref y1) || !vs2[i + 1].FindXYAtStationAndElevation(vs2[i + 1].StationStart, vs2[i + 1].ElevationMin, ref x2, ref y2)
+                                || Math.Abs(x1 - x2) > 0.01 || Math.Abs(y1 - y2) > 0.01 || Math.Abs(vs2[i].StationEnd - vs2[i + 1].StationStart) > 1e-6) joined = false;
+                        }
+                        var gdS = (DBDictionary)trs.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+                        foreach (string gn in new[] { ProfileMarks.BandGroup(route), ProfileMarks.Group(route) })
+                            if (gdS.Contains(gn))
+                                foreach (ObjectId id in ((Group)trs.GetObject(gdS.GetAt(gn), OpenMode.ForRead)).GetAllEntityIds())
+                                {
+                                    if (id.IsErased) continue;
+                                    var ent = trs.GetObject(id, OpenMode.ForRead);
+                                    if (ent is DBText dt && dt.TextString.Contains("종단면도 ") && dt.TextString.Contains(" / ")) guidesS++;
+                                    if (ent is DBText dq && (dq.TextString.StartsWith("OPEN CUT") || dq.TextString.StartsWith("D") && dq.TextString.EndsWith(")"))) spanTexts++;
+                                }
+                        trs.Commit();
+                    }
+                    Check("③ 종단 단차 — 표고 차가 종단 자리보다 크면 중간에 축을 다시 세움(세로 축척 그대로 · 조각은 가로로 이어짐 · 장 수 그대로) · 관경 · 공법 두 줄",
+                        viewsS > sheetsS && groupsS == sheetsS && guidesS == sheetsS && keptV && joined && drawnS == pm.Count && spanTexts >= 2 * viewsS,
+                        $"1:{usedV:0} · {sheetsS}장 · 뷰 {viewsS} · 장 제목 {guidesS} · {datums}라벨 {drawnS}/{pm.Count} · 관경 · 공법 글 {spanTexts} · {logS}");
                 }
                 // ★[JACK 1130 «평면 높이에 따라 종단 세로가 줄어들어야 · 축척 자동 모드»] 세로 축척이 종단 자리를 넘으면 들어가는 축척까지 줄인다 · 자동은 가로도 정한다
                 route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = 20;
