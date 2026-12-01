@@ -114,7 +114,7 @@ public sealed class PipeCommands
 
     private static readonly (string Key, string Text)[] MethodKeys =
     {
-        ("O", "자연터파기"), ("S", "조립식"), ("T", "조절식"), ("H", "H파일"), ("P", "시트파일"), ("R", "하천횡단"), ("J", "추진"),
+        ("O", "Open Cut"), ("S", "조립식"), ("T", "조절식"), ("H", "H파일"), ("P", "시트파일"), ("R", "하천횡단"), ("J", "추진"),
     };
 
     private static MethodKind KindOf(string key) => key switch
@@ -1379,6 +1379,12 @@ public sealed class PipeCommands
                 double? n = Number(doc, "slope", "토사 경사 1:", route.Std.SlopeSoil);
                 if (n == null) return;
                 if (Math.Abs(n.Value - route.Std.SlopeSoil) > 1e-9) m.SlopeSoil = n.Value;
+                // ★[JACK 1201] 저장해 둔 터파기 유형을 이 구간에 지정(창에서 고른 것) — 유형의 값이 경사 칸보다 먼저다
+                if (Arg("ttype") is string tt)
+                {
+                    var type = route.TrenchTypes.FirstOrDefault(x => x.Name == tt) ?? throw new InvalidOperationException($"터파기 유형 «{tt}» 없음 → [터파기 설정]");
+                    type.ApplyTo(m);
+                }
                 break;
             }
             case MethodKind.RiverOpen:
@@ -1431,7 +1437,7 @@ public sealed class PipeCommands
     {
         var db = doc.Database;
         var route = NeedRoute(doc);
-        if (route.Methods.Count == 0) throw new InvalidOperationException("공법 구간 없음(전부 자연 터파기)");
+        if (route.Methods.Count == 0) throw new InvalidOperationException("공법 구간 없음(전부 Open Cut)");
         MethodSpan hit;
         if (ArgNum("i") is double mi)
         {
@@ -1449,7 +1455,7 @@ public sealed class PipeCommands
         route.Methods.Remove(hit);
         PipeStore.Save(db, route);
         try { Ops.DrawMarks(doc, route); } catch { }
-        Say($"{MethodSpan.NameOf(hit.Kind)} 구간 지움 → 자연 터파기 · 남은 구간 {route.Methods.Count}");
+        Say($"{MethodSpan.NameOf(hit.Kind)} 구간 지움 → Open Cut · 남은 구간 {route.Methods.Count}");
     });
 
     [CommandMethod("DH_PIPE", "DHPIPESTRATA", CommandFlags.Modal)]

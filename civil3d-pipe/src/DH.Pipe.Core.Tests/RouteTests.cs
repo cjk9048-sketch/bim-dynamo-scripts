@@ -98,7 +98,7 @@ public class RouteTests
         Assert.Equal(MethodKind.ShoreSk, brk.After.Method);
         Assert.EndsWith("(전)", brk.Before.Label);
         var t = EarthTable.Build(rows);
-        // 0 ~ 40 자연 터파기 7.348 · 40 ~ 100 가시설 1.5 × 2.2 = 3.3
+        // 0 ~ 40 Open Cut 7.348 · 40 ~ 100 가시설 1.5 × 2.2 = 3.3
         Assert.Equal(7.348 * 40 + 3.3 * 60, t.ExcTotal, 1);
         // 흙막이 면적 = (2.2 + 2.2) × 60
         Assert.Equal(2.2 * 60, t.T(Q.WallL), 1);

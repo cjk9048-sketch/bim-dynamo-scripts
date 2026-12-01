@@ -154,7 +154,7 @@ public class StrataTests
     [Fact]
     public void 경암은_더_급한_기울기로_판다()
     {
-        // 자연 터파기: 바닥 6.8 · 경암 윗면 8.0 · 지반 10 → 경암 1:0.5 로 1.2 m, 그 위 토사 1:1.2 로 2.0 m
+        // Open Cut: 바닥 6.8 · 경암 윗면 8.0 · 지반 10 → 경암 1:0.5 로 1.2 m, 그 위 토사 1:1.2 로 2.0 m
         var s = new SectionInput { Ground = Pl.Const(-12, 12, 10), Method = new MethodSpan { Kind = MethodKind.Open }, Std = new Standards() };
         s.Pipes.Add(new SectionPipe { Od = 0.3, Wall = 0, Invert = 7.0, Dn = 300 });
         s.Layers.Add(new StrataLine { Name = "경암", Rock = 4, Top = Pl.Const(-12, 12, 8.0) });

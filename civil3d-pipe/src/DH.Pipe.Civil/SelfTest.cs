@@ -196,7 +196,7 @@ public sealed class SelfTest
                     double wOpen = W(60), wShore = W(160);          // 120 ~ 200 = 조립식 간이 흙막이
                     Check("③ 평면 터파기 테두리 — 공법 구간에 따라 폭이 다름", rings >= 1 && CivilUtil.GroupCount(db, TrenchPlan.Group(route)) == rings && wShore < wOpen - 0.2 && t0.MinW < t0.MaxW - 0.2,
                         $"테두리 {rings} · 단면 {t0.Sections} · 폭 {t0.MinW:0.00} ~ {t0.MaxW:0.00} m · 자연 {wOpen:0.00} / 흙막이 {wShore:0.00} · {sw.ElapsedMilliseconds} ms");
-                    // 그 구간을 자연 터파기로 바꾸면 폭이 넓어진다 → 되돌린다
+                    // 그 구간을 Open Cut로 바꾸면 폭이 넓어진다 → 되돌린다
                     var keep = route.Methods.Select(m => m.Clone()).ToList();
                     Ops.SetMethod(route, 120, 200, new MethodSpan { Kind = MethodKind.Open });
                     TrenchPlan.Draw(doc, route);
@@ -204,7 +204,7 @@ public sealed class SelfTest
                     route.Methods.Clear(); route.Methods.AddRange(keep);
                     TrenchPlan.Draw(doc, route);
                     Check("③ 평면 터파기 — 공법을 바꾸면 폭이 따라 바뀜", wOpen2 > wShore + 0.2 && Math.Abs(W(160) - wShore) < 1e-6, $"흙막이 {wShore:0.00} → 자연 {wOpen2:0.00} → 되돌림 {W(160):0.00}");
-                    // 관을 0.5 m 더 깊이 묻으면 자연 터파기 폭이 넓어진다(종단을 내린 것과 같은 계산)
+                    // 관을 0.5 m 더 깊이 묻으면 Open Cut 폭이 넓어진다(종단을 내린 것과 같은 계산)
                     var ctxD = RouteBuilder.Build(db, route).Ctx;
                     var r1 = DH.Pipe.Core.Quantity.RouteEngine.SectionAt(ctxD, 60, 0);
                     for (int k = 0; k < ctxD.Profile.Pvi.Count; k++) ctxD.Profile.Pvi[k] = (ctxD.Profile.Pvi[k].S, ctxD.Profile.Pvi[k].Z - 0.5);
@@ -315,7 +315,37 @@ public sealed class SelfTest
                     Check("④ 구간 공법 — 측점 가까이는 그 측점 · 아니면 새 측점 · 종단에 화살표(공법명 + L)",
                         Math.Abs(snapA - 40) < 1e-9 && Math.Abs(snapB - 73.3) < 1e-9 && stas2.Any(x => Math.Abs(x - 73.3) < 1e-6) && mt.Contains(want) && mt.Count >= 3,
                         $"40.7 → {snapA:0.00} · 73.3 → {snapB:0.00} · 종단 글 {string.Join(" / ", mt)}");
+                    // ★[JACK 1201 «터파기 설정을 유형으로 저장 · Open Cut 구간마다 지정»] 유형을 지정한 구간은 그 값으로 단면이 선다
+                    var gentle = TrenchType.From(route.Std, "완경사");
+                    gentle.SlopeSoil = route.Std.SlopeSoil + 0.8; gentle.Bedding = route.Std.Bedding + 0.1;
+                    route.TrenchTypes.Add(gentle);
+                    var om = new MethodSpan { Kind = MethodKind.Open };
+                    gentle.ApplyTo(om);
+                    Ops.SetMethod(route, snapA, snapB, om);
+                    route.ApplyTrenchTypes();
+                    PipeStore.Save(db, route);
+                    var routeT = PipeStore.Load(db, route.AlignHandle)!;
+                    var rT = RouteEngine.SectionAt(RouteBuilder.Build(db, routeT).Ctx, 60, 0);
+                    var rO = RouteEngine.SectionAt(RouteBuilder.Build(db, routeT).Ctx, 20, 0);
+                    ProfileMarks.Draw(doc, routeT);
+                    bool typeLabel = false;
+                    using (var trq = db.TransactionManager.StartTransaction())
+                    {
+                        var gd = (DBDictionary)trq.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+                        string gn = ProfileMarks.Group(routeT);
+                        if (gd.Contains(gn))
+                            foreach (ObjectId id in ((Group)trq.GetObject(gd.GetAt(gn), OpenMode.ForRead)).GetAllEntityIds())
+                                if (!id.IsErased && trq.GetObject(id, OpenMode.ForRead) is DBText dt && dt.TextString.StartsWith("Open Cut(완경사) L=")) typeLabel = true;
+                        trq.Commit();
+                    }
+                    double topN = rN.L(DH.Pipe.Core.Section.Q.TopWidth), topT = rT.L(DH.Pipe.Core.Section.Q.TopWidth);
+                    Check("④ 터파기 유형 — 지정한 Open Cut 구간만 그 값(구배 · 기초)으로 · 종단 글에 유형 이름",
+                        routeT.TrenchTypes.Count == 1 && routeT.MethodAt(60).TrenchType == "완경사" && topT > topN + 1.0
+                        && Math.Abs((rT.Invert - rT.Bottom) - (rN.Invert - rN.Bottom) - 0.1) < 0.02 && routeT.MethodAt(20).TrenchType == "" && rO.Ok && typeLabel,
+                        $"윗폭 기본 {topN:0.00} → 유형 {topT:0.00} m · 바닥 {rN.Invert - rN.Bottom:0.00} → {rT.Invert - rT.Bottom:0.00} · 종단 글 {(typeLabel ? "있음" : "없음")}");
+                    route.TrenchTypes.Clear();
                     route.Methods = keepM;
+                    PipeStore.Save(db, route);
                     ProfileMarks.Draw(doc, route);
                 }
                 // ★[JACK 1130 «평면 높이에 따라 종단 세로가 줄어들어야 · 축척 자동 모드»] 세로 축척이 종단 자리를 넘으면 들어가는 축척까지 줄인다 · 자동은 가로도 정한다
@@ -484,7 +514,7 @@ public sealed class SelfTest
             var st = c.B.Ctx.Strata;
             Check("⑦ 지층면 읽기", st.Count == 4 && st.Select(x => x.Rock).SequenceEqual(new[] { 0, 1, 2, 4 }) && c.B.Ctx.WaterTin != null,
                 string.Join(" · ", st.Select(x => $"{x.Order} {x.Name}={DH.Pipe.Core.Section.Q.RockName[x.Rock]}")) + (c.B.Ctx.WaterTin != null ? " · 지하수위 면" : ""));
-            // 자연 터파기 한 곳: 토사 2.0 m · 그 아래는 풍화암(깊이 2.2 m 안팎) · 하천 횡단(깊이 4.8 m)에는 경암까지
+            // Open Cut 한 곳: 토사 2.0 m · 그 아래는 풍화암(깊이 2.2 m 안팎) · 하천 횡단(깊이 4.8 m)에는 경암까지
             var open = c.Rows.First(r => r.After.Ok && r.After.Method == MethodKind.Open && r.Sta > 20 && r.Sta < 100).After;
             bool layerLine = open.Lines.Any(l => l.Key == "LAYER" && l.Label == "풍화암");
             bool hard = c.Earth.AreaKeys.Any(k => k.EndsWith(".HR", StringComparison.Ordinal));
@@ -542,7 +572,7 @@ public sealed class SelfTest
             var tops = new double[5];
             bore.TopsAt(300, 55, DemoTerrain.Z(300, 55), tops, out double w);
             bool atHole = Math.Abs(tops[1] - (DemoTerrain.Z(300, 55) - 3.0)) < 1e-6 && Math.Abs(tops[2] - (DemoTerrain.Z(300, 55) - 4.0)) < 1e-6 && Math.Abs(w - (DemoTerrain.Z(300, 55) - 1.5)) < 1e-6;
-            // 단면: 얕은 자연 터파기(깊이 2.2 m)는 풍화암(지반 − 3.0)에 못 미쳐 전부 토사 — 지층면(풍화암이 지반 − 2.0)일 때는 풍화암이 있었다.
+            // 단면: 얕은 Open Cut(깊이 2.2 m)는 풍화암(지반 − 3.0)에 못 미쳐 전부 토사 — 지층면(풍화암이 지반 − 2.0)일 때는 풍화암이 있었다.
             //       깊은 하천 횡단(깊이 4.8 m)에는 풍화암 · 연암 선이 나온다. 경암은 없다(보링공에 안 넣었다)
             var open = c.Rows.First(r => r.After.Ok && r.After.Method == MethodKind.Open && r.Sta > 20 && r.Sta < 100).After;
             var river = c.Rows.First(r => r.After.Ok && r.After.Method == MethodKind.RiverOpen).After;

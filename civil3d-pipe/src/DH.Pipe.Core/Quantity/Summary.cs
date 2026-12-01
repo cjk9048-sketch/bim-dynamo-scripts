@@ -161,7 +161,7 @@ public sealed class Summary
         if (rows.Count < 2) return sum;
         double s0 = rows[0].Sta, s1 = rows[^1].Sta;
 
-        // ---------------------------------------------------------------- 공법 구간(없는 곳은 자연 터파기 기본 구간)
+        // ---------------------------------------------------------------- 공법 구간(없는 곳은 Open Cut 기본 구간)
         var spans = new List<(double A, double B, MethodSpan M)>();
         var cuts = new SortedSet<double> { s0, s1 };
         foreach (var m in route.Methods)

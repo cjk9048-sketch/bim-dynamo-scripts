@@ -87,7 +87,7 @@ public sealed class PipeRun
 /// <summary>터파기 방식(공법).</summary>
 public enum MethodKind
 {
-    /// <summary>자연 터파기(경사 개착).</summary>
+    /// <summary>Open Cut(경사 개착).</summary>
     Open = 0,
     /// <summary>조립식 간이 흙막이(SK 판넬).</summary>
     ShoreSk = 1,
@@ -119,14 +119,20 @@ public sealed class MethodSpan
 
     /// <summary>바닥폭 직접 지정(m). null = 공법 규칙.</summary>
     public double? Width { get; set; }
-    /// <summary>관 옆 여유(한쪽 m) — 자연 터파기 · 하천 횡단.</summary>
+    /// <summary>관 옆 여유(한쪽 m) — Open Cut · 하천 횡단.</summary>
     public double? Clearance { get; set; }
-    /// <summary>경사 1:n (토사 · 풍화암 · 연암) — 자연 터파기 · 하천 횡단.</summary>
+    /// <summary>경사 1:n (토사 · 풍화암 · 연암) — Open Cut · 하천 횡단.</summary>
     public double? SlopeSoil { get; set; }
     public double? SlopeWr { get; set; }
     public double? SlopeRock { get; set; }
     /// <summary>묶인 포장 층을 수직으로 자를지.</summary>
     public bool? PaveVertical { get; set; }
+    /// <summary>관 기초 두께 · 관주위 윗면 여유 · 포장 절단 여유(m) — 터파기 유형이 정한다.</summary>
+    public double? Bedding { get; set; }
+    public double? ZoneTop { get; set; }
+    public double? PaveCutExtra { get; set; }
+    /// <summary>이 구간에 지정한 터파기 유형의 이름(<see cref="RouteData.TrenchTypes"/>). 비면 기본(노선 기준값).</summary>
+    public string TrenchType { get; set; } = "";
 
     /// <summary>하천 횡단 · 추진: 구간에서 가장 낮은 땅 아래 토피(m).</summary>
     public double? Cover { get; set; }
@@ -151,7 +157,7 @@ public sealed class MethodSpan
 
     public static string NameOf(MethodKind k) => k switch
     {
-        MethodKind.Open => "자연 터파기",
+        MethodKind.Open => "Open Cut",
         MethodKind.ShoreSk => "조립식 간이 흙막이",
         MethodKind.ShoreTs => "조절식 간이 흙막이",
         MethodKind.HPile => "H-Pile+토류판",
@@ -160,6 +166,46 @@ public sealed class MethodSpan
         MethodKind.Jacking => "추진",
         _ => k.ToString(),
     };
+}
+
+/// <summary>
+/// ★[JACK 1201 «터파기 설정은 구간마다 다를 수 있다 · 매개변수로 만들어 저장 · Open Cut 구간마다 지정»]
+/// 터파기 유형 — 이름 붙인 터파기 설정 한 벌. 구간 공법(Open Cut)에 지정하면 그 구간의 단면이 이 값으로 선다.
+/// </summary>
+public sealed class TrenchType
+{
+    public string Name { get; set; } = "";
+    public double Clearance { get; set; } = 0.2;
+    public double SlopeSoil { get; set; } = 1.2;
+    public double SlopeWr { get; set; } = 1.0;
+    public double SlopeRock { get; set; } = 1.0;
+    public double Bedding { get; set; }
+    public double ZoneTop { get; set; }
+    public double PaveCutExtra { get; set; }
+    public bool PaveVertical { get; set; } = true;
+
+    public TrenchType Clone() => (TrenchType)MemberwiseClone();
+
+    public static TrenchType From(Standards s, string name) => new()
+    {
+        Name = name, Clearance = s.Clearance, SlopeSoil = s.SlopeSoil, SlopeWr = s.SlopeWr, SlopeRock = s.SlopeRock,
+        Bedding = s.Bedding, ZoneTop = s.ZoneTop, PaveCutExtra = s.PaveCutExtra, PaveVertical = s.PaveVertical,
+    };
+
+    /// <summary>노선 기준값에 넣는다(«기본»).</summary>
+    public void ApplyTo(Standards s)
+    {
+        s.Clearance = Clearance; s.SlopeSoil = SlopeSoil; s.SlopeWr = SlopeWr; s.SlopeRock = SlopeRock;
+        s.Bedding = Bedding; s.ZoneTop = ZoneTop; s.PaveCutExtra = PaveCutExtra; s.PaveVertical = PaveVertical;
+    }
+
+    /// <summary>구간에 넣는다.</summary>
+    public void ApplyTo(MethodSpan m)
+    {
+        m.TrenchType = Name;
+        m.Clearance = Clearance; m.SlopeSoil = SlopeSoil; m.SlopeWr = SlopeWr; m.SlopeRock = SlopeRock;
+        m.Bedding = Bedding; m.ZoneTop = ZoneTop; m.PaveCutExtra = PaveCutExtra; m.PaveVertical = PaveVertical;
+    }
 }
 
 /// <summary>지표 종류(포장).</summary>
@@ -351,7 +397,7 @@ public sealed class Standards
     public double Bedding { get; set; } = 0.2;
     /// <summary>관주위 되메우기 윗면 = 관 윗면 + 이 값(m).</summary>
     public double ZoneTop { get; set; } = 0.3;
-    /// <summary>관 옆 여유(한쪽 m) — 자연 터파기.</summary>
+    /// <summary>관 옆 여유(한쪽 m) — Open Cut.</summary>
     public double Clearance { get; set; } = 0.2;
     // 경사 1:n — 산업안전보건기준에 관한 규칙 별표 11(그 밖의 흙 1.2 · 풍화암 · 연암 1.0)
     public double SlopeSoil { get; set; } = 1.2;
@@ -496,6 +542,23 @@ public sealed class RouteData
     public double[]? ProfileSheetScale { get; set; }
 
     public Standards Std { get; set; } = new();
+    /// <summary>이름 붙인 터파기 설정들 — Open Cut 구간마다 지정한다(<see cref="MethodSpan.TrenchType"/>).</summary>
+    public List<TrenchType> TrenchTypes { get; set; } = new();
+
+    /// <summary>유형을 지정한 Open Cut 구간에 그 유형의 값을 넣는다(유형을 고친 뒤 · 구간에 지정한 뒤). 지워진 유형의 구간은 기본으로 돌린다.</summary>
+    public void ApplyTrenchTypes()
+    {
+        foreach (var m in Methods)
+        {
+            if (m.TrenchType.Length == 0) continue;
+            var t = m.Kind == MethodKind.Open ? TrenchTypes.FirstOrDefault(x => x.Name == m.TrenchType) : null;
+            if (t != null) { t.ApplyTo(m); continue; }
+            m.TrenchType = "";
+            m.Clearance = m.SlopeSoil = m.SlopeWr = m.SlopeRock = m.Bedding = m.ZoneTop = m.PaveCutExtra = null;
+            m.PaveVertical = null;
+        }
+    }
+
     /// <summary>사용자가 잡은 토적표 모양(없으면 값이 있는 항목으로 저절로).</summary>
     public DH.Pipe.Core.Draw.TableDef? XsecTable { get; set; }
     public List<PipeRun> Runs { get; set; } = new();
@@ -536,7 +599,7 @@ public sealed class RouteData
         return q;
     }
 
-    /// <summary>그 측점의 공법. side = -1 은 측점 바로 앞(전) · +1 은 바로 뒤(후). 구간이 없으면 자연 터파기.</summary>
+    /// <summary>그 측점의 공법. side = -1 은 측점 바로 앞(전) · +1 은 바로 뒤(후). 구간이 없으면 Open Cut.</summary>
     public MethodSpan MethodAt(double sta, int side = 0)
     {
         double s = sta + side * 1e-4;

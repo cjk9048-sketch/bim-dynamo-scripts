@@ -20,9 +20,9 @@ internal static class ProfileMarks
     /// <summary>주황 가이드(A1 종이) 왼쪽 끝에서 종단뷰의 구간 시작까지(종이 mm) = 그림 자리 왼쪽 + 띄움 + 축척 화살표 10 + 띠 표 제목 칸 20 + 여유.</summary>
     internal const double HeadMm = DH.Pipe.Core.Draw.SheetGeom.DrawL + DH.Pipe.Core.Draw.SheetGeom.Pad + 32;
     /// <summary>주황 가이드 아래 끝에서 종단뷰의 바닥(가장 낮은 표고)까지(종이 mm) = 표제란 자리 50 + 띄움 3 + 축척 화살표 10 + 띠 표 140 + 틈 10 + 여유.</summary>
-    internal const double BaseMm = 215;
+    internal const double BaseMm = 194;
     /// <summary>띠 표 한 칸(정사각 · 종이 mm) · 그래프와 띠 표 사이 — 부지정지 종단도와 같은 값.</summary>
-    internal const double CellMm = 20, TopGapMm = 10;
+    internal const double CellMm = 18, TopGapMm = 3;        // ★[JACK 1201 «띠 표와 그래프 사이를 붙이고 · 줄 높이 10 % 줄여 그래프 자리를»] 20 → 18 · 10 → 3
     internal static string Group(RouteData route) => CivilUtil.GroupName("PMARK", route.AlignHandle);
     internal static string BandGroup(RouteData route) => CivilUtil.GroupName("PBAND", route.AlignHandle);
     internal static string KeyGroup(RouteData route) => CivilUtil.GroupName("PKEY", route.AlignHandle);
@@ -377,7 +377,7 @@ internal static class ProfileMarks
                             Put(new Line(new Point3d(xb2, yd, 0), new Point3d(xb2 - ah, yd + aw, 0)), lineLay, mcol);
                             Put(new Line(new Point3d(xb2, yd, 0), new Point3d(xb2 - ah, yd - aw, 0)), lineLay, mcol);
                         }
-                        string mtxt = $"{MethodSpan.NameOf(sM.Kind)} L={sB - sA:0.00}m";
+                        string mtxt = $"{MethodSpan.NameOf(sM.Kind)}{(sM.TrenchType.Length > 0 ? "(" + sM.TrenchType + ")" : "")} L={sB - sA:0.00}m";
                         // 글이 구간보다 길면 이웃 글과 안 겹치게 위 · 아래로 번갈아 적는다
                         bool narrow = mtxt.Length * 2.2 * f > xb2 - xa;
                         Text(new Point3d((xa + xb2) / 2, yd + (narrow && mk % 2 == 1 ? -2.6 : 2.6) * f, 0), mtxt, 0, TextHorizontalMode.TextCenter, mcol, 2.5);

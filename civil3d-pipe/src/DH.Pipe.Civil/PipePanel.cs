@@ -91,7 +91,7 @@ internal sealed class PipePanel : UserControl
     private readonly CheckBox _scaleAuto = new() { Content = "자동", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6) };
     private readonly CheckBox _pAvoid = new() { Content = "지장물 피하기", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6) };
     private readonly TextBox _notes = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, Height = 92, FontSize = 11.5, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0, 0, 0, 6) };
-    private readonly ComboBox _mKind = Pick(96, "자연 터파기", "조립식", "조절식", "H파일", "시트파일", "하천 횡단", "추진");
+    private readonly ComboBox _mKind = Pick(96, "Open Cut", "조립식", "조절식", "H파일", "시트파일", "하천 횡단", "추진");
     private readonly TextBox _mSlope = Txt("", 40), _mWidth = Txt("", 40), _mCoverR = Txt("", 40), _mCoverJ = Txt("", 40);
     private readonly CheckBox _mEncase = new() { Content = "보호공", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6), ToolTip = "콘크리트 보호공" };
     private readonly ComboBox _mDam = Pick(74, "톤마대", "시트파일"), _mShaft = Pick(60, "사각", "원형"), _mWall = Pick(96, "H파일 토류판", "시트파일");
@@ -108,9 +108,7 @@ internal sealed class PipePanel : UserControl
     private readonly CheckBox _xPaveVert = new() { Content = "포장 층은 수직으로 자름", Margin = new Thickness(0, 2, 0, 6) };
     private static readonly (string Key, string Label, string Tip)[] XstdFields =
     {
-        ("Clearance", "관 옆 여유(m)", "자연 터파기 · 하천 횡단의 관 옆 여유(한쪽)"), ("Bedding", "관 기초(m)", "관 아래 모래 두께"), ("ZoneTop", "관주위 위(m)", "관주위 되메우기 윗면 = 관 윗면 + 이 값"),
-        ("SlopeSoil", "토사 1:", "자연 터파기 구배(토사)"), ("SlopeWr", "풍화암 1:", "자연 터파기 구배(풍화암)"), ("SlopeRock", "연암 1:", "자연 터파기 구배(연암 · 보통암)"),
-        ("PaveCutExtra", "절단 여유(m)", "포장 절단선을 터파기 윗폭 바깥으로 내는 거리(한쪽)"), ("DepthLimit", "깊이 구분(m)", "터파기 깊이 구분 · 0 = 안 나눔"), ("FeatureNear", "근접 알림(m)", "현황 시설이 터파기 끝에서 이 거리 안이면 «근접»으로 알림"),
+        ("DepthLimit", "깊이 구분(m)", "터파기 깊이 구분 · 0 = 안 나눔"), ("FeatureNear", "근접 알림(m)", "현황 시설이 터파기 끝에서 이 거리 안이면 «근접»으로 알림"),
         ("XsecViewLeft", "횡단 폭 좌(m)", "횡단면도에 그리는 폭 — 관 중심에서 왼쪽 · 0 = 터파기 둘레만"), ("XsecViewRight", "횡단 폭 우(m)", "횡단면도에 그리는 폭 — 관 중심에서 오른쪽 · 0 = 터파기 둘레만"),
     };
     private readonly ComboBox _fKind = Pick(120, "아스콘 포장", "콘크리트 포장", "보도블록", "연석", "L형 측구", "U형 측구", "석축", "옹벽", "담장");
@@ -500,7 +498,11 @@ internal sealed class PipePanel : UserControl
         {
             int k = Math.Max(0, _mKind.SelectedIndex);
             var a = D(("mkind", "OSTHPRJ"[k].ToString()));
-            if (k == 0) a["slope"] = _mSlope.Text;
+            if (k == 0)
+            {
+                a["slope"] = _mSlope.Text;
+                if (_mType.SelectedIndex > 0 && _mType.SelectedItem is string tn) a["ttype"] = tn;
+            }
             else if (k <= 4) a["width"] = _mWidth.Text;
             else if (k == 5) { a["cover"] = _mCoverR.Text; a["encase"] = _mEncase.IsChecked == true ? "Y" : "N"; a["dam"] = _mDam.SelectedIndex == 1 ? "S" : "B"; }
             else { a["cover"] = _mCoverJ.Text; a["shaft"] = _mShaft.SelectedIndex == 1 ? "C" : "R"; a["wall"] = _mWall.SelectedIndex == 1 ? "S" : "H"; }
@@ -526,11 +528,15 @@ internal sealed class PipePanel : UserControl
         }
         _xPaveVert.Click += (_, _) => _stdDirty = true;
         var b4x = new StackPanel();
+        var trenchBtn = new Button { Content = "터파기 설정", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 0, 4), HorizontalAlignment = HorizontalAlignment.Left,
+            ToolTip = "터파기 모양(여유 · 구배 · 기초 · 절단)을 단면을 보며 정하고 유형으로 저장하는 창 — 유형은 Open Cut 구간마다 지정" };
+        trenchBtn.Click += (_, _) => EditTrench();
+        b4x.Children.Add(trenchBtn);
+        b4x.Children.Add(_trenchText);
         b4x.Children.Add(xgrid);
-        b4x.Children.Add(_xPaveVert);
-        var xapply = new Button { Content = "적용", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 6, 6), ToolTip = "이 노선의 터파기 설정으로 저장 — 미리보기 · 평면 터파기 테두리 · 수량이 바뀜" };
+        var xapply = new Button { Content = "적용", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 6, 6), ToolTip = "이 노선의 횡단 설정으로 저장 — 미리보기 · 수량 · 횡단면도가 바뀜" };
         xapply.Click += (_, _) => { if (ApplyStd(_xstd)) Send("DHPIPEMARKS"); };
-        Add(4, Card("터파기 설정", b4x, xapply));
+        Add(4, Card("터파기 · 횡단 설정", b4x, xapply));
 
         var prev = new Button { Content = "◀", Width = 30, Height = 26, Padding = new Thickness(0), ToolTip = "앞 측점" };
         var next = new Button { Content = "▶", Width = 30, Height = 26, Padding = new Thickness(0), ToolTip = "뒤 측점" };
@@ -875,7 +881,9 @@ internal sealed class PipePanel : UserControl
     {
         if (_mOpen.Children.Count == 0)
         {
-            _mOpen.Children.Add(Lab("토사 1:")); _mOpen.Children.Add(_mSlope);
+            _mOpen.Children.Add(Lab("유형")); _mOpen.Children.Add(_mType); _mOpen.Children.Add(Lab("토사 1:")); _mOpen.Children.Add(_mSlope);
+            _mType.ToolTip = "[터파기 설정]에서 저장한 유형 — 고르면 이 구간의 터파기가 그 값으로";
+            _mType.SelectionChanged += (_, _) => _mSlope.IsEnabled = _mType.SelectedIndex <= 0;
             _mShore.Children.Add(Lab("바닥폭")); _mShore.Children.Add(_mWidth); _mShore.Children.Add(Lab("m(빈칸 = 규칙)"));
             _mRiver.Children.Add(Lab("하상 아래 토피")); _mRiver.Children.Add(_mCoverR); _mRiver.Children.Add(_mEncase); _mRiver.Children.Add(Lab("가물막이")); _mRiver.Children.Add(_mDam);
             _mJack.Children.Add(Lab("하상 아래 토피")); _mJack.Children.Add(_mCoverJ); _mJack.Children.Add(Lab("수직구")); _mJack.Children.Add(_mShaft); _mJack.Children.Add(_mWall);
@@ -1060,7 +1068,42 @@ internal sealed class PipePanel : UserControl
         return Card("기준값", body, apply);
     }
 
-    private readonly TextBlock _tableText = Status();
+    private readonly TextBlock _tableText = Status(), _trenchText = Status();
+    private readonly ComboBox _mType = Pick(86, "기본");
+
+    /// <summary>터파기 설정 창을 띄우고, [확인]이면 기본값 · 유형을 이 노선에 저장한다.</summary>
+    private void EditTrench()
+    {
+        var doc = AcadApp.DocumentManager.MdiActiveDocument;
+        if (doc == null || _routeData == null) { PipeCommands_Say("노선 없음 → [노선 만들기]"); return; }
+        if (doc.Database.UnmanagedObject != _dataDb) { PipeCommands_Say("도면 바뀜 → [새로 고침] 뒤 다시"); return; }
+        try
+        {
+            var now = PipeStore.Load(doc.Database, _routeData.AlignHandle);
+            if (now == null) { PipeCommands_Say("노선 없음 → [새로 고침]"); return; }
+            int i = (int)Math.Round(_slider.Value);
+            var sample = i >= 0 && i < _secs.Count ? _secs[i] : null;
+            double od = sample == null ? 0 : TableItems.Number(sample, TableItems.Od), cover = sample == null ? 0 : sample.L(Q.Cover);
+            var w = TrenchTypeWindow.ShowIt(now.Std, now.TrenchTypes, od, cover);
+            if (!w.Ok) return;
+            using (doc.LockDocument())
+            {
+                var route = PipeStore.Load(doc.Database, _routeData.AlignHandle);
+                if (route == null) { PipeCommands_Say("노선 없음 → [새로 고침]"); return; }
+                w.Base.ApplyTo(route.Std);
+                route.TrenchTypes = w.Types;
+                route.ApplyTrenchTypes();
+                PipeStore.Save(doc.Database, route);
+            }
+            PipeLog.Line($"[터파기 설정] 저장 — 유형 {w.Types.Count}개");
+            Send("DHPIPEMARKS");
+        }
+        catch (System.Exception ex)
+        {
+            PipeCommands_Say("명령 중 → 끝낸 뒤 다시");
+            PipeLog.Line("[터파기 설정] 실패 — " + ex.Message);
+        }
+    }
 
     /// <summary>토적표 만들기 창을 띄우고, [확인]이면 이 노선에 저장한다.</summary>
     private void EditTable()
@@ -1426,11 +1469,21 @@ internal sealed class PipePanel : UserControl
                 _teeList.Children.Add(DelRow($"{Sta(t.Sta)}  {t.NameOn(rt.PipeAt(t.Sta).Dn)} · {(t.Side > 0 ? "왼쪽" : "오른쪽")}", "DHPIPETEEDEL", D(("i", I(i))), "이 분기 지우기"));
             }
             if (rt.Tees.Count == 0) _teeList.Children.Add(new TextBlock { Text = "분기 없음", Foreground = DhBrand.Sub });
-            if (rt.Methods.Count == 0) _methods.Children.Add(new TextBlock { Text = "구간 없음 = 전부 자연 터파기", Foreground = DhBrand.Sub });
+            {
+                // 터파기 유형 목록(고른 것은 지킨다)
+                string keepType = _mType.SelectedIndex > 0 ? _mType.SelectedItem as string ?? "" : "";
+                _mType.Items.Clear();
+                _mType.Items.Add("기본");
+                foreach (var tt in rt.TrenchTypes) _mType.Items.Add(tt.Name);
+                int at = keepType.Length > 0 ? _mType.Items.IndexOf(keepType) : 0;
+                _mType.SelectedIndex = Math.Max(0, at);
+                _trenchText.Text = rt.TrenchTypes.Count == 0 ? "유형 없음 = 전 구간 기본" : "유형: " + string.Join(" · ", rt.TrenchTypes.Select(x => x.Name));
+            }
+            if (rt.Methods.Count == 0) _methods.Children.Add(new TextBlock { Text = "구간 없음 = 전부 Open Cut", Foreground = DhBrand.Sub });
             for (int i = 0; i < rt.Methods.Count; i++)
             {
                 var m = rt.Methods[i];
-                _methods.Children.Add(DelRow($"{Sta(m.StaFrom)} ~ {Sta(m.StaTo)}  {MethodSpan.NameOf(m.Kind)}", "DHPIPEMETHODDEL", D(("i", I(i))), "이 구간 지우기 → 자연 터파기"));
+                _methods.Children.Add(DelRow($"{Sta(m.StaFrom)} ~ {Sta(m.StaTo)}  {MethodSpan.NameOf(m.Kind)}{(m.TrenchType.Length > 0 ? "(" + m.TrenchType + ")" : "")}", "DHPIPEMETHODDEL", D(("i", I(i))), "이 구간 지우기 → Open Cut"));
             }
             for (int i = 0; i < rt.Obstacles.Count; i++)
             {

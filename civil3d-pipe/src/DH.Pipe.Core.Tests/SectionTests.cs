@@ -18,7 +18,7 @@ public class SectionTests
         };
 
     [Fact]
-    public void 자연터파기_사다리꼴_손계산()
+    public void OpenCut_사다리꼴_손계산()
     {
         // 지반 10 · 관 외경 0.3 · 관저고 8.0 → 바닥 7.8 · 바닥폭 0.7 · 경사 1:1.2 · 깊이 2.2
         var s = In(MethodKind.Open);

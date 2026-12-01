@@ -140,9 +140,9 @@ public static class SectionBuilder
 
         // ---------------------------------------------------------------- 높이 · 폭
         double zLow = s.Pipes.Min(p => p.OuterBottom);
-        double zBot = zLow - std.Bedding;                       // 터파기 바닥
+        double zBot = zLow - (s.Method.Bedding ?? std.Bedding);                       // 터파기 바닥
         double zb = zLow;                                       // 관 기초 윗면
-        double zt = s.Pipes.Max(p => p.OuterTop) + std.ZoneTop; // 관주위 윗면
+        double zt = s.Pipes.Max(p => p.OuterTop) + (s.Method.ZoneTop ?? std.ZoneTop); // 관주위 윗면
         double pl = s.Pipes.Min(p => p.Dx - p.Od * 0.5), pr = s.Pipes.Max(p => p.Dx + p.Od * 0.5);
         double mid = 0.5 * (pl + pr), span = pr - pl;
         double B = m.Kind switch
@@ -211,7 +211,7 @@ public static class SectionBuilder
             r.Messages.Add("지반 범위 부족");
             return r;
         }
-        double e = Math.Max(0, std.PaveCutExtra);
+        double e = Math.Max(0, m.PaveCutExtra ?? std.PaveCutExtra);
         double xTopL = wl[^1].X, xTopR = wr[^1].X;
         bool pavedL = paveVert && tb != null && tb.At(xTopL - 1e-4) > 1e-6 && wl.Count > 1;
         bool pavedR = paveVert && tb != null && tb.At(xTopR + 1e-4) > 1e-6 && wr.Count > 1;

@@ -8,7 +8,7 @@ namespace DH.Pipe.Core.Tests;
 /// <summary>현황 시설(연석 · 측구 · 석축 · 옹벽 · 담장)이 단면에 서는 꼴과 걸림 · 근접 · 존치 판정 — JACK 1201.</summary>
 public class FeatureTests
 {
-    // 지반 10 · 관 외경 0.3 · 관저고 8.0 · 자연 터파기 → 윗폭 5.98(−2.99 ~ +2.99)
+    // 지반 10 · 관 외경 0.3 · 관저고 8.0 · Open Cut → 윗폭 5.98(−2.99 ~ +2.99)
     private static SectionInput In(MethodKind kind = MethodKind.Open, Pl? ground = null)
     {
         var s = new SectionInput { Ground = ground ?? Pl.Const(-12, 12, 10), Method = new MethodSpan { Kind = kind }, Std = new Standards() };

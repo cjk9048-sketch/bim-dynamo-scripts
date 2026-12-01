@@ -452,7 +452,7 @@ public static class RouteEngine
         if (!c.Tin.TryElevation(center.X, center.Y, out double gCl)) { why = "원지반 범위 밖"; return null; }
 
         // 지반을 읽을 반폭: 터파기 예상 폭 + 여유
-        double depth = Math.Max(0, gCl - (invert - pipe.Wall - std.Bedding));
+        double depth = Math.Max(0, gCl - (invert - pipe.Wall - (method.Bedding ?? std.Bedding)));
         double n = method.IsVertical || method.Kind == MethodKind.Jacking ? 0 : (method.SlopeSoil ?? (method.Kind == MethodKind.RiverOpen ? std.RiverSlope : std.SlopeSoil));
         double halfNeed = Math.Max(std.XsecHalfWidthMin, pipe.Od * 0.5 + 1.5 + n * depth * 1.3 + 2.0) * halfScale;
         // 횡단면도에 그리는 폭까지 읽는다(지표면이 모자라면 있는 데까지만 — 아래 검사는 중심 둘레만 본다)
