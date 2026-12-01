@@ -503,12 +503,19 @@ internal static class Ops
             double pick = start;
             if (!Plan(pick, true))
             {
-                pick = new[] { 100.0, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 5000 }.Where(v => v > start).FirstOrDefault(v => Plan(v, false), 5000);
-                if (segs.Count != ranges.Count) { segs.Clear(); for (int k = 0; k < ranges.Count; k++) { var (lo, hi) = SheetElev(b, route, line, ranges[k].A, ranges[k].B, SpanRowsMm * pick / 1000.0); segs.Add((ranges[k].A, ranges[k].B, lo, hi, k, ranges[k].A)); } }
+                // ★[JACK 1202 스샷 «세로 200 은 200 으로 나오는데 100 은 250 으로 나와»] 축척을 줄여 볼 때도 끊기(단차)를 함께 쓴다 —
+                //   전에는 줄인 축척에서는 안 끊고 통째로만 재서, 1:200(두 곳 끊으면 들어감)을 건너뛰고 1:250 으로 갔다
+                bool fit = false;
+                foreach (double v in new[] { 100.0, 125, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 5000 })
+                {
+                    if (v <= start + 1e-9 || !Plan(v, true)) continue;
+                    pick = v; fit = true; break;
+                }
+                if (!fit) { pick = 5000; segs.Clear(); for (int k = 0; k < ranges.Count; k++) { var (lo, hi) = SheetElev(b, route, line, ranges[k].A, ranges[k].B, SpanRowsMm * pick / 1000.0); segs.Add((ranges[k].A, ranges[k].B, lo, hi, k, ranges[k].A)); } }
             }
             if (Math.Abs(pick - asked) > 1e-6)
             {
-                if (!route.Std.ScaleAuto) log.AppendLine($"세로 축척 1:{asked:0} → 1:{pick:0}(표고 차가 종단 자리 {availMm:0} mm 에 들어가게)");
+                if (!route.Std.ScaleAuto) log.AppendLine($"세로 축척 1:{asked:0} → 1:{pick:0} — 1:{asked:0} 은 단차 {Math.Max(0, route.Std.ProfileBreaks)}곳으로 종단 자리({availMm:0} mm)에 안 들어감 · 1:{asked:0} 을 지키려면 단차 수를 늘릴 것");
                 route.Std.ProfileVScale = pick;
             }
             int cutN = segs.Count - ranges.Count;
