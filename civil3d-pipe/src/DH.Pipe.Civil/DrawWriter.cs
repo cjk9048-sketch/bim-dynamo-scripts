@@ -73,10 +73,16 @@ internal static class DrawWriter
                     {
                         h = new Hatch();
                         Add(h, it.Layer);
-                        string pat = it.Pattern switch { "SAND" => "AR-SAND", "GRAVEL" => "GRAVEL", "CONC" => "AR-CONC", _ => "SOLID" };
+                        // «T:종류» = 포장 층의 재료(JACK 1201 «아스콘과 보도의 해치 모양이 똑같아») — 재료마다 다른 무늬
+                        string code = it.Pattern.StartsWith("T:") ? it.Pattern.Split(':')[1] : it.Pattern;
+                        string pat = code switch
+                        {
+                            "SAND" or "BED" => "AR-SAND", "GRAVEL" => "GRAVEL", "CONC" => "AR-CONC",
+                            "ASP2" => "ANSI31", "BLOCK" => "BRICK", "FROST" => "HONEY", _ => "SOLID",
+                        };
                         // 무늬 간격: 무늬 한 칸이 종이에서 알맞은 크기가 되게 축척을 곱한다.
                         // 미터 도면(MEASUREMENT 1)은 무늬 파일(acadiso.pat)의 AR- 무늬가 25.4배 크게 들어 있어 그만큼 줄인다(1127 화면 없는 Civil 실측 — 점이 듬성듬성).
-                        double ps = it.Pattern switch { "SAND" => 0.0006, "GRAVEL" => 0.0030, "CONC" => 0.0006, _ => 1.0 } * scale * patUnit;
+                        double ps = code switch { "SAND" or "BED" => 0.0006, "GRAVEL" => 0.0030, "CONC" => 0.0006, "ASP2" => 0.0012, "BLOCK" => 0.0012, "FROST" => 0.0012, _ => 1.0 } * scale * patUnit;
                         h.Normal = Vector3d.ZAxis;
                         h.Elevation = 0;
                         if (pat != "SOLID") h.PatternScale = ps;

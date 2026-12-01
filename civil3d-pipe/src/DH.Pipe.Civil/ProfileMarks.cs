@@ -653,11 +653,13 @@ internal static class ProfileMarks
                     //   그래도 다 못 넣을 만큼 빽빽하면(평균 3.4 mm 미만) 가까운 칸을 건너뛴다(종점은 꼭 적는다)
                     const double GapMm = 3.4, EdgeMm = 2.2;
                     var cols = new List<double>();
+                    // ★[JACK 1201 스샷 «종단도에 28 측점이 없어»] 붙어서 하나만 남길 때는 간격 측점(No. 정수)을 남긴다 — PVI · 곡관 자리보다 먼저
+                    bool Reg(double sv) => Math.Abs(sv / iv - Math.Round(sv / iv)) < 1e-6;
                     foreach (double sv in want)
                     {
                         if (cols.Count > 0 && X(sv) - X(cols[^1]) < 1.2 * f)
                         {
-                            if (sv >= a1 - 1e-9 && cols.Count > 1) cols[^1] = sv;
+                            if ((sv >= a1 - 1e-9 && cols.Count > 1) || (Reg(sv) && !Reg(cols[^1]) && cols.Count > 1)) cols[^1] = sv;
                             continue;
                         }
                         cols.Add(sv);
@@ -667,7 +669,9 @@ internal static class ProfileMarks
                         // 가장 붙은 한 쌍에서 뒤 것을 뺀다(종점은 남긴다)
                         int worst = 1; double wd = double.MaxValue;
                         for (int q = 1; q < cols.Count; q++) { double d = X(cols[q]) - X(cols[q - 1]); if (d < wd) { wd = d; worst = q; } }
-                        cols.RemoveAt(worst == cols.Count - 1 ? worst - 1 : worst);
+                        int drop = worst == cols.Count - 1 ? worst - 1 : worst;
+                        if (Reg(cols[drop]) && drop - 1 >= 1 && !Reg(cols[drop - 1])) drop--;      // 간격 측점은 남기고 그 앞의 것을 뺀다
+                        cols.RemoveAt(drop);
                     }
                     var tx = cols.Select(X).ToArray();
                     for (int q = 0; q < tx.Length; q++) tx[q] = Math.Max(tx[q], q == 0 ? xL + EdgeMm * f : tx[q - 1] + GapMm * f);

@@ -103,18 +103,20 @@ public static class SectionDrawing
         double poleB = Math.Floor(zmin / step) * step, poleT = Math.Ceiling(zmax / step) * step;
 
         // ---- 채움(보호공은 되메우기 위에 덮이게 맨 뒤에)
+        // 횡단(유형)이 층을 정한 단면은 층마다 제 재료 무늬로(걸친 측점은 좌우 무늬가 다르다) — 묶음 채움(깨기 · 보조기층)은 겹치므로 뺀다
+        bool byLayer = r.Fills.Any(q => q.Key.StartsWith("LAY."));
         foreach (var fill in r.Fills.OrderBy(q => q.Key == Q.Encase ? 1 : 0))
         {
-            string pat = fill.Key switch
+            string pat = fill.Key.StartsWith("LAY.") ? "T:" + TrenchSketch.LayerTex(fill.Key[4..]) : fill.Key switch
             {
-                Q.PavAsp or Q.PavCon or Q.PavBlk => "SOLID",
-                Q.Subbase => "GRAVEL",
+                Q.PavAsp or Q.PavCon or Q.PavBlk => byLayer ? "" : "SOLID",
+                Q.Subbase => byLayer ? "" : "GRAVEL",
                 Q.Bed or Q.Zone => "SAND",
                 Q.Encase => "CONC",
                 _ => "",
             };
             if (pat == "") continue;
-            string layer = pat == "SOLID" ? Lay.Pave : Lay.Hatch;
+            string layer = pat is "SOLID" or "T:ASP1" or "T:ASP2" or "T:BLOCK" or "T:CONC" ? Lay.Pave : Lay.Hatch;
             foreach (var poly in fill.Polys)
             {
                 var it = d.Fill(layer, poly, pat);
@@ -126,7 +128,7 @@ public static class SectionDrawing
         foreach (var fill in r.Fills)
         {
             if (fill.Key.StartsWith("LAY.")) { foreach (var poly in fill.Polys) d.Poly(Lay.Pave, poly, true); continue; }
-            if (fill.Key is not (Q.Zone or Q.Bed or Q.Upper or Q.Subbase)) continue;
+            if (fill.Key is not (Q.Zone or Q.Bed or Q.Upper or Q.Subbase) || (byLayer && fill.Key == Q.Subbase)) continue;
             foreach (var poly in fill.Polys) d.Poly(Lay.Hatch, poly, true);
         }
 
