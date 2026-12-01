@@ -186,6 +186,32 @@ public sealed class SelfTest
                     Check("③ 수직곡관 자동 조정 — PVI 높이를 옮겨 규격 각에", resAfter < 0.01 && (after == null || BendLabel.Check(route, after).Ok), $"남는 각 {resBefore:0.00}° → {resAfter:0.000}° · {fixMsg}");
                     b = b3;
                 }
+                // ★[JACK 1201 «평면에서 터파기 영역 · 가시설 구간에 맞춰 · 관 깊이에 맞춰»]
+                {
+                    var sw = System.Diagnostics.Stopwatch.StartNew();
+                    int rings = TrenchPlan.Draw(doc, route);
+                    sw.Stop();
+                    var t0 = TrenchPlan.Last;
+                    double W(double s) { var r = DH.Pipe.Core.Quantity.RouteEngine.SectionAt(RouteBuilder.Build(db, route).Ctx, s, 0); return r.XRight - r.XLeft; }
+                    double wOpen = W(60), wShore = W(160);          // 120 ~ 200 = 조립식 간이 흙막이
+                    Check("③ 평면 터파기 테두리 — 공법 구간에 따라 폭이 다름", rings >= 1 && CivilUtil.GroupCount(db, TrenchPlan.Group(route)) == rings && wShore < wOpen - 0.2 && t0.MinW < t0.MaxW - 0.2,
+                        $"테두리 {rings} · 단면 {t0.Sections} · 폭 {t0.MinW:0.00} ~ {t0.MaxW:0.00} m · 자연 {wOpen:0.00} / 흙막이 {wShore:0.00} · {sw.ElapsedMilliseconds} ms");
+                    // 그 구간을 자연 터파기로 바꾸면 폭이 넓어진다 → 되돌린다
+                    var keep = route.Methods.Select(m => m.Clone()).ToList();
+                    Ops.SetMethod(route, 120, 200, new MethodSpan { Kind = MethodKind.Open });
+                    TrenchPlan.Draw(doc, route);
+                    double wOpen2 = W(160);
+                    route.Methods.Clear(); route.Methods.AddRange(keep);
+                    TrenchPlan.Draw(doc, route);
+                    Check("③ 평면 터파기 — 공법을 바꾸면 폭이 따라 바뀜", wOpen2 > wShore + 0.2 && Math.Abs(W(160) - wShore) < 1e-6, $"흙막이 {wShore:0.00} → 자연 {wOpen2:0.00} → 되돌림 {W(160):0.00}");
+                    // 관을 0.5 m 더 깊이 묻으면 자연 터파기 폭이 넓어진다(종단을 내린 것과 같은 계산)
+                    var ctxD = RouteBuilder.Build(db, route).Ctx;
+                    var r1 = DH.Pipe.Core.Quantity.RouteEngine.SectionAt(ctxD, 60, 0);
+                    for (int k = 0; k < ctxD.Profile.Pvi.Count; k++) ctxD.Profile.Pvi[k] = (ctxD.Profile.Pvi[k].S, ctxD.Profile.Pvi[k].Z - 0.5);
+                    var r2 = DH.Pipe.Core.Quantity.RouteEngine.SectionAt(ctxD, 60, 0);
+                    double w1 = r1.XRight - r1.XLeft, w2 = r2.XRight - r2.XLeft;
+                    Check("③ 평면 터파기 — 관이 깊어지면 폭이 넓어짐 · 다시 그려도 묶음 하나", w2 > w1 + 0.1 && CivilUtil.GroupCount(db, TrenchPlan.Group(route)) == TrenchPlan.Last.Rings, $"폭 {w1:0.00} → {w2:0.00} m(0.5 m 더 깊이) · 묶음 안 {CivilUtil.GroupCount(db, TrenchPlan.Group(route))}");
+                }
                 // ★[JACK 1130 «평면 높이에 따라 종단 세로가 줄어들어야 · 축척 자동 모드»] 세로 축척이 종단 자리를 넘으면 들어가는 축척까지 줄인다 · 자동은 가로도 정한다
                 route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = 20;
                 Ops.EraseProfileView(db, route);

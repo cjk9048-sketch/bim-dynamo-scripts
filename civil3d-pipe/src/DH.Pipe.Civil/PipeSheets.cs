@@ -751,7 +751,9 @@ internal static class PipeSheets
                     // 보링공 이름 글: 조각마다 돌려 보는 평면에서는 기울거나 거꾸로 선다 → 얼리고 종이에 바로 적는다(표식은 그대로 보인다)
                     bool boreName = string.Equals(l.Name, PipeBore.NameLayer, StringComparison.OrdinalIgnoreCase);
                     bool boundLay = string.Equals(l.Name, ProfileMarks.BoundLayer, StringComparison.OrdinalIgnoreCase);
-                    if (xsecLay || profLay || view3d || otherMark || boreName || boundLay) freezeInPlan.Add(lid);
+                    // 터파기 테두리는 설계 중에 보는 선 — 납품 도면(종평면도)의 평면에는 안 넣는다
+                    bool trenchLay = string.Equals(l.Name, TrenchPlan.Layer, StringComparison.OrdinalIgnoreCase);
+                    if (xsecLay || profLay || view3d || otherMark || boreName || boundLay || trenchLay) freezeInPlan.Add(lid);
                     // 종단 · 횡단: 서로의 그림 · Civil 종단뷰 · 3D 는 늘 얼림
                     //   종단 뷰포트: 주황 가이드는 안 찍는다 · Civil 종단(지반 · PVI 선)은 숨기고 우리가 그린 지반선 · 관 두 줄을 본다
                     bool guideLay = string.Equals(l.Name, ProfileMarks.GuideLayer, StringComparison.OrdinalIgnoreCase) || l.Name == PipeLayers.Profile;

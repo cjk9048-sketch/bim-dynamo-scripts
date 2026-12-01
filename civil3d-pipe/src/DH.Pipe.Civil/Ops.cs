@@ -1154,6 +1154,8 @@ internal static class Ops
         if (movesAfter != movesBefore || orphans.Count > 0)
             PipeLog.Line($"[라벨] «{route.Name}» 관리 라벨 {nLabels} · 손으로 옮긴 것 {moves.Count}" + (orphans.Count > 0 ? $" · 원본 없는 기록 {orphans.Count} 정리({string.Join(" ", orphans)})" : ""));
         tr.Commit();
+        // ★[JACK 1201 «평면에서 터파기 영역을 실시간으로»] 평면 표시를 다시 그릴 때마다(공법 구간 · 관 · 노선이 바뀔 때) 터파기 테두리도 다시
+        try { TrenchPlan.Draw(doc, route); } catch (System.Exception ex) { PipeLog.Line("[터파기 평면] " + ex.Message); }
         return ids.Count;
     }
 }

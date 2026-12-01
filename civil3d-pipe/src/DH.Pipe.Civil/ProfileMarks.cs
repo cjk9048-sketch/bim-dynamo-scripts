@@ -790,7 +790,11 @@ internal static class ProfileMarks
         {
             using (doc.LockDocument())
                 foreach (var r in PipeStore.All(doc.Database))
+                {
                     if (Ops.ProfileViews(doc.Database, r).Count > 0) Draw(doc, r);
+                    // 종단(PVI)을 끌어 관 깊이가 바뀌면 평면의 터파기 테두리도 바로 다시(JACK 1201)
+                    try { TrenchPlan.Draw(doc, r); } catch (System.Exception ex) { PipeLog.Line("[터파기 평면] " + ex.Message); }
+                }
             PipePalette.RefreshSoon();
         }
         catch (System.Exception ex) { PipeLog.Line("[종단 라벨] 다시 그리기 — " + ex.Message); }

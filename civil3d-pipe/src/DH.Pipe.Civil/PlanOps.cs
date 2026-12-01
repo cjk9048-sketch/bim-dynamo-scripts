@@ -172,6 +172,7 @@ internal static class PlanOps
             if (!CivilUtil.FromHandle(db, r.AlignHandle).IsNull) continue;
             using var tr = db.TransactionManager.StartTransaction();
             int erased = CivilUtil.EraseGroup(db, tr, CivilUtil.GroupName("MARK", r.AlignHandle));
+            TrenchPlan.Erase(db, tr, r.AlignHandle);
             tr.Commit();
             if (erased > 0) { n++; PipeLog.Line($"[노선] «{r.Name}» 선형이 지워짐 → 평면 표시 {erased}개 지움"); }
         }
@@ -184,7 +185,7 @@ internal static class PlanOps
         var db = doc.Database;
         using (var tr = db.TransactionManager.StartTransaction())
         {
-            foreach (string kind in new[] { "MARK", "3D" })
+            foreach (string kind in new[] { "MARK", "3D", "TRENCH" })
                 CivilUtil.EraseGroup(db, tr, CivilUtil.GroupName(kind, route.AlignHandle));
             ObjectId aid = CivilUtil.FromHandle(db, route.AlignHandle);
             foreach (ObjectId vid in Ops.ProfileViews(db, route)) try { tr.GetObject(vid, OpenMode.ForWrite).Erase(); } catch { }
