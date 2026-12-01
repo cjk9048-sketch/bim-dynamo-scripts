@@ -36,6 +36,26 @@ public class TrenchTypeTests
     }
 
     [Fact]
+    public void 걸친_측점은_좌우가_다른_포장()
+    {
+        // 아스콘 횡단을 지정한 구간인데, 평면 포장 구역이 x = 0.2 에서 보도블록으로 바뀐다(차도와 보도에 걸침)
+        var s = TrenchSketch.Input(Asp(), new Standards(), Cond);
+        s.Zones.Add(new ZoneSpan { X0 = -8, X1 = 0.2, Kind = SurfaceKind.Asphalt });
+        s.Zones.Add(new ZoneSpan { X0 = 0.2, X1 = 8, Kind = SurfaceKind.Block });
+        var r = SectionBuilder.Build(s);
+        Assert.True(r.Ok);
+        // 왼쪽 벽: 아스콘 묶인 층 0.15 밑까지 → 윗폭 끝 −0.785 · 절단 여유 0.15 → −0.935
+        // 오른쪽 벽: 보도 묶인 층(블록 0.06 + 모래 0.04) 밑까지 → 0.35 + 0.3 × 1.5 = 0.80 · 절단 여유 → 0.95
+        Assert.Equal((0.2 + 0.935) * 0.15, r.A(Q.PavAsp), 4);
+        Assert.Equal((0.95 - 0.2) * 0.10, r.A(Q.PavBlk), 4);
+        Assert.Equal((0.95 - 0.2) * 0.06, r.A(Q.Lay("보도블록")), 4);
+        Assert.Equal((0.2 + 0.935) * 0.05, r.A(Q.Lay("표층")), 6);
+        // 구역을 안 그리면 대표 지표(아스콘) 하나
+        var r1 = SectionBuilder.Build(TrenchSketch.Input(Asp(), new Standards(), Cond));
+        Assert.Equal(0, r1.A(Q.PavBlk), 6);
+    }
+
+    [Fact]
     public void 가시설_유형은_수직_바닥폭은_관_옆_여유()
     {
         var t = new TrenchType { Name = "가시설", Clearance = 0.5, Bedding = 0.1, ZoneTop = 0.2, Shore = MethodKind.SheetPile, Embed = 2.5, Surface = SurfaceKind.Unpaved };

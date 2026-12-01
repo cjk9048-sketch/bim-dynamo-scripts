@@ -137,6 +137,10 @@ public sealed class MethodSpan
     public SurfaceKind? Surface { get; set; }
     /// <summary>포장 층(위에서 아래) — <see cref="Surface"/> 가 있을 때만 쓴다.</summary>
     public List<PaveLayer>? Layers { get; set; }
+    /// <summary>
+    /// 대표 지표가 아닌 지표의 층 구성(평면 포장 구역이 걸칠 때 쓴다) — 그 지표를 대표로 가진 횡단의 층. 없는 지표는 기준값.
+    /// </summary>
+    public Dictionary<SurfaceKind, List<PaveLayer>>? LayerSets { get; set; }
     /// <summary>가시설 근입 깊이(m). null = 기준값.</summary>
     public double? Embed { get; set; }
     /// <summary>관 보호공.</summary>
@@ -247,6 +251,7 @@ public sealed class TrenchType
         m.PaveVertical = null;
         m.Surface = null;
         m.Layers = null;
+        m.LayerSets = null;
         m.Protect = ProtectKind.None;
     }
 }
@@ -665,13 +670,26 @@ public sealed class RouteData
         {
             if (m.TrenchType.Length == 0) continue;
             var t = m.IsLevel ? null : TrenchTypes.FirstOrDefault(x => x.Name == m.TrenchType);
-            if (t != null) { t.ApplyTo(m); continue; }
+            if (t != null) { t.ApplyTo(m); m.LayerSets = LayerSetsFor(t); continue; }
             bool wasShoreType = m.IsVertical && m.Clearance.HasValue;      // 가시설 유형이 지워졌으면 방식도 Open Cut 으로
             TrenchType.Clear(m);
             if (wasShoreType) m.Kind = MethodKind.Open;
         }
         if (DefaultTrenchType.Length > 0 && TrenchTypes.All(x => x.Name != DefaultTrenchType)) DefaultTrenchType = "";
         _default = null;
+    }
+
+    /// <summary>그 횡단의 대표 지표가 아닌 지표들의 층 구성 — 그 지표를 대표로 가진 다른 횡단(먼저 만든 것)의 층.</summary>
+    private Dictionary<SurfaceKind, List<PaveLayer>>? LayerSetsFor(TrenchType t)
+    {
+        Dictionary<SurfaceKind, List<PaveLayer>>? res = null;
+        foreach (var o in TrenchTypes)
+        {
+            if (ReferenceEquals(o, t) || !o.Surface.HasValue || o.Surface == t.Surface || o.Surface == SurfaceKind.Unpaved) continue;
+            res ??= new Dictionary<SurfaceKind, List<PaveLayer>>();
+            if (!res.ContainsKey(o.Surface.Value)) res[o.Surface.Value] = o.Layers.Select(l => l.Clone()).ToList();
+        }
+        return res;
     }
 
     /// <summary>
@@ -745,7 +763,8 @@ public sealed class RouteData
             string key = DefaultKind + "|" + DefaultTrenchType;
             if (_default != null && _defaultFor == key) return _default;
             var m = new MethodSpan { Kind = DefaultKind is MethodKind.RiverOpen or MethodKind.Jacking ? MethodKind.Open : DefaultKind, StaFrom = double.NegativeInfinity, StaTo = double.PositiveInfinity };
-            TrenchTypes.FirstOrDefault(x => x.Name == DefaultTrenchType && DefaultTrenchType.Length > 0)?.ApplyTo(m);
+            var dt = TrenchTypes.FirstOrDefault(x => x.Name == DefaultTrenchType && DefaultTrenchType.Length > 0);
+            if (dt != null) { dt.ApplyTo(m); m.LayerSets = LayerSetsFor(dt); }
             _defaultFor = key;
             return _default = m;
         }

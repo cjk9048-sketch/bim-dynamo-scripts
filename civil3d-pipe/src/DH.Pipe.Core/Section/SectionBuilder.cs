@@ -169,16 +169,34 @@ public static class SectionBuilder
 
         // ---------------------------------------------------------------- 포장 층 · 지층 · 수위 · 깊이 선
         // ★[JACK 1201] 터파기 유형이 지표 · 포장 층을 정했으면 그 구간은 평면의 포장 구역 대신 그 층으로 선다
-        var layers = m.Surface.HasValue ? (m.Layers ?? new List<PaveLayer>()).Where(l => l.Thk > 1e-9).ToList() : null;
-        if (m.Surface == SurfaceKind.Unpaved) layers!.Clear();
-        double layBound = 0, layTotal = 0;
-        if (layers != null)
+        // ★[JACK 1201 «표준횡단도는 대표 포장 하나 · 횡단면도는 걸친 그대로»] 횡단(유형)을 지정한 구간:
+        //   평면에 포장 구역을 그려 둔 곳은 그 구역을 따르고(걸치면 좌우가 다른 층), 안 그린 곳은 횡단의 대표 지표를 쓴다.
+        //   층 구성 = 대표 지표는 횡단의 층 · 다른 지표는 그 지표를 대표로 가진 횡단의 층(없으면 기준값)
+        bool typed = m.Surface.HasValue;
+        var setCache = new Dictionary<SurfaceKind, List<PaveLayer>>();
+        List<PaveLayer> SetOf(SurfaceKind k)
         {
-            bool lead = true;
-            foreach (var l in layers) { if (lead && l.Vertical) layBound += l.Thk; else lead = false; layTotal += l.Thk; }
+            if (setCache.TryGetValue(k, out var hit)) return hit;
+            IEnumerable<PaveLayer> src = k == SurfaceKind.Unpaved ? Array.Empty<PaveLayer>()
+                : k == m.Surface ? m.Layers ?? new List<PaveLayer>()
+                : m.LayerSets != null && m.LayerSets.TryGetValue(k, out var ls) ? ls
+                : PaveLayer.Defaults(k, std);
+            return setCache[k] = src.Where(l => l.Thk > 1e-9).ToList();
         }
-        PavementSpec PavOf(SurfaceKind k) => layers != null ? new PavementSpec { Bound = layBound, Subbase = layTotal - layBound } : std.Pavement(k);
-        var zones = layers != null ? new List<ZoneSpan> { new() { X0 = U.X0, X1 = U.X1, Kind = m.Surface!.Value } } : FillZones(s, U.X0, U.X1);
+        (double Bound, double Total) Depths(SurfaceKind k)
+        {
+            double bound = 0, total = 0;
+            bool lead = true;
+            foreach (var l in SetOf(k)) { if (lead && l.Vertical) bound += l.Thk; else lead = false; total += l.Thk; }
+            return (bound, total);
+        }
+        PavementSpec PavOf(SurfaceKind k)
+        {
+            if (!typed) return std.Pavement(k);
+            var (bd, tot) = Depths(k);
+            return new PavementSpec { Bound = bd, Subbase = tot - bd };
+        }
+        var zones = FillZones(s, U.X0, U.X1, typed ? m.Surface : null);
         var (tb, tt) = Thickness(zones, PavOf, U.X0, U.X1);
         Pl P1 = tb == null ? U : U.Minus(tb);                   // 묶인 포장 밑
         Pl P2 = tt == null ? U : U.Minus(tt);                   // 보조기층 밑
@@ -208,7 +226,7 @@ public static class SectionBuilder
 
         // ---------------------------------------------------------------- 벽
         bool vertical = m.IsVertical;
-        bool paveVert = vertical || (layers != null ? layBound > 1e-9 : m.PaveVertical ?? std.PaveVertical);
+        bool paveVert = vertical || typed || (m.PaveVertical ?? std.PaveVertical);
         double nSoil = m.SlopeSoil ?? (m.Kind == MethodKind.RiverOpen ? std.RiverSlope : std.SlopeSoil);
         double nWr = m.SlopeWr ?? std.SlopeWr, nRock = m.SlopeRock ?? std.SlopeRock;
         // 분류마다의 기울기: 토사 · 풍화암 · 연암 · 보통암(연암과 같게) · 경암
@@ -309,16 +327,25 @@ public static class SectionBuilder
             r.AddArea(Q.Subbase, Pl.AreaBetween(Pl.Max(L, P2), P1));
             AddFill(r, Q.Subbase, Pl.Max(L, P2), P1, xOutL, xOutR);
             // 층마다의 넓이 · 테두리(이름표는 «LAY.이름») — 합계 항목(깨기 · 보조기층)은 위에서 이미 셌다
-            if (layers != null)
+            if (typed)
             {
-                double a = 0;
-                foreach (var l in layers)
+                // 구역마다 그 지표의 층으로(걸친 측점은 좌우가 다른 층) — 같은 이름의 층은 넓이를 더한다
+                foreach (var z in zones)
                 {
-                    Pl up = a < 1e-9 ? U : U.Shift(-a), lo = Pl.Max(L, U.Shift(-(a + l.Thk)));
-                    r.AddArea(Q.Lay(l.Name), Pl.AreaBetween(lo, up, xOutL, xOutR));
-                    AddFill(r, Q.Lay(l.Name), lo, up, xOutL, xOutR);
-                    r.Layers.Add(new SectionLayer { Name = l.Name, Thk = l.Thk, Top = a, Vertical = l.Vertical && a < layBound - 1e-9 });
-                    a += l.Thk;
+                    double a0 = Math.Max(z.X0, xOutL), a1 = Math.Min(z.X1, xOutR);
+                    if (a1 - a0 < 1e-6) continue;
+                    var (zBound, _) = Depths(z.Kind);
+                    bool here = mid >= z.X0 - 1e-9 && mid <= z.X1 + 1e-9;         // 관 중심이 든 구역 = 이 단면의 대표
+                    double a = 0;
+                    foreach (var l in SetOf(z.Kind))
+                    {
+                        Pl up = a < 1e-9 ? U : U.Shift(-a), lo = Pl.Max(L, U.Shift(-(a + l.Thk)));
+                        r.AddArea(Q.Lay(l.Name), Pl.AreaBetween(lo, up, a0, a1));
+                        AddFill(r, Q.Lay(l.Name), lo, up, a0 + 0.01, a1 - 0.01);
+                        if (here && r.Layers.All(q => q.Name != l.Name || Math.Abs(q.Top - a) > 1e-9))
+                            r.Layers.Add(new SectionLayer { Name = l.Name, Thk = l.Thk, Top = a, Vertical = l.Vertical && a < zBound - 1e-9 });
+                        a += l.Thk;
+                    }
                 }
             }
         }
@@ -516,7 +543,7 @@ public static class SectionBuilder
     }
 
     /// <summary>구역 목록을 [x0, x1] 전체를 빈틈없이 덮게 다듬는다(빈 곳 = 기본 지표 · 겹치면 뒤에 적힌 것).</summary>
-    public static List<ZoneSpan> FillZones(SectionInput s, double x0, double x1)
+    public static List<ZoneSpan> FillZones(SectionInput s, double x0, double x1, SurfaceKind? fallback = null)
     {
         var cuts = new SortedSet<double> { x0, x1 };
         foreach (var z in s.Zones)
@@ -532,7 +559,7 @@ public static class SectionBuilder
         {
             if (xs[i + 1] - xs[i] < 1e-6) continue;
             double xm = 0.5 * (xs[i] + xs[i + 1]);
-            var kind = s.Std.DefaultSurface;
+            var kind = fallback ?? s.Std.DefaultSurface;
             foreach (var z in s.Zones)
                 if (xm >= Math.Min(z.X0, z.X1) && xm <= Math.Max(z.X0, z.X1)) kind = z.Kind;
             if (res.Count > 0 && res[^1].Kind == kind) res[^1].X1 = xs[i + 1];
