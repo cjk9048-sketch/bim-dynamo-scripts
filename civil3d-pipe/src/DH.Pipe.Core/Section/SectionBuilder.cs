@@ -10,6 +10,102 @@ namespace DH.Pipe.Core.Section;
 /// </summary>
 public static class SectionBuilder
 {
+    /// <summary>
+    /// 현황 시설을 표준 모양으로 세우고 상태를 가린다 — 걸림(터파기 윗폭 안) · 근접(끝에서 <see cref="Standards.FeatureNear"/> 안) · 존치.
+    /// 걸린 것은 줄 수로 센다(× 구간 길이 = m). 석축 · 옹벽은 걸려도 처리를 저절로 정하지 않고 알린다.
+    /// </summary>
+    internal static void BuildFeatures(SectionInput s, SectionResult r, Pl U, double xOutL, double xOutR)
+    {
+        if (s.Features.Count == 0) return;
+        bool open = !double.IsNaN(xOutL) && !double.IsNaN(xOutR);
+        var hits = new Dictionary<FeatureKind, int>();
+        foreach (var f in s.Features.OrderBy(q => q.X))
+        {
+            if (f.X < U.X0 + 0.05 || f.X > U.X1 - 0.05) continue;
+            var poly = FeatureShapeOf(f, U, out double height);
+            if (poly.Count < 3) continue;
+            double e0 = poly.Min(p => p.X), e1 = poly.Max(p => p.X);
+            var fs = new FeatureShape { Kind = f.Kind, X = f.X, Poly = poly, Height = height };
+            if (open)
+            {
+                bool hit = e1 > xOutL + 1e-6 && e0 < xOutR - 1e-6;
+                fs.Dist = hit ? 0 : e1 <= xOutL + 1e-6 ? xOutL - e1 : e0 - xOutR;
+                fs.State = hit ? FeatureState.Hit : fs.Dist < s.Std.FeatureNear ? FeatureState.Near : FeatureState.Keep;
+                if (hit) hits[f.Kind] = hits.TryGetValue(f.Kind, out int n) ? n + 1 : 1;
+                if (hit && Feature.IsWall(f.Kind)) r.Messages.Add($"{fs.Name} 걸림 → 처리 확인");
+                else if (fs.State == FeatureState.Near && f.Kind is not FeatureKind.Curb) r.Messages.Add($"{fs.Name} 근접 {fs.Dist:0.00} m");
+            }
+            r.Features.Add(fs);
+        }
+        foreach (var kv in hits) if (kv.Key != FeatureKind.Curb) r.SetLen(Q.Aux(kv.Key), kv.Value);
+    }
+
+    /// <summary>현황 시설의 표준 단면 모양(지반선에 맞춰 세움). height = 석축 · 옹벽 · 담장의 높이.</summary>
+    internal static List<P2> FeatureShapeOf(SectionFeature f, Pl U, out double height)
+    {
+        double G(double x) => U.At(Math.Clamp(x, U.X0, U.X1));
+        double x = f.X;
+        double w = f.W > 0 ? f.W : Feature.DefaultW(f.Kind), h = f.H > 0 ? f.H : Feature.DefaultH(f.Kind);
+        height = 0;
+        var p = new List<P2>();
+        switch (f.Kind)
+        {
+            case FeatureKind.Curb:
+            {
+                double a = G(x - w / 2 - 0.02), b = G(x + w / 2 + 0.02);
+                double zt = Math.Max(a, b), zb = Math.Min(Math.Min(a, b) - 0.15, zt - h);
+                p.Add(new P2(x - w / 2, zb)); p.Add(new P2(x + w / 2, zb)); p.Add(new P2(x + w / 2, zt)); p.Add(new P2(x - w / 2, zt));
+                break;
+            }
+            case FeatureKind.GutterL:
+            {
+                double a = G(x - w / 2 - 0.05), b = G(x + w / 2 + 0.05), z = Math.Min(a, b);
+                double sg = b >= a ? 1 : -1;                    // 턱은 높은 쪽에
+                p.Add(new P2(x - sg * w / 2, z - 0.15)); p.Add(new P2(x + sg * w / 2, z - 0.15)); p.Add(new P2(x + sg * w / 2, z + 0.15));
+                p.Add(new P2(x + sg * (w / 2 - 0.15), z + 0.15)); p.Add(new P2(x + sg * (w / 2 - 0.15), z)); p.Add(new P2(x - sg * w / 2, z));
+                break;
+            }
+            case FeatureKind.GutterU:
+            {
+                double z = Math.Min(G(x - w / 2), G(x + w / 2)), t = 0.10;
+                p.Add(new P2(x - w / 2, z)); p.Add(new P2(x - w / 2, z - h)); p.Add(new P2(x + w / 2, z - h)); p.Add(new P2(x + w / 2, z));
+                p.Add(new P2(x + w / 2 - t, z)); p.Add(new P2(x + w / 2 - t, z - h + t)); p.Add(new P2(x - w / 2 + t, z - h + t)); p.Add(new P2(x - w / 2 + t, z));
+                break;
+            }
+            case FeatureKind.StoneWall:
+            case FeatureKind.RetainWall:
+            {
+                double zl = G(x - 0.8), zr = G(x + 0.8);
+                double sg = zr >= zl ? 1 : -1, low = Math.Min(zl, zr);
+                double H = h > 0 ? h : Math.Max(0.3, Math.Abs(zr - zl));
+                height = H;
+                if (f.Kind == FeatureKind.StoneWall)
+                {
+                    // 앞면 기울기 1:0.3 · 두께 0.45 · 묻힘 0.3
+                    double e = 0.3, bt = 0.3 * (H + e), th = 0.45;
+                    p.Add(new P2(x, low - e)); p.Add(new P2(x + sg * bt, low + H)); p.Add(new P2(x + sg * (bt + th), low + H)); p.Add(new P2(x + sg * th, low - e));
+                }
+                else
+                {
+                    // 수직 벽(두께 0.3) + 뒤로 뻗은 바닥판(폭 0.6H · 두께 0.3 · 묻힘 0.5)
+                    double bw = Math.Max(0.6, 0.6 * H);
+                    p.Add(new P2(x, low - 0.8)); p.Add(new P2(x, low + H)); p.Add(new P2(x + sg * 0.3, low + H)); p.Add(new P2(x + sg * 0.3, low - 0.5));
+                    p.Add(new P2(x + sg * bw, low - 0.5)); p.Add(new P2(x + sg * bw, low - 0.8));
+                }
+                break;
+            }
+            case FeatureKind.Fence:
+            {
+                double z = G(x);
+                height = h;
+                p.Add(new P2(x - 0.15, z - 0.3)); p.Add(new P2(x - 0.15, z)); p.Add(new P2(x - 0.05, z)); p.Add(new P2(x - 0.05, z + h));
+                p.Add(new P2(x + 0.05, z + h)); p.Add(new P2(x + 0.05, z)); p.Add(new P2(x + 0.15, z)); p.Add(new P2(x + 0.15, z - 0.3));
+                break;
+            }
+        }
+        return p;
+    }
+
     public static SectionResult Build(SectionInput s)
     {
         var r = new SectionResult { Station = s.Station, Label = s.Label, Method = s.Method.Kind };
@@ -203,6 +299,7 @@ public static class SectionBuilder
         if (cutLines > 0) r.SetLen(Q.CutLines, cutLines);
         int curbs = s.Curbs.Count(c => c > xOutL + 1e-6 && c < xOutR - 1e-6);
         if (curbs > 0) r.SetLen(Q.Curb, curbs);
+        BuildFeatures(s, r, U, xOutL, xOutR);
 
         // ---------------------------------------------------------------- 되메우기
         var cZb = Pl.Const(U.X0, U.X1, zb);

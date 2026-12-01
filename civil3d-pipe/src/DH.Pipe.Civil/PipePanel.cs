@@ -103,6 +103,18 @@ internal sealed class PipePanel : UserControl
     private readonly DrawCanvas _canvas = new() { Height = 250, Margin = new Thickness(0, 6, 0, 2) };
     private readonly Slider _slider = new() { Minimum = 0, Maximum = 0, SmallChange = 1, LargeChange = 5, IsSnapToTickEnabled = true, TickFrequency = 1, Margin = new Thickness(6, 0, 6, 0) };
     private readonly Dictionary<string, TextBox> _std = new();
+    /// <summary>횡단면도 창의 터파기 설정 칸(기준값의 일부).</summary>
+    private readonly Dictionary<string, TextBox> _xstd = new();
+    private readonly CheckBox _xPaveVert = new() { Content = "포장 층은 수직으로 자름", Margin = new Thickness(0, 2, 0, 6) };
+    private static readonly (string Key, string Label, string Tip)[] XstdFields =
+    {
+        ("Clearance", "관 옆 여유(m)", "자연 터파기 · 하천 횡단의 관 옆 여유(한쪽)"), ("Bedding", "관 기초(m)", "관 아래 모래 두께"), ("ZoneTop", "관주위 위(m)", "관주위 되메우기 윗면 = 관 윗면 + 이 값"),
+        ("SlopeSoil", "토사 1:", "자연 터파기 구배(토사)"), ("SlopeWr", "풍화암 1:", "자연 터파기 구배(풍화암)"), ("SlopeRock", "연암 1:", "자연 터파기 구배(연암 · 보통암)"),
+        ("PaveCutExtra", "절단 여유(m)", "포장 절단선을 터파기 윗폭 바깥으로 내는 거리(한쪽)"), ("DepthLimit", "깊이 구분(m)", "터파기 깊이 구분 · 0 = 안 나눔"), ("FeatureNear", "근접 알림(m)", "현황 시설이 터파기 끝에서 이 거리 안이면 «근접»으로 알림"),
+    };
+    private readonly ComboBox _fKind = Pick(120, "아스콘 포장", "콘크리트 포장", "보도블록", "연석", "L형 측구", "U형 측구", "석축", "옹벽", "담장");
+    private readonly TextBox _fH = Txt("", 48), _fW = Txt("", 48);
+    private readonly TextBlock _featText = Status(), _fHint = Status();
     private readonly CheckBox _paveVert = new() { Content = "포장 수직 절단", Margin = new Thickness(0, 4, 12, 0) };
     private readonly CheckBox _odDn = new() { Content = "외경 = 호칭경", Margin = new Thickness(0, 4, 12, 0) };
     private readonly CheckBox _dist = new() { Content = "배수관(소화전 · 이격 0.3)", Margin = new Thickness(0, 4, 0, 0) };
@@ -450,6 +462,36 @@ internal sealed class PipePanel : UserControl
             A("종평면도 지우기", "DHPIPESHEETDEL", "이 노선의 종평면도 탭을 지움", null, null)));
         Add(3, Card("④ 종평면도", b3s));
 
+        // ══ 8 현황 — 기존 시설물(JACK 1201) ══
+        void FeatShape()
+        {
+            int i = Math.Max(0, _fKind.SelectedIndex);
+            _fH.IsEnabled = i >= 3 && i != 4;          // 연석 · U형 측구 · 석축 · 옹벽 · 담장
+            _fW.IsEnabled = i is 3 or 4 or 5;         // 연석 · 측구
+            _fHint.Text = i switch
+            {
+                0 or 1 or 2 => "닫힌 면으로 그림 · 두께는 기준값",
+                3 => "선 · 표준 0.20 × 0.30",
+                4 => "선 · 표준 폭 0.50",
+                5 => "선 · 표준 0.50 × 0.50",
+                6 or 7 => "선 · 높이를 비우면 지반 높이 차에서 잼",
+                _ => "선 · 표준 높이 1.5",
+            };
+        }
+        _fKind.SelectionChanged += (_, _) => FeatShape();
+        FeatShape();
+        Dictionary<string, string> featArgs(string mode) => D(("fkind", "ACBKLUSRF"[Math.Max(0, _fKind.SelectedIndex)].ToString()), ("fmode", mode), ("fh", _fH.Text), ("fw", _fW.Text));
+        var b8 = new StackPanel();
+        b8.Children.Add(_featText);
+        b8.Children.Add(Row(Lab("종류"), _fKind));
+        b8.Children.Add(Row(Lab("높이"), _fH, Lab("폭"), _fW, Lab("m")));
+        b8.Children.Add(_fHint);
+        b8.Children.Add(Btns(
+            A("그리기", "DHPIPEFEAT", "고른 종류를 평면에 점을 찍어 그림 — Enter 로 하나 끝 · 이어서 또 그림 · 첫 점에서 Enter 로 마침", () => featArgs("D"), "점 찍기", primary: true, demo: "zone"),
+            A("있는 선 지정", "DHPIPEFEAT", "측량도 등 이미 있는 선을 골라 그 종류로 지정 — 원본은 그대로 두고 사본을 만듦", () => featArgs("P"), "선 고르기", demo: "zone")));
+        b8.Children.Add(new TextBlock { Text = "지우기 = 평면에서 그 선을 지움 · 터파기에 걸리면 횡단면도에 저절로 나옴", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 2) });
+        Add(8, Card("현황 그리기", b8));
+
         // ══ 4 횡단 — 구간 공법 · 단면 미리보기 · 횡단도 ══
         _mKind.SelectionChanged += (_, _) => MethodShape();
         MethodShape();
@@ -468,6 +510,26 @@ internal sealed class PipePanel : UserControl
         b4m.Children.Add(Btns(A("구간 더하기", "DHPIPEMETHOD", "평면에서 구간의 시작 · 끝 두 점을 찍기 — 위의 방식으로", methodArgs, "두 점 찍기", primary: true)));
         b4m.Children.Add(Scroll(_methods, 130));
         Add(4, Card("구간 공법", b4m));
+
+        // 터파기 설정(노선 기준값의 일부) — [적용]하면 미리보기 · 평면 터파기 테두리가 바로 바뀐다
+        var xgrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3 };
+        foreach (var (key, label, tip) in XstdFields)
+        {
+            var cell = new StackPanel { Margin = new Thickness(0, 0, 6, 6) };
+            cell.Children.Add(new TextBlock { Text = label, Foreground = DhBrand.Sub, FontSize = 11 });
+            var tb = new TextBox { Height = 26, TextAlignment = TextAlignment.Right, ToolTip = tip };
+            tb.TextChanged += (_, _) => { if (!_filling) _stdDirty = true; };
+            _xstd[key] = tb;
+            cell.Children.Add(tb);
+            xgrid.Children.Add(cell);
+        }
+        _xPaveVert.Click += (_, _) => _stdDirty = true;
+        var b4x = new StackPanel();
+        b4x.Children.Add(xgrid);
+        b4x.Children.Add(_xPaveVert);
+        var xapply = new Button { Content = "적용", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 0, 6, 6), ToolTip = "이 노선의 터파기 설정으로 저장 — 미리보기 · 평면 터파기 테두리 · 수량이 바뀜" };
+        xapply.Click += (_, _) => { if (ApplyStd(_xstd)) Send("DHPIPEMARKS"); };
+        Add(4, Card("터파기 설정", b4x, xapply));
 
         var prev = new Button { Content = "◀", Width = 30, Height = 26, Padding = new Thickness(0), ToolTip = "앞 측점" };
         var next = new Button { Content = "▶", Width = 30, Height = 26, Padding = new Thickness(0), ToolTip = "뒤 측점" };
@@ -492,11 +554,14 @@ internal sealed class PipePanel : UserControl
         var b5 = new StackPanel();
         b5.Children.Add(_draw);
         b5.Children.Add(Row(Lab("축척 1:"), _sc));
-        b5.Children.Add(Btns(A("횡단도 그리기", "DHPIPEXSEC", "측점마다 단면 + 토적표 · A1 장 나눔 — 놓을 자리는 평면에서 찍기", () => D(("sc", _sc.Text)), "자리 찍기", primary: true)));
-        Add(4, Card("횡단도", b5));
+        b5.Children.Add(Btns(
+            A("횡단면도 그리기", "DHPIPEXSEC", "측점마다 단면 + 토적표 · A1 장 나눔 — 놓을 자리는 평면에서 찍기", () => D(("sc", _sc.Text)), "자리 찍기", primary: true),
+            A("토적표 엑셀", "DHPIPEQTY", "토적표 · 집계(부대공 포함) · 공법 구간 · 관 · 부속 · 지장물", null, null)));
+        b5.Children.Add(_qty);
+        Add(4, Card("횡단면도 · 수량", b5));
 
         // ══ 5 수량 · 3D ══
-        Add(5, Card("수량 · 3D", _qty,
+        Add(5, Card("수량 · 3D", new StackPanel(),
             A("토적표 엑셀", "DHPIPEQTY", "토적표 · 집계 · 공법 구간 · 관 · 부속 · 지장물", null, null, primary: true),
             A("3D 모형", "DHPIPE3D", "터파기 · 관 · 수직구")));
 
@@ -993,7 +1058,7 @@ internal sealed class PipePanel : UserControl
     {
         "SmoothBand" => s.SmoothBand, "CoverSmall" => s.CoverSmall, "CoverLarge" => s.CoverLarge, "Bedding" => s.Bedding,
         "ZoneTop" => s.ZoneTop, "Clearance" => s.Clearance, "SlopeSoil" => s.SlopeSoil, "SlopeWr" => s.SlopeWr,
-        "SlopeRock" => s.SlopeRock, "DepthLimit" => s.DepthLimit, "StationInterval" => s.StationInterval, "PaveCutExtra" => s.PaveCutExtra,
+        "SlopeRock" => s.SlopeRock, "FeatureNear" => s.FeatureNear, "DepthLimit" => s.DepthLimit, "StationInterval" => s.StationInterval, "PaveCutExtra" => s.PaveCutExtra,
         "ProfileHScale" => s.ProfileHScale, "JointAdjustDeg" => s.JointAdjustDeg,
         "AbsorbDegDcip" => s.AbsorbDegDcip, "AbsorbDegSp" => s.AbsorbDegSp, "SnapTol" => s.SnapTol, "BendGap" => s.BendGap,
         _ => 0,
@@ -1013,6 +1078,7 @@ internal sealed class PipePanel : UserControl
             case "SlopeWr": s.SlopeWr = Math.Clamp(v, 0, 5); break;
             case "SlopeRock": s.SlopeRock = Math.Clamp(v, 0, 5); break;
             case "DepthLimit": s.DepthLimit = Math.Clamp(v, 0, 50); break;
+            case "FeatureNear": s.FeatureNear = Math.Clamp(v, 0, 10); break;
             case "StationInterval": s.StationInterval = Math.Clamp(v, 1, 200); break;
             case "PaveCutExtra": s.PaveCutExtra = Math.Clamp(v, 0, 2); break;
             case "ProfileHScale": s.ProfileHScale = Math.Clamp(v, 50, 20000); break;
@@ -1047,6 +1113,7 @@ internal sealed class PipePanel : UserControl
                     route.Std.Joint = _joint.SelectedIndex == 1 ? JointKind.Tyton : JointKind.KpMechanical;
                     route.Std.Allow90InSplit = _allow90.IsChecked == true;
                 }
+                if (ReferenceEquals(boxes, _xstd)) route.Std.PaveVertical = _xPaveVert.IsChecked == true;
                 if (ReferenceEquals(boxes, _std))
                 {
                     route.Std.PaveVertical = _paveVert.IsChecked == true;
@@ -1130,6 +1197,7 @@ internal sealed class PipePanel : UserControl
         catch (InvalidOperationException ex) { d.RouteText = $"«{route.Name}» · {ex.Message}"; }
         if (b == null) return d;
         d.SetRoute(route, b.Ctx.Plan.Length, b.Ctx.Plan.Deflections().Count, b.Ctx.Zones.Count, b.Notes);
+        d.FeatText = Ops.ExistSummary(b.Ctx);
         try
         {
             // ★[JACK 1130] 굽은 점 목록 = 판정 엔진의 결과 · ⚠ 줄에는 [옮기기] · [나누기]와 미리보기 좌표를 함께 싣는다
@@ -1244,6 +1312,7 @@ internal sealed class PipePanel : UserControl
         if (!d.Light)
         {
             _route.Text = d.RouteText;
+            _featText.Text = d.FeatText;
             _prof.Text = d.ProfText;
             _prof.Foreground = d.ProfWarn ? DhBrand.Warn : DhBrand.Sub;
             _draw.Text = d.DrawText;
@@ -1359,6 +1428,8 @@ internal sealed class PipePanel : UserControl
         {
             foreach (var (key, _) in StdFields) _std[key].Text = Get(s, key).ToString("0.##", CultureInfo.InvariantCulture);
             foreach (var (key, tb) in _par) tb.Text = Get(s, key).ToString("0.##", CultureInfo.InvariantCulture);
+            foreach (var (key, tb) in _xstd) tb.Text = Get(s, key).ToString("0.##", CultureInfo.InvariantCulture);
+            _xPaveVert.IsChecked = s.PaveVertical;
             foreach (var (key, tb) in _lbl) tb.Text = LabelFormat.Of(s.Labels, key);
             _snapOn.IsChecked = s.BendSnap; _snapOff.IsChecked = !s.BendSnap;
             _joint.SelectedIndex = s.Joint == JointKind.Tyton ? 1 : 0;
@@ -1397,6 +1468,11 @@ internal sealed class PipePanel : UserControl
         _secQty.Text = r.Ok
             ? $"터파기 {r.ExcTotal:0.00} · 되메우기 {r.BackfillTotal:0.00} ㎡ · 윗폭 {r.L(Q.TopWidth):0.00} · 깊이 {r.L(Q.Depth):0.00} · 토피 {r.L(Q.Cover):0.00}"
             : "단면 없음";
+        // 이 단면의 부대공(걸린 포장 폭 · 걸린 시설)
+        var aux = new List<string>();
+        foreach (var (ck, nm) in new[] { (Q.CutAsp, "아스콘"), (Q.CutCon, "콘크리트"), (Q.CutBlk, "보도블록") }) if (r.L(ck) > 0.004) aux.Add($"{nm} 복구 {r.L(ck):0.00}");
+        foreach (var fs in r.Features) if (fs.State != FeatureState.Keep) aux.Add(fs.Label);
+        if (r.Ok && aux.Count > 0) _secQty.Text += "\n부대공: " + string.Join(" · ", aux);
         _secWarn.Text = string.Join(" · ", r.Messages);
     }
 }
@@ -1420,6 +1496,7 @@ internal sealed class PanelData
     /// <summary>검사 결과(알림 · 경고 · 못 만든 단면) — 창에 그대로 보인다.</summary>
     public List<string> Issues { get; set; } = new();
     public string RouteText { get; set; } = "";
+    public string FeatText { get; set; } = "현황 없음 → 종류를 고르고 [그리기]";
     public string ProfText { get; set; } = "";
     public bool ProfWarn { get; set; }
     public string DrawText { get; set; } = "";

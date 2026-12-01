@@ -103,7 +103,7 @@ public sealed class EarthTable
     }
 
     /// <summary>길이 열: 평균 × 거리로 양이 되는 것만.</summary>
-    public static readonly string[] LenOrder = { Q.CutAsp, Q.CutCon, Q.CutBlk, Q.CutLines, Q.WallL, Q.WallR, Q.Curb };
+    public static readonly string[] LenOrder = new[] { Q.CutAsp, Q.CutCon, Q.CutBlk, Q.CutLines, Q.WallL, Q.WallR, Q.Curb }.Concat(Q.AuxKeys).ToArray();
 
     public static EarthTable Build(IReadOnlyList<StationRow> rows, double depthLimit = 5.0)
     {

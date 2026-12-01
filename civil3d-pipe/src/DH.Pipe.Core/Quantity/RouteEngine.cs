@@ -259,6 +259,15 @@ public sealed class ZonePoly
     public List<P2> Pts { get; set; } = new();
 }
 
+/// <summary>평면의 현황 선 시설(연석 · 측구 · 석축 · 옹벽 · 담장). W · H 의 0 = 표준값.</summary>
+public sealed class FeatureLine
+{
+    public FeatureKind Kind { get; set; }
+    public List<P2> Pts { get; set; } = new();
+    public double W { get; set; }
+    public double H { get; set; }
+}
+
 /// <summary>노선 하나를 계산하는 데 필요한 것 모두.</summary>
 /// <summary>지층면 하나(부지정지의 지층 지표면 사본) = 그 층의 윗면.</summary>
 public sealed class StrataSurface
@@ -325,6 +334,8 @@ public sealed class RouteContext
     public ProfileLine Profile { get; set; } = new();
     public List<ZonePoly> Zones { get; set; } = new();
     public List<List<P2>> Curbs { get; set; } = new();
+    /// <summary>현황 선 시설(연석도 여기에 함께 — 연석의 수량은 <see cref="Curbs"/> 로 센다).</summary>
+    public List<FeatureLine> Features { get; set; } = new();
     /// <summary>지층면들(위에서 아래 차례). 있으면 «땅속 값»보다 먼저 쓴다.</summary>
     public List<StrataSurface> Strata { get; set; } = new();
     /// <summary>지하수위 면. 있으면 «땅속 값»의 지하수위보다 먼저 쓴다.</summary>
@@ -531,6 +542,20 @@ public static class RouteEngine
                 if (PlanLine.SegHit(a, b, curb[i], curb[i + 1], out double t)) xs.Add(t * 2 * half - half);
             xs.Sort();
             foreach (double x in xs) if (input.Curbs.Count == 0 || Math.Abs(x - input.Curbs[^1]) > 1e-4) input.Curbs.Add(x);
+        }
+        foreach (var fl in c.Features)
+        {
+            var xs = new List<double>();
+            for (int i = 0; i + 1 < fl.Pts.Count; i++)
+                if (PlanLine.SegHit(a, b, fl.Pts[i], fl.Pts[i + 1], out double t)) xs.Add(t * 2 * half - half);
+            xs.Sort();
+            double lastX = double.NaN;
+            foreach (double x in xs)
+            {
+                if (!double.IsNaN(lastX) && Math.Abs(x - lastX) < 1e-4) continue;
+                input.Features.Add(new SectionFeature { Kind = fl.Kind, X = x, W = fl.W, H = fl.H });
+                lastX = x;
+            }
         }
 
         return input;

@@ -53,7 +53,7 @@ public static class SectionDrawing
         var list = secs.ToList();
         var keys = new List<string>();
         foreach (string k in Quantity.EarthTable.AreaOrder) if (list.Any(r => r.A(k) > 1e-9)) keys.Add(k);
-        foreach (string k in new[] { Q.CutAsp, Q.CutCon, Q.CutBlk, Q.WallL, Q.WallR })
+        foreach (string k in new[] { Q.CutAsp, Q.CutCon, Q.CutBlk, Q.WallL, Q.WallR, Q.Curb }.Concat(Q.AuxKeys))
             if (list.Any(r => r.L(k) > 1e-9)) keys.Add(k);
         return keys;
     }
@@ -71,6 +71,14 @@ public static class SectionDrawing
         xa = Math.Max(xa, r.DomainX0);
         xb = Math.Min(xb, r.DomainX1);
         if (xb - xa < 1e-3) { xa = -3; xb = 3; }
+        // 그림 범위에 걸친 현황 시설은 통째로 보이게 범위를 넓힌다(석축 뒤 지반선이 잘리지 않게)
+        foreach (var q in r.Features)
+        {
+            double e0 = q.Poly.Min(p => p.X), e1 = q.Poly.Max(p => p.X);
+            if (e1 <= xa || e0 >= xb) continue;
+            xa = Math.Max(r.DomainX0, Math.Min(xa, e0 - 0.6));
+            xb = Math.Min(r.DomainX1, Math.Max(xb, e1 + 0.6));
+        }
 
         double zmin = double.MaxValue, zmax = double.MinValue;
         Pl? gpl = null;
@@ -81,6 +89,9 @@ public static class SectionDrawing
             zmin = gpl.MinY(); zmax = gpl.MaxY();
         }
         foreach (var c in r.Circles) { zmin = Math.Min(zmin, c.Z - c.R); zmax = Math.Max(zmax, c.Z + c.R); }
+        // 현황 시설: 그림 범위 안에 든 것만(걸림 · 근접은 늘 범위 안)
+        var feats = r.Features.Where(q => q.Poly.Max(p => p.X) > xa && q.Poly.Min(p => p.X) < xb).ToList();
+        foreach (var q in feats) foreach (var p in q.Poly) { zmin = Math.Min(zmin, p.Y); zmax = Math.Max(zmax, p.Y); }
         foreach (var l in r.Lines) if (l.Key is "TRENCH" or "SHORE") foreach (var p in l.Pts) { zmin = Math.Min(zmin, p.Y); zmax = Math.Max(zmax, p.Y); }
         if (zmin == double.MaxValue) { zmin = 0; zmax = 1; }
         zmin -= 0.5; zmax += 0.5;
@@ -140,6 +151,20 @@ public static class SectionDrawing
         }
         foreach (var c in r.Circles) d.Circle(c.Key == "CASING" ? Lay.Shore : Lay.Pipe, c.X, c.Z, c.R);
 
+        // ---- 현황 시설(표준 모양) + 이름표 — 걸림 = 빨강 · 근접 = 노랑 · 존치 = 회색
+        //   이름표는 시설 위로 지시선을 올려 적고, 이웃한 이름표는 높이를 달리해 안 겹치게 한다
+        for (int i = 0; i < feats.Count; i++)
+        {
+            var q = feats[i];
+            string lay = q.State == FeatureState.Hit ? Lay.ExistHit : q.State == FeatureState.Near ? Lay.ExistNear : Lay.Exist;
+            d.Poly(lay, q.Poly, true);
+            if (q.State == FeatureState.Hit) d.Fill(lay, q.Poly, "SOLID");
+            double ftop = q.Poly.Max(p => p.Y), cx = 0.5 * (q.Poly.Min(p => p.X) + q.Poly.Max(p => p.X));
+            double ly = Math.Max(ftop, zmax - 0.5) + (3 + 4 * (i % 3)) * f;
+            d.Line(lay, cx, ftop + 0.5 * f, cx, ly);
+            d.Text(lay, cx, ly + 0.8 * f, 2.0 * f, q.Label, 1);
+        }
+
         // ---- 중심 표시 · 공법 · 바닥폭
         double gcl = gpl?.At(0) ?? r.GroundCl;
         d.Line(Lay.Dim, 0, gcl + 1 * f, 0, gcl + 7 * f);
@@ -147,11 +172,18 @@ public static class SectionDrawing
 
         if (r.L(Q.BotWidth) > 0 && r.Method != MethodKind.Jacking)
             d.Text(Lay.Dim, 0, r.Bottom - 4 * f, 2.0 * f, "B=" + F2(r.L(Q.BotWidth)), 1);
-        double wy = zmax + 12 * f;
+        double wy = zmax + (feats.Count > 0 ? 20 : 12) * f;
         foreach (string msg in r.Messages)
         {
             d.Text(Lay.Warn, xa, wy, 2.5 * f, "※ " + msg);
             wy += 4 * f;
+        }
+        // 포장 부대공(깨기 및 복구 폭) — 단면마다 글로
+        foreach (var (ck, nm) in new[] { (Q.CutAsp, "아스콘 포장"), (Q.CutCon, "콘크리트 포장"), (Q.CutBlk, "보도블록") })
+        {
+            if (r.L(ck) <= 0.004) continue;
+            d.Text(Lay.Text, xa, wy, 2.2 * f, $"{nm} 깨기 및 복구 B={F2(r.L(ck))}");
+            wy += 3.6 * f;
         }
 
         // ---- 폴대

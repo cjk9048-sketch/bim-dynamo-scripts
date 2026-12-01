@@ -286,6 +286,102 @@ public sealed class PipeCommands
             + (open > 0 ? $" · 안 닫힌 폴리선 {open}개 뺌 → 닫기" : "") + (locked > 0 ? $" · 잠긴 레이어 {locked}개 뺌" : ""));
     });
 
+    /// <summary>
+    /// 현황(기존 시설물) 넣기 — ★[JACK 1201 «현황을 그리는 툴»] 종류를 고르고 ① 평면에 점을 찍어 그리거나 ② 있는 선(측량도)을 골라 지정한다.
+    /// 지정은 원본을 그대로 두고 사본을 우리 레이어에 만든다(측량도를 안 건드린다).
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHPIPEFEAT", CommandFlags.Modal)]
+    public void AddExisting() => Run("현황", doc =>
+    {
+        var db = doc.Database;
+        var ed = doc.Editor;
+        string? k = Keyword(doc, "fkind", "현황 종류", "K", ("A", "아스콘"), ("C", "콘크리트"), ("B", "보도블록"), ("K", "연석"), ("L", "L형측구"), ("U", "U형측구"), ("S", "석축"), ("R", "옹벽"), ("F", "담장"));
+        if (k == null) return;
+        string? mode = Keyword(doc, "fmode", "넣는 방법", "D", ("D", "그리기"), ("P", "있는선지정"));
+        if (mode == null) return;
+        var (area, _, kname) = Ops.ExistKind(k);
+        double h = ArgNum("fh") ?? 0, w = ArgNum("fw") ?? 0;
+        int made = 0, skipped = 0;
+        if (mode == "P")
+        {
+            var pso = new PromptSelectionOptions { MessageForAdding = area != null ? $"\n{kname} 테두리(닫힌 폴리선) 선택: " : $"\n{kname} 선(폴리선 · 선) 선택: " };
+            var filter = new SelectionFilter(new[] { new TypedValue((int)DxfCode.Start, area != null ? "LWPOLYLINE,POLYLINE" : "LWPOLYLINE,LINE,POLYLINE") });
+            var psr = ed.GetSelection(pso, filter);
+            if (psr.Status != PromptStatus.OK) return;
+            var sets = new List<List<Point2d>>();
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                foreach (ObjectId id in psr.Value.GetObjectIds())
+                {
+                    try
+                    {
+                        var pts = CivilUtil.PolyPoints(tr, id, out bool closed);
+                        if (pts.Count < (area != null ? 3 : 2)) { skipped++; continue; }
+                        var list = pts.Select(p => new Point2d(p.X, p.Y)).ToList();
+                        if (area == null && closed) list.Add(list[0]);
+                        sets.Add(list);
+                    }
+                    catch { skipped++; }
+                }
+                tr.Commit();
+            }
+            foreach (var list in sets) if (!Ops.AddExisting(db, k, list, h, w).IsNull) made++;
+        }
+        else
+        {
+            var ucs = ed.CurrentUserCoordinateSystem;
+            while (true)
+            {
+                var pts = new List<Point3d>();
+                var marks = new List<ObjectId>();
+                bool cancel = false;
+                try
+                {
+                    while (true)
+                    {
+                        var ppo = new PromptPointOptions(pts.Count == 0 ? $"\n{kname} 첫 점 <끝>: " : $"\n다음 점(지금 {pts.Count}점) <이 {kname} 끝>: ") { AllowNone = true };
+                        if (pts.Count > 0) { ppo.UseBasePoint = true; ppo.BasePoint = pts[^1].TransformBy(ucs.Inverse()); }
+                        var ppr = ed.GetPoint(ppo);
+                        if (ppr.Status == PromptStatus.None) break;
+                        if (ppr.Status != PromptStatus.OK) { cancel = true; break; }
+                        var q = ppr.Value.TransformBy(ucs);
+                        q = new Point3d(q.X, q.Y, 0);
+                        if (pts.Count > 0 && q.DistanceTo(pts[^1]) < 1e-3) continue;
+                        if (pts.Count > 0)
+                        {
+                            using var tr = db.TransactionManager.StartTransaction();
+                            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                            var ln = new Line(pts[^1], q) { ColorIndex = 2 };
+                            marks.Add(ms.AppendEntity(ln));
+                            tr.AddNewlyCreatedDBObject(ln, true);
+                            tr.Commit();
+                        }
+                        pts.Add(q);
+                    }
+                }
+                finally
+                {
+                    try
+                    {
+                        using var tr = db.TransactionManager.StartTransaction();
+                        foreach (var id in marks) if (!id.IsErased) tr.GetObject(id, OpenMode.ForWrite).Erase();
+                        tr.Commit();
+                    }
+                    catch { }
+                }
+                if (pts.Count >= (area != null ? 3 : 2) && !Ops.AddExisting(db, k, pts.Select(p => new Point2d(p.X, p.Y)).ToList(), h, w).IsNull)
+                {
+                    made++;
+                    try { doc.TransactionManager.QueueForGraphicsFlush(); doc.TransactionManager.FlushGraphics(); ed.UpdateScreen(); } catch { }
+                }
+                else if (pts.Count > 0) Say(area != null ? "점 3개 이상 필요" : "점 2개 이상 필요");
+                if (cancel || pts.Count == 0) break;          // 첫 점에서 Enter = 끝 · 여러 개를 이어 그린다
+            }
+        }
+        if (made > 0 && PipeStore.Current(db) is { } route) { try { Ops.DrawMarks(doc, route); } catch { } }
+        Say(made > 0 ? $"{kname} {made}개 넣음" + (skipped > 0 ? $" · 못 쓰는 선 {skipped}개 뺌" : "") : skipped > 0 ? $"못 쓰는 선 {skipped}개 — 닫힌 폴리선 · 점 수 확인" : "넣은 것 없음");
+    });
+
     // ================================================================ 평면 단계(JACK 1130): 노선 그리기 · 굽은 점 · 분기
     /// <summary>평면에 점을 찍어 노선을 바로 그린다(Enter 로 끝 · 폴리선을 미리 안 그려도 된다).</summary>
     [CommandMethod("DH_PIPE", "DHPIPEDRAW", CommandFlags.Modal)]

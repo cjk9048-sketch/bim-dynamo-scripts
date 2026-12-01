@@ -919,6 +919,69 @@ internal static class Ops
         }
     }
 
+    // ================================================================ 현황(기존 시설물)
+    /// <summary>현황 종류 글자 → 포장 면(A 아스콘 · C 콘크리트 · B 보도블록) 또는 선 시설(K 연석 · L · U 측구 · S 석축 · R 옹벽 · F 담장).</summary>
+    internal static (SurfaceKind? Area, FeatureKind? Line, string Name) ExistKind(string k) => k switch
+    {
+        "A" => (SurfaceKind.Asphalt, null, "아스콘 포장"), "C" => (SurfaceKind.Concrete, null, "콘크리트 포장"), "B" => (SurfaceKind.Block, null, "보도블록"),
+        "K" => (null, FeatureKind.Curb, "연석"), "L" => (null, FeatureKind.GutterL, "L형 측구"), "U" => (null, FeatureKind.GutterU, "U형 측구"),
+        "S" => (null, FeatureKind.StoneWall, "석축"), "R" => (null, FeatureKind.RetainWall, "옹벽"), _ => (null, FeatureKind.Fence, "담장"),
+    };
+
+    /// <summary>
+    /// 현황 하나를 평면에 넣는다 — ★[JACK 1201 «기존 시설물 대표되는 걸 쉽게 그리는 도구»]
+    /// 포장 = 닫힌 폴리선(포장 구역 레이어) · 선 시설 = 폴리선(종류 레이어 + 높이 · 폭 값). 돌려주는 값 = 만든 객체.
+    /// </summary>
+    internal static ObjectId AddExisting(Database db, string kind, IReadOnlyList<Point2d> pts, double h = 0, double w = 0)
+    {
+        var (area, line, _) = ExistKind(kind);
+        if (pts.Count < (area != null ? 3 : 2)) return ObjectId.Null;
+        using var tr = db.TransactionManager.StartTransaction();
+        ObjectId lay = area != null
+            ? CivilUtil.EnsureLayer(db, tr, PipeLayers.ZoneLayer(area.Value), PipeLayers.ZoneColor(area.Value))
+            : CivilUtil.EnsureLayer(db, tr, PipeLayers.FeatLayer(line!.Value), PipeLayers.FeatColor(line.Value));
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+        var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+        for (int i = 0; i < pts.Count; i++) pl.AddVertexAt(i, pts[i], 0, 0, 0);
+        pl.Closed = area != null;
+        pl.LayerId = lay;
+        ObjectId id = ms.AppendEntity(pl);
+        tr.AddNewlyCreatedDBObject(pl, true);
+        if (line != null && (h > 0 || w > 0))
+        {
+            var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
+            if (!rat.Has(PipeLayers.FeatApp))
+            {
+                rat.UpgradeOpen();
+                var rec = new RegAppTableRecord { Name = PipeLayers.FeatApp };
+                rat.Add(rec);
+                tr.AddNewlyCreatedDBObject(rec, true);
+            }
+            using var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, PipeLayers.FeatApp),
+                new TypedValue((int)DxfCode.ExtendedDataReal, Math.Max(0, h)), new TypedValue((int)DxfCode.ExtendedDataReal, Math.Max(0, w)));
+            pl.XData = rb;
+        }
+        tr.Commit();
+        return id;
+    }
+
+    /// <summary>현황 한 줄 요약(창에 보임): 종류별 개수.</summary>
+    internal static string ExistSummary(RouteContext c)
+    {
+        var parts = new List<string>();
+        foreach (var k in new[] { SurfaceKind.Asphalt, SurfaceKind.Concrete, SurfaceKind.Block })
+        {
+            int n = c.Zones.Count(z => z.Kind == k);
+            if (n > 0) parts.Add($"{(k == SurfaceKind.Asphalt ? "아스콘" : k == SurfaceKind.Concrete ? "콘크리트" : "보도블록")} {n}");
+        }
+        foreach (var k in Feature.All)
+        {
+            int n = c.Features.Count(f => f.Kind == k);
+            if (n > 0) parts.Add($"{Feature.NameOf(k)} {n}");
+        }
+        return parts.Count == 0 ? "현황 없음 → 종류를 고르고 [그리기]" : "현황: " + string.Join(" · ", parts);
+    }
+
     // ================================================================ 평면 표시(측점 · 관 · 곡관 · 분기 · 밸브 · 지장물)
     /// <summary>
     /// 평면에 측점 · 이름표 · 곡관 제원 · 분기 · 밸브 · 지장물을 표시한다(다시 부르면 옛 표시를 지우고 새로).

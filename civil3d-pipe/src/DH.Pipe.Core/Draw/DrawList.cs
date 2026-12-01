@@ -52,6 +52,9 @@ public static class Lay
     public const string Appt = "부속";
     public const string Dim = "치수";
     public const string Warn = "경고";
+    public const string Exist = "현황";
+    public const string ExistNear = "현황근접";
+    public const string ExistHit = "현황걸림";
 
     /// <summary>(열쇠, 색 번호, 선종류).</summary>
     public static readonly (string Key, short Aci, string Linetype)[] Table0 =
@@ -61,7 +64,7 @@ public static class Lay
         (Text, 7, "Continuous"), (Table, 3, "Continuous"), (Hatch, 9, "Continuous"), (Pave, 8, "Continuous"),
         (Frame, 7, "Continuous"), (Title, 7, "Continuous"), (Leader, 1, "Continuous"), (Band, 7, "Continuous"),
         (BandText, 2, "Continuous"), (Obst, 6, "Continuous"), (Appt, 2, "Continuous"), (Dim, 1, "Continuous"),
-        (Warn, 1, "Continuous"),
+        (Warn, 1, "Continuous"), (Exist, 8, "Continuous"), (ExistNear, 2, "Continuous"), (ExistHit, 1, "Continuous"),
     };
 
     /// <summary>도면 레이어 이름. group = «횡단» · «종단».</summary>

@@ -37,6 +37,23 @@ internal static class PipeLayers
     }
     internal const string Mesh = "DHP-3D-";
 
+    /// <summary>현황 선 시설의 레이어 — 연석은 옛 «DHP-연석» 그대로.</summary>
+    internal static string FeatLayer(FeatureKind k) => k switch
+    {
+        FeatureKind.Curb => Curb,
+        FeatureKind.GutterL => "DHP-현황-L형측구",
+        FeatureKind.GutterU => "DHP-현황-U형측구",
+        FeatureKind.StoneWall => "DHP-현황-석축",
+        FeatureKind.RetainWall => "DHP-현황-옹벽",
+        _ => "DHP-현황-담장",
+    };
+    internal static short FeatColor(FeatureKind k) => k switch
+    {
+        FeatureKind.Curb => 3, FeatureKind.GutterL => 140, FeatureKind.GutterU => 150, FeatureKind.StoneWall => 32, FeatureKind.RetainWall => 6, _ => 9,
+    };
+    /// <summary>현황 선에 다는 값(높이 · 폭)의 이름표.</summary>
+    internal const string FeatApp = "DH_PIPE_FEAT";
+
     internal static string ZoneLayer(SurfaceKind k) => k switch
     {
         SurfaceKind.Asphalt => ZoneAsp,
@@ -242,6 +259,7 @@ internal static class RouteBuilder
     {
         c.Zones.Clear();
         c.Curbs.Clear();
+        c.Features.Clear();
         using var tr = db.TransactionManager.StartTransaction();
         var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
         var kinds = new Dictionary<ObjectId, SurfaceKind?>();
@@ -251,6 +269,15 @@ internal static class RouteBuilder
         Want(PipeLayers.ZoneCon, SurfaceKind.Concrete);
         Want(PipeLayers.ZoneBlk, SurfaceKind.Block);
         Want(PipeLayers.Curb, null);
+        // 현황 선 시설(1201): 레이어 = 종류 · 높이 / 폭은 선에 단 값(없으면 표준)
+        var feats = new Dictionary<ObjectId, FeatureKind>();
+        foreach (var fk in Feature.All)
+        {
+            string ln = PipeLayers.FeatLayer(fk);
+            if (!lt.Has(ln)) continue;
+            feats[lt[ln]] = fk;
+            if (fk != FeatureKind.Curb) { kinds[lt[ln]] = null; names.Add(ln); }
+        }
         if (kinds.Count == 0) { tr.Commit(); return; }
         foreach (ObjectId id in ZoneCandidates(db, tr, names))
         {
@@ -267,7 +294,17 @@ internal static class RouteBuilder
             else if (pts.Count >= 2)
             {
                 if (closed) pts.Add(pts[0]);
-                c.Curbs.Add(pts);
+                var fkind = feats.TryGetValue(ent.LayerId, out var fk2) ? fk2 : FeatureKind.Curb;
+                if (fkind == FeatureKind.Curb) c.Curbs.Add(pts);
+                double fh = 0, fw = 0;
+                try
+                {
+                    using var rb = ent.GetXDataForApplication(PipeLayers.FeatApp);
+                    var v = rb?.AsArray();
+                    if (v != null && v.Length >= 3) { fh = Convert.ToDouble(v[1].Value); fw = Convert.ToDouble(v[2].Value); }
+                }
+                catch { }
+                c.Features.Add(new FeatureLine { Kind = fkind, Pts = pts, H = fh, W = fw });
             }
         }
         tr.Commit();

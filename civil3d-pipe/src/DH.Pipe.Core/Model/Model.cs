@@ -165,6 +165,46 @@ public sealed class MethodSpan
 /// <summary>지표 종류(포장).</summary>
 public enum SurfaceKind { Unpaved = 0, Asphalt = 1, Concrete = 2, Block = 3 }
 
+/// <summary>
+/// 현황 시설(땅 위에 이미 있는 선 시설) — ★[JACK 1201 «기존 시설물 대표되는 걸 쉽게 그리는 도구»]
+/// 평면에 선으로 그려 두면 단면마다 표준 모양으로 서고, 터파기에 걸리는지 가려 부대공 수량이 된다.
+/// </summary>
+public enum FeatureKind { Curb = 0, GutterL = 1, GutterU = 2, StoneWall = 3, RetainWall = 4, Fence = 5 }
+
+/// <summary>단면에서 현황 시설의 상태: 존치 · 근접(터파기 끝 가까이) · 걸림(터파기 윗폭 안).</summary>
+public enum FeatureState { Keep = 0, Near = 1, Hit = 2 }
+
+public static class Feature
+{
+    public static readonly FeatureKind[] All = { FeatureKind.Curb, FeatureKind.GutterL, FeatureKind.GutterU, FeatureKind.StoneWall, FeatureKind.RetainWall, FeatureKind.Fence };
+    public static string NameOf(FeatureKind k) => k switch
+    {
+        FeatureKind.Curb => "연석", FeatureKind.GutterL => "L형 측구", FeatureKind.GutterU => "U형 측구",
+        FeatureKind.StoneWall => "석축", FeatureKind.RetainWall => "옹벽", FeatureKind.Fence => "담장", _ => k.ToString(),
+    };
+    public static string Code(FeatureKind k) => k switch
+    {
+        FeatureKind.Curb => "CURB", FeatureKind.GutterL => "GUTL", FeatureKind.GutterU => "GUTU",
+        FeatureKind.StoneWall => "SWALL", FeatureKind.RetainWall => "RWALL", FeatureKind.Fence => "FENCE", _ => "ETC",
+    };
+    /// <summary>표준 폭(m) — 값을 안 넣었을 때.</summary>
+    public static double DefaultW(FeatureKind k) => k switch { FeatureKind.Curb => 0.20, FeatureKind.GutterL => 0.50, FeatureKind.GutterU => 0.50, _ => 0 };
+    /// <summary>표준 높이 · 깊이(m). 석축 · 옹벽의 0 = 지반 높이 차에서 잰다.</summary>
+    public static double DefaultH(FeatureKind k) => k switch { FeatureKind.Curb => 0.30, FeatureKind.GutterU => 0.50, FeatureKind.Fence => 1.50, _ => 0 };
+    public static bool IsWall(FeatureKind k) => k is FeatureKind.StoneWall or FeatureKind.RetainWall;
+    /// <summary>걸렸을 때 단면 · 수량에 적는 말.</summary>
+    public static string WorkOf(FeatureKind k) => IsWall(k) ? "걸림 · 처리 확인" : "철거 및 재설치";
+}
+
+/// <summary>단면 안 현황 시설 하나(가로 자리 x · 값 0 = 표준).</summary>
+public sealed class SectionFeature
+{
+    public FeatureKind Kind { get; set; }
+    public double X { get; set; }
+    public double W { get; set; }
+    public double H { get; set; }
+}
+
 /// <summary>포장 층 두께.</summary>
 public sealed class PavementSpec
 {
@@ -323,6 +363,8 @@ public sealed class Standards
     public bool PaveVertical { get; set; } = true;
     /// <summary>포장 절단 여유(터파기 윗폭 바깥 한쪽 m).</summary>
     public double PaveCutExtra { get; set; }
+    /// <summary>현황 시설이 터파기 끝에서 이 거리(m) 안이면 «근접»으로 알린다.</summary>
+    public double FeatureNear { get; set; } = 0.5;
     /// <summary>깊이 구분(m) · 0 = 안 나눔.</summary>
     public double DepthLimit { get; set; } = 5.0;
     /// <summary>외경 = 호칭경(관 두께 무시 · 샘플 산출서 방식).</summary>

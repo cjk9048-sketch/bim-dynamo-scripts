@@ -25,6 +25,7 @@ public static class QtyWorkbook
     {
         Q.CutAsp or Q.CutCon or Q.CutBlk or Q.WallL or Q.WallR => "㎡",
         Q.CutLines or Q.Curb => "m",
+        _ when key.StartsWith("AUX.") => "m",
         _ => "㎥",
     };
 
@@ -32,6 +33,7 @@ public static class QtyWorkbook
     {
         Q.CutAsp or Q.CutCon or Q.CutBlk or Q.WallL or Q.WallR => "m",
         Q.CutLines or Q.Curb => "줄",
+        _ when key.StartsWith("AUX.") => "줄",
         _ => "㎡",
     };
 
@@ -176,6 +178,12 @@ public static class QtyWorkbook
         if (t.T(Q.CutLines) > 0) Line("포장", "절단", "m", t.T(Q.CutLines));
         if (t.T(Q.Subbase) > 0) Line("포장", "보조기층", "㎥", t.T(Q.Subbase));
         if (t.T(Q.Curb) > 0) Line("연석", "철거 및 재설치", "m", t.T(Q.Curb));
+        foreach (var fk in DH.Pipe.Core.Model.Feature.All)
+        {
+            if (fk == DH.Pipe.Core.Model.FeatureKind.Curb || t.T(Q.Aux(fk)) <= 0) continue;
+            bool isWall = DH.Pipe.Core.Model.Feature.IsWall(fk);
+            Line("부대공", DH.Pipe.Core.Model.Feature.NameOf(fk) + (isWall ? " 걸림" : " 철거 및 재설치"), "m", t.T(Q.Aux(fk)), isWall ? "처리 방법 확인(헐고 다시 쌓기 · 가시설로 피하기)" : "");
+        }
         double wall = t.T(Q.WallL) + t.T(Q.WallR);
         if (wall > 0) Line("가시설", "흙막이 면적(양쪽)", "㎡", wall, "규격별 = «공법구간» 시트");
         if (s.JointPits > 0)

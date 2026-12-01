@@ -64,6 +64,8 @@ public sealed class SectionInput
     public List<string> Notes { get; set; } = new();
     /// <summary>연석 선의 x 들.</summary>
     public List<double> Curbs { get; set; } = new();
+    /// <summary>현황 시설(연석 · 측구 · 석축 · 옹벽 · 담장)의 자리 — 단면 선이 평면의 현황 선을 자른 곳.</summary>
+    public List<SectionFeature> Features { get; set; } = new();
     /// <summary>터파기 폭 안을 가로지르는 지장물 수(보호공).</summary>
     public int Crossings { get; set; }
 }
@@ -100,12 +102,16 @@ public static class Q
     public const string CutBlk = "CUT.BLK";
     public const string CutLines = "CUT.LINES";   // 절단 줄 수
     public const string Curb = "CURB";            // 걸리는 연석 줄 수
+    /// <summary>걸리는 현황 시설 줄 수(연석은 <see cref="Curb"/>). 예 «AUX.GUTL».</summary>
+    public static string Aux(FeatureKind k) => k == FeatureKind.Curb ? Curb : "AUX." + Feature.Code(k);
+    public static readonly string[] AuxKeys = Feature.All.Where(k => k != FeatureKind.Curb).Select(Aux).ToArray();
+    public static FeatureKind? AuxKind(string key) { foreach (var k in Feature.All) if (k != FeatureKind.Curb && Aux(k) == key) return k; return null; }
     public const string Depth = "DEPTH";          // 터파기고(중심)
     public const string Cover = "COVER";          // 토피(본관)
 
     /// <summary>길이 · 개수 열쇠인지(아니면 넓이 열쇠).</summary>
     public static bool IsLen(string key)
-        => key.StartsWith("W.") || key.StartsWith("H.") || key.StartsWith("CUT.") || key is Curb or Depth or Cover;
+        => key.StartsWith("W.") || key.StartsWith("H.") || key.StartsWith("CUT.") || key.StartsWith("AUX.") || key is Curb or Depth or Cover;
 
     public static string Pav(SurfaceKind k) => k switch { SurfaceKind.Asphalt => PavAsp, SurfaceKind.Concrete => PavCon, SurfaceKind.Block => PavBlk, _ => "" };
     public static string Cut(SurfaceKind k) => k switch { SurfaceKind.Asphalt => CutAsp, SurfaceKind.Concrete => CutCon, SurfaceKind.Block => CutBlk, _ => "" };
@@ -122,6 +128,7 @@ public static class Q
             string rock = ri >= 0 ? RockName[ri] : p[3];
             return $"터파기 {wet} {deep} {rock}".Replace("  ", " ");
         }
+        if (AuxKind(key) is { } fk) return Feature.NameOf(fk);
         return key switch
         {
             PavAsp => "아스콘 깨기", PavCon => "콘크리트 깨기", PavBlk => "보도블록 철거",
@@ -161,6 +168,27 @@ public sealed class SectionCircle
     public double R { get; set; }
 }
 
+/// <summary>단면에 세운 현황 시설 하나(표준 모양 · 상태).</summary>
+public sealed class FeatureShape
+{
+    public FeatureKind Kind { get; set; }
+    public double X { get; set; }
+    public FeatureState State { get; set; }
+    /// <summary>터파기 끝에서 떨어진 거리(m · 걸림 = 0 · 터파기가 없으면 NaN).</summary>
+    public double Dist { get; set; } = double.NaN;
+    /// <summary>석축 · 옹벽 · 담장의 높이(m).</summary>
+    public double Height { get; set; }
+    public List<P2> Poly { get; set; } = new();
+    public string Name => Feature.NameOf(Kind);
+    /// <summary>단면에 적는 이름표.</summary>
+    public string Label => State switch
+    {
+        FeatureState.Hit => $"{Name} {Feature.WorkOf(Kind)}",
+        FeatureState.Near => $"{Name} 존치(근접 {Dist:0.00})",
+        _ => Name,
+    } + (Feature.IsWall(Kind) && Height > 0.05 ? $" H={Height:0.0}" : "");
+}
+
 /// <summary>한 측점 단면의 결과.</summary>
 public sealed class SectionResult
 {
@@ -178,6 +206,8 @@ public sealed class SectionResult
     public List<SectionFill> Fills { get; } = new();
     public List<SectionLine> Lines { get; } = new();
     public List<SectionCircle> Circles { get; } = new();
+    /// <summary>현황 시설(표준 모양 · 걸림 / 근접 / 존치).</summary>
+    public List<FeatureShape> Features { get; } = new();
 
     public double GroundCl { get; set; }
     public double Invert { get; set; }

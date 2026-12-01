@@ -212,6 +212,53 @@ public sealed class SelfTest
                     double w1 = r1.XRight - r1.XLeft, w2 = r2.XRight - r2.XLeft;
                     Check("③ 평면 터파기 — 관이 깊어지면 폭이 넓어짐 · 다시 그려도 묶음 하나", w2 > w1 + 0.1 && CivilUtil.GroupCount(db, TrenchPlan.Group(route)) == TrenchPlan.Last.Rings, $"폭 {w1:0.00} → {w2:0.00} m(0.5 m 더 깊이) · 묶음 안 {CivilUtil.GroupCount(db, TrenchPlan.Group(route))}");
                 }
+                // ★[JACK 1201 «현황을 그리는 툴 · 횡단을 그리는 툴»] 현황 선을 평면에 넣으면 단면에 표준 모양으로 서고 걸림 · 근접 · 존치가 갈린다
+                {
+                    var ctx0 = RouteBuilder.Build(db, route).Ctx;
+                    var r0 = DH.Pipe.Core.Quantity.RouteEngine.SectionAt(ctx0, 60, 0);
+                    List<Autodesk.AutoCAD.Geometry.Point2d> Off(double off)
+                    {
+                        var l = new List<Autodesk.AutoCAD.Geometry.Point2d>();
+                        for (double s = 30; s <= 100 + 1e-6; s += 10) { var p = ctx0.Plan.PointAt(s); var rr = ctx0.Plan.RightAt(s); l.Add(new Autodesk.AutoCAD.Geometry.Point2d(p.X + rr.X * off, p.Y + rr.Y * off)); }
+                        return l;
+                    }
+                    var exMade = new List<ObjectId>
+                    {
+                        Ops.AddExisting(db, "S", Off(1.5), 1.2),                       // 석축: 터파기 안 → 걸림
+                        Ops.AddExisting(db, "F", Off(r0.XRight + 0.35)),              // 담장: 터파기 끝에서 0.2 m → 근접
+                        Ops.AddExisting(db, "U", Off(r0.XLeft - 1.6)),                // U형 측구: 끝에서 1.35 m → 존치
+                    };
+                    var ctx1 = RouteBuilder.Build(db, route).Ctx;
+                    var r1 = DH.Pipe.Core.Quantity.RouteEngine.SectionAt(ctx1, 60, 0);
+                    DH.Pipe.Core.Section.FeatureShape? Of(DH.Pipe.Core.Model.FeatureKind k) => r1.Features.FirstOrDefault(q => q.Kind == k);
+                    var fw = Of(DH.Pipe.Core.Model.FeatureKind.StoneWall); var ff = Of(DH.Pipe.Core.Model.FeatureKind.Fence); var fu = Of(DH.Pipe.Core.Model.FeatureKind.GutterU);
+                    Check("③ 현황 — 평면의 선이 단면에 표준 모양으로(걸림 · 근접 · 존치)",
+                        exMade.All(id => !id.IsNull) && ctx1.Features.Count == ctx0.Features.Count + 3
+                        && fw is { State: DH.Pipe.Core.Model.FeatureState.Hit } && Math.Abs(fw.Height - 1.2) < 1e-6
+                        && ff is { State: DH.Pipe.Core.Model.FeatureState.Near } && fu is { State: DH.Pipe.Core.Model.FeatureState.Keep }
+                        && Math.Abs(r1.L(DH.Pipe.Core.Section.Q.Aux(DH.Pipe.Core.Model.FeatureKind.StoneWall)) - 1) < 1e-9
+                        && r1.L(DH.Pipe.Core.Section.Q.Aux(DH.Pipe.Core.Model.FeatureKind.Fence)) == 0
+                        && r1.Messages.Any(m => m.Contains("석축 걸림")) && Math.Abs(r1.ExcTotal - r0.ExcTotal) < 1e-9,
+                        $"현황 선 {ctx1.Features.Count} · 석축 {fw?.Label} · 담장 {ff?.Label} · U형 측구 {fu?.Label} · 알림 {string.Join(" / ", r1.Messages)}");
+                    var keys1 = DH.Pipe.Core.Draw.SectionDrawing.TableKeys(new[] { r1 });
+                    var cell = DH.Pipe.Core.Draw.SectionDrawing.Cell(r1, keys1, route.Std.DepthLimit, 100);
+                    var rows1 = DH.Pipe.Core.Quantity.RouteEngine.BuildRows(ctx1, 30, 100);
+                    var earth1 = DH.Pipe.Core.Quantity.EarthTable.Build(rows1, route.Std.DepthLimit);
+                    double wallLen = earth1.T(DH.Pipe.Core.Section.Q.Aux(DH.Pipe.Core.Model.FeatureKind.StoneWall));
+                    Check("③ 현황 — 횡단 그림(빨간 테 + 이름표) · 토적표(걸린 길이)",
+                        cell.Draw.Items.Any(it => it.Layer == DH.Pipe.Core.Draw.Lay.ExistHit && it.Kind == DH.Pipe.Core.Draw.DrawKind.Text && it.Text.Contains("석축"))
+                        && cell.Draw.Items.Any(it => it.Layer == DH.Pipe.Core.Draw.Lay.ExistNear) && cell.Draw.Items.Any(it => it.Layer == DH.Pipe.Core.Draw.Lay.Exist)
+                        && keys1.Contains(DH.Pipe.Core.Section.Q.Aux(DH.Pipe.Core.Model.FeatureKind.StoneWall)) && Math.Abs(wallLen - 70) < 1.0,
+                        $"그림 조각 {cell.Draw.Items.Count} · 석축 걸린 길이 {wallLen:0.0} m(30 ~ 100)");
+                    // 뒤 시험에 안 섞이게 지운다 — 지우면 단면에서도 사라진다
+                    using (var trE = db.TransactionManager.StartTransaction())
+                    {
+                        foreach (var id in exMade) if (!id.IsNull) trE.GetObject(id, OpenMode.ForWrite).Erase();
+                        trE.Commit();
+                    }
+                    var ctx2 = RouteBuilder.Build(db, route).Ctx;
+                    Check("③ 현황 — 평면에서 지우면 단면에서도 빠짐", ctx2.Features.Count == ctx0.Features.Count, $"현황 선 {ctx2.Features.Count}");
+                }
                 // ★[JACK 1130 «평면 높이에 따라 종단 세로가 줄어들어야 · 축척 자동 모드»] 세로 축척이 종단 자리를 넘으면 들어가는 축척까지 줄인다 · 자동은 가로도 정한다
                 route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = 20;
                 Ops.EraseProfileView(db, route);
