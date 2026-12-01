@@ -4,21 +4,51 @@ using System.Reflection;
 // DH.Grading 단일 exe 설치 프로그램(JACK 0728) — 설치.ps1과 동일한 일을 한다:
 //   ① 내장 번들 zip → %APPDATA%\Autodesk\ApplicationPlugins\DH.Grading.bundle 압축 해제(덮어씀)
 //   ② 한국 좌표계 9종: 사용자 사전 없으면 신규 설치 / 있으면 포함 검사 / 남의 사전이면 안 덮고 안내
-// 숨김 테스트 인자: --target <번들대상폴더> --usercs <좌표계폴더> (자동 검증용 — 사용자 안내에는 없음)
+// 숨김 테스트 인자: --target <번들대상폴더> --usercs <좌표계폴더> --scan <옛 판을 찾을 폴더;폴더> (자동 검증용 — 사용자 안내에는 없음)
+// ★[JACK 1201 «설치를 해도 예전 애드인이 뜬다 → 설치 파일이 옛 판을 정리 · 진행 표시 · 제거»]
+//   · 다른 자리(ProgramData · Program Files · 같은 폴더의 사본)의 옛 판을 찾아 지운다(권한이 없으면 알리기만)
+//   · ① 은 «풀기 n/N · 옮기기 n/N» 진행을 찍는다(290 MB 라 백신 검사 중에는 몇 분 — 멈춘 줄 알고 닫던 것)
+//   · 새 판에 없는 옛 프로그램 파일은 지운다 · 애드인 본체를 먼저 옮기고 큰 튜토리얼 도면은 뒤에
+//   · --remove = 제거(애드인 폴더만 지움 · 좌표계 · 도면은 그대로)
 
 Console.OutputEncoding = System.Text.Encoding.UTF8;
-string? argTarget = null, argUserCs = null;
+string? argTarget = null, argUserCs = null, argScan = null;
+bool removeMode = args.Contains("--remove");
 for (int i = 0; i + 1 < args.Length; i++)
 {
     if (args[i] == "--target") argTarget = args[i + 1];
     if (args[i] == "--usercs") argUserCs = args[i + 1];
+    if (args[i] == "--scan") argScan = args[i + 1];
 }
 bool testMode = argTarget != null || argUserCs != null;
 
-Console.WriteLine("==== DH 정지(부지정지) 플러그인 설치 ====");
+Console.WriteLine(removeMode ? "==== DH 정지(부지정지) 플러그인 제거 ====" : "==== DH 정지(부지정지) 플러그인 설치 ====");
 Console.WriteLine();
 try
 {
+    // ── 제거(--remove): 애드인 폴더만 지운다. Civil 이 켜져 있으면 아무것도 안 한다.
+    if (removeMode)
+    {
+        if (!testMode && System.Diagnostics.Process.GetProcessesByName("acad").Length > 0)
+        {
+            Pause("! Civil3D(acad.exe)가 실행 중입니다. 완전히 닫은 뒤 다시 실행하세요.(아무것도 변경하지 않았습니다)");
+            return;
+        }
+        string own = argTarget ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Autodesk", "ApplicationPlugins", "DH.Grading.bundle");
+        var all = new List<string>();
+        if (Directory.Exists(own)) all.Add(own);
+        all.AddRange(OtherBundles(ScanRoots(argScan, testMode), own));
+        if (all.Count == 0) Console.WriteLine("   지울 것이 없습니다.");
+        foreach (string d in all)
+        {
+            string why = RemoveDir(d);
+            Console.WriteLine(why.Length == 0 ? "   지움: " + d : $"   ! 못 지움({why}): {d}\n     → 이 폴더를 직접 지워 주세요.");
+        }
+        Console.WriteLine();
+        Pause("==== 제거 끝 ==== 좌표계 정의와 도면은 그대로 둡니다.");
+        return;
+    }
+
     // Civil3D 실행 중이면 DLL이 잠겨 복사 실패 → 안내.
     if (!testMode && System.Diagnostics.Process.GetProcessesByName("acad").Length > 0)
     {
@@ -62,7 +92,23 @@ try
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "Autodesk", "ApplicationPlugins", "DH.Grading.bundle");
     string pluginRoot = Path.GetFullPath(pluginDir) + Path.DirectorySeparatorChar;
+    // ── 옛 판 정리 — 다른 자리에 남은 DH.Grading 묶음은 Civil 이 같이 읽어 «설치했는데 예전 것이 뜬다»의 원인이 된다.
+    {
+        var others = OtherBundles(ScanRoots(argScan, testMode), pluginDir);
+        if (others.Count > 0)
+        {
+            Console.WriteLine("◎ 다른 자리의 옛 판 정리");
+            foreach (string d in others)
+            {
+                string why = RemoveDir(d);
+                Console.WriteLine(why.Length == 0 ? "   지움: " + d : $"   ! 못 지움({why}): {d}\n     → 설치가 끝난 뒤 이 폴더를 직접 지워 주세요(안 지우면 옛 판이 뜰 수 있습니다).");
+            }
+            Console.WriteLine();
+        }
+    }
+
     Console.WriteLine("① 애드인 설치 → " + pluginDir);
+    Console.WriteLine("   (290 MB — 백신이 검사하는 동안 몇 분 걸릴 수 있습니다. 창을 닫지 마세요)");
 
     string staging = Path.Combine(Path.GetTempPath(), "DHGradingSetup_" + Guid.NewGuid().ToString("N"));
     try
@@ -74,9 +120,11 @@ try
         using (var zs = asm.GetManifestResourceStream(res)!)
         using (var za = new ZipArchive(zs, ZipArchiveMode.Read))
         {
+            int total = za.Entries.Count(x => !string.IsNullOrEmpty(x.Name)), done = 0;
             foreach (var e in za.Entries)
             {
                 if (string.IsNullOrEmpty(e.Name)) continue;   // 폴더 엔트리
+                Progress("풀기", ++done, total);
                 string rel = e.FullName.Replace('/', Path.DirectorySeparatorChar);
                 string dst = Path.GetFullPath(Path.Combine(pluginDir, rel));
                 if (!dst.StartsWith(pluginRoot, StringComparison.OrdinalIgnoreCase)) continue; // 경로 방어
@@ -87,6 +135,7 @@ try
             }
         }
 
+        Console.WriteLine();
         // 2) 잠김 사전검사 — 덮어쓸 기존 파일을 전부 열어본다. 하나라도 잠겨 있으면 변경 0으로 중단.
         var locked = new List<string>();
         foreach (var rel in files)
@@ -104,13 +153,32 @@ try
             return;
         }
 
-        // 3) 일괄 반영.
-        foreach (var rel in files)
+        // 3) 새 판에 없는 옛 프로그램 파일을 지운다(이름이 바뀌거나 없어진 DLL 이 남아 옛 코드가 도는 것을 막는다).
+        //    프로그램 파일 종류만 — 사용자가 둔 파일일 수 있는 것은 건드리지 않는다.
+        if (Directory.Exists(pluginDir))
         {
+            var keep = new HashSet<string>(files.Select(r => Path.GetFullPath(Path.Combine(pluginDir, r))), StringComparer.OrdinalIgnoreCase);
+            var progExt = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".dll", ".pdb", ".lsp", ".cuix", ".exe" };
+            int stale = 0;
+            foreach (string f in Directory.EnumerateFiles(pluginDir, "*", SearchOption.AllDirectories))
+            {
+                if (keep.Contains(Path.GetFullPath(f)) || !progExt.Contains(Path.GetExtension(f))) continue;
+                try { File.Delete(f); stale++; } catch { }
+            }
+            if (stale > 0) Console.WriteLine($"   옛 프로그램 파일 {stale}개 지움");
+        }
+
+        // 4) 일괄 반영 — 애드인 본체 먼저 · 큰 튜토리얼 도면은 뒤에.
+        var order = files.OrderBy(r => r.Contains("Tutorial", StringComparison.OrdinalIgnoreCase) ? 1 : 0).ToList();
+        for (int i = 0; i < order.Count; i++)
+        {
+            string rel = order[i];
+            Progress("옮기기", i + 1, order.Count);
             string dst = Path.Combine(pluginDir, rel);
             Directory.CreateDirectory(Path.GetDirectoryName(dst)!);
             File.Copy(Path.Combine(staging, rel), dst, overwrite: true);
         }
+        Console.WriteLine();
     }
     finally
     {
@@ -196,6 +264,71 @@ catch (Exception ex)
 {
     Pause("설치 실패: " + ex.Message + Environment.NewLine +
           "(Civil3D가 켜져 있으면 완전히 닫고 다시 실행해 주세요.)");
+}
+
+// 진행 한 줄(같은 줄을 고쳐 쓴다 · 출력을 파일로 돌린 환경에서는 열 번에 한 번만 새 줄로)
+static void Progress(string what, int done, int total)
+{
+    if (Console.IsOutputRedirected) { if (done == total || done % 10 == 0) Console.WriteLine($"   {what} {done}/{total}"); return; }
+    Console.Write($"\r   {what} {done}/{total}      ");
+}
+
+// 옛 판을 찾을 자리 — Civil 이 애드인 묶음을 읽는 폴더들(시험 인자 --scan 이 있으면 그것만 · 시험 때 인자가 없으면 찾지 않음)
+static List<string> ScanRoots(string? argScan, bool testMode)
+{
+    if (argScan != null) return argScan.Split(';', StringSplitOptions.RemoveEmptyEntries).ToList();
+    var roots = new List<string>();
+    if (testMode) return roots;
+    void Add(Environment.SpecialFolder f)
+    {
+        string b = Environment.GetFolderPath(f);
+        if (b.Length > 0) roots.Add(Path.Combine(b, "Autodesk", "ApplicationPlugins"));
+    }
+    Add(Environment.SpecialFolder.ApplicationData);
+    Add(Environment.SpecialFolder.CommonApplicationData);
+    Add(Environment.SpecialFolder.ProgramFiles);
+    Add(Environment.SpecialFolder.ProgramFilesX86);
+    return roots.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+}
+
+// 그 자리들에서 «DH.Grading…» 묶음 폴더(지금 설치할 자리는 뺀다). 다른 애드인(DH.Pipe 등)은 이름이 달라 안 걸린다.
+static List<string> OtherBundles(List<string> roots, string self)
+{
+    var found = new List<string>();
+    string selfFull = Path.GetFullPath(self).TrimEnd(Path.DirectorySeparatorChar);
+    foreach (string root in roots)
+    {
+        try
+        {
+            if (!Directory.Exists(root)) continue;
+            foreach (string d in Directory.GetDirectories(root, "DH.Grading*"))
+            {
+                if (string.Equals(Path.GetFullPath(d).TrimEnd(Path.DirectorySeparatorChar), selfFull, StringComparison.OrdinalIgnoreCase)) continue;
+                bool ours = File.Exists(Path.Combine(d, "PackageContents.xml")) || Directory.EnumerateFiles(d, "DH.Grading*.dll", SearchOption.AllDirectories).Any();
+                if (ours) found.Add(d);
+            }
+        }
+        catch { }
+    }
+    return found;
+}
+
+// 폴더를 통째로 지운다. 돌려주는 값 = 못 지운 까닭(지웠으면 빈 글). 잠긴 파일이 있으면 하나도 안 지운다.
+static string RemoveDir(string dir)
+{
+    try
+    {
+        foreach (string f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+        {
+            try { using var fs = new FileStream(f, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (UnauthorizedAccessException) { return "관리자 권한 필요"; }
+            catch (IOException) { return "파일 사용 중"; }
+        }
+        Directory.Delete(dir, recursive: true);
+        return Directory.Exists(dir) ? "남아 있음" : "";
+    }
+    catch (UnauthorizedAccessException) { return "관리자 권한 필요"; }
+    catch (Exception ex) { return ex.Message; }
 }
 
 static void Pause(string msg)
