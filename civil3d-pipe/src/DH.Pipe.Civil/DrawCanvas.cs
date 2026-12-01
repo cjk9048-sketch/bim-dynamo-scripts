@@ -144,11 +144,14 @@ internal sealed class DrawCanvas : FrameworkElement
     private bool _drag;
 
     /// <summary>휠 = 확대 · 축소 · 끌기(왼쪽 · 휠 단추) = 옮기기 · 두 번 누르기 = 맞춤(JACK 1201 «예시 이미지 확대 축소»).</summary>
+    private bool _interactive;
     internal bool Interactive
     {
+        get => _interactive;
         set
         {
             if (!value) return;
+            _interactive = true;
             ClipToBounds = true;
             MouseWheel += (_, e) =>
             {
@@ -257,6 +260,13 @@ internal sealed class DrawCanvas : FrameworkElement
             bool tag = it.Layer == TrenchSketch.Tag;
             if (tag) size = Math.Min(size, 13);                                   // 이름표는 작게
             var ft = new FormattedText(it.Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, it.Layer == Lay.Title ? PipeUi.FaceBold : Face, size, new SolidColorBrush(c), dpi);
+            if (Interactive && it.Layer == Lay.Title)
+            {
+                // ★[JACK 1202 «제목은 확대 · 축소와 관계없이 왼쪽 위에 고정»] 예시 그림의 제목은 그림을 따라가지 않는다
+                var tt = new FormattedText(it.Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, PipeUi.FaceBold, 15, new SolidColorBrush(c), dpi);
+                dc.DrawText(tt, new Point(14, 10));
+                continue;
+            }
             var p = P(it.Pts[0].X, it.Pts[0].Y);
             double dx = it.Align == 1 ? -ft.Width * 0.5 : it.Align == 2 ? -ft.Width : 0;
             double dy = it.VAlign == 1 ? -ft.Height * 0.5 : -ft.Baseline;
