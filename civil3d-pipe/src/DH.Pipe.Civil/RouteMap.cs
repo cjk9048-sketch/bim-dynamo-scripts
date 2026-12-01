@@ -186,7 +186,7 @@ internal sealed class RouteMap : FrameworkElement
     private void Paint(DrawingContext dc)
     {
         double w = ActualWidth, h = ActualHeight;
-        dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, w, h));
+        dc.DrawRectangle(PipeUi.View, null, new Rect(0, 0, w, h));
         if (_pts.Count < 2 || w < 60 || h < 60)
         {
             dc.DrawText(Ft("노선 없음", 13, PipeUi.Sub), new Point(16, 14));
@@ -198,7 +198,7 @@ internal sealed class RouteMap : FrameworkElement
         // ---- 고른 구간의 후광 → 노선(진하고 두껍게) → 구간 색
         var sel = _spans.FirstOrDefault(s => s.Index == _sel);
         if (sel != null) Stroke(dc, Round(Color.FromArgb(0x55, sel.Color.R, sel.Color.G, sel.Color.B), 24), Path(f, sel.From, sel.To));
-        Stroke(dc, Round(PipeUi.InkColor, 11), Path(f, s0, s1));
+        Stroke(dc, Round(Color.FromRgb(0x4A, 0x52, 0x59), 12), Path(f, s0, s1));
         foreach (var s in _spans) Stroke(dc, new Pen(new SolidColorBrush(s.Color), 6) { LineJoin = PenLineJoin.Round }, Path(f, s.From, s.To));
 
         // ---- 구간 끝(경계) 표시
@@ -206,7 +206,7 @@ internal sealed class RouteMap : FrameworkElement
         foreach (double s in _spans.SelectMany(q => new[] { q.From, q.To }).Distinct())
         {
             var a = At(s);
-            dc.DrawEllipse(Brushes.White, edge, ToScreen(f, a.X, a.Y), 5, 5);
+            dc.DrawEllipse(PipeUi.View, edge, ToScreen(f, a.X, a.Y), 5, 5);
         }
 
         // ---- 치수(구간마다: 현에 나란한 치수선 + L)
@@ -236,7 +236,7 @@ internal sealed class RouteMap : FrameworkElement
             for (int t = 0; t < 5 && placed.Any(q => q.IntersectsWith(BoxAt(off))); t++) off += 26;
             placed.Add(BoxAt(off));
             Point qa = new(pa.X + nx * off, pa.Y + ny * off), qb = new(pb.X + nx * off, pb.Y + ny * off);
-            var col = Color.FromRgb((byte)(s.Color.R * 0.8), (byte)(s.Color.G * 0.8), (byte)(s.Color.B * 0.8));
+            var col = s.Color;
             var pen = new Pen(new SolidColorBrush(col), 1.2);
             var thin = new Pen(new SolidColorBrush(Color.FromArgb(0x90, col.R, col.G, col.B)), 0.9);
             dc.DrawLine(thin, new Point(pa.X + nx * 9, pa.Y + ny * 9), new Point(qa.X + nx * 5, qa.Y + ny * 5));
@@ -265,7 +265,7 @@ internal sealed class RouteMap : FrameworkElement
             var a = At(s);
             var p = ToScreen(f, a.X, a.Y);
             dc.DrawEllipse(new SolidColorBrush(PipeUi.InkColor), null, p, 6.5, 6.5);
-            dc.DrawEllipse(Brushes.White, null, p, 2.6, 2.6);
+            dc.DrawEllipse(PipeUi.View, null, p, 2.6, 2.6);
             var ft = Ft(name + "No." + _sta(s), 11.5, PipeUi.Ink, true);
             dc.DrawText(ft, new Point(p.X - ft.Width / 2, p.Y + 12));
         }

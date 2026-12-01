@@ -124,7 +124,7 @@ internal sealed class TrenchSpanWindow : Window
         defRow.Children.Add(PipeUi.Lab("전체 구간 기본")); defRow.Children.Add(_default);
         bar.Children.Add(defRow);
         var right = new DockPanel();
-        var barCard = new Border { Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 8, 6, 2), Margin = new Thickness(0, 0, 0, 8), Child = bar };
+        var barCard = new Border { Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 9, 8, 3), Margin = new Thickness(0, 0, 0, 10), Child = bar };
         DockPanel.SetDock(barCard, Dock.Top);
         right.Children.Add(barCard);
         var legendCard = PipeUi.CardOf("범례", _legend, new Thickness(0, 8, 0, 0));

@@ -29,8 +29,8 @@ internal sealed class DrawCanvas : FrameworkElement
         [Lay.Strata] = (Color.FromRgb(0x80, 0x80, 0x80), true),
         [Lay.Pipe] = (Color.FromRgb(0x00, 0x90, 0xA8), false),
         [Lay.Pole] = (Color.FromRgb(0xC8, 0x28, 0x28), false),
-        [Lay.Text] = (PipeUi.InkColor, false),
-        [Lay.Leader] = (PipeUi.InkColor, false),
+        [Lay.Text] = (PipeUi.LightInk, false),
+        [Lay.Leader] = (PipeUi.LightInk, false),
         [Lay.Table] = (Color.FromRgb(0x00, 0x8A, 0x3A), false),
         [Lay.Hatch] = (Color.FromRgb(0xB4, 0xB4, 0xB4), false),
         [Lay.Pave] = (Color.FromRgb(0x80, 0x80, 0x80), false),
@@ -40,6 +40,25 @@ internal sealed class DrawCanvas : FrameworkElement
         [TrenchSketch.Tag] = (Color.FromRgb(0x3A, 0x45, 0x48), false),
         [TrenchSketch.Steel] = (Color.FromRgb(0x4A, 0x55, 0x66), false),
     };
+
+    /// <summary>어두운 바탕(작성기 창의 그림 자리) — 선 · 글자를 밝은 색으로 그린다. 도킹 창의 미리보기는 밝은 바탕 그대로.</summary>
+    internal bool Dark { get; set; }
+
+    private static readonly Dictionary<string, Color> DarkColors = new()
+    {
+        [Lay.Ground] = Color.FromRgb(0xFF, 0x76, 0x66), [Lay.Trench] = Color.FromRgb(0x3F, 0xE0, 0x8A), [Lay.Pipe] = Color.FromRgb(0x3B, 0xCD, 0xEB),
+        [Lay.Text] = PipeUi.InkColor, [Lay.Leader] = PipeUi.InkColor, [Lay.Dim] = Color.FromRgb(0xFF, 0x9C, 0x8C), [Lay.Title] = PipeUi.AccentColor,
+        [Lay.Hatch] = Color.FromRgb(0x7C, 0x80, 0x84), [Lay.Pave] = Color.FromRgb(0x6C, 0x70, 0x74), [Lay.Strata] = Color.FromRgb(0xA0, 0xA6, 0xAB),
+        [Lay.Warn] = Color.FromRgb(0xFF, 0x8A, 0x7C), [TrenchSketch.Steel] = Color.FromRgb(0x3A, 0x44, 0x54),
+    };
+
+    private (Color C, bool Dash) StyleOf(string layer)
+    {
+        var (c, dash) = Styles.TryGetValue(layer, out var st) ? st : (PipeUi.LightInk, false);
+        if (Dark && DarkColors.TryGetValue(layer, out var dcol)) c = dcol;
+        else if (Dark && !Styles.ContainsKey(layer)) c = PipeUi.InkColor;
+        return (c, dash);
+    }
 
     // ---------------------------------------------------------------- 질감(재료 무늬) — «T:종류[:짙기]»
     private static readonly Dictionary<string, Brush> _tex = new();
@@ -138,7 +157,7 @@ internal sealed class DrawCanvas : FrameworkElement
     private void Paint(DrawingContext dc)
     {
         double w = ActualWidth, h = ActualHeight;
-        dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, w, h));
+        dc.DrawRectangle(Dark ? PipeUi.View : Brushes.White, null, new Rect(0, 0, w, h));
         var list = _list;
         if (list == null || list.Items.Count == 0 || w < 20 || h < 20) return;
         var (x0, y0, x1, y1) = list.Bounds();
@@ -170,12 +189,12 @@ internal sealed class DrawCanvas : FrameworkElement
                 _ => new SolidColorBrush(Color.FromRgb(0xF1, 0xE6, 0xC0)),     // 모래
             };
             dc.DrawGeometry(br, null, geo);
-            foreach (var (hx, hy, hr) in it.Holes) dc.DrawEllipse(Brushes.White, null, P(hx, hy), hr * k, hr * k);
+            foreach (var (hx, hy, hr) in it.Holes) dc.DrawEllipse(Dark ? PipeUi.View : Brushes.White, null, P(hx, hy), hr * k, hr * k);
         }
         foreach (var it in list.Items)
         {
             if (it.Kind is DrawKind.Fill or DrawKind.Text) continue;
-            var (c, dash) = Styles.TryGetValue(it.Layer, out var st) ? st : (PipeUi.InkColor, false);
+            var (c, dash) = StyleOf(it.Layer);
             var pen = new Pen(new SolidColorBrush(c), it.Layer is Lay.Trench or Lay.Shore or Lay.Pipe ? 1.8 : it.Layer is Lay.Hatch or Lay.Pave ? 0.7 : 1.0) { LineJoin = PenLineJoin.Round };
             if (dash) pen.DashStyle = new DashStyle(new double[] { 5, 3 }, 0);
             if (it.Kind == DrawKind.Circle) { dc.DrawEllipse(null, pen, P(it.Pts[0].X, it.Pts[0].Y), it.R * k, it.R * k); continue; }
@@ -189,7 +208,7 @@ internal sealed class DrawCanvas : FrameworkElement
             double size = it.H * k * 1.25;
             if (!double.IsFinite(size) || size < 2.5 || size > 400) continue;     // 값이 이상하거나 점처럼 작은 글자는 뺀다
             size = Math.Max(size, it.Layer == TrenchSketch.Tag ? 7.5 : MinText);          // 넓거나 깊은 단면(하천 · 가시설)은 그림이 줄어 글자가 안 읽힌다 → 읽을 만한 크기로
-            var (c, _) = Styles.TryGetValue(it.Layer, out var st) ? st : (PipeUi.InkColor, false);
+            var (c, _) = StyleOf(it.Layer);
             bool tag = it.Layer == TrenchSketch.Tag;
             if (tag) size = Math.Min(size, 13);                                   // 이름표는 작게
             var ft = new FormattedText(it.Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, it.Layer == Lay.Title ? PipeUi.FaceBold : Face, size, new SolidColorBrush(c), dpi);

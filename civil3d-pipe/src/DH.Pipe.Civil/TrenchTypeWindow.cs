@@ -113,7 +113,7 @@ internal sealed class TrenchTypeWindow : Window
     private readonly TextBlock _paveNote = PipeUi.Note("");
     private readonly List<PaveLayer> _layers = new();
     private readonly NumBox _od = new(0.05, 0.05, 5, 54), _cover = new(0.1, 0.1, 15, 54);
-    private readonly DrawCanvas _canvas = new() { MinHeight = 320 };
+    private readonly DrawCanvas _canvas = new() { MinHeight = 320, Dark = true };
     private readonly TextBlock _info = new() { Foreground = PipeUi.Ink, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
     private readonly TextBlock _state = new() { Foreground = PipeUi.Warn, FontSize = 12, VerticalAlignment = VerticalAlignment.Center };
     private readonly double[] _keepSlope = { 1.2, 1.0, 1.0 };
@@ -202,6 +202,7 @@ internal sealed class TrenchTypeWindow : Window
         foreach (var (name, thk, vert) in LayerKinds)
         {
             var b = new Button { Content = "+ " + name, Height = 25, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 0, 4), FontSize = 11.5, Foreground = PipeUi.Accent, HorizontalContentAlignment = HorizontalAlignment.Left, ToolTip = "이 층을 맨 아래에 더함" };
+            b.Padding = new Thickness(10, 0, 8, 0);
             b.Click += (_, _) => { _layers.Add(new PaveLayer { Name = name == "직접 입력" ? "층" : name, Thk = thk, Vertical = vert && _layers.All(l => l.Vertical) }); FillLayers(); Preview(); };
             _layerAdd.Children.Add(b);
         }
@@ -223,8 +224,8 @@ internal sealed class TrenchTypeWindow : Window
         cond.Children.Add(Lab("토피(m)")); cond.Children.Add(_cover);
         var condBox = new Border
         {
-            Background = new SolidColorBrush(Color.FromArgb(0xEE, 0xFF, 0xFF, 0xFF)), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 7, 4, 1), Margin = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Child = cond,
+            Background = new SolidColorBrush(Color.FromArgb(0xF0, 0x22, 0x24, 0x27)), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
+            Padding = new Thickness(10, 7, 4, 1), Margin = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Bottom, Child = cond,
             ToolTip = "예시 그림의 조건 — 유형에 저장되지 않음(그림만 바뀜)",
         };
         var view = new Grid();

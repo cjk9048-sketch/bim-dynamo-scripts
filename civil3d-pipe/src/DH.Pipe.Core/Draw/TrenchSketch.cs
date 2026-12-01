@@ -83,7 +83,8 @@ public static class TrenchSketch
         double size = Math.Max(r.XRight - r.XLeft, -zBot + emb);
         double h = Math.Clamp(size * 0.03, 0.055, 0.30);
         double xL0 = r.XLeft - wt, xR0 = r.XRight + wt;                    // 터파기(벽 포함)의 바깥
-        double xa = xL0 - 11 * h, xb = xR0 + 9 * h, zFloor = zBot - emb - 1.2 * h;
+        // 땅(바탕)은 터파기 둘레만 잘라 보인다 — 치수는 그 바깥(창 바탕 위)에 놓여 또렷하다
+        double xa = xL0 - 1.6 * h, xb = xR0 + 1.6 * h, zFloor = zBot - emb - 1.2 * h;
 
         // ---- 층(유형이 안 정했으면 미리보기 지표의 기준 두께로 보여 준다)
         var layers = r.Layers.ToList();
@@ -201,7 +202,7 @@ public static class TrenchSketch
                 }
                 if (i == 0 && B > 8 * h) d.Text(Tag, B * 0.22, z - sh / 2 - 0.9 * h, 0.7 * h, heavy ? "버팀보 · 띠장" : "버팀대", 1);
             }
-            d.Text(Tag, xbL - wt - 0.5 * h, 0.5 * (0 + zBot), 0.85 * h, MethodSpan.NameOf(m.Kind), 1, 90);
+            d.Text(Tag, xbL - wt - 0.35 * h, 0.5 * (0 + zBot), 0.8 * h, MethodSpan.NameOf(m.Kind), 1, 90);
         }
 
         // ---- 이름표: 재료 안에 작게(지시선 없음)
@@ -252,11 +253,11 @@ public static class TrenchSketch
             d.Text(Lay.Dim, r.XRight + 0.6 * h, yTop - 0.4 * h, h, F(cutE));
         }
         // ---- 치수: 오른쪽(토피 · 깊이) — 긴 치수라 글을 세워 적는다
-        double cA = xR0 + 2.4 * h, cB = cA + 3.0 * h;
+        double cA = xb + 1.6 * h, cB = cA + 3.0 * h;
         DimV(d, cA, zTopP, 0, "토피 " + F(-zTopP), h);
         DimV(d, cB, zBot, 0, "터파기 깊이 H = " + F(-zBot), h);
         // ---- 치수: 왼쪽(관주위 위 · 관 기초 · 근입) — 짧은 치수라 글을 눕혀 선 왼쪽에, 서로 안 겹치게 민다
-        double cL = xL0 - 2.4 * h, lastY = double.MaxValue;
+        double cL = xa - 1.6 * h, lastY = double.MaxValue;
         var shorts = new List<(double Z0, double Z1, string Text)>();
         if (zt - zTopP > 0.005) shorts.Add((zTopP, zt, "관주위 위 " + F(zt - zTopP)));
         if (zLow - zBot > 0.005) shorts.Add((zBot, zLow, "관 기초 " + F(zLow - zBot)));
@@ -291,8 +292,8 @@ public static class TrenchSketch
         // ---- 제목 + 그림 범위(글이 화면에서 어림보다 넓어도 안 잘리게)
         string head = (t.Name.Length > 0 ? t.Name : "기본") + " — " + MethodSpan.NameOf(m.Kind);
         d.Text(Lay.Title, 0, yTop + 3.0 * h, 1.3 * h, head, 1);
-        Reserve(d, xa - 1.5 * h, y2 - 1.0 * h);
-        Reserve(d, xb + 1.5 * h, yTop + 5.0 * h);
+        Reserve(d, xa - 12 * h, y2 - 1.0 * h);
+        Reserve(d, xb + 9 * h, yTop + 5.0 * h);
         return (d, r);
     }
 
