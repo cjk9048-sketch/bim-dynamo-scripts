@@ -144,6 +144,8 @@ internal sealed class DrawCanvas : FrameworkElement
     private bool _drag;
 
     /// <summary>휠 = 확대 · 축소 · 끌기(왼쪽 · 휠 단추) = 옮기기 · 두 번 누르기 = 맞춤(JACK 1201 «예시 이미지 확대 축소»).</summary>
+    /// <summary>그림 위쪽에 비워 두는 자리(화면 점) — 위에 얹은 칸(제목 · 조건)이 치수를 가리지 않게.</summary>
+    internal double TopRoom { get; set; }
     private bool _interactive;
     internal bool Interactive
     {
@@ -200,8 +202,9 @@ internal sealed class DrawCanvas : FrameworkElement
         var (x0, y0, x1, y1) = list.Bounds();
         double bw = Math.Max(x1 - x0, 1e-6), bh = Math.Max(y1 - y0, 1e-6);
         const double pad = 6;
-        double k = Math.Min((w - 2 * pad) / bw, (h - 2 * pad) / bh);
-        double ox = pad + ((w - 2 * pad) - bw * k) * 0.5, oy = pad + ((h - 2 * pad) - bh * k) * 0.5;
+        double top = Math.Clamp(TopRoom, 0, h * 0.4);
+        double k = Math.Min((w - 2 * pad) / bw, (h - 2 * pad - top) / bh);
+        double ox = pad + ((w - 2 * pad) - bw * k) * 0.5, oy = pad + top + ((h - 2 * pad - top) - bh * k) * 0.5;
         // 확대 · 옮기기(기본 = 창에 맞춤)
         ox = _panX + ox * _zoom; oy = _panY + oy * _zoom; k *= _zoom;
         Point P(double x, double y) => new(ox + (x - x0) * k, oy + (y1 - y) * k);

@@ -120,7 +120,7 @@ internal sealed class TrenchTypeWindow : Window
     private readonly TextBlock _paveNote = PipeUi.Note("");
     private readonly List<PaveLayer> _layers = new();
     private readonly NumBox _od = new(0.05, 0.05, 5, 54), _cover = new(0.1, 0.1, 15, 54);
-    private readonly DrawCanvas _canvas = new() { MinHeight = 320, Interactive = true };
+    private readonly DrawCanvas _canvas = new() { MinHeight = 320, Interactive = true, TopRoom = 46 };
     private readonly TextBlock _info = new() { Foreground = PipeUi.Ink, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
     private readonly TextBlock _state = new() { Foreground = PipeUi.Warn, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 6) };
     /// <summary>칸에 올린 횡단의 목록 자리 · −1 = 새 횡단(저장 전).</summary>
@@ -267,7 +267,7 @@ internal sealed class TrenchTypeWindow : Window
         var condBox = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(0xF0, 0x22, 0x24, 0x27)), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(10, 7, 4, 1), Margin = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom, Child = cond,
+            Padding = new Thickness(10, 7, 4, 1), Margin = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Child = cond,       // 오른쪽 위(하늘 자리) — 아래에 두면 바닥폭 치수를 가린다(JACK 1202)
             ToolTip = "예시 그림의 조건 — 횡단에 저장되지 않음(그림만 바뀜) · 그림: 휠 = 확대 · 축소 · 끌기 = 옮기기 · 두 번 누르기 = 맞춤",
         };
         var view = new Grid();
