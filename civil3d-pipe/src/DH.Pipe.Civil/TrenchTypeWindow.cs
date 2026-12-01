@@ -398,7 +398,17 @@ internal sealed class TrenchTypeWindow : Window
                 for (int k = 0; k < _layers.Count; k++) if (on ? k <= ix : k >= ix) _layers[k].Vertical = on;
                 FillLayers(); Preview();
             };
-            void Swap(int a, int b) { (_layers[a], _layers[b]) = (_layers[b], _layers[a]); FixVertical(); FillLayers(); Preview(); }
+            // ★[JACK 1202 «값만 바뀌는데 박스도 위아래로 이동하는 듯한 애니메이션»] 자리를 바꾼 두 줄이 제 옛 자리에서 미끄러져 들어온다
+            void Slide(int row, int dir)
+            {
+                if (row < 0 || row >= _layerRows.Children.Count || _layerRows.Children[row] is not FrameworkElement fe) return;
+                const double step = 34;                       // 줄 높이(칸 28 + 사이 6)
+                var tt = new System.Windows.Media.TranslateTransform(0, dir * step);
+                fe.RenderTransform = tt;
+                tt.BeginAnimation(System.Windows.Media.TranslateTransform.YProperty, new System.Windows.Media.Animation.DoubleAnimation(dir * step, 0, TimeSpan.FromMilliseconds(190))
+                { EasingFunction = new System.Windows.Media.Animation.CubicEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut } });
+            }
+            void Swap(int a, int b) { (_layers[a], _layers[b]) = (_layers[b], _layers[a]); FixVertical(); FillLayers(); Slide(a, +1); Slide(b, -1); Preview(); }
             var up = Mini("▲", "한 층 위로", i > 0, () => Swap(ix - 1, ix));
             var down = Mini("▼", "한 층 아래로", i + 1 < _layers.Count, () => Swap(ix, ix + 1));
             up.FontSize = down.FontSize = 8;
