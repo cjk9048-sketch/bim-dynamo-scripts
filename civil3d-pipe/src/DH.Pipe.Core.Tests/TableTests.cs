@@ -1,0 +1,102 @@
+using DH.Pipe.Core.Draw;
+using DH.Pipe.Core.Geom;
+using DH.Pipe.Core.Model;
+using DH.Pipe.Core.Section;
+
+namespace DH.Pipe.Core.Tests;
+
+/// <summary>횡단 폭 매개변수 · 사용자가 잡는 토적표 — JACK 1201.</summary>
+public class TableTests
+{
+    private static SectionInput In(double viewL = 10, double viewR = 10)
+    {
+        var s = new SectionInput { Ground = Pl.Const(-12, 12, 10), Method = new MethodSpan { Kind = MethodKind.Open }, Std = new Standards { XsecViewLeft = viewL, XsecViewRight = viewR } };
+        s.Pipes.Add(new SectionPipe { Od = 0.3, Wall = 0, Invert = 8.0, Dx = 0, Dn = 300 });
+        return s;
+    }
+
+    private static (double X0, double X1) GroundSpan(SectionResult r)
+    {
+        var cell = SectionDrawing.Cell(r, new List<string>(), 5, 100, table: false);
+        var g = cell.Draw.Items.First(it => it.Layer == Lay.Ground && it.Pts.Count >= 2);
+        return (g.Pts.Min(p => p.X), g.Pts.Max(p => p.X));
+    }
+
+    [Fact]
+    public void 횡단_폭은_매개변수대로_터파기_밖까지_그린다()
+    {
+        var wide = SectionBuilder.Build(In(8, 9));
+        var (a, b) = GroundSpan(wide);
+        Assert.Equal(17, b - a, 6);
+        // 0 = 터파기 둘레만(윗폭 5.98 + 양쪽 여유 1.2)
+        var near = SectionBuilder.Build(In(0, 0));
+        var (c, d) = GroundSpan(near);
+        Assert.Equal(5.98 + 2.4, d - c, 2);
+        // 폭이 지반 자료보다 넓으면 있는 데까지만
+        var over = SectionBuilder.Build(In(30, 30));
+        var (e, f) = GroundSpan(over);
+        Assert.Equal(24, f - e, 6);
+        // 수량은 폭과 무관
+        Assert.Equal(near.ExcTotal, wide.ExcTotal, 9);
+    }
+
+    [Fact]
+    public void 멀리_있는_현황도_폭_안이면_그린다()
+    {
+        var s = In(10, 10);
+        s.Features.Add(new SectionFeature { Kind = FeatureKind.Fence, X = 8.0 });       // 터파기 끝(2.99)에서 5 m
+        var r = SectionBuilder.Build(s);
+        var cell = SectionDrawing.Cell(r, new List<string>(), 5, 100, table: false);
+        Assert.Contains(cell.Draw.Items, it => it.Layer == Lay.Exist && it.Kind == DrawKind.Text && it.Text == "담장");
+        Assert.Equal(0, r.L(Q.Aux(FeatureKind.Fence)));
+        var s0 = In(0, 0);
+        s0.Features.Add(new SectionFeature { Kind = FeatureKind.Fence, X = 8.0 });
+        var cell0 = SectionDrawing.Cell(SectionBuilder.Build(s0), new List<string>(), 5, 100, table: false);
+        Assert.DoesNotContain(cell0.Draw.Items, it => it.Layer == Lay.Exist);
+    }
+
+    [Fact]
+    public void 잡은_토적표_모양대로_그린다()
+    {
+        var r = SectionBuilder.Build(In());
+        var t = new TableDef { ColW = new List<double> { 30, 15, 12 }, RowH = 6 };
+        t.Rows.Add(new() { new() { Text = "구분" }, new() { Text = "값" }, new() { Text = "단위" } });
+        t.Rows.Add(new() { new() { Text = "흙 파기" }, new() { Key = TableItems.SumExc }, new() { Text = "㎡" } });
+        t.Rows.Add(new() { new() { Text = "측점" }, new() { Key = TableItems.Sta } });       // 칸이 모자란 줄은 빈칸으로 채운다
+        var d = new DrawList();
+        SectionDrawing.Table(d, t, r, 0, 0, 0.1);
+        var (x0, y0, x1, y1) = d.Bounds();
+        Assert.Equal(5.7, x1 - x0, 6);                                                  // (30 + 15 + 12) mm × 0.1
+        Assert.Equal(1.8, y1 - y0, 6);                                                  // 3줄 × 6 mm × 0.1
+        var texts = d.Items.Where(it => it.Kind == DrawKind.Text).Select(it => it.Text).ToList();
+        Assert.Contains("흙 파기", texts);
+        Assert.Contains(r.ExcTotal.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), texts);
+        Assert.Equal(8, texts.Count);
+        // 저장 · 되읽기
+        var route = new RouteData { XsecTable = t };
+        var back = PipeJson.Load<RouteData>(PipeJson.Save(route))!.XsecTable!;
+        Assert.Equal(3, back.Rows.Count);
+        Assert.Equal(TableItems.SumExc, back.Rows[1][1].Key);
+        Assert.Equal(6, back.RowH);
+    }
+
+    [Fact]
+    public void 항목_목록은_합집합이고_합계는_낱개의_합이다()
+    {
+        var items = TableItems.All(5);
+        Assert.True(items.Count >= 50);
+        Assert.Equal(items.Count, items.Select(i => i.Key).Distinct().Count());
+        Assert.All(items, i => Assert.False(string.IsNullOrWhiteSpace(i.Name)));
+        var r = SectionBuilder.Build(In());
+        double parts = 0;
+        for (int k = 0; k < Q.RockCount; k++) parts += TableItems.Number(r, TableItems.SumRock + Q.RockCode[k]);
+        Assert.Equal(r.ExcTotal, parts, 9);
+        Assert.Equal(r.ExcTotal, TableItems.Number(r, TableItems.SumDry) + TableItems.Number(r, TableItems.SumWet), 9);
+        Assert.Equal(r.ExcTotal, TableItems.Number(r, TableItems.SumLe) + TableItems.Number(r, TableItems.SumGt), 9);
+        Assert.Equal(r.ExcTotal - r.A(Q.Upper), TableItems.Number(r, TableItems.Surplus), 9);
+        // 저절로 만든 표 = «측 점» + 항목마다 한 줄
+        var auto = TableDef.Auto(new[] { Q.Bed, Q.Curb }, 5);
+        Assert.Equal(3, auto.Rows.Count);
+        Assert.Equal("연석", auto.Rows[2][0].Text);
+    }
+}

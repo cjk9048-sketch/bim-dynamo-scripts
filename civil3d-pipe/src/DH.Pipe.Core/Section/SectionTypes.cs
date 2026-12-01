@@ -217,6 +217,9 @@ public sealed class SectionResult
     public double XRight { get; set; } = double.NaN;
     public double DomainX0 { get; set; }
     public double DomainX1 { get; set; }
+    /// <summary>횡단면도에 그리는 폭(관 중심에서 왼쪽 · 오른쪽 m · 0 = 터파기 둘레만).</summary>
+    public double ViewLeft { get; set; }
+    public double ViewRight { get; set; }
 
     public double A(string key) => Area.TryGetValue(key, out double v) ? v : 0;
     public double L(string key) => Len.TryGetValue(key, out double v) ? v : 0;

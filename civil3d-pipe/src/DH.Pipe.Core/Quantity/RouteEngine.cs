@@ -454,7 +454,9 @@ public static class RouteEngine
         // 지반을 읽을 반폭: 터파기 예상 폭 + 여유
         double depth = Math.Max(0, gCl - (invert - pipe.Wall - std.Bedding));
         double n = method.IsVertical || method.Kind == MethodKind.Jacking ? 0 : (method.SlopeSoil ?? (method.Kind == MethodKind.RiverOpen ? std.RiverSlope : std.SlopeSoil));
-        double half = Math.Max(std.XsecHalfWidthMin, pipe.Od * 0.5 + 1.5 + n * depth * 1.3 + 2.0) * halfScale;
+        double halfNeed = Math.Max(std.XsecHalfWidthMin, pipe.Od * 0.5 + 1.5 + n * depth * 1.3 + 2.0) * halfScale;
+        // 횡단면도에 그리는 폭까지 읽는다(지표면이 모자라면 있는 데까지만 — 아래 검사는 중심 둘레만 본다)
+        double half = Math.Max(halfNeed, Math.Max(std.XsecViewLeft, std.XsecViewRight) + 0.5);
         var run = c.Tin.ProfileAround(center.X - right.X * half, center.Y - right.Y * half, center.X + right.X * half, center.Y + right.Y * half, half);
         if (run == null || run[0].D > half - 0.3 || run[^1].D < half + 0.3) { why = "원지반 범위 밖"; return null; }
         var ground = Pl.From(run.Select(q => (q.D - half, q.Z)));
@@ -487,7 +489,7 @@ public static class RouteEngine
         // 지층면 · 지하수위 면: 단면 선을 따라 뜬다(면이 이 자리를 안 덮으면 그 층은 «땅속 값»으로 물러난다)
         // 면이 단면 가운데 절반(중심 ± 반폭의 절반)을 덮어야 쓴다 — 귀퉁이만 걸친 면의 끝값을 트렌치 한가운데까지 늘려 쓰지 않게(검토 높음).
         // 그 밖(바깥 사분의 일)은 끝값으로 이어 준다.
-        bool Covers(List<(double D, double Z)>? run) => run != null && run.Count >= 2 && run[0].D <= half * 0.5 + 1e-6 && run[^1].D >= half * 1.5 - 1e-6;
+        bool Covers(List<(double D, double Z)>? run) => run != null && run.Count >= 2 && run[0].D <= half - halfNeed * 0.5 + 1e-6 && run[^1].D >= half + halfNeed * 0.5 - 1e-6;
         foreach (var ly in boreLayers ? new List<StrataSurface>() : c.Strata)
         {
             var lr = ly.Tin.ProfileAround(a.X, a.Y, b.X, b.Y, half);

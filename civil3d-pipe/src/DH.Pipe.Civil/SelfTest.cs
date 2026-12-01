@@ -154,7 +154,7 @@ public sealed class SelfTest
                 int bandLines = CivilUtil.GroupCount(db, ProfileMarks.BandGroup(route), "LINE"), bandTexts = CivilUtil.GroupCount(db, ProfileMarks.BandGroup(route), "TEXT");
                 int again = ProfileMarks.Draw(doc, route);
                 Check("③ 종단 곡관 라벨(수평 · 수직) — 다시 그려도 겹쳐 쌓이지 않음",
-                    pm.Count > 0 && drawn == pm.Count && lines >= stems + drawn + (b.Ctx.Profile.Pvi.Count - 1) && txt <= stems + 2 * drawn && txt > 2 * drawn && bandLines > 20 && bandTexts > 30 && again == drawn && CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE") == lines,
+                    pm.Count > 0 && drawn == pm.Count && lines >= stems + drawn + (b.Ctx.Profile.Pvi.Count - 1) && txt <= stems + 2 * drawn + (2 * route.Methods.Count + 1) && txt > 2 * drawn && bandLines > 20 && bandTexts > 30 && again == drawn && CivilUtil.GroupCount(db, ProfileMarks.Group(route), "LINE") == lines,
                     $"곡관 {pm.Count}(수평 {pm.Count(x => !x.Vertical)} · 수직 {pm.Count(x => x.Vertical)}) · 그린 것 {drawn} · 지시선 {stems} · 선 {lines}(관 한 줄 포함 — PVI 선과 겹치는 줄은 안 그림) · 글 {txt} · 띠 표 선 {bandLines} 글 {bandTexts} · 예 " + string.Join(" | ", pm.Take(3).Select(x => x.Title + " " + x.Text)));
 
                 // ★[JACK 1130 «찍은 자리 · 주황 가이드 도곽 안 · 축척으로 도면 분리»] 가로 축척을 줄이면 종단도가 여러 장(장마다 종단뷰 · 주황 가이드)으로 나뉜다
@@ -258,6 +258,65 @@ public sealed class SelfTest
                     }
                     var ctx2 = RouteBuilder.Build(db, route).Ctx;
                     Check("③ 현황 — 평면에서 지우면 단면에서도 빠짐", ctx2.Features.Count == ctx0.Features.Count, $"현황 선 {ctx2.Features.Count}");
+                }
+                // ★[JACK 1201 «폭을 매개변수로 · 토적표를 팝업에서 만들기 · 구간 공법을 종단에서도 + 양쪽 화살표 공법명 L»]
+                {
+                    double vl0 = route.Std.XsecViewLeft, vr0 = route.Std.XsecViewRight;
+                    double GroundW(DH.Pipe.Core.Section.SectionResult r)
+                    {
+                        var cl = DH.Pipe.Core.Draw.SectionDrawing.Cell(r, new List<string>(), route.Std.DepthLimit, 100, table: false);
+                        var g = cl.Draw.Items.First(it => it.Layer == DH.Pipe.Core.Draw.Lay.Ground && it.Pts.Count >= 2);
+                        return g.Pts.Max(p => p.X) - g.Pts.Min(p => p.X);
+                    }
+                    route.Std.XsecViewLeft = 0; route.Std.XsecViewRight = 0;
+                    var rN = RouteEngine.SectionAt(RouteBuilder.Build(db, route).Ctx, 60, 0);
+                    route.Std.XsecViewLeft = 8; route.Std.XsecViewRight = 9;
+                    var rW = RouteEngine.SectionAt(RouteBuilder.Build(db, route).Ctx, 60, 0);
+                    double wN = GroundW(rN), wW = GroundW(rW);
+                    Check("④ 횡단 폭 — 매개변수(좌 8 · 우 9)만큼 지반선 · 수량은 그대로",
+                        Math.Abs(wW - 17) < 0.05 && wN < 16 && Math.Abs(rW.ExcTotal - rN.ExcTotal) < 1e-6 && Math.Abs(rW.BackfillTotal - rN.BackfillTotal) < 1e-6,
+                        $"지반선 폭 {wN:0.00} → {wW:0.00} m · 터파기 {rN.ExcTotal:0.000} / {rW.ExcTotal:0.000} ㎡");
+                    route.Std.XsecViewLeft = vl0; route.Std.XsecViewRight = vr0;
+
+                    var def = new DH.Pipe.Core.Draw.TableDef { ColW = new List<double> { 30, 15, 12 } };
+                    def.Rows.Add(new() { new() { Text = "구분" }, new() { Text = "값" }, new() { Text = "단위" } });
+                    def.Rows.Add(new() { new() { Text = "흙 파기" }, new() { Key = DH.Pipe.Core.Draw.TableItems.SumExc }, new() { Text = "㎡" } });
+                    def.Rows.Add(new() { new() { Text = "윗폭" }, new() { Key = DH.Pipe.Core.Section.Q.TopWidth }, new() { Text = "m" } });
+                    route.XsecTable = def;
+                    PipeStore.Save(db, route);
+                    var back = PipeStore.Load(db, route.AlignHandle)?.XsecTable;
+                    var cellT = DH.Pipe.Core.Draw.SectionDrawing.Cell(rW, new List<string>(), route.Std.DepthLimit, 100, true, back);
+                    var tt = cellT.Draw.Items.Where(it => it.Kind == DH.Pipe.Core.Draw.DrawKind.Text).Select(it => it.Text).ToList();
+                    string excText = rW.ExcTotal.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), topText = rW.L(DH.Pipe.Core.Section.Q.TopWidth).ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+                    Check("④ 토적표 — 잡은 모양(3줄 3열 · 고친 용어 · 고른 값)이 저장되고 그림에",
+                        back != null && back.Rows.Count == 3 && back.Cols == 3 && tt.Contains("흙 파기") && tt.Contains("단위") && tt.Contains(excText) && tt.Contains(topText)
+                        && DH.Pipe.Core.Draw.TableItems.All(route.Std.DepthLimit).Count >= 50,
+                        $"되읽은 표 {back?.Rows.Count}줄 {back?.Cols}열 · 흙 파기 {excText} · 윗폭 {topText} · 고를 수 있는 항목 {DH.Pipe.Core.Draw.TableItems.All(route.Std.DepthLimit).Count}");
+                    route.XsecTable = null;
+                    PipeStore.Save(db, route);
+
+                    var keepM = route.Methods.ToList();
+                    var stas = RouteEngine.Stations(RouteBuilder.Build(db, route).Ctx, b.S0, b.S1);
+                    double snapA = DH.Pipe.Civil.Commands.PipeCommands.SnapStation(40.7, stas, route.Std.StationInterval), snapB = DH.Pipe.Civil.Commands.PipeCommands.SnapStation(73.3, stas, route.Std.StationInterval);
+                    Ops.SetMethod(route, snapA, snapB, new MethodSpan { Kind = MethodKind.ShoreSk });
+                    ProfileMarks.Draw(doc, route);
+                    var mt = new List<string>();
+                    using (var trq = db.TransactionManager.StartTransaction())
+                    {
+                        var gd = (DBDictionary)trq.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+                        string gn = ProfileMarks.Group(route);
+                        if (gd.Contains(gn))
+                            foreach (ObjectId id in ((Group)trq.GetObject(gd.GetAt(gn), OpenMode.ForRead)).GetAllEntityIds())
+                                if (!id.IsErased && trq.GetObject(id, OpenMode.ForRead) is DBText dt && dt.TextString.Contains(" L=")) mt.Add(dt.TextString);
+                        trq.Commit();
+                    }
+                    string want = $"{MethodSpan.NameOf(MethodKind.ShoreSk)} L={snapB - snapA:0.00}m";
+                    var stas2 = RouteEngine.Stations(RouteBuilder.Build(db, route).Ctx, b.S0, b.S1);
+                    Check("④ 구간 공법 — 측점 가까이는 그 측점 · 아니면 새 측점 · 종단에 화살표(공법명 + L)",
+                        Math.Abs(snapA - 40) < 1e-9 && Math.Abs(snapB - 73.3) < 1e-9 && stas2.Any(x => Math.Abs(x - 73.3) < 1e-6) && mt.Contains(want) && mt.Count >= 3,
+                        $"40.7 → {snapA:0.00} · 73.3 → {snapB:0.00} · 종단 글 {string.Join(" / ", mt)}");
+                    route.Methods = keepM;
+                    ProfileMarks.Draw(doc, route);
                 }
                 // ★[JACK 1130 «평면 높이에 따라 종단 세로가 줄어들어야 · 축척 자동 모드»] 세로 축척이 종단 자리를 넘으면 들어가는 축척까지 줄인다 · 자동은 가로도 정한다
                 route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = 20;

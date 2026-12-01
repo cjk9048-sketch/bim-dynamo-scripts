@@ -784,7 +784,7 @@ internal static class Ops
         var c = Compute(db, route);
         var secs = c.Sections();
         var keys = SectionDrawing.TableKeys(secs);
-        var set = SectionDrawing.Sheets(secs, keys, route.Std.DepthLimit, route.Std.XsecScale, route.Name);
+        var set = SectionDrawing.Sheets(secs, keys, route.Std.DepthLimit, route.Std.XsecScale, route.Name, route.XsecTable);
         using var tr = db.TransactionManager.StartTransaction();
         string g = CivilUtil.GroupName("XSEC", route.AlignHandle);
         int old = CivilUtil.EraseGroup(db, tr, g);

@@ -113,6 +113,8 @@ public static class SectionBuilder
         var U = s.Ground;
         r.DomainX0 = U.X0;
         r.DomainX1 = U.X1;
+        r.ViewLeft = s.Std.XsecViewLeft;
+        r.ViewRight = s.Std.XsecViewRight;
         r.Lines.Add(new SectionLine { Key = "GROUND", Pts = U.Points().Select(p => new P2(p.X, p.Y)).ToList() });
         if (s.Pipes.Count == 0)
         {

@@ -111,6 +111,7 @@ internal sealed class PipePanel : UserControl
         ("Clearance", "관 옆 여유(m)", "자연 터파기 · 하천 횡단의 관 옆 여유(한쪽)"), ("Bedding", "관 기초(m)", "관 아래 모래 두께"), ("ZoneTop", "관주위 위(m)", "관주위 되메우기 윗면 = 관 윗면 + 이 값"),
         ("SlopeSoil", "토사 1:", "자연 터파기 구배(토사)"), ("SlopeWr", "풍화암 1:", "자연 터파기 구배(풍화암)"), ("SlopeRock", "연암 1:", "자연 터파기 구배(연암 · 보통암)"),
         ("PaveCutExtra", "절단 여유(m)", "포장 절단선을 터파기 윗폭 바깥으로 내는 거리(한쪽)"), ("DepthLimit", "깊이 구분(m)", "터파기 깊이 구분 · 0 = 안 나눔"), ("FeatureNear", "근접 알림(m)", "현황 시설이 터파기 끝에서 이 거리 안이면 «근접»으로 알림"),
+        ("XsecViewLeft", "횡단 폭 좌(m)", "횡단면도에 그리는 폭 — 관 중심에서 왼쪽 · 0 = 터파기 둘레만"), ("XsecViewRight", "횡단 폭 우(m)", "횡단면도에 그리는 폭 — 관 중심에서 오른쪽 · 0 = 터파기 둘레만"),
     };
     private readonly ComboBox _fKind = Pick(120, "아스콘 포장", "콘크리트 포장", "보도블록", "연석", "L형 측구", "U형 측구", "석축", "옹벽", "담장");
     private readonly TextBox _fH = Txt("", 48), _fW = Txt("", 48);
@@ -507,7 +508,7 @@ internal sealed class PipePanel : UserControl
         }
         var b4m = new StackPanel();
         b4m.Children.Add(Row(Lab("방식"), _mKind, _mOpen, _mShore, _mRiver, _mJack));
-        b4m.Children.Add(Btns(A("구간 더하기", "DHPIPEMETHOD", "평면에서 구간의 시작 · 끝 두 점을 찍기 — 위의 방식으로", methodArgs, "두 점 찍기", primary: true)));
+        b4m.Children.Add(Btns(A("구간 더하기", "DHPIPEMETHOD", "평면이나 종단뷰에서 구간의 시작 · 끝 두 점을 찍기 — 측점 가까이 찍으면 그 측점에 맞춤", methodArgs, "두 점 찍기", primary: true)));
         b4m.Children.Add(Scroll(_methods, 130));
         Add(4, Card("구간 공법", b4m));
 
@@ -557,6 +558,11 @@ internal sealed class PipePanel : UserControl
         b5.Children.Add(Btns(
             A("횡단면도 그리기", "DHPIPEXSEC", "측점마다 단면 + 토적표 · A1 장 나눔 — 놓을 자리는 평면에서 찍기", () => D(("sc", _sc.Text)), "자리 찍기", primary: true),
             A("토적표 엑셀", "DHPIPEQTY", "토적표 · 집계(부대공 포함) · 공법 구간 · 관 · 부속 · 지장물", null, null)));
+        var tableBtn = new Button { Content = "토적표 만들기", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 4, 0, 6), HorizontalAlignment = HorizontalAlignment.Left,
+            ToolTip = "횡단면도 옆 토적표의 모양(열 · 줄 · 용어 · 값 항목)을 잡는 창" };
+        tableBtn.Click += (_, _) => EditTable();
+        b5.Children.Add(tableBtn);
+        b5.Children.Add(_tableText);
         b5.Children.Add(_qty);
         Add(4, Card("횡단면도 · 수량", b5));
 
@@ -1054,11 +1060,45 @@ internal sealed class PipePanel : UserControl
         return Card("기준값", body, apply);
     }
 
+    private readonly TextBlock _tableText = Status();
+
+    /// <summary>토적표 만들기 창을 띄우고, [확인]이면 이 노선에 저장한다.</summary>
+    private void EditTable()
+    {
+        var doc = AcadApp.DocumentManager.MdiActiveDocument;
+        if (doc == null || _routeData == null) { PipeCommands_Say("노선 없음 → [노선 만들기]"); return; }
+        if (doc.Database.UnmanagedObject != _dataDb) { PipeCommands_Say("도면 바뀜 → [새로 고침] 뒤 다시"); return; }
+        try
+        {
+            var now = PipeStore.Load(doc.Database, _routeData.AlignHandle);
+            if (now == null) { PipeCommands_Say("노선 없음 → [새로 고침]"); return; }
+            int i = (int)Math.Round(_slider.Value);
+            var sample = i >= 0 && i < _secs.Count ? _secs[i] : _secs.FirstOrDefault(s => s.Ok);
+            var w = XsecTableWindow.ShowIt(now.XsecTable, sample, _keys, now.Std.DepthLimit, now.Std.XsecScale);
+            if (!w.Ok) return;
+            using (doc.LockDocument())
+            {
+                var route = PipeStore.Load(doc.Database, _routeData.AlignHandle);
+                if (route == null) { PipeCommands_Say("노선 없음 → [새로 고침]"); return; }
+                route.XsecTable = w.Result;
+                PipeStore.Save(doc.Database, route);
+            }
+            _routeData.XsecTable = w.Result;
+            _tableText.Text = (w.Result == null ? "토적표: 저절로" : $"토적표: {w.Result.Rows.Count}줄 {w.Result.Cols}열") + " → [횡단면도 그리기]를 다시";
+            PipeLog.Line("[토적표] 모양 저장 — " + (w.Result == null ? "저절로" : $"{w.Result.Rows.Count}줄 {w.Result.Cols}열"));
+        }
+        catch (System.Exception ex)
+        {
+            PipeCommands_Say("명령 중 → 끝낸 뒤 다시");
+            PipeLog.Line("[토적표] 실패 — " + ex.Message);
+        }
+    }
+
     private static double Get(Standards s, string key) => key switch
     {
         "SmoothBand" => s.SmoothBand, "CoverSmall" => s.CoverSmall, "CoverLarge" => s.CoverLarge, "Bedding" => s.Bedding,
         "ZoneTop" => s.ZoneTop, "Clearance" => s.Clearance, "SlopeSoil" => s.SlopeSoil, "SlopeWr" => s.SlopeWr,
-        "SlopeRock" => s.SlopeRock, "FeatureNear" => s.FeatureNear, "DepthLimit" => s.DepthLimit, "StationInterval" => s.StationInterval, "PaveCutExtra" => s.PaveCutExtra,
+        "SlopeRock" => s.SlopeRock, "FeatureNear" => s.FeatureNear, "XsecViewLeft" => s.XsecViewLeft, "XsecViewRight" => s.XsecViewRight, "DepthLimit" => s.DepthLimit, "StationInterval" => s.StationInterval, "PaveCutExtra" => s.PaveCutExtra,
         "ProfileHScale" => s.ProfileHScale, "JointAdjustDeg" => s.JointAdjustDeg,
         "AbsorbDegDcip" => s.AbsorbDegDcip, "AbsorbDegSp" => s.AbsorbDegSp, "SnapTol" => s.SnapTol, "BendGap" => s.BendGap,
         _ => 0,
@@ -1079,6 +1119,8 @@ internal sealed class PipePanel : UserControl
             case "SlopeRock": s.SlopeRock = Math.Clamp(v, 0, 5); break;
             case "DepthLimit": s.DepthLimit = Math.Clamp(v, 0, 50); break;
             case "FeatureNear": s.FeatureNear = Math.Clamp(v, 0, 10); break;
+            case "XsecViewLeft": s.XsecViewLeft = Math.Clamp(v, 0, 100); break;
+            case "XsecViewRight": s.XsecViewRight = Math.Clamp(v, 0, 100); break;
             case "StationInterval": s.StationInterval = Math.Clamp(v, 1, 200); break;
             case "PaveCutExtra": s.PaveCutExtra = Math.Clamp(v, 0, 2); break;
             case "ProfileHScale": s.ProfileHScale = Math.Clamp(v, 50, 20000); break;

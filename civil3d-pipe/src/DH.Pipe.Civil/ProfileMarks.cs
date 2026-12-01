@@ -333,6 +333,59 @@ internal static class ProfileMarks
                 if (gp.NumberOfVertices >= 2) Put(gp, groundLay); else gp.Dispose();
             }
 
+            // ── 구간 공법 — ★[JACK 1201 «종단도면에 해당 구간에 양쪽 화살표로 구간 공법명과 L»] 관 아래에 치수선처럼 잇대어 그린다
+            {
+                var cuts = new List<double> { b.S0, b.S1 };
+                foreach (var mm in route.Methods) { cuts.Add(Math.Clamp(mm.StaFrom, b.S0, b.S1)); cuts.Add(Math.Clamp(mm.StaTo, b.S0, b.S1)); }
+                cuts.Sort();
+                var spans = new List<(double A, double B, MethodSpan M)>();
+                for (int ci = 0; ci + 1 < cuts.Count; ci++)
+                {
+                    if (cuts[ci + 1] - cuts[ci] < 1e-3) continue;
+                    var mm = route.MethodAt((cuts[ci] + cuts[ci + 1]) / 2);
+                    if (spans.Count > 0 && ReferenceEquals(spans[^1].M, mm)) spans[^1] = (spans[^1].A, cuts[ci + 1], mm);
+                    else spans.Add((cuts[ci], cuts[ci + 1], mm));
+                }
+                double msA = Math.Max(va, b.S0), msB = Math.Min(vb, b.S1);
+                double zLow = Math.Min(b.Ctx.Profile.At(msA), b.Ctx.Profile.At(msB));
+                foreach (var pp in pl) if (pp.S > msA && pp.S < msB) zLow = Math.Min(zLow, pp.Z);
+                double xq = 0, yLow = 0, yBot = 0;
+                if (msB - msA > 1e-6 && !double.IsNaN(zLow)
+                    && pv.FindXYAtStationAndElevation(b.StaBase + msA, Math.Clamp(zLow, pv.ElevationMin, pv.ElevationMax), ref xq, ref yLow)
+                    && pv.FindXYAtStationAndElevation(b.StaBase + msA, pv.ElevationMin, ref xq, ref yBot))
+                {
+                    const short mcol = 30;
+                    double yd = Math.Max(yLow - 7 * f, yBot + 2.5 * f);
+                    int mk = 0;
+                    foreach (var (sA, sB, sM) in spans)
+                    {
+                        double qa = Math.Max(sA, msA), qb = Math.Min(sB, msB);
+                        if (qb - qa < 1e-6) continue;
+                        double xa = 0, xb2 = 0, yq = 0;
+                        if (!pv.FindXYAtStationAndElevation(b.StaBase + qa, pv.ElevationMin, ref xa, ref yq) || !pv.FindXYAtStationAndElevation(b.StaBase + qb, pv.ElevationMin, ref xb2, ref yq)) continue;
+                        Put(new Line(new Point3d(xa, yd, 0), new Point3d(xb2, yd, 0)), lineLay, mcol);
+                        double ah = Math.Min(2.2 * f, (xb2 - xa) * 0.4), aw = ah * 0.3;
+                        if (qa <= sA + 1e-6)          // 구간의 진짜 시작(장이 잘라 낸 끝에는 화살표를 안 그린다)
+                        {
+                            Put(new Line(new Point3d(xa, yd - 1.6 * f, 0), new Point3d(xa, yd + 1.6 * f, 0)), lineLay, mcol);
+                            Put(new Line(new Point3d(xa, yd, 0), new Point3d(xa + ah, yd + aw, 0)), lineLay, mcol);
+                            Put(new Line(new Point3d(xa, yd, 0), new Point3d(xa + ah, yd - aw, 0)), lineLay, mcol);
+                        }
+                        if (qb >= sB - 1e-6)
+                        {
+                            Put(new Line(new Point3d(xb2, yd - 1.6 * f, 0), new Point3d(xb2, yd + 1.6 * f, 0)), lineLay, mcol);
+                            Put(new Line(new Point3d(xb2, yd, 0), new Point3d(xb2 - ah, yd + aw, 0)), lineLay, mcol);
+                            Put(new Line(new Point3d(xb2, yd, 0), new Point3d(xb2 - ah, yd - aw, 0)), lineLay, mcol);
+                        }
+                        string mtxt = $"{MethodSpan.NameOf(sM.Kind)} L={sB - sA:0.00}m";
+                        // 글이 구간보다 길면 이웃 글과 안 겹치게 위 · 아래로 번갈아 적는다
+                        bool narrow = mtxt.Length * 2.2 * f > xb2 - xa;
+                        Text(new Point3d((xa + xb2) / 2, yd + (narrow && mk % 2 == 1 ? -2.6 : 2.6) * f, 0), mtxt, 0, TextHorizontalMode.TextCenter, mcol, 2.5);
+                        mk++;
+                    }
+                }
+            }
+
             // ── 밸브 · 소화전 — ★[JACK 1130 «밸브 자리 제안을 눌러도 아무것도 안 돼»] 종단에도 그린다: 관 위에 기호(종류 색 고리 + 약호) · 지반 위로 짧은 선 + 이름
             foreach (var ap in route.Appts)
             {

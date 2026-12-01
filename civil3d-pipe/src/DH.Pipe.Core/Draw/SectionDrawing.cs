@@ -59,7 +59,7 @@ public static class SectionDrawing
     }
 
     /// <summary>단면 한 칸. scale = 축척 분모(100 → 1:100) · 글자 크기는 종이 mm 로 정해 축척을 곱한다.</summary>
-    public static XsecCell Cell(SectionResult r, IReadOnlyList<string> tableKeys, double depthLimit, double scale, bool table = true)
+    public static XsecCell Cell(SectionResult r, IReadOnlyList<string> tableKeys, double depthLimit, double scale, bool table = true, TableDef? layout = null)
     {
         double f = scale / 1000.0;                  // 종이 1 mm = 도면 f m
         var d = new DrawList();
@@ -68,6 +68,9 @@ public static class SectionDrawing
         double xa, xb;
         if (!double.IsNaN(r.XLeft) && !double.IsNaN(r.XRight)) { xa = r.XLeft - pad; xb = r.XRight + pad; }
         else { double w = Math.Max(3.0, 30 * f); xa = -w; xb = w; }
+        // ★[JACK 1201] 그리는 폭 = 매개변수(관 중심에서 왼쪽 · 오른쪽) — 터파기가 더 넓으면 터파기까지
+        if (r.ViewLeft > 0) xa = Math.Min(xa, -r.ViewLeft);
+        if (r.ViewRight > 0) xb = Math.Max(xb, r.ViewRight);
         xa = Math.Max(xa, r.DomainX0);
         xb = Math.Min(xb, r.DomainX1);
         if (xb - xa < 1e-3) { xa = -3; xb = 3; }
@@ -202,26 +205,7 @@ public static class SectionDrawing
         if (r.Len.ContainsKey(Q.Cover)) d.Text(Lay.Text, tx, ty - 12.5 * f, 2.5 * f, "토피 " + F2(r.L(Q.Cover)));
 
         // ---- 토적표(미리보기 창은 표 없이 단면만 크게)
-        double x0 = xb + 8 * f, w1 = 42 * f, w2 = 17 * f, rh = 5 * f;
-        if (!table) tableKeys = Array.Empty<string>();
-        double top = poleT;
-        int n = table ? tableKeys.Count + 1 : 0;
-        if (table)
-        {
-        d.Rect(Lay.Table, x0, top - n * rh, x0 + w1 + w2, top);
-        d.Line(Lay.Table, x0 + w1, top - n * rh, x0 + w1, top);
-        for (int i = 1; i < n; i++) d.Line(Lay.Table, x0, top - i * rh, x0 + w1 + w2, top - i * rh);
-        d.Text(Lay.Text, x0 + w1 * 0.5, top - rh + 1.3 * f, 2.5 * f, "측 점", 1);
-        d.Text(Lay.Text, x0 + w1 + w2 - 1.2 * f, top - rh + 1.3 * f, 2.3 * f, r.Label, 2);
-        }
-        for (int i = 0; i < tableKeys.Count; i++)
-        {
-            string k = tableKeys[i];
-            double v = Q.IsLen(k) ? r.L(k) : r.A(k);
-            double y = top - (i + 2) * rh + 1.3 * f;
-            d.Text(Lay.Text, x0 + 1.5 * f, y, 2.3 * f, Q.NameOf(k, depthLimit));
-            d.Text(Lay.Text, x0 + w1 + w2 - 1.2 * f, y, 2.3 * f, v > 0.004 ? F2(v) : "-", 2);
-        }
+        if (table) Table(d, layout ?? TableDef.Auto(tableKeys, depthLimit), r, xb + 8 * f, poleT, f);
 
         // ---- 칸 크기에 맞춰 옮김
         var (bx0, by0, bx1, by1) = d.Bounds();
@@ -231,12 +215,41 @@ public static class SectionDrawing
         return cell;
     }
 
+    /// <summary>
+    /// 토적표 한 개 — 왼쪽 위 = (x0, top). 글 칸은 왼쪽 맞춤 · 값 칸은 오른쪽 맞춤.
+    /// 모양(열 · 줄 · 칸)은 <see cref="TableDef"/> 그대로(사용자가 잡은 것 또는 저절로 만든 것).
+    /// </summary>
+    public static void Table(DrawList d, TableDef t, SectionResult r, double x0, double top, double f)
+    {
+        t = t.Clone(); t.Fix();
+        int n = t.Rows.Count;
+        if (n == 0) return;
+        double rh = t.RowH * f, w = t.ColW.Sum() * f;
+        double th = Math.Min(2.3, t.RowH * 0.5) * f;
+        d.Rect(Lay.Table, x0, top - n * rh, x0 + w, top);
+        double x = x0;
+        for (int c = 0; c < t.Cols - 1; c++) { x += t.ColW[c] * f; d.Line(Lay.Table, x, top - n * rh, x, top); }
+        for (int i = 1; i < n; i++) d.Line(Lay.Table, x0, top - i * rh, x0 + w, top - i * rh);
+        for (int i = 0; i < n; i++)
+        {
+            double y = top - (i + 1) * rh + (rh - th) * 0.5, cx = x0;
+            for (int c = 0; c < t.Cols; c++)
+            {
+                var cell = t.Rows[i][c];
+                double cw = t.ColW[c] * f;
+                if (cell.Key.Length > 0) d.Text(Lay.Text, cx + cw - 1.2 * f, y, th, TableItems.Value(r, cell.Key), 2);
+                else if (cell.Text.Length > 0) d.Text(Lay.Text, cx + 1.5 * f, y, th, cell.Text);
+                cx += cw;
+            }
+        }
+    }
+
     /// <summary>횡단도 여러 장. A1(841 × 594 mm) 테두리 안에 칸을 위 → 아래 · 왼 → 오로 채운다.</summary>
-    public static SheetSet Sheets(IReadOnlyList<SectionResult> secs, IReadOnlyList<string> tableKeys, double depthLimit, double scale, string title)
+    public static SheetSet Sheets(IReadOnlyList<SectionResult> secs, IReadOnlyList<string> tableKeys, double depthLimit, double scale, string title, TableDef? layout = null)
     {
         double f = scale / 1000.0;
         var set = new SheetSet { SheetW = SheetGeom.PaperW * f, SheetH = SheetGeom.PaperH * f, Scale = scale };
-        var cells = secs.Select(s => Cell(s, tableKeys, depthLimit, scale)).ToList();
+        var cells = secs.Select(s => Cell(s, tableKeys, depthLimit, scale, true, layout)).ToList();
         set.Cells = cells.Count;
         if (cells.Count == 0) return set;
         double gap = 6 * f;

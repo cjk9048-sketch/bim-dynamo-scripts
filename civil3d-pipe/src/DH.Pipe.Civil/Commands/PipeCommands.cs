@@ -539,6 +539,46 @@ public sealed class PipeCommands
         catch (System.Exception ex) { PipeLog.Line("[화면] 옮기기 — " + ex.Message); }
     }
 
+    /// <summary>
+    /// 평면이든 종단뷰든 한 점을 찍어 측점으로 — 종단뷰 안을 찍었으면 그 측점, 아니면 노선에 내린 발.
+    /// 있는 측점 가까이(측점 간격의 1/10 · 0.2 ~ 2 m) 찍으면 그 측점에 맞춘다. 아니면 찍은 자리 — 공법 경계는 저절로 새 측점이 된다.
+    /// </summary>
+    private static double? PickSpanEnd(Document doc, RouteData route, Built b, IReadOnlyList<double> stations, string prompt)
+    {
+        var ppr = doc.Editor.GetPoint(new PromptPointOptions("\n" + prompt) { AllowNone = true });
+        if (ppr.Status == PromptStatus.Cancel || ppr.Status == PromptStatus.Error) throw new Cancelled();
+        if (ppr.Status != PromptStatus.OK) return null;
+        var w = ppr.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+        double s = double.NaN;
+        using (var tr = doc.Database.TransactionManager.StartTransaction())
+        {
+            foreach (ObjectId vid in Ops.ProfileViews(doc.Database, route))
+            {
+                var pv = (Autodesk.Civil.DatabaseServices.ProfileView)tr.GetObject(vid, OpenMode.ForRead);
+                double s1 = 0, e1 = 0, pad = Math.Max(1.0, (pv.ElevationMax - pv.ElevationMin) * 0.5);
+                if (!pv.FindStationAndElevationAtXY(w.X, w.Y, ref s1, ref e1) || s1 < pv.StationStart - 1e-6 || s1 > pv.StationEnd + 1e-6) continue;
+                if (e1 < pv.ElevationMin - pad || e1 > pv.ElevationMax + pad) continue;
+                s = s1 - b.StaBase;
+                break;
+            }
+            tr.Commit();
+        }
+        bool inProf = !double.IsNaN(s);
+        if (!inProf) s = b.Ctx.Plan.Project(new P2(w.X, w.Y)).Item1;
+        s = Math.Clamp(s, b.S0, b.S1);
+        double snapped = SnapStation(s, stations, route.Std.StationInterval);
+        Say($"{Sta(route, snapped)} · {(inProf ? "종단" : "평면")}에서 찍음 · {(Math.Abs(snapped - s) > 1e-9 || stations.Any(x => Math.Abs(x - s) < 1e-6) ? "있는 측점" : "새 측점")}");
+        return snapped;
+    }
+
+    /// <summary>있는 측점 가까이면 그 측점 · 아니면 그대로.</summary>
+    internal static double SnapStation(double s, IReadOnlyList<double> stations, double interval)
+    {
+        double best = s, bd = Math.Clamp(interval * 0.1, 0.2, 2.0);
+        foreach (double x in stations) { double d = Math.Abs(x - s); if (d < bd) { bd = d; best = x; } }
+        return best;
+    }
+
     /// <summary>종단뷰 안의 한 점을 찍어 그 측점(우리 측점)을 받는다.</summary>
     private static double? PickStationInProfile(Document doc, RouteData route, Built b, string prompt)
     {
@@ -1323,9 +1363,11 @@ public sealed class PipeCommands
         var db = doc.Database;
         var route = NeedRoute(doc);
         var b = RouteBuilder.Build(db, route, needProfile: false);
-        double? a = PickStation(doc, b.Ctx.Plan, route, "구간 시작점(평면에서 찍기): ", b.S0, b.S1);
+        // ★[JACK 1201 «구간 공법은 평면뿐 아니라 종단에서도 · 기존 측점을 찍으면 그 측점 · 없는 곳을 찍으면 측점이 추가»]
+        var stations = RouteEngine.Stations(b.Ctx, b.S0, b.S1);
+        double? a = PickSpanEnd(doc, route, b, stations, "구간 시작점(평면 또는 종단뷰에서 찍기): ");
         if (a == null) return;
-        double? e = PickStation(doc, b.Ctx.Plan, route, "구간 끝점: ", b.S0, b.S1);
+        double? e = PickSpanEnd(doc, route, b, stations, "구간 끝점: ");
         if (e == null) return;
         string? k = Keyword(doc, "mkind", "터파기 방식", "O", MethodKeys);
         if (k == null) return;

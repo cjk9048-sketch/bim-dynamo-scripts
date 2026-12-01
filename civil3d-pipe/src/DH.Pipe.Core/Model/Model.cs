@@ -446,6 +446,12 @@ public sealed class Standards
     public double RefDrop(PipeSpec p) => ProfileRef == 2 ? p.Od : ProfileRef == 1 ? p.Od / 2 : 0;
     /// <summary>단면에서 지반을 읽는 반폭 최소(m).</summary>
     public double XsecHalfWidthMin { get; set; } = 6.0;
+    /// <summary>
+    /// ★[JACK 1201 «횡단에서 터파기 범위 밖도 표현 · 폭을 매개변수로»] 횡단면도에 그리는 폭 — 관 중심에서 왼쪽 · 오른쪽(m).
+    /// 이 폭 안의 지반선 · 포장 · 현황을 다 그린다(수량은 그대로 — 걸린 것만 센다). 0 = 터파기 둘레만.
+    /// </summary>
+    public double XsecViewLeft { get; set; } = 10.0;
+    public double XsecViewRight { get; set; } = 10.0;
 
     public double MinCover(PipeSpec p)
     {
@@ -490,6 +496,8 @@ public sealed class RouteData
     public double[]? ProfileSheetScale { get; set; }
 
     public Standards Std { get; set; } = new();
+    /// <summary>사용자가 잡은 토적표 모양(없으면 값이 있는 항목으로 저절로).</summary>
+    public DH.Pipe.Core.Draw.TableDef? XsecTable { get; set; }
     public List<PipeRun> Runs { get; set; } = new();
     public List<MethodSpan> Methods { get; set; } = new();
     public List<StrataPoint> Strata { get; set; } = new();
