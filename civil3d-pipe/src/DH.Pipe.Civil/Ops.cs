@@ -404,7 +404,7 @@ internal static class Ops
     /// ★[JACK 1201 스샷 «한 장에서 구배가 급하면 중간에 축척 바를 다시 넣어 새 종단이 이어서 나오게»]
     /// 한 장의 측점 구간 [ra, rb] 를 표고 범위가 heightM 안에 드는 조각들로 나눈다(측점 간격의 눈금에서만 끊는다). 못 나누면 null.
     /// </summary>
-    private static List<(double A, double B, double Lo, double Hi)>? SplitByRelief(Built b, RouteData route, ProfileLine line, double ra, double rb, double heightM, double roomM, double minLen)
+    private static List<(double A, double B, double Lo, double Hi)>? SplitByRelief(Built b, RouteData route, ProfileLine line, double ra, double rb, double heightM, double roomM, double minLen, int maxPieces)
     {
         var res = new List<(double, double, double, double)>();
         var (l0, h0) = SheetElev(b, route, line, ra, rb, roomM);
@@ -425,7 +425,7 @@ internal static class Ops
                 if (hi - lo > heightM + 1e-6) break;
                 best = t; bl = lo; bh = hi;
             }
-            if (double.IsNaN(best) || res.Count >= 60) return null;
+            if (double.IsNaN(best) || res.Count >= maxPieces) return null;
             // 끝에 너무 짧은 꼬리가 남지 않게 한 눈금 물린다
             if (best < rb - 1e-6 && rb - best < minLen)
             {
@@ -490,9 +490,9 @@ internal static class Ops
                     double heightM = (spaceMm - LabelRoom(ranges[k].A, ranges[k].B)) * v / 1000.0;
                     var (lo, hi) = SheetElev(b, route, line, ranges[k].A, ranges[k].B, room);
                     if (hi - lo <= heightM + 1e-6) { segs.Add((ranges[k].A, ranges[k].B, lo, hi, k, ranges[k].A)); continue; }
-                    if (!split) return false;
+                    if (!split || route.Std.ProfileBreaks <= 0) return false;
                     // 넣은 축척을 지키고 필요한 만큼 끊는다 — 측점 한 간격(종이 20 mm 이상)조차 안 들어갈 때만 못 나눈다
-                    var parts = SplitByRelief(b, route, line, ranges[k].A, ranges[k].B, heightM, room, Math.Max(route.Std.StationInterval > 0 ? route.Std.StationInterval : 20, 0.02 * hs1));
+                    var parts = SplitByRelief(b, route, line, ranges[k].A, ranges[k].B, heightM, room, Math.Max(route.Std.StationInterval > 0 ? route.Std.StationInterval : 20, 0.02 * hs1), Math.Clamp(route.Std.ProfileBreaks, 1, 60) + 1);
                     if (parts == null) return false;
                     // 한 장의 조각들은 같은 높이의 그래프로(위 끝이 나란하게)
                     double hc = parts.Max(p => p.Hi - p.Lo);

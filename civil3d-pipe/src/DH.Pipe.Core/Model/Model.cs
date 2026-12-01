@@ -466,6 +466,11 @@ public sealed class Standards
     public double PlanBandMm { get; set; } = 140;
     /// <summary>종단도 축척을 저절로 정한다(가로 = 한 장에 들어가면 크게 · 아니면 1:1000 / 세로 = 종단 자리에 들어가는 가장 큰 그림).</summary>
     public bool ScaleAuto { get; set; }
+    /// <summary>
+    /// ★[JACK 1201 스샷 «너무 과하게 종단이 잘림 — 조정하는 매개변수»] 표고 차가 커서 한 장에 안 들어갈 때 한 장에서 축을 다시 세워 끊는 곳의 수(최대).
+    /// 이보다 많이 끊어야 하면 끊지 않고 세로 축척을 줄인다. 0 = 안 끊음(늘 축척을 줄임).
+    /// </summary>
+    public int ProfileBreaks { get; set; } = 2;
     /// <summary>종단을 만들 때 지장물(횡단 매설물)을 이격만큼 피해 간다.</summary>
     public bool AvoidObstacles { get; set; } = true;
     /// <summary>종평면도 노트 칸의 글(줄바꿈으로 나눈 줄들).</summary>

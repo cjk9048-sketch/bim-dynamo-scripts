@@ -51,6 +51,7 @@ internal sealed class PipeDemoView : Border
         ["pref"] = (4.0, "PVI 선 — 끌어 고치는 선이 관 하단 · 중심 · 상단 가운데 어디인지(관은 제자리)"),
         ["pvalve"] = (4.0, "밸브 — 종단뷰에서 찍음 · 높은 곳 공기밸브 · 낮은 곳 이토밸브"),
         ["psheet"] = (4.2, "종평면도 — 위 평면 · 아래 종단 · 맨 아래 띠 표를 한 장에"),
+        ["pbreak"] = (4.6, "단차 — 한 장에 안 들어가면 중간에 축을 다시 세움 · 칸의 수 = 끊는 곳(한 장)"),
         ["pplace"] = (4.6, "자리 · 축척 — 찍은 곳에 주황 가이드(A1) · 축척이 작으면 여러 장으로 나뉨"),
     };
 
@@ -384,6 +385,30 @@ internal sealed class PipeDemoView : Border
                 Pl(new[] { new Point(40, 118), new Point(110, 100), new Point(180, 112) }, Teal, 2.2, two);
                 Pl(new[] { new Point(224, 112), new Point(290, 130), new Point(362, 114) }, Teal, 2.2, two);
                 Tx(28, 34, "1:500 — 두 장으로", 10.5, Orange, true, two);
+                break;
+            }
+            case "pbreak":
+            {
+                _cv.Children.Clear();
+                _cv.Children.Add(new Rectangle { Width = W, Height = H, Fill = DhBrand.Card });
+                var red = Fz(0xD9, 0x34, 0x2B);
+                double one = 1 - Seg(t, 2.0, 2.5), two = Seg(t, 2.4, 3.1), three = Seg(t, 3.4, 4.0);
+                // 종단 자리(주황 가이드)
+                Pl(new[] { new Point(40, 34), new Point(360, 34), new Point(360, 186), new Point(40, 186), new Point(40, 34) }, Orange, 2, Seg(t, 0.2, 0.7));
+                // ① 그대로 그리면 위로 넘친다
+                Pl(new[] { new Point(60, 176), new Point(60, 40) }, red, 3, Seg(t, 0.4, 0.9) * one);
+                Pl(new[] { new Point(60, 168), new Point(150, 120), new Point(230, 66), new Point(262, 34) }, Teal, 2.4, Seg(t, 0.7, 1.4) * one);
+                Pl(new[] { new Point(262, 34), new Point(300, 8) }, red, 2.4, Seg(t, 1.2, 1.7) * one, dash: true);
+                Tx(270, 14, "넘침", 10.5, red, true, Seg(t, 1.3, 1.8) * one);
+                // ② 중간에 축을 다시 세워 낮춰 잇는다
+                Pl(new[] { new Point(60, 176), new Point(60, 60) }, red, 3, two);
+                Pl(new[] { new Point(60, 168), new Point(130, 132), new Point(200, 88) }, Teal, 2.4, two);
+                Pl(new[] { new Point(200, 176), new Point(200, 60) }, red, 3, two);
+                Pl(new[] { new Point(200, 168), new Point(270, 122), new Point(340, 84) }, Teal, 2.4, two);
+                Tx(66, 46, "EL 20 ~ 40", 9.5, Dim, false, two);
+                Tx(206, 46, "EL 35 ~ 55", 9.5, Dim, false, two);
+                Tx(150, 16, "축을 다시 세움", 10.5, red, true, two);
+                Tx(206, 150, "더 끊어야 하면 축척을 줄임", 9.5, Dim, false, three);
                 break;
             }
             case "psheet":
