@@ -173,7 +173,11 @@ internal sealed class TrenchSpanWindow : Window
                         var plan = b.Ctx.Plan;
                         _pts = new List<(double, double, double)>();
                         for (int i = 0; i < plan.Pts.Count; i++) _pts.Add((plan.Cum[i], plan.Pts[i].X, plan.Pts[i].Y));
+                        try { _csCode = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(doc.Database).Settings.DrawingSettings.UnitZoneSettings.CoordinateSystemCode ?? ""; }
+                        catch { _csCode = ""; }
                     }
+                    _map.SetBackdrop(null);
+                    LoadBackdrop(route.AlignHandle + "|" + doc.Name);
                     _mapFor = route.AlignHandle + "|" + doc.Name;
                     _sel = -2;
                 }
@@ -322,6 +326,29 @@ internal sealed class TrenchSpanWindow : Window
         var row = new Border { Padding = new Thickness(6, 5, 4, 5), Margin = new Thickness(0, 0, 0, 3), CornerRadius = new CornerRadius(6), Background = Brushes.Transparent, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(0, 0, 0, 1), Child = g, Tag = index, Cursor = System.Windows.Input.Cursors.Hand };
         row.MouseLeftButtonDown += (_, e) => { if (e.OriginalSource is not ComboBox) Select(index, zoom: true); };
         return row;
+    }
+
+    private string _csCode = "";
+
+    /// <summary>화면 밖 그리기 · 시험용.</summary>
+    internal void Backdrop(PipeSat.Backdrop? pic) => _map.SetBackdrop(pic);
+
+    /// <summary>노선 범위의 위성 사진을 받아 노선도 배경에 깐다(받는 동안 창은 그대로 쓸 수 있다).</summary>
+    private async void LoadBackdrop(string forKey)
+    {
+        try
+        {
+            if (_pts.Count < 2) return;
+            double x0 = _pts.Min(p => p.X), x1 = _pts.Max(p => p.X), y0 = _pts.Min(p => p.Y), y1 = _pts.Max(p => p.Y);
+            double pad = Math.Max(150, Math.Max(x1 - x0, y1 - y0) * 0.35);
+            var (lon0, fn, csNote) = PipeSat.Belt(_csCode);
+            var (pic, note) = await PipeSat.Load(x0 - pad, y0 - pad, x1 + pad, y1 + pad, lon0, fn);
+            if (_mapFor != forKey) return;                      // 그사이 다른 노선 · 도면으로 바뀜
+            _map.SetBackdrop(pic);
+            string say = string.Join(" · ", new[] { note, pic != null ? csNote : "" }.Where(s => s.Length > 0));
+            if (say.Length > 0) _state.Text = say;
+        }
+        catch (System.Exception ex) { PipeLog.Line("[위성지도] " + ex.Message); }
     }
 
     private static MethodSpan Find(RouteData r, double from, double to)

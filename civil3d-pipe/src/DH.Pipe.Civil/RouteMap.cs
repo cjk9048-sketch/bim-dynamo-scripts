@@ -28,6 +28,10 @@ internal sealed class RouteMap : FrameworkElement
     private Point _down;
     private bool _drag, _moved;
     private Func<double, string> _sta = s => s.ToString("0.0", CultureInfo.InvariantCulture);
+    private PipeSat.Backdrop? _back;
+
+    /// <summary>배경 위성 사진(없으면 null) — 희미하게 깐다.</summary>
+    internal void SetBackdrop(PipeSat.Backdrop? pic) { _back = pic; InvalidateVisual(); }
 
     /// <summary>노선도에서 구간을 눌렀다(구간 목록의 번호 · 기본 구간 = −1).</summary>
     internal event Action<int>? Picked;
@@ -194,6 +198,19 @@ internal sealed class RouteMap : FrameworkElement
         }
         var f = Frame();
         double s0 = _pts[0].S, s1 = _pts[^1].S;
+
+        // ---- 배경: 위성 사진(희미하게) — 사진의 세 구석(도면 좌표)을 화면으로 옮겨 기울임 · 크기를 맞춘다
+        if (_back is { } bk)
+        {
+            double pw = bk.Image.PixelWidth, ph = bk.Image.PixelHeight;
+            Point tl = ToScreen(f, bk.TL.X, bk.TL.Y), tr = ToScreen(f, bk.TR.X, bk.TR.Y), bl = ToScreen(f, bk.BL.X, bk.BL.Y);
+            var mx = new Matrix((tr.X - tl.X) / pw, (tr.Y - tl.Y) / pw, (bl.X - tl.X) / ph, (bl.Y - tl.Y) / ph, tl.X, tl.Y);
+            dc.PushClip(new RectangleGeometry(new Rect(0, 0, w, h)));
+            dc.PushOpacity(0.42);
+            dc.PushTransform(new MatrixTransform(mx));
+            dc.DrawImage(bk.Image, new Rect(0, 0, pw, ph));
+            dc.Pop(); dc.Pop(); dc.Pop();
+        }
 
         // ---- 고른 구간의 후광 → 노선(진하고 두껍게) → 구간 색
         var sel = _spans.FirstOrDefault(s => s.Index == _sel);

@@ -61,6 +61,7 @@
     <Compile Include="$(GradingSrc)SheetBook\FrameLibrary.cs" Link="Shared\FrameLibrary.cs" />
     <Compile Include="$(GradingSrc)BundleContents.cs" Link="Shared\BundleContents.cs" />
     <Compile Include="$(GradingSrc)..\DH.Grading.Core\SheetBookRules.cs" Link="Shared\SheetBookRules.cs" />
+    <Compile Include="$(GradingSrc)..\DH.Grading.Core\KoreaTm.cs" Link="Shared\KoreaTm.cs" />
     <EmbeddedResource Include="$(GradingSrc)Resources\DohwaLogo.png" Link="Resources\DohwaLogo.png" />
     <EmbeddedResource Include="Resources\ReleaseNotes.txt" LogicalName="DH.Pipe.ReleaseNotes.txt" />
     <EmbeddedResource Include="Resources\ScaleBanner.dwg" LogicalName="DH.Pipe.ScaleBanner.dwg" />

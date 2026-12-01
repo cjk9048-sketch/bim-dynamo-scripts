@@ -151,6 +151,17 @@ internal static class Program
             for (int i = 0; i < c.Plan.Pts.Count; i++) mapPts.Add((c.Plan.Cum[i], c.Plan.Pts[i].X, c.Plan.Pts[i].Y));
             var sw = TrenchSpanWindow.Make(r2, mapPts, 1);
             Shot((FrameworkElement)sw.Content, 1320, 800, Path.Combine(outDir, "span_window.png"), 1.5);
+            // 위성 배경 시험: 시범 노선을 중부원점의 아무 자리(공개 지도 범위)로 옮겨 타일을 받아 깐다
+            if (args.Length > 1 && args[1] == "sat")
+            {
+                var far = mapPts.Select(p => (p.S, p.X + 200000.0, p.Y + 551000.0)).ToList();
+                var sw2 = TrenchSpanWindow.Make(r2, far, 1);
+                double fx0 = far.Min(p => p.Item2), fx1 = far.Max(p => p.Item2), fy0 = far.Min(p => p.Item3), fy1 = far.Max(p => p.Item3), pad = 250;
+                var (pic, note) = Task.Run(() => PipeSat.Load(fx0 - pad, fy0 - pad, fx1 + pad, fy1 + pad, 127, 600000)).GetAwaiter().GetResult();
+                Console.WriteLine("위성 배경: " + (pic == null ? "없음" : $"{pic.Image.PixelWidth}×{pic.Image.PixelHeight}") + " " + note);
+                sw2.Backdrop(pic);
+                Shot((FrameworkElement)sw2.Content, 1320, 800, Path.Combine(outDir, "span_window_sat.png"), 1.5);
+            }
         }
 
         // ---------------------------------------------------------------- ①-2 지층 창(보링공 표 · 기둥 미리보기)
