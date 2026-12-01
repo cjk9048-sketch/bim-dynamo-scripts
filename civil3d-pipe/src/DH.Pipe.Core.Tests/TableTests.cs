@@ -84,7 +84,7 @@ public class TableTests
     public void 항목_목록은_합집합이고_합계는_낱개의_합이다()
     {
         var items = TableItems.All(5);
-        Assert.True(items.Count >= 50);
+        Assert.True(items.Count >= 100);
         Assert.Equal(items.Count, items.Select(i => i.Key).Distinct().Count());
         Assert.All(items, i => Assert.False(string.IsNullOrWhiteSpace(i.Name)));
         var r = SectionBuilder.Build(In());
@@ -94,6 +94,27 @@ public class TableTests
         Assert.Equal(r.ExcTotal, TableItems.Number(r, TableItems.SumDry) + TableItems.Number(r, TableItems.SumWet), 9);
         Assert.Equal(r.ExcTotal, TableItems.Number(r, TableItems.SumLe) + TableItems.Number(r, TableItems.SumGt), 9);
         Assert.Equal(r.ExcTotal - r.A(Q.Upper), TableItems.Number(r, TableItems.Surplus), 9);
+        // 지층 × 육상/수중 · 깊이 × 육상/수중 · 지층 × 깊이 합도 전체와 같다
+        double rw = 0, dw = 0, rd = 0;
+        for (int k = 0; k < Q.RockCount; k++) foreach (bool w in new[] { false, true }) rw += TableItems.Number(r, TableItems.Rw(k, w));
+        foreach (bool dp in new[] { false, true }) foreach (bool w in new[] { false, true }) dw += TableItems.Number(r, TableItems.Dw(dp, w));
+        for (int k = 0; k < Q.RockCount; k++) foreach (bool dp in new[] { false, true }) rd += TableItems.Number(r, TableItems.Rd(k, dp));
+        Assert.Equal(r.ExcTotal, rw, 9);
+        Assert.Equal(r.ExcTotal, dw, 9);
+        Assert.Equal(r.ExcTotal, rd, 9);
+        Assert.Equal(r.ExcTotal, TableItems.Number(r, TableItems.SumRock + "SOIL") + TableItems.Number(r, TableItems.SumRockAll), 9);
+        Assert.Equal(10.0, TableItems.Number(r, TableItems.GhL), 6);
+        Assert.Equal(8.3, TableItems.Number(r, TableItems.Crown), 6);
+        Assert.Equal("비포장 구간", TableItems.Value(r, TableItems.Surface));
+        Assert.Equal("1", TableItems.Value(r, TableItems.Tape));
+        // 양식마다 모든 열쇠가 항목 목록에 있다(빠지는 줄 없음)
+        for (int pi = 0; pi < TableDef.Presets.Length; pi++)
+        {
+            var pt = TableDef.Preset(pi, 5);
+            Assert.Equal(TableDef.Presets[pi].Keys.Length, pt.Rows.Count);
+            Assert.Equal(3, pt.Cols);
+        }
+        Assert.Equal("모래부설", TableDef.Auto(new[] { Q.Bed }, 5).Rows[1][0].Text);
         // 저절로 만든 표 = «측 점» + 항목마다 한 줄
         var auto = TableDef.Auto(new[] { Q.Bed, Q.Curb }, 5);
         Assert.Equal(3, auto.Rows.Count);
