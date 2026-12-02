@@ -371,6 +371,27 @@ internal static class ProfileMarks
                     var pipeRows = Merge(sv => { var pp = route.PipeAt(sv); return $"D{pp.Dn}({pp.Material})"; }, route.Runs.SelectMany(r => new[] { r.StaFrom, r.StaTo }));
                     var methodRows = Merge(sv => { var mm = route.MethodAt(sv); return MethodSpan.NameOf(mm.Kind) + (mm.TrenchType.Length > 0 ? "(" + mm.TrenchType + ")" : ""); },
                         route.Methods.SelectMany(mm => new[] { mm.StaFrom, mm.StaTo }));
+                    // ★[JACK 1202 스샷 «OPEN CUT · 조립식 간이 흙막이처럼 겹치면 작은 구간은 지시선으로 빼서 — 떡지지 않게»]
+                    //   글(이름 · L=)이 그 구간의 치수선 안에 안 들어가면 치수선 가운데에서 지시선을 위로 올려 선반 위에 «이름  L=…M» 을 적는다.
+                    //   선반은 두 줄(관경 · 공법) 위쪽에 놓고, 서로 겹치면 한 단씩 올린다. 오른쪽으로 뻗되 그림 끝을 넘으면 왼쪽으로.
+                    var shelves = new List<(double X0, double X1, int Level)>();
+                    double xLimA = 0, xLimB = 0, yLim = 0;
+                    pv.FindXYAtStationAndElevation(b.StaBase + msA, pv.ElevationMin, ref xLimA, ref yLim);
+                    pv.FindXYAtStationAndElevation(b.StaBase + msB, pv.ElevationMin, ref xLimB, ref yLim);
+                    double shelfBase = yBot + 20.5 * f;
+                    void Leader(double mx, double yd, string text)
+                    {
+                        double w = DH.Pipe.Core.Draw.DrawList.TextWidth(text, 2.5 * f) + 2 * f;
+                        bool left = mx + w > xLimB && mx - w >= xLimA;
+                        double x0 = left ? mx - w : mx, x1 = left ? mx : mx + w;
+                        int lv = 0;
+                        while (shelves.Any(q => q.Level == lv && q.X0 < x1 + 2 * f && q.X1 > x0 - 2 * f)) lv++;
+                        shelves.Add((x0, x1, lv));
+                        double ys = shelfBase + lv * 4.2 * f;
+                        Put(new Line(new Point3d(mx, yd, 0), new Point3d(mx, ys, 0)), lineLay, 1);
+                        Put(new Line(new Point3d(x0, ys, 0), new Point3d(x1, ys, 0)), lineLay, 1);
+                        Text(new Point3d(left ? x1 - 1 * f : x0 + 1 * f, ys + 2.0 * f, 0), text, 0, left ? TextHorizontalMode.TextRight : TextHorizontalMode.TextLeft, 7, 2.5);
+                    }
                     void Row(List<(double A, double B, string Name)> spans, double yd)
                     {
                         foreach (var (sA, sB, name) in spans)
@@ -393,8 +414,14 @@ internal static class ProfileMarks
                             }
                             // 글은 이 조각의 가운데에(구간이 여러 장 · 조각에 걸치면 조각마다 적힌다) — 좁으면 이름만
                             double mx = (xa + xb2) / 2;
-                            Text(new Point3d(mx, yd + 2.3 * f, 0), name.ToUpperInvariant(), 0, TextHorizontalMode.TextCenter, 7, 2.5);
-                            if (xb2 - xa > 14 * f) Text(new Point3d(mx, yd - 2.3 * f, 0), $"L={sB - sA:0.00}M", 0, TextHorizontalMode.TextCenter, 7, 2.5);
+                            string nameText = name.ToUpperInvariant(), lenText = $"L={sB - sA:0.00}M";
+                            double need = Math.Max(DH.Pipe.Core.Draw.DrawList.TextWidth(nameText, 2.5 * f), DH.Pipe.Core.Draw.DrawList.TextWidth(lenText, 2.5 * f)) + 1.5 * f;
+                            if (xb2 - xa >= need)
+                            {
+                                Text(new Point3d(mx, yd + 2.3 * f, 0), nameText, 0, TextHorizontalMode.TextCenter, 7, 2.5);
+                                Text(new Point3d(mx, yd - 2.3 * f, 0), lenText, 0, TextHorizontalMode.TextCenter, 7, 2.5);
+                            }
+                            else Leader(mx, yd, nameText + "  " + lenText);
                         }
                     }
                     Row(pipeRows, yBot + 13.2 * f);
