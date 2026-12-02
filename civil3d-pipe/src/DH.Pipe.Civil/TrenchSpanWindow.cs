@@ -91,6 +91,12 @@ internal sealed class TrenchSpanWindow : Window
     private readonly StackPanel _rows = new();
     private readonly WrapPanel _legend = new();
     private readonly RouteMap _map = new();
+    /// <summary>3D 노선도(땅 · 터파기 · 관) — 자료가 있으면 이것을 보이고, 없으면(원지반 없음 등) 평면 노선도를 보인다.</summary>
+    private readonly Trench3DView _view3 = new();
+    private List<DH.Pipe.Core.Draw.TrenchSlice> _slices = new();
+    private string _slicesFor = "";
+    private bool _flat;
+    private Button? _modeBtn;
     private readonly TextBlock _state = new() { Foreground = PipeUi.Sub, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _total = PipeUi.Note("");
     /// <summary>작성기에서 만든 횡단들(올리거나 누르면 작은 미리보기).</summary>
@@ -207,13 +213,19 @@ internal sealed class TrenchSpanWindow : Window
         var legendCard = PipeUi.CardOf("범례", _legend, new Thickness(0, 8, 0, 0));
         DockPanel.SetDock(legendCard, Dock.Bottom);
         right.Children.Add(legendCard);
-        var fit = PipeUi.Btn("전체 보기", "노선도를 창에 맞춤", () => _map.Fit());
-        fit.HorizontalAlignment = HorizontalAlignment.Right; fit.VerticalAlignment = VerticalAlignment.Top; fit.Margin = new Thickness(0, 10, 10, 0);
+        var fit = PipeUi.Btn("전체 보기", "노선도를 창에 맞춤", () => { _map.Fit(); _view3.Fit(); });
+        _modeBtn = PipeUi.Btn("평면", "3D 노선도 ↔ 평면 노선도", () => { _flat = !_flat; ShowMode(); });
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 4, 0) };
+        tools.Children.Add(_modeBtn);
+        tools.Children.Add(fit);
         var mapBox = new Grid();
         mapBox.Children.Add(PipeUi.Frame(_map));
-        mapBox.Children.Add(fit);
+        mapBox.Children.Add(PipeUi.Frame(_view3));
+        mapBox.Children.Add(tools);
         right.Children.Add(mapBox);
         _map.Picked += i => Select(i, zoom: false);
+        _view3.Picked += i => Select(i, zoom: false);
+        ShowMode();
 
         // 세로로 나뉜 곳은 끌어서 조절한다(JACK 1202)
         var root = new Grid();
@@ -295,9 +307,26 @@ internal sealed class TrenchSpanWindow : Window
                         catch { _csCode = ""; }
                     }
                     _map.SetBackdrop(null);
+                    _view3.SetBackdrop(null);
                     LoadBackdrop(route.AlignHandle + "|" + doc.Name);
                     _mapFor = route.AlignHandle + "|" + doc.Name;
                     _sel = -2;
+                }
+            }
+            // 3D 노선도의 자료: 노선 자료가 바뀌었을 때만 다시 만든다(측점마다 단면을 돌리므로)
+            if (doc != null && route != null)
+            {
+                string sig = route.AlignHandle + "|" + doc.Name + "|" + System.Text.Json.JsonSerializer.Serialize(route).GetHashCode();
+                if (sig != _slicesFor)
+                {
+                    using (doc.LockDocument())
+                    {
+                        Built b3;
+                        try { b3 = RouteBuilder.Build(doc.Database, route, needProfile: true); }
+                        catch { b3 = RouteBuilder.Build(doc.Database, route, needProfile: false); }
+                        _slices = DH.Pipe.Core.Draw.Trench3D.Build(b3.Ctx);
+                    }
+                    _slicesFor = sig;
                 }
             }
         }
@@ -312,9 +341,9 @@ internal sealed class TrenchSpanWindow : Window
     }
 
     /// <summary>화면 밖 그리기 · 시험용(Civil 없이) — 노선 자료와 평면 꼭짓점을 직접 준다.</summary>
-    internal static TrenchSpanWindow Make(RouteData route, List<(double S, double X, double Y)> pts, int select = -2)
+    internal static TrenchSpanWindow Make(RouteData route, List<(double S, double X, double Y)> pts, int select = -2, List<DH.Pipe.Core.Draw.TrenchSlice>? slices = null)
     {
-        var w = new TrenchSpanWindow { _pts = pts, _sel = select };
+        var w = new TrenchSpanWindow { _pts = pts, _sel = select, _slices = slices ?? new() };
         w.Fill(route);
         return w;
     }
@@ -366,6 +395,9 @@ internal sealed class TrenchSpanWindow : Window
             }
             if (s1 - at > 0.01) _spans.Add(new MapSpan { From = at, To = s1, Color = PipeUi.BaseColor, Label = baseLabel });
             _map.Set(_pts, _spans, Sta, keepView: sameRoute);
+            var spansNow = _spans;
+            _view3.Set(_slices, i => spansNow.FirstOrDefault(s => s.Index == i)?.Color ?? PipeUi.BaseColor, keepView: sameRoute);
+            ShowMode();
 
             // ---- 목록
             _rows.Children.Clear();
@@ -483,7 +515,17 @@ internal sealed class TrenchSpanWindow : Window
     private string _csCode = "";
 
     /// <summary>화면 밖 그리기 · 시험용.</summary>
-    internal void Backdrop(PipeSat.Backdrop? pic) => _map.SetBackdrop(pic);
+    internal void Backdrop(PipeSat.Backdrop? pic) { _map.SetBackdrop(pic); _view3.SetBackdrop(pic); }
+
+    /// <summary>3D 노선도를 보일지 평면 노선도를 보일지 — 3D 자료(땅)가 없으면 평면.</summary>
+    private void ShowMode()
+    {
+        bool can3 = _slices.Count(s => s.Ground.Count >= 2) >= 2;
+        bool show3 = can3 && !_flat;
+        _view3.Visibility = show3 ? Visibility.Visible : Visibility.Collapsed;
+        _map.Visibility = show3 ? Visibility.Collapsed : Visibility.Visible;
+        if (_modeBtn != null) { _modeBtn.Content = show3 ? "평면" : "3D"; _modeBtn.IsEnabled = can3; }
+    }
 
     /// <summary>노선 범위의 위성 사진을 받아 노선도 배경에 깐다(받는 동안 창은 그대로 쓸 수 있다).</summary>
     private async void LoadBackdrop(string forKey)
@@ -497,6 +539,7 @@ internal sealed class TrenchSpanWindow : Window
             var (pic, note) = await PipeSat.Load(x0 - pad, y0 - pad, x1 + pad, y1 + pad, lon0, fn);
             if (_mapFor != forKey) return;                      // 그사이 다른 노선 · 도면으로 바뀜
             _map.SetBackdrop(pic);
+            _view3.SetBackdrop(pic);
             string say = string.Join(" · ", new[] { note, pic != null ? csNote : "" }.Where(s => s.Length > 0));
             if (say.Length > 0) _state.Text = say;
         }
@@ -512,6 +555,7 @@ internal sealed class TrenchSpanWindow : Window
         foreach (var c in _rows.Children)
             if (c is Border b && b.Tag is int i) b.Background = i == _sel ? PipeUi.Tint : Brushes.Transparent;
         _map.Select(_sel);
+        _view3.Select(_sel);
     }
 
     /// <summary>구간을 고른다 — 목록 · 노선도에 표시하고, zoom 이면 도면을 그 구간으로 옮겨 굵은 선으로 보인다.</summary>

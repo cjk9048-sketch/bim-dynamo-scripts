@@ -150,7 +150,12 @@ internal static class Program
             r2.ApplyTrenchTypes();
             var mapPts = new List<(double S, double X, double Y)>();
             for (int i = 0; i < c.Plan.Pts.Count; i++) mapPts.Add((c.Plan.Cum[i], c.Plan.Pts[i].X, c.Plan.Pts[i].Y));
-            var sw = TrenchSpanWindow.Make(r2, mapPts, 1);
+            var c3 = new DH.Pipe.Core.Quantity.RouteContext { Route = r2, Plan = c.Plan, Tin = c.Tin, Profile = c.Profile, Zones = c.Zones, Curbs = c.Curbs, Features = c.Features, Strata = c.Strata };
+            var slices3 = DH.Pipe.Core.Draw.Trench3D.Build(c3);
+            Console.WriteLine($"3D 장 {slices3.Count} · 터파기 {slices3.Count(q => q.Trench.Count >= 3)} · 땅 {slices3.Count(q => q.Ground.Count >= 2)}");
+            var sw3 = TrenchSpanWindow.Make(r2, mapPts, -2, slices3);
+            Shot((FrameworkElement)sw3.Content, 1320, 800, Path.Combine(outDir, "span_window_3d_all.png"), 1.5);
+            var sw = TrenchSpanWindow.Make(r2, mapPts, 1, slices3);
             Shot((FrameworkElement)sw.Content, 1320, 800, Path.Combine(outDir, "span_window.png"), 1.5);
             // 위성 배경 시험: 시범 노선을 중부원점의 아무 자리(공개 지도 범위)로 옮겨 타일을 받아 깐다
             if (args.Length > 1 && args[1] == "sat")

@@ -1,0 +1,146 @@
+using DH.Pipe.Core.Geom;
+using DH.Pipe.Core.Model;
+using DH.Pipe.Core.Quantity;
+using DH.Pipe.Core.Section;
+
+namespace DH.Pipe.Core.Draw;
+
+/// <summary>노선을 따라 자른 한 장(3D 노선도의 뼈대) — 땅 · 터파기 · 관의 단면을 평면 자리와 함께 담는다.</summary>
+public sealed class TrenchSlice
+{
+    public double Sta { get; set; }
+    /// <summary>관 중심선의 평면 자리.</summary>
+    public double X { get; set; }
+    public double Y { get; set; }
+    /// <summary>진행 방향의 오른쪽(단위 벡터) — 단면의 가로(+)가 이 방향이다.</summary>
+    public double Rx { get; set; }
+    public double Ry { get; set; }
+    /// <summary>땅(가로, 표고) — 왼쪽에서 오른쪽으로. 원지반이 없는 곳은 뺀다.</summary>
+    public List<P2> Ground { get; set; } = new();
+    /// <summary>터파기 선(가로, 표고) — 왼쪽 위에서 바닥을 지나 오른쪽 위까지. 단면을 못 만든 곳은 비어 있다.</summary>
+    public List<P2> Trench { get; set; } = new();
+    /// <summary>관(가로 · 중심 표고 · 반지름). 없으면 반지름 0.</summary>
+    public double PipeX { get; set; }
+    public double PipeZ { get; set; }
+    public double PipeR { get; set; }
+    public MethodKind Kind { get; set; }
+    /// <summary>구간 목록의 번호(전체 구간 기본 = −1).</summary>
+    public int Span { get; set; } = -1;
+    /// <summary>흙막이(수직 벽)인가 — 벽을 판으로 덧그린다.</summary>
+    public bool Shore { get; set; }
+}
+
+/// <summary>
+/// ★[JACK 1202 «노선도에 터파기 예상 구역을 · 에어로사이트처럼 3D로»] 3D 노선도의 자료를 만든다(그리기는 화면 쪽).
+/// 측점마다(촘촘히 · 구간 경계는 앞뒤 따로) 단면 엔진을 돌려 터파기 선을 얻고, 땅은 원지반에서 넓게 읽는다.
+/// </summary>
+public static class Trench3D
+{
+    /// <param name="step">장 사이 간격의 한도(m).</param>
+    /// <param name="half">땅을 읽는 반폭(m) — 관 중심에서 좌우.</param>
+    /// <param name="cols">땅을 읽는 칸 수(한쪽).</param>
+    public static List<TrenchSlice> Build(RouteContext c, double step = 10, double half = 30, int cols = 10)
+    {
+        var res = new List<TrenchSlice>();
+        var route = c.Route;
+        double len = c.Plan.Length;
+        if (len < 0.5) return res;
+
+        // 장을 세울 측점: 간격 측점 + 굽은 점 + 촘촘한 채움 + 구간 경계(앞 · 뒤 두 장)
+        var stas = new SortedSet<double>();
+        foreach (double s in RouteEngine.Stations(c, 0, len)) stas.Add(Math.Round(s, 3));
+        var cuts = new HashSet<double>();
+        foreach (var m in route.Methods)
+            foreach (double s in new[] { m.StaFrom, m.StaTo })
+                if (s > 0.01 && s < len - 0.01) { stas.Add(Math.Round(s, 3)); cuts.Add(Math.Round(s, 3)); }
+        var list = stas.ToList();
+        for (int i = 0; i + 1 < list.Count; i++)
+        {
+            double a = list[i], b = list[i + 1];
+            int n = (int)Math.Ceiling((b - a) / Math.Max(1, step));
+            for (int k = 1; k < n; k++) stas.Add(Math.Round(a + (b - a) * k / n, 3));
+        }
+
+        foreach (double s in stas)
+        {
+            if (cuts.Contains(s)) { res.Add(At(c, s, -1, half, cols)); res.Add(At(c, s, +1, half, cols)); }
+            else res.Add(At(c, s, 0, half, cols));
+        }
+        return res;
+    }
+
+    private static TrenchSlice At(RouteContext c, double sta, int side, double half, int cols)
+    {
+        var route = c.Route;
+        var p = c.Plan.PointAt(sta);
+        var right = c.Plan.RightAt(sta);
+        var m = route.MethodAt(sta, side);
+        var sl = new TrenchSlice
+        {
+            Sta = sta, X = p.X, Y = p.Y, Rx = right.X, Ry = right.Y, Kind = m.Kind, Span = route.Methods.IndexOf(m),
+            Shore = m.Kind is MethodKind.ShoreSk or MethodKind.ShoreTs or MethodKind.HPile or MethodKind.SheetPile,
+        };
+        // 땅: 원지반에서 넓게(없는 곳은 건너뜀)
+        for (int k = -cols; k <= cols; k++)
+        {
+            double d = half * k / cols;
+            if (c.Tin.TryElevation(p.X + right.X * d, p.Y + right.Y * d, out double z)) sl.Ground.Add(new P2(d, z));
+        }
+        // 터파기 · 관: 단면 엔진(종단이 없거나 원지반 밖이면 비어 있다)
+        try
+        {
+            var r = RouteEngine.SectionAt(c, sta, side);
+            if (r.Ok)
+            {
+                var t = r.Lines.FirstOrDefault(l => l.Key == "TRENCH");
+                if (t != null && t.Pts.Count >= 3) sl.Trench = t.Pts.Select(q => new P2(q.X, q.Y)).ToList();
+                var pipe = r.Circles.FirstOrDefault(q => q.Key == "PIPE");
+                if (pipe != null) { sl.PipeX = pipe.X; sl.PipeZ = pipe.Z; sl.PipeR = pipe.R; }
+                // 터파기 둘레의 땅은 단면이 읽은 것을 쓴다(터파기 위 끝과 딱 맞게)
+                var g = r.Lines.FirstOrDefault(l => l.Key == "GROUND");
+                if (g != null && g.Pts.Count >= 2)
+                {
+                    double x0 = g.Pts[0].X, x1 = g.Pts[^1].X;
+                    sl.Ground = sl.Ground.Where(q => q.X < x0 - 0.05 || q.X > x1 + 0.05).Concat(g.Pts.Select(q => new P2(q.X, q.Y))).OrderBy(q => q.X).ToList();
+                }
+            }
+        }
+        catch { /* 그 장은 땅만 */ }
+        return sl;
+    }
+
+    /// <summary>꺾은선 위의 표고(가로 x 에서) — 범위 밖은 끝 값.</summary>
+    public static double ZAt(List<P2> line, double x)
+    {
+        if (line.Count == 0) return 0;
+        if (x <= line[0].X) return line[0].Y;
+        for (int i = 0; i + 1 < line.Count; i++)
+            if (x <= line[i + 1].X)
+            {
+                double d = line[i + 1].X - line[i].X;
+                return d < 1e-9 ? line[i].Y : line[i].Y + (line[i + 1].Y - line[i].Y) * (x - line[i].X) / d;
+            }
+        return line[^1].Y;
+    }
+
+    /// <summary>꺾은선을 길이 비율로 n 점에 다시 놓는다(장마다 점 수가 달라도 면으로 이을 수 있게).</summary>
+    public static List<P2> Resample(List<P2> line, int n)
+    {
+        var res = new List<P2>(n);
+        if (line.Count == 0) return res;
+        var cum = new double[line.Count];
+        for (int i = 1; i < line.Count; i++) cum[i] = cum[i - 1] + Math.Sqrt(Math.Pow(line[i].X - line[i - 1].X, 2) + Math.Pow(line[i].Y - line[i - 1].Y, 2));
+        double total = cum[^1];
+        int seg = 0;
+        for (int k = 0; k < n; k++)
+        {
+            double s = total * k / Math.Max(1, n - 1);
+            while (seg + 2 < line.Count && cum[seg + 1] < s) seg++;
+            double d = cum[Math.Min(seg + 1, line.Count - 1)] - cum[seg];
+            double t = d < 1e-9 ? 0 : Math.Clamp((s - cum[seg]) / d, 0, 1);
+            var a = line[seg]; var b = line[Math.Min(seg + 1, line.Count - 1)];
+            res.Add(new P2(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t));
+        }
+        return res;
+    }
+}
