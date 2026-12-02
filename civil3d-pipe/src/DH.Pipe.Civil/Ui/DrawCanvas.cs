@@ -52,6 +52,7 @@ internal sealed class DrawCanvas : FrameworkElement
         [Lay.Text] = PipeUi.InkColor, [Lay.Leader] = PipeUi.InkColor, [Lay.Dim] = Color.FromRgb(0x8F, 0xC8, 0xF4), [Lay.Title] = PipeUi.AccentColor,
         [Lay.Hatch] = Color.FromRgb(0x7C, 0x80, 0x84), [Lay.Pave] = Color.FromRgb(0x6C, 0x70, 0x74), [Lay.Strata] = Color.FromRgb(0xA0, 0xA6, 0xAB),
         [Lay.Warn] = Color.FromRgb(0xFF, 0x8A, 0x7C), [TrenchSketch.Steel] = Color.FromRgb(0x3A, 0x44, 0x54),
+        [Lay.Table] = Color.FromRgb(0x3F, 0xE0, 0x8A), [Lay.TableText] = Color.FromRgb(0x7F, 0xE3, 0xB4), [Lay.PoleText] = Color.FromRgb(0x7F, 0xE3, 0xB4), [Lay.TableLine] = Color.FromRgb(0xD8, 0x6A, 0x60),
     };
 
     private (Color C, bool Dash) StyleOf(string layer)

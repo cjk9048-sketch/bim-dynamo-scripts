@@ -245,8 +245,8 @@ public static class SectionDrawing
         // ---- 토적표(미리보기 창은 표 없이 단면만 크게 — 그때는 측점 · 높이를 왼쪽에 적는다)
         if (table)
         {
-            if (layout != null) Table(d, layout, r, xb + 10 * f, gcl, f);
-            else SampleTable(d, r, tableKeys, depthLimit, xb + 10 * f, gcl, f);
+            // 표를 따로 잡지 않았으면 샘플 꼴(중분류를 묶은 70 × 44 표 + 이 노선에 값이 있는 그 밖의 항목)
+            Table(d, layout ?? TableDef.Sample(tableKeys, depthLimit), r, xb + 10 * f, gcl, f, depthLimit);
         }
         else
         {
@@ -267,128 +267,64 @@ public static class SectionDrawing
     private static string LayerSig(SectionResult r)
         => string.Join("|", r.Layers.GroupBy(q => q.Name).Select(g => g.First()).OrderBy(q => q.Top).Select(q => $"{q.Name}:{q.Thk:0.###}"));
 
-    /// <summary>샘플 표가 이미 담는 항목 — 이 밖의 값(보호공 · 추진 · 흙막이 · 부대공 · 포장 파취 넓이)은 표 아래에 줄을 더해 적는다.</summary>
-    private static bool InSample(string k) => k.StartsWith("EXC.") || k is Q.Upper or Q.Zone or Q.Bed or Q.Subbase or Q.CutAsp or Q.CutCon or Q.CutBlk;
-
     /// <summary>
-    /// 샘플 꼴 토적표(참고 과업 A 의 표 블록에서 잰 값 · 종이 mm): 70 × 44 · 줄 4.4 · 글 2.2.
-    ///   왼쪽 = 지반고 · 관저고 · 계획고 · 터파기(육상) 토사 · 풍화암 · 연암 · 터파기(수중) 토사 · 풍화암 · 연암
-    ///   오른쪽 = 되메우기 관상부 · 관주위 · 파취 및 복구 A.S.P · CON'C · 덧씌우기 · 보도블럭 · 모래부설 · 보조기층 · 동상방지층
-    /// 넓이는 0 이어도 «0.00» · 폭(m)은 없으면 빈칸(샘플 그대로). 보통암 · 경암은 연암 줄에 합친다.
-    /// 이 노선에 값이 있는 그 밖의 항목은 표 아래에 두 칸씩 줄을 더한다.
+    /// 토적표 한 개 — 왼쪽 위 = (x0, top). 모양(열 · 줄 · 칸 · 묶음)은 <see cref="TableDef"/> 그대로.
+    /// 테두리 = 토적표 · 안쪽 줄 = 토적표선(묶인 칸 안의 줄은 안 그린다) · 글 = 토적표문자.
+    /// 글 칸은 가운데(줄바꿈이 있으면 여러 줄) · 값 칸은 오른쪽 맞춤 — 칸마다 맞춤을 따로 정할 수 있다.
     /// </summary>
-    public static void SampleTable(DrawList d, SectionResult r, IReadOnlyList<string> tableKeys, double depthLimit, double x0, double top, double f)
-    {
-        const double RH = 4.4, TH = 2.2;
-        var extra = tableKeys.Where(k => !InSample(k)).ToList();
-        int more = (extra.Count + 1) / 2;
-        double hgt = 44 + more * RH;
-        double X(double mm) => x0 + mm * f;
-        double Y(double mm) => top - mm * f;
-        void HL(double a, double b, double y) => d.Line(Lay.TableLine, X(a), Y(y), X(b), Y(y));
-        void VL(double x, double a, double b) => d.Line(Lay.TableLine, X(x), Y(a), X(x), Y(b));
-        // 글: 칸 [a, b] 의 가운데 · 줄 번호 row(0 = 제목 줄) 의 가운데(rows 줄에 걸치면 그 가운데)
-        void Name(double a, double b, double row, string t) => d.Text(Lay.TableText, X(0.5 * (a + b)), Y(row * RH + 0.5 * RH + 0.5 * TH), TH * f, t, 1);
-        void Val(double right, int row, string v, string unit)
-        {
-            if (v.Length > 0) d.Text(Lay.TableText, X(right - 4.6), Y(row * RH + 0.5 * RH + 0.5 * TH), TH * f, v, 2);
-            d.Text(Lay.TableText, X(right - 4.0), Y(row * RH + 0.5 * RH + 0.5 * TH), TH * f, unit);
-        }
-        string Ar(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
-        string Ln(double v) => v > 0.004 ? v.ToString("0.00", CultureInfo.InvariantCulture) : "";
-
-        d.Rect(Lay.Table, X(0), Y(hgt), X(70), Y(0));
-        HL(0, 70, 4.4); HL(0, 35, 8.8); HL(46, 70, 8.8); HL(0, 70, 13.2); HL(0, 35, 17.6); HL(46, 70, 17.6);
-        HL(11, 35, 22); HL(46, 70, 22); HL(11, 35, 26.4); HL(46, 70, 26.4); HL(0, 70, 30.8); HL(11, 70, 35.2); HL(11, 70, 39.6);
-        VL(22, 4.4, 44); VL(35, 4.4, 44); VL(57, 4.4, 44); VL(46, 4.4, 30.8); VL(11, 17.6, 44);
-
-        // 제목 줄: 측점(왼쪽) · 공법(오른쪽)
-        d.Text(Lay.TableText, X(4.4), Y(0.5 * RH + 0.5 * TH), TH * f, "측 점 : No.   " + r.Label);
-        d.Text(Lay.TableText, X(68.5), Y(0.5 * RH + 0.5 * TH), TH * f, MethodSpan.NameOf(r.Method), 2);
-
-        Name(0, 22, 1, "지   반   고"); Val(35, 1, Ar(r.GroundCl), "m");
-        Name(0, 22, 2, "관   저   고"); Val(35, 2, Ar(r.Invert), "m");
-        Name(0, 22, 3, "계   획   고"); Val(35, 3, "", "m");
-        string[] rock = { "토사", "풍화암", "연암" };
-        for (int w = 0; w < 2; w++)
-        {
-            int r0 = 4 + 3 * w;
-            Name(0, 11, r0 + 0.5, "터 파 기");
-            Name(0, 11, r0 + 1.5, w == 0 ? "(육상)" : "(수중)");
-            for (int k = 0; k < 3; k++)
-            {
-                double v = 0;
-                for (int q = k; q < (k == 2 ? Q.RockCount : k + 1); q++) v += TableItems.Number(r, TableItems.Rw(q, w == 1));
-                Name(11, 22, r0 + k, rock[k]); Val(35, r0 + k, Ar(v), "㎡");
-            }
-        }
-        Name(35, 46, 1.5, "되메우기");
-        Name(46, 57, 1, "관상부"); Val(70, 1, Ar(r.A(Q.Upper)), "㎡");
-        Name(46, 57, 2, "관주위"); Val(70, 2, Ar(r.A(Q.Zone)), "㎡");
-        Name(35, 46, 3.5, "파 취"); Name(35, 46, 4.5, "및"); Name(35, 46, 5.5, "복 구");
-        Name(46, 57, 3, "A.S.P"); Val(70, 3, Ln(r.L(Q.CutAsp)), "m");
-        Name(46, 57, 4, "CON'C"); Val(70, 4, Ln(r.L(Q.CutCon)), "m");
-        Name(46, 57, 5, "덧씌우기"); Val(70, 5, "", "m");
-        Name(46, 57, 6, "보도블럭"); Val(70, 6, Ln(r.L(Q.CutBlk)), "m");
-        Name(35, 57, 7, "모  래  부  설"); Val(70, 7, Ar(r.A(Q.Bed)), "㎡");
-        Name(35, 57, 8, "보  조  기  층"); Val(70, 8, Ar(r.A(Q.Subbase)), "㎡");
-        double frost = 0;
-        foreach (var fl in r.Fills)
-            if (fl.Key.StartsWith("LAY.") && TrenchSketch.LayerTex(fl.Key[4..]) == "FROST")
-                foreach (var poly in fl.Polys)
-                {
-                    double a2 = 0;
-                    for (int i = 0; i < poly.Count; i++) { var p = poly[i]; var q = poly[(i + 1) % poly.Count]; a2 += p.X * q.Y - q.X * p.Y; }
-                    frost += Math.Abs(a2) * 0.5;
-                }
-        Name(35, 57, 9, "동 상 방 지 층"); Val(70, 9, Ar(frost), "㎡");
-
-        // 그 밖의 항목(이 노선에 값이 있는 것): 두 칸씩
-        var names = TableItems.All(depthLimit).ToDictionary(i => i.Key);
-        for (int i = 0; i < extra.Count; i++)
-        {
-            int row = 10 + i / 2;
-            double a = i % 2 == 0 ? 0 : 35;
-            string unit = names.TryGetValue(extra[i], out var it) ? it.Unit : "";
-            string nm = (it?.Name ?? Q.NameOf(extra[i], depthLimit)).Replace("흙막이 높이", "흙막이").Replace(" 포장 파취", " 파취");
-            double v = TableItems.Number(r, extra[i]);
-            Name(a, a + 22, row, nm);
-            Val(a + 35, row, unit == "㎡" ? Ar(v) : Ln(v), unit);
-        }
-        for (int k = 0; k < more; k++)
-        {
-            HL(0, 70, 44 + k * RH);
-            VL(22, 44 + k * RH, 44 + (k + 1) * RH); VL(35, 44 + k * RH, 44 + (k + 1) * RH); VL(57, 44 + k * RH, 44 + (k + 1) * RH);
-        }
-    }
-
-    /// <summary>
-    /// 토적표 한 개 — 왼쪽 위 = (x0, top). 글 칸은 왼쪽 맞춤 · 값 칸은 오른쪽 맞춤.
-    /// 모양(열 · 줄 · 칸)은 <see cref="TableDef"/> 그대로(사용자가 잡은 것 또는 저절로 만든 것).
-    /// </summary>
-    public static void Table(DrawList d, TableDef t, SectionResult r, double x0, double top, double f)
+    public static void Table(DrawList d, TableDef t, SectionResult r, double x0, double top, double f, double depthLimit = 5)
     {
         t = t.Clone(); t.Fix();
-        int n = t.Rows.Count;
+        int n = t.Rows.Count, m = t.Cols;
         if (n == 0) return;
-        double rh = t.RowH * f, w = t.ColW.Sum() * f;
+        var own = t.Owners();
+        double rh = t.RowH * f;
         double th = Math.Min(2.3, t.RowH * 0.5) * f;
-        d.Rect(Lay.Table, x0, top - n * rh, x0 + w, top);
-        double x = x0;
-        for (int c = 0; c < t.Cols - 1; c++) { x += t.ColW[c] * f; d.Line(Lay.Table, x, top - n * rh, x, top); }
-        for (int i = 1; i < n; i++) d.Line(Lay.Table, x0, top - i * rh, x0 + w, top - i * rh);
-        for (int i = 0; i < n; i++)
+        var xs = new double[m + 1];
+        xs[0] = x0;
+        for (int c = 0; c < m; c++) xs[c + 1] = xs[c] + t.ColW[c] * f;
+        double Y(int row) => top - row * rh;
+        d.Rect(Lay.Table, xs[0], Y(n), xs[m], Y(0));
+        // 안쪽 줄: 양쪽 칸의 주인이 다를 때만 — 이어지는 것은 한 선으로
+        for (int i = 1; i < n; i++)
         {
-            double y = top - (i + 1) * rh + (rh - th) * 0.5, cx = x0;
-            for (int c = 0; c < t.Cols; c++)
+            int c0 = -1;
+            for (int c = 0; c <= m; c++)
             {
-                var cell = t.Rows[i][c];
-                double cw = t.ColW[c] * f;
-                if (cell.Key.Length > 0) d.Text(Lay.Text, cx + cw - 1.2 * f, y, th, TableItems.Value(r, cell.Key), 2);
-                else if (cell.Text.Length > 0) d.Text(Lay.Text, cx + 1.5 * f, y, th, cell.Text);
-                cx += cw;
+                bool on = c < m && own[i - 1, c] != own[i, c];
+                if (on && c0 < 0) c0 = c;
+                if (!on && c0 >= 0) { d.Line(Lay.TableLine, xs[c0], Y(i), xs[c], Y(i)); c0 = -1; }
             }
         }
+        for (int c = 1; c < m; c++)
+        {
+            int r0 = -1;
+            for (int i = 0; i <= n; i++)
+            {
+                bool on = i < n && own[i, c - 1] != own[i, c];
+                if (on && r0 < 0) r0 = i;
+                if (!on && r0 >= 0) { d.Line(Lay.TableLine, xs[c], Y(r0), xs[c], Y(i)); r0 = -1; }
+            }
+        }
+        for (int i = 0; i < n; i++)
+            for (int c = 0; c < m; c++)
+            {
+                if (own[i, c] != (i, c)) continue;
+                var cell = t.Rows[i][c];
+                string text = TableItems.CellText(r, cell, depthLimit);
+                if (text.Length == 0) continue;
+                double xa = xs[c], xb = xs[c + cell.ColSpan], ya = Y(i), yb = Y(i + cell.RowSpan);
+                int align = cell.Align >= 0 ? cell.Align : cell.IsValue || (cell.Text.Length == 0 && cell.Unit.Length > 0) ? 2 : 1;
+                string[] lines = text.Replace("\\n", "\n").Split('\n');
+                double pitch = Math.Min(rh, (ya - yb) / lines.Length);
+                double yMid = 0.5 * (ya + yb) + 0.5 * pitch * (lines.Length - 1);
+                for (int k = 0; k < lines.Length; k++)
+                {
+                    double y = yMid - k * pitch - 0.5 * th;
+                    double x = align == 0 ? xa + 1.5 * f : align == 2 ? xb - 1.2 * f : 0.5 * (xa + xb);
+                    d.Text(Lay.TableText, x, y, th, lines[k], align);
+                }
+            }
     }
 
     /// <summary>

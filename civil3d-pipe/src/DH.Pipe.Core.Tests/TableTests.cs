@@ -71,7 +71,7 @@ public class TableTests
         var texts = d.Items.Where(it => it.Kind == DrawKind.Text).Select(it => it.Text).ToList();
         Assert.Contains("흙 파기", texts);
         Assert.Contains(r.ExcTotal.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture), texts);
-        Assert.Equal(8, texts.Count);
+        Assert.Equal(7, texts.Count);                                                   // 빈 값(측점 이름 없음)은 글을 안 만든다
         // 저장 · 되읽기
         var route = new RouteData { XsecTable = t };
         var back = PipeJson.Load<RouteData>(PipeJson.Save(route))!.XsecTable!;
@@ -119,5 +119,66 @@ public class TableTests
         var auto = TableDef.Auto(new[] { Q.Bed, Q.Curb }, 5);
         Assert.Equal(3, auto.Rows.Count);
         Assert.Equal("연석", auto.Rows[2][0].Text);
+    }
+
+    [Fact]
+    public void 수식은_항목_이름으로_셈한다()
+    {
+        var r = SectionBuilder.Build(In());
+        var look = TableItems.Lookup(r, 5);
+        Assert.Equal(r.ExcTotal + r.A(Q.Bed), TableFormula.Eval("[터파기] + [모래부설]", look, out string e1), 9);
+        Assert.Equal("", e1);
+        Assert.Equal(Math.Round(r.ExcTotal * 2 / 3, 1), TableFormula.Eval("round(([터파기] × 2) ÷ 3, 1)", look, out _), 9);
+        Assert.Equal(7, TableFormula.Eval("if([터파기] > 0, max(3, 7), min(3, 7))", look, out _), 9);
+        Assert.Equal(-2.5, TableFormula.Eval("-(1 + 1.5)", look, out _), 9);
+        Assert.True(double.IsNaN(TableFormula.Eval("[없는 값] + 1", look, out string e2)));
+        Assert.Contains("없는 값", e2);
+        Assert.True(double.IsNaN(TableFormula.Eval("(1 + 2", look, out string e3)) && e3.Length > 0);
+        Assert.Equal(new[] { "터파기", "모래부설" }, TableFormula.Names("[터파기] + [모래부설]"));
+    }
+
+    [Fact]
+    public void 묶은_칸은_한_칸으로_그리고_안쪽_줄을_안_그린다()
+    {
+        var r = SectionBuilder.Build(In());
+        var t = new TableDef { ColW = new List<double> { 10, 10, 20 }, RowH = 5 };
+        t.Rows.Add(new() { new() { Text = "터파기\n(육상)", RowSpan = 2 }, new() { Text = "토사" }, new() { Key = TableItems.SumExc, Unit = "㎡", Digits = 2, Zero = "0.00" } });
+        t.Rows.Add(new() { new() { Text = "가려지는 글" }, new() { Text = "합", ColSpan = 2 }, new() { Text = "가려지는 글 2" } });
+        var d = new DrawList();
+        SectionDrawing.Table(d, t, r, 0, 0, 0.1);
+        var texts = d.Items.Where(it => it.Kind == DrawKind.Text).Select(it => it.Text).ToList();
+        Assert.Contains("터파기", texts);
+        Assert.Contains("(육상)", texts);                                               // 줄바꿈 = 두 줄
+        Assert.DoesNotContain("가려지는 글", texts);
+        Assert.DoesNotContain("가려지는 글 2", texts);
+        Assert.Contains(r.ExcTotal.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " ㎡", texts);
+        // 안쪽 줄: 가로 1줄은 묶은 칸(1열)을 건너 1 ~ 4 에만 · 세로 2열 경계는 첫 줄에만
+        var lines = d.Items.Where(it => it.Kind == DrawKind.Line && it.Layer == Lay.TableLine).ToList();
+        Assert.Contains(lines, l => Math.Abs(l.Pts[0].Y + 0.5) < 1e-9 && Math.Abs(l.Pts[1].Y + 0.5) < 1e-9 && Math.Abs(Math.Min(l.Pts[0].X, l.Pts[1].X) - 1.0) < 1e-9 && Math.Abs(Math.Max(l.Pts[0].X, l.Pts[1].X) - 4.0) < 1e-9);
+        Assert.Contains(lines, l => Math.Abs(l.Pts[0].X - 2.0) < 1e-9 && Math.Abs(l.Pts[1].X - 2.0) < 1e-9 && Math.Abs(Math.Abs(l.Pts[0].Y - l.Pts[1].Y) - 0.5) < 1e-9);
+    }
+
+    [Fact]
+    public void 기본_양식은_모두_그려지고_지층이_없으면_지층_칸을_알린다()
+    {
+        var r = SectionBuilder.Build(In());
+        var keys = SectionDrawing.TableKeys(new[] { r });
+        var miss = TableItems.Missing(new[] { r });
+        var all = TableDef.Builtins(keys, 5);
+        Assert.True(all.Count >= 10, "기본 양식 " + all.Count);
+        foreach (var (name, _, make) in all)
+        {
+            var t = make();
+            var d = new DrawList();
+            SectionDrawing.Table(d, t, r, 0, 0, 0.1);
+            Assert.True(d.Items.Count > 4, name);
+            Assert.DoesNotContain(d.Items, it => it.Kind == DrawKind.Text && it.Text.StartsWith("#"));       // 틀린 수식 없음
+        }
+        // 지층 · 지하수위가 없는 단면: 풍화암 · 수중 칸은 «뽑을 수 없음»
+        Assert.NotNull(miss(TableItems.Rw(1, false)));
+        Assert.NotNull(miss(TableItems.Rw(0, true)));
+        Assert.Null(miss(TableItems.SumExc));
+        var sample = TableDef.Sample(keys, 5);
+        Assert.Contains(sample.Rows.SelectMany(q => q), c => TableItems.MissingOf(c, miss, 5) != null);
     }
 }

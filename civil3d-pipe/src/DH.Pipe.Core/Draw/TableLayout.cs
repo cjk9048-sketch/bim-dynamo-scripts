@@ -9,7 +9,25 @@ public sealed class TableCellDef
 {
     public string Text { get; set; } = "";
     public string Key { get; set; } = "";
-    public TableCellDef Clone() => new() { Text = Text, Key = Key };
+    /// <summary>
+    /// ★[JACK 1202 «토적표 만들기를 다시 — 중분류를 묶고 · 수식 계산기 · 양식 저장»]
+    /// 수식(있으면 Key 보다 먼저) — 예 «[터파기 토사 육상] + [터파기 풍화암 육상]». <see cref="TableFormula"/>.
+    /// </summary>
+    public string Formula { get; set; } = "";
+    /// <summary>값 뒤에 붙이는 단위(«m» · «㎡») — 비우면 안 붙인다.</summary>
+    public string Unit { get; set; } = "";
+    /// <summary>소수 자릿수(−1 = 항목의 기본 꼴).</summary>
+    public int Digits { get; set; } = -1;
+    /// <summary>값이 0 일 때 적는 글(«-» · «0.00» · 빈칸).</summary>
+    public string Zero { get; set; } = "-";
+    /// <summary>가로 맞춤: −1 저절로(글 = 가운데 · 값 = 오른쪽) · 0 왼쪽 · 1 가운데 · 2 오른쪽.</summary>
+    public int Align { get; set; } = -1;
+    /// <summary>칸 묶기 — 이 칸이 차지하는 줄 수 · 열 수(1 = 안 묶음). 묶인 자리의 다른 칸은 안 그린다.</summary>
+    public int RowSpan { get; set; } = 1;
+    public int ColSpan { get; set; } = 1;
+    public TableCellDef Clone() => new() { Text = Text, Key = Key, Formula = Formula, Unit = Unit, Digits = Digits, Zero = Zero, Align = Align, RowSpan = RowSpan, ColSpan = ColSpan };
+    /// <summary>값을 내는 칸인가(항목 또는 수식).</summary>
+    public bool IsValue => Key.Length > 0 || Formula.Length > 0;
 }
 
 /// <summary>
@@ -18,13 +36,85 @@ public sealed class TableCellDef
 /// </summary>
 public sealed class TableDef
 {
+    /// <summary>양식 이름(저장한 양식 · 기본 양식에서 온 것이면).</summary>
+    public string Name { get; set; } = "";
     public List<double> ColW { get; set; } = new() { 42, 17 };
     public double RowH { get; set; } = 5;
     public List<List<TableCellDef>> Rows { get; set; } = new();
 
     public int Cols => ColW.Count;
 
-    public TableDef Clone() => new() { ColW = ColW.ToList(), RowH = RowH, Rows = Rows.Select(r => r.Select(c => c.Clone()).ToList()).ToList() };
+    public TableDef Clone() => new() { Name = Name, ColW = ColW.ToList(), RowH = RowH, Rows = Rows.Select(r => r.Select(c => c.Clone()).ToList()).ToList() };
+
+    /// <summary>
+    /// 칸마다 그 자리를 차지한 칸(묶음의 왼쪽 위 칸)의 (줄, 열). 묶음이 표 밖으로 나가거나 겹치면 잘라 맞춘다.
+    /// </summary>
+    public (int R, int C)[,] Owners()
+    {
+        int n = Rows.Count, m = Cols;
+        var own = new (int R, int C)[n, m];
+        var taken = new bool[n, m];
+        for (int i = 0; i < n; i++)
+            for (int c = 0; c < m; c++)
+            {
+                if (taken[i, c]) continue;
+                var cell = Rows[i][c];
+                int rs = Math.Clamp(cell.RowSpan, 1, n - i), cs = Math.Clamp(cell.ColSpan, 1, m - c);
+                // 이미 차지된 칸에 닿으면 거기서 멈춘다
+                for (int k = 1; k < cs; k++) if (taken[i, c + k]) { cs = k; break; }
+                for (int k = 1; k < rs; k++) { bool hit = false; for (int q = 0; q < cs; q++) if (taken[i + k, c + q]) hit = true; if (hit) { rs = k; break; } }
+                cell.RowSpan = rs; cell.ColSpan = cs;
+                for (int a = 0; a < rs; a++) for (int b = 0; b < cs; b++) { taken[i + a, c + b] = true; own[i + a, c + b] = (i, c); }
+            }
+        return own;
+    }
+
+    /// <summary>
+    /// ★[JACK 1202 스샷 «기존 토적표처럼 중분류를 묶은 표»] 샘플 꼴 — 참고 과업 A 관로 횡단면도의 표(70 × 44 mm · 줄 4.4).
+    /// 이 노선에 값이 있는 그 밖의 항목(extraKeys)은 아래에 두 칸씩 더한다.
+    /// </summary>
+    public static TableDef Sample(IReadOnlyList<string> extraKeys, double depthLimit)
+    {
+        var t = new TableDef { Name = "샘플 꼴", ColW = new List<double> { 11, 11, 13, 11, 11, 13 }, RowH = 4.4 };
+        static TableCellDef T(string text, int rs = 1, int cs = 1) => new() { Text = text, RowSpan = rs, ColSpan = cs };
+        static TableCellDef V(string key, string unit, string zero) => new() { Key = key, Unit = unit, Zero = zero, Digits = 2 };
+        static TableCellDef F(string formula, string unit) => new() { Formula = formula, Unit = unit, Zero = "0.00", Digits = 2 };
+        static TableCellDef E() => new();
+        var all = TableItems.All(depthLimit).ToDictionary(i => i.Key);
+        string N(string key) => "[" + all[key].Name + "]";
+        // 연암 줄 = 연암 + 보통암 + 경암(수식의 본보기)
+        string Rock(bool wet) => string.Join(" + ", Enumerable.Range(2, Q.RockCount - 2).Select(k => N(TableItems.Rw(k, wet))));
+        t.Rows.Add(new() { T("측 점 : No.", 1, 2), E(), new() { Key = TableItems.Sta, ColSpan = 2, Align = 0 }, E(), new() { Key = TableItems.Method, ColSpan = 2, Align = 2 }, E() });
+        t.Rows.Add(new() { T("지   반   고", 1, 2), E(), V(TableItems.Gh, "m", "0.00"), T("되메우기", 2), T("관상부"), V(Q.Upper, "㎡", "0.00") });
+        t.Rows.Add(new() { T("관   저   고", 1, 2), E(), V(TableItems.Il, "m", "0.00"), E(), T("관주위"), V(Q.Zone, "㎡", "0.00") });
+        t.Rows.Add(new() { T("계   획   고", 1, 2), E(), new() { Unit = "m", Align = 2 }, T("파 취\n및\n복 구", 4), T("A.S.P"), V(Q.CutAsp, "m", "") });
+        t.Rows.Add(new() { T("터 파 기\n(육상)", 3), T("토사"), V(TableItems.Rw(0, false), "㎡", "0.00"), E(), T("CON'C"), V(Q.CutCon, "m", "") });
+        t.Rows.Add(new() { E(), T("풍화암"), V(TableItems.Rw(1, false), "㎡", "0.00"), E(), T("덧씌우기"), new() { Unit = "m", Align = 2 } });
+        t.Rows.Add(new() { E(), T("연암"), F(Rock(false), "㎡"), E(), T("보도블럭"), V(Q.CutBlk, "m", "") });
+        t.Rows.Add(new() { T("터 파 기\n(수중)", 3), T("토사"), V(TableItems.Rw(0, true), "㎡", "0.00"), T("모  래  부  설", 1, 2), E(), V(Q.Bed, "㎡", "0.00") });
+        t.Rows.Add(new() { E(), T("풍화암"), V(TableItems.Rw(1, true), "㎡", "0.00"), T("보  조  기  층", 1, 2), E(), V(Q.Subbase, "㎡", "0.00") });
+        t.Rows.Add(new() { E(), T("연암"), F(Rock(true), "㎡"), T("동 상 방 지 층", 1, 2), E(), V(TableItems.Frost, "㎡", "0.00") });
+        var extra = extraKeys.Where(k => !InSample(k)).ToList();
+        for (int i = 0; i < extra.Count; i += 2)
+        {
+            var row = new List<TableCellDef>();
+            for (int q = 0; q < 2; q++)
+            {
+                if (i + q >= extra.Count) { row.Add(T("", 1, 2)); row.Add(E()); row.Add(E()); continue; }
+                string k = extra[i + q];
+                all.TryGetValue(k, out var it);
+                string unit = it?.Unit ?? "";
+                row.Add(T((it?.Name ?? Q.NameOf(k, depthLimit)).Replace("흙막이 높이", "흙막이").Replace(" 포장 파취", " 파취"), 1, 2));
+                row.Add(E());
+                row.Add(V(k, unit, unit == "㎡" ? "0.00" : ""));
+            }
+            t.Rows.Add(row);
+        }
+        return t;
+    }
+
+    /// <summary>샘플 표가 이미 담는 항목.</summary>
+    public static bool InSample(string k) => k.StartsWith("EXC.") || k is Q.Upper or Q.Zone or Q.Bed or Q.Subbase or Q.CutAsp or Q.CutCon or Q.CutBlk;
 
     /// <summary>줄마다 칸 수를 열 수에 맞춘다 · 폭 · 높이를 쓸 만한 값으로.</summary>
     public void Fix()
@@ -69,6 +159,25 @@ public sealed class TableDef
             new[] { TableItems.Sta, TableItems.Method, TableItems.Gh, TableItems.GhL, TableItems.GhR, TableItems.Il, Q.Cover, Q.Depth, Q.TopWidth, Q.BotWidth, TableItems.Od, TableItems.Pipes }),
     };
 
+    /// <summary>
+    /// ★[JACK 1202 «기본 양식은 드롭박스에서 고르게 · 샘플 양식을 참고해서 많이»] 기본 양식 전부(이름 · 설명 · 만드는 법).
+    /// </summary>
+    public static List<(string Name, string Tip, Func<TableDef> Make)> Builtins(IReadOnlyList<string> autoKeys, double depthLimit)
+    {
+        var res = new List<(string, string, Func<TableDef>)>
+        {
+            ("샘플 꼴", "참고 과업 A 의 표 — 중분류를 묶은 두 칸짜리(70 × 44 mm)", () => Sample(autoKeys, depthLimit)),
+        };
+        foreach (var (name, tip, make) in TableBook.All(depthLimit)) res.Add((name, tip, make));
+        for (int i = 0; i < Presets.Length; i++)
+        {
+            int k = i;
+            res.Add(("한 줄씩 — " + Presets[k].Name, Presets[k].Tip, () => { var t = Preset(k, depthLimit); t.Name = "한 줄씩 — " + Presets[k].Name; return t; }));
+        }
+        res.Add(("한 줄씩 — 값 있는 항목", "이 노선에 값이 있는 항목만 한 줄씩", () => { var t = Auto(autoKeys, depthLimit); t.Name = "한 줄씩 — 값 있는 항목"; return t; }));
+        return res;
+    }
+
     public static TableDef Preset(int index, double depthLimit)
     {
         var all = TableItems.All(depthLimit).ToDictionary(i => i.Key);
@@ -101,6 +210,26 @@ public static class TableItems
     public const string Pipes = "I.PIPES";
     public const string PipeArea = "I.PIPEAREA";
     public const string Tape = "I.TAPE";
+    // ★[JACK 1202 «뽑아낼 수 있는 모든 값을 목록화 — 더 많은 값이 있는지 검토»] 단면에서 더 뽑을 수 있던 값들
+    public const string StaM = "I.STAM";          // 누가거리(m)
+    public const string PipeCl = "I.PIPECL";      // 관 중심고
+    public const string WidthL = "I.XL";          // 터파기 윗폭 — 관 중심에서 왼쪽
+    public const string WidthR = "I.XR";          // 터파기 윗폭 — 관 중심에서 오른쪽
+    public const string Embed = "I.EMBED";        // 흙막이 근입 깊이
+    public const string ProtT = "I.PROT";         // 관 보호공 두께
+    public const string WaterEl = "I.WATER";      // 지하수위 표고(관 중심 자리)
+    public const string WaterDp = "I.WATERDP";    // 지하수위 깊이(지반에서)
+    public const string WrEl = "I.WR";            // 풍화암선 표고
+    public const string SrEl = "I.SR";            // 연암선 표고
+    public const string PaveT = "I.PAVT";         // 포장 층 두께의 합
+    /// <summary>포장 층 종류별 넓이 · 두께. 종류 = 표층(ASP1) · 기층(ASP2) · 보조기층(GRAVEL) · 콘크리트(CONC) · 블록(BLOCK) · 모래(SAND) · 동상방지층(FROST).</summary>
+    public static string LayA(string tex) => "S.LAY." + tex;
+    public static string LayT(string tex) => "I.THK." + tex;
+    private static readonly (string Tex, string Name)[] LayKinds =
+        { ("ASP1", "표층"), ("ASP2", "기층"), ("GRAVEL", "보조기층(층)"), ("CONC", "콘크리트 포장층"), ("BLOCK", "블록 포장층"), ("SAND", "모래층"), ("FROST", "동상방지층(층)") };
+
+    /// <summary>동상방지층 넓이(포장 층 가운데 이름에 «동상» · «선택»이 든 층).</summary>
+    public const string Frost = "S.FROST";
     public const string SumExc = "S.EXC";
     public const string SumDry = "S.EXC.DRY";
     public const string SumWet = "S.EXC.WET";
@@ -142,6 +271,10 @@ public static class TableItems
             new(Il, "단면", "관저고", "m"), new(Crown, "단면", "관 상단고", "m"), new(Bottom, "단면", "터파기 바닥고", "m"),
             new(Q.Cover, "단면", "토피", "m"), new(Q.Depth, "단면", "터파기고", "m"), new(Q.TopWidth, "단면", "터파기 윗폭", "m"), new(Q.BotWidth, "단면", "터파기 바닥폭", "m"),
             new(Od, "단면", "관 외경", "m"), new(Pipes, "단면", "관 수", "열"), new(PipeArea, "단면", "관 단면적", "㎡"), new(Tape, "단면", "경고 테이프", "줄"),
+            new(StaM, "단면", "누가거리", "m"), new(PipeCl, "단면", "관 중심고", "m"), new(WidthL, "단면", "터파기 윗폭(좌)", "m"), new(WidthR, "단면", "터파기 윗폭(우)", "m"),
+            new(ProtT, "단면", "관 보호공 두께", "m"),
+            new(WaterEl, "지층 · 수위", "지하수위", "m"), new(WaterDp, "지층 · 수위", "지하수위 깊이", "m"), new(WrEl, "지층 · 수위", "풍화암선 표고", "m"), new(SrEl, "지층 · 수위", "연암선 표고", "m"),
+            new(Embed, "가시설", "흙막이 근입 깊이", "m"),
             new(Q.WallL, "가시설", "흙막이 높이(좌)", "m"), new(Q.WallR, "가시설", "흙막이 높이(우)", "m"), new(SumWall, "가시설", "흙막이 높이 합(양쪽)", "m"),
             new(SumExc, "터파기 합계", "터파기", "㎡"), new(SumDry, "터파기 합계", "터파기 육상", "㎡"), new(SumWet, "터파기 합계", "터파기 수중", "㎡"),
         };
@@ -180,6 +313,10 @@ public static class TableItems
         l.Add(new(SumPav, "포장", "포장 파취", "㎡"));
         foreach (string k in new[] { Q.PavAsp, Q.PavCon, Q.PavBlk }) l.Add(new(k, "포장", Practice(k, depthLimit), "㎡"));
         l.Add(new(Q.Subbase, "포장", "보조기층", "㎡"));
+        l.Add(new(Frost, "포장", "동상방지층", "㎡"));
+        l.Add(new(PaveT, "포장 층", "포장 두께 합", "m"));
+        foreach (var (tex, nm) in LayKinds) l.Add(new(LayA(tex), "포장 층", nm + " 넓이", "㎡"));
+        foreach (var (tex, nm) in LayKinds) l.Add(new(LayT(tex), "포장 층", nm + " 두께", "m"));
         l.Add(new(SumCut, "포장", "포장 복구 폭", "m"));
         foreach (string k in new[] { Q.CutAsp, Q.CutCon, Q.CutBlk }) l.Add(new(k, "포장", Practice(k, depthLimit), "m"));
         l.Add(new(Q.CutLines, "포장", Practice(Q.CutLines, depthLimit), "줄"));
@@ -217,6 +354,9 @@ public static class TableItems
         if (key.StartsWith("S.RW.")) { var q = key.Split('.'); return Exc(p => p.Length > 3 && p[3] == q[2] && p[1] == q[3]); }
         if (key.StartsWith("S.DW.")) { var q = key.Split('.'); return Exc(p => p.Length > 3 && p[2] == q[2] && p[1] == q[3]); }
         if (key.StartsWith("S.RD.")) { var q = key.Split('.'); return Exc(p => p.Length > 3 && p[3] == q[2] && p[2] == q[3]); }
+        if (key.StartsWith("S.LAY.")) return LayerArea(r, key[6..]);
+        if (key.StartsWith("I.THK.")) { string tex = key[6..]; return r.Layers.GroupBy(q => q.Name).Select(g => g.First()).Where(q => TrenchSketch.LayerTex(q.Name) == tex).Sum(q => q.Thk); }
+        double LineAt(string lk) { var ln = r.Lines.FirstOrDefault(q => q.Key == lk); return ln == null || ln.Pts.Count < 2 ? double.NaN : Trench3D.ZAt(ln.Pts.Select(q => new Geom.P2(q.X, q.Y)).ToList(), 0); }
         return key switch
         {
             Gh => r.GroundCl,
@@ -241,8 +381,113 @@ public static class TableItems
             SumCut => r.L(Q.CutAsp) + r.L(Q.CutCon) + r.L(Q.CutBlk),
             SumWall => r.L(Q.WallL) + r.L(Q.WallR),
             SumAux => r.L(Q.Curb) + Q.AuxKeys.Sum(k => r.L(k)),
+            Frost => LayerArea(r, "FROST"),
+            StaM => r.Station,
+            PipeCl => pipes.Count > 0 ? pipes[0].Z : double.NaN,
+            WidthL => double.IsNaN(r.XLeft) ? double.NaN : Math.Abs(r.XLeft),
+            WidthR => double.IsNaN(r.XRight) ? double.NaN : Math.Abs(r.XRight),
+            Embed => r.Embed,
+            ProtT => r.ProtectT,
+            WaterEl => LineAt("WATER"),
+            WaterDp => r.GroundCl - LineAt("WATER"),
+            WrEl => LineAt("STRATA1"),
+            SrEl => LineAt("STRATA2"),
+            PaveT => r.Layers.GroupBy(q => q.Name).Select(g => g.First()).Sum(q => q.Thk),
             _ => Q.IsLen(key) ? r.L(key) : r.A(key),
         };
+    }
+
+    private static double LayerArea(SectionResult r, string tex)
+    {
+        double sum = 0;
+        foreach (var fl in r.Fills)
+            if (fl.Key.StartsWith("LAY.") && TrenchSketch.LayerTex(fl.Key[4..]) == tex)
+                foreach (var poly in fl.Polys)
+                {
+                    double a2 = 0;
+                    for (int i = 0; i < poly.Count; i++) { var p = poly[i]; var q = poly[(i + 1) % poly.Count]; a2 += p.X * q.Y - q.X * p.Y; }
+                    sum += Math.Abs(a2) * 0.5;
+                }
+        return sum;
+    }
+
+    /// <summary>
+    /// ★[JACK 1202 «지금 기준으로 뽑을 수 없는 값이 든 칸은 빨간색으로 — 예: 지층 모의를 안 했는데 지층 값이 든 양식»]
+    /// 이 노선의 단면들을 보고, 항목마다 «지금은 뽑을 수 없는 까닭»을 돌려주는 함수를 만든다(뽑을 수 있으면 null).
+    ///   · 지층(풍화암 · 연암 …) 값 — 지층선이 하나도 없으면 «지층 없음»
+    ///   · 수중 · 지하수위 값 — 지하수위선이 하나도 없으면 «지하수위 없음»
+    ///   · 포장 층 값 — 층을 정한 횡단이 하나도 없으면 «포장 층 없음»
+    /// </summary>
+    public static Func<string, string?> Missing(IEnumerable<SectionResult> secs)
+    {
+        var list = secs.ToList();
+        bool hasStrata = list.Any(r => r.Lines.Any(l => l.Key is "STRATA1" or "STRATA2" or "LAYER") || r.Area.Any(kv => kv.Key.StartsWith("EXC.") && !kv.Key.EndsWith("." + Q.RockCode[0]) && kv.Value > 1e-9));
+        bool hasWater = list.Any(r => r.Lines.Any(l => l.Key == "WATER") || r.Area.Any(kv => kv.Key.StartsWith("EXC.WET") && kv.Value > 1e-9));
+        bool hasLayers = list.Any(r => r.Layers.Count > 0);
+        return key =>
+        {
+            if (string.IsNullOrEmpty(key)) return null;
+            var parts = key.Split('.');
+            bool rock = key is WrEl or SrEl or SumRockAll || parts.Skip(1).Any(p => Array.IndexOf(Q.RockCode, p) > 0);
+            bool wet = key is WaterEl or WaterDp or SumWet || parts.Contains("WET");
+            bool lay = key is PaveT or Frost || key.StartsWith("S.LAY.") || key.StartsWith("I.THK.");
+            if (rock && !hasStrata) return "지층 없음 → [지층 창]에서 지층을 넣으면 나옴";
+            if (wet && !hasWater) return "지하수위 없음 → [지층 창]에서 지하수위를 넣으면 나옴";
+            if (lay && !hasLayers) return "포장 층 없음 → 횡단 작성기에서 지표 · 포장 층을 정하면 나옴";
+            return null;
+        };
+    }
+
+    /// <summary>그 칸이 지금 뽑을 수 없는 값을 쓰는가 — 까닭(없으면 null). 수식은 쓰인 항목을 모두 본다.</summary>
+    public static string? MissingOf(TableCellDef c, Func<string, string?> missing, double depthLimit)
+    {
+        if (c.Formula.Length > 0)
+        {
+            var items = All(depthLimit);
+            foreach (string name in TableFormula.Names(c.Formula))
+            {
+                var it = items.FirstOrDefault(i => i.Name == name) ?? items.FirstOrDefault(i => i.Key == name);
+                if (it == null) return $"«{name}» 항목 없음";
+                if (missing(it.Key) is string why) return $"«{name}» — {why}";
+            }
+            return null;
+        }
+        return c.Key.Length > 0 ? missing(c.Key) : null;
+    }
+
+    /// <summary>수식의 [이름] → 값. 이름은 항목의 이름(또는 열쇠). 없는 이름은 null.</summary>
+    public static Func<string, double?> Lookup(SectionResult r, double depthLimit)
+    {
+        var items = All(depthLimit);
+        return name =>
+        {
+            var it = items.FirstOrDefault(i => i.Name == name) ?? items.FirstOrDefault(i => i.Key == name);
+            if (it == null || IsText(it.Key)) return null;
+            double v = Number(r, it.Key);
+            return double.IsNaN(v) ? 0 : v;
+        };
+    }
+
+    /// <summary>칸에 적는 글 — 글 칸은 그 글 · 값 칸은 항목 또는 수식의 값(자릿수 · 0 일 때의 글 · 단위).</summary>
+    public static string CellText(SectionResult r, TableCellDef c, double depthLimit)
+    {
+        if (!c.IsValue) return c.Unit.Length > 0 && c.Text.Length == 0 ? c.Unit : c.Text;
+        double v;
+        if (c.Formula.Length > 0)
+        {
+            v = TableFormula.Eval(c.Formula, Lookup(r, depthLimit), out string err);
+            if (err.Length > 0) return "#수식";
+        }
+        else
+        {
+            if (IsText(c.Key)) return Value(r, c.Key);
+            // 옛 표(단위 · 자릿수를 안 정한 칸)는 그 항목의 기본 꼴 그대로
+            if (c.Digits < 0 && c.Unit.Length == 0 && c.Zero == "-") return Value(r, c.Key);
+            v = Number(r, c.Key);
+        }
+        int dg = c.Digits < 0 ? 2 : Math.Min(c.Digits, 6);
+        string body = double.IsNaN(v) || Math.Abs(v) < 0.5 * Math.Pow(10, -dg) ? c.Zero : v.ToString("F" + dg, CultureInfo.InvariantCulture);
+        return c.Unit.Length == 0 ? body : (body.Length > 0 ? body + " " : "") + c.Unit;
     }
 
     /// <summary>지표 구분 — 참고 도면의 구간 이름(ASP 포장 구간 · CONC 포장 구간 · 보도 구간 · 비포장 구간).</summary>
@@ -264,7 +509,7 @@ public static class TableItems
         if (key == Surface) return SurfaceOf(r);
         double v = Number(r, key);
         if (double.IsNaN(v)) return "-";
-        if (key is Gh or GhL or GhR or Il or Crown or Bottom) return v.ToString("0.00", CultureInfo.InvariantCulture);
+        if (key is Gh or GhL or GhR or Il or Crown or Bottom or PipeCl or WaterEl or WrEl or SrEl or StaM) return v.ToString("0.00", CultureInfo.InvariantCulture);
         if (key is Pipes or Tape) return v > 0 ? v.ToString("0", CultureInfo.InvariantCulture) : "-";
         return v > 0.004 ? v.ToString("0.00", CultureInfo.InvariantCulture) : "-";
     }

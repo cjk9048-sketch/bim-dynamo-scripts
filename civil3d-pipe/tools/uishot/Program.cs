@@ -138,6 +138,19 @@ internal static class Program
             var tw0 = TrenchTypeWindow.Make(route.Std, new List<TrenchType>());
             Shot((FrameworkElement)tw0.Content, 1560, 860, Path.Combine(outDir, "trench_base.png"), 1.5);
 
+            // 토적표 만들기 창 — 샘플 꼴(묶은 칸) · 수식 칸을 고른 모습 · 한 줄씩 양식
+            {
+                var okSecs = secs.Where(q => q.Ok).ToList();
+                var keysT = DH.Pipe.Core.Draw.SectionDrawing.TableKeys(okSecs);
+                var smp = okSecs.Count > 0 ? okSecs[okSecs.Count / 2] : null;
+                var xw = XsecTableWindow.Make(null, smp, keysT, route.Std.DepthLimit, 100, okSecs);
+                Shot((FrameworkElement)xw.Content, 1360, 860, Path.Combine(outDir, "table_sample.png"), 1.5);
+                xw.PickCell(6, 2);
+                Shot((FrameworkElement)xw.Content, 1360, 860, Path.Combine(outDir, "table_formula.png"), 1.5);
+                var xw2 = XsecTableWindow.Make(DH.Pipe.Core.Draw.TableBook.All(route.Std.DepthLimit)[1].Make(), smp, keysT, route.Std.DepthLimit, 100, new[] { new DH.Pipe.Core.Section.SectionResult() });
+                Shot((FrameworkElement)xw2.Content, 1360, 860, Path.Combine(outDir, "table_missing.png"), 1.5);
+            }
+
             var r2 = PipeJson.Clone(route);
             r2.AlignHandle = "DEMO";
             r2.TrenchTypes = types;
