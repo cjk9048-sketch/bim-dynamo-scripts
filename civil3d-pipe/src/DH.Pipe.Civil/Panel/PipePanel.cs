@@ -246,9 +246,11 @@ internal sealed partial class PipePanel : UserControl
         b2.Children.Add(Btns(
             A("노선 그리기", "DHPIPEDRAW", "평면에 점을 찍어 계획노선을 바로 그리기(Enter 로 끝) — 위의 이름 · 관 · 곡관 방식으로", pipeArgs, "점 찍기", primary: true, demo: "route"),
             A("폴리선으로 노선 만들기", "DHPIPEROUTE", "그려 둔 폴리선을 고르면 그 선이 노선(Civil 선형) — 위의 이름 · 관 · 곡관 방식으로", pipeArgs, "폴리선 고르기", primary: true, demo: "poly"),
-            A("관 바꾸기 — 전체", "DHPIPERUN", "노선 전체를 위의 관으로", () => { var a = pipeArgs(); a["range"] = "all"; return a; }, null, demo: "run"),
-            A("관 바꾸기 — 구간", "DHPIPERUN", "평면에서 두 점을 찍은 구간만 위의 관으로", pipeArgs, "두 점 찍기", demo: "run"),
-            A("다룰 노선 고르기", "DHPIPEPICK", "노선이 여럿일 때 — 다룰 선형을 고름", null, "선형 고르기")));
+            // ★[JACK 1202 «관 바꾸기 · 다룰 노선 고르기가 뭔지 모르겠어 — 복잡하니 빼도 되면 빼자»]
+            //   «다룰 노선 고르기»는 뺐다 — 도면에서 노선(선형)이나 그 종단선을 누르면 그 노선이 지금 노선이 된다.
+            //   관 바꾸기는 남긴다(노선을 만든 뒤 관종 · 관경을 바꾸는 길이 이것뿐이다) — 이름만 뜻이 드러나게.
+            A("관종 · 관경 바꾸기 — 노선 전체", "DHPIPERUN", "지금 노선 전체를 위에서 고른 관종 · 관경으로 바꿈", () => { var a = pipeArgs(); a["range"] = "all"; return a; }, null, demo: "run"),
+            A("관종 · 관경 바꾸기 — 일부 구간", "DHPIPERUN", "평면에서 두 점을 찍은 구간만 위에서 고른 관종 · 관경으로(중간에 관경이 바뀌는 노선)", pipeArgs, "두 점 찍기", demo: "run")));
         var delRoute = new Button { Content = "이 노선 지우기", Height = 24, Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 2, 0, 6), HorizontalAlignment = HorizontalAlignment.Left, ToolTip = "지금 노선을 통째로 지움 — 선형 · 종단 · 평면 표시 · 노선 자료(DHPIPEROUTEDEL)" };
         DateTime delArmed = DateTime.MinValue;
         delRoute.Click += (_, _) =>

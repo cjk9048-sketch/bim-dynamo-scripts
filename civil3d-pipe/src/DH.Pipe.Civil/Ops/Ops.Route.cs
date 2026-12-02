@@ -65,6 +65,69 @@ internal static partial class Ops
     }
 
     // ================================================================ ② 노선
+    /// <summary>
+    /// ★[JACK 1202 «폴리선이 끊어져 있어도 연속적으로 선택 · 떨어져 있으면 각각 별도로»]
+    /// 고른 선 · 폴리선을 끝이 맞닿은 것끼리(tol 안) 이어 사슬로 묶는다. 하나짜리 사슬은 그 객체 그대로,
+    /// 여럿을 이은 사슬은 임시 폴리선을 새로 만들어 돌려준다(Temp = true — 노선을 만든 뒤 지운다).
+    /// 한 점에서 셋 이상이 만나면(가지) 먼저 맞는 둘만 잇고 나머지는 따로 사슬이 된다.
+    /// </summary>
+    internal static List<(ObjectId Id, bool Temp, int Parts)> ChainPolylines(Database db, IEnumerable<ObjectId> ids, double tol)
+    {
+        var items = new List<(ObjectId Id, List<Point2d> Pts)>();
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            foreach (ObjectId id in ids)
+            {
+                var pts = new List<Point2d>();
+                switch (tr.GetObject(id, OpenMode.ForRead))
+                {
+                    case Polyline pl: for (int i = 0; i < pl.NumberOfVertices; i++) pts.Add(pl.GetPoint2dAt(i)); break;
+                    case Line ln: pts.Add(new Point2d(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new Point2d(ln.EndPoint.X, ln.EndPoint.Y)); break;
+                    case Polyline3d p3: foreach (ObjectId vid in p3) if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v) pts.Add(new Point2d(v.Position.X, v.Position.Y)); break;
+                    case Polyline2d p2: foreach (ObjectId vid in p2) if (tr.GetObject(vid, OpenMode.ForRead) is Vertex2d v) pts.Add(new Point2d(v.Position.X, v.Position.Y)); break;
+                }
+                if (pts.Count >= 2) items.Add((id, pts));
+            }
+            tr.Commit();
+        }
+        var res = new List<(ObjectId, bool, int)>();
+        var used = new bool[items.Count];
+        for (int i = 0; i < items.Count; i++)
+        {
+            if (used[i]) continue;
+            used[i] = true;
+            var chain = new List<Point2d>(items[i].Pts);
+            int parts = 1;
+            bool grew = true;
+            while (grew)
+            {
+                grew = false;
+                for (int j = 0; j < items.Count; j++)
+                {
+                    if (used[j]) continue;
+                    var q = items[j].Pts;
+                    if (chain[^1].GetDistanceTo(q[0]) <= tol) chain.AddRange(q.Skip(1));
+                    else if (chain[^1].GetDistanceTo(q[^1]) <= tol) chain.AddRange(Enumerable.Reverse(q).Skip(1));
+                    else if (chain[0].GetDistanceTo(q[^1]) <= tol) chain.InsertRange(0, q.Take(q.Count - 1));
+                    else if (chain[0].GetDistanceTo(q[0]) <= tol) chain.InsertRange(0, Enumerable.Reverse(q).Take(q.Count - 1));
+                    else continue;
+                    used[j] = true; parts++; grew = true;
+                }
+            }
+            if (parts == 1) { res.Add((items[i].Id, false, 1)); continue; }
+            using var tr2 = db.TransactionManager.StartTransaction();
+            var ms = (BlockTableRecord)tr2.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+            var np = new Polyline();
+            int n = 0;
+            foreach (var q in chain) { if (n > 0 && np.GetPoint2dAt(n - 1).GetDistanceTo(q) < 1e-6) continue; np.AddVertexAt(n++, q, 0, 0, 0); }
+            ObjectId nid = ms.AppendEntity(np);
+            tr2.AddNewlyCreatedDBObject(np, true);
+            tr2.Commit();
+            res.Add((nid, true, parts));
+        }
+        return res;
+    }
+
     /// <summary>폴리선 → Civil 선형 + 노선 자료. 원본 폴리선은 그대로 둔다.</summary>
     internal static RouteData CreateRoute(Document doc, ObjectId plineId, ObjectId surfId, string? name, StringBuilder log)
     {

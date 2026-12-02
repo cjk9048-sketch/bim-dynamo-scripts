@@ -343,6 +343,34 @@ public sealed partial class PipeCommands
             msg += $" · 종단도 {n}장(H 1:{route.Std.ProfileHScale:0} V 1:{route.Std.ProfileVScale:0})";
         }
         try { ProfileMarks.Draw(doc, route); } catch { }
+        // ★[JACK 1202 스샷 «평면도에서 폴리선을 여러 개 고르면 종단은 마지막 것만 나와 · 떨어져 있으면 각각 별도로 종단도가 나와야»]
+        //   [종단 만들기]는 «지금 노선» 하나에만 돌았다 → 아직 종단이 없는 다른 노선도 같은 값(토피 · 여유 · 축척)으로 함께 만든다.
+        //   자리는 노선마다 도면 아래 빈 곳에 차례로(앞에서 만든 종단도 아래). 이미 종단이 있는 노선은 건드리지 않는다.
+        if (!keep)
+        {
+            int more = 0;
+            foreach (var other in PipeStore.All(db))
+            {
+                if (other.AlignHandle == route.AlignHandle || !CivilUtil.FromHandle(db, other.PipeProfileHandle).IsNull) continue;
+                try
+                {
+                    other.Std.SmoothBand = route.Std.SmoothBand;
+                    if (ArgNum("cover") is double cv2 && cv2 > 0) { other.Std.CoverSmall = cv2; other.Std.CoverLarge = cv2; }
+                    other.Std.PlanBandMm = route.Std.PlanBandMm; other.Std.ScaleAuto = route.Std.ScaleAuto; other.Std.ProfileBreaks = route.Std.ProfileBreaks;
+                    other.Std.AvoidObstacles = route.Std.AvoidObstacles; other.Std.ObstacleClearance = route.Std.ObstacleClearance;
+                    other.Std.ProfileHScale = route.Std.ProfileHScale; other.Std.ProfileVScale = other.Std.ProfileVAsked = route.Std.ProfileVAsked;
+                    if (other.Std.ScaleAuto) { var bo = RouteBuilder.Build(db, other, needProfile: false); other.Std.ProfileHScale = Ops.AutoHScale(other, bo.S1 - bo.S0); }
+                    var log2 = new StringBuilder();
+                    string m2 = Ops.MakeProfile(doc, other, other.Std.AvoidObstacles && other.Obstacles.Count > 0, Ops.AutoViewSpot(db, other), log2);
+                    try { ProfileMarks.Draw(doc, other); } catch { }
+                    try { TrenchPlan.Draw(doc, other); } catch { }
+                    msg += "\n«" + other.Name + "» " + m2;
+                    more++;
+                }
+                catch (System.Exception ex) { msg += "\n«" + other.Name + "» 종단 못 만듦 — " + ex.Message; }
+            }
+            if (more > 0) msg += "\n종단이 없던 노선 " + more + "개도 함께 만듦(자리 = 도면 아래 · [자리 옮기기]로 옮김)";
+        }
         ZoomTo(doc, Ops.ProfileViewExtents(db, route));
         Say(msg + (log.Length > 0 ? "\n" + log.ToString().TrimEnd() : ""));
     }

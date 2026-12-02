@@ -854,8 +854,55 @@ internal static class ProfileMarks
     /// 관 모양 선은 우리가 그린 그냥 선이라 그것만 잡히면 고칠 손잡이가 없다 → 관 선을 고르면 그 자리에서 Civil 설계 종단을 대신 고른다.
     /// 그러면 종단선이 강조되고 PVI 손잡이가 나와 바로 끌 수 있다.
     /// </summary>
+    /// <summary>
+    /// ★[JACK 1202 «다룰 노선 고르기가 뭔지 모르겠어 — 복잡하니 빼자»] 단추를 없애고, 도면에서 노선(선형)이나 그 종단선을 누르면 그 노선이 «지금 노선»이 된다.
+    /// 도면을 고치는 일이라 고른 그 자리에서 하지 않고 한가해졌을 때 한다.
+    /// </summary>
+    private static string _wantCurrent = "";
+    private static void FollowPick(Document doc)
+    {
+        try
+        {
+            var r = doc.Editor.SelectImplied();
+            if (r.Status != Autodesk.AutoCAD.EditorInput.PromptStatus.OK || r.Value == null || r.Value.Count == 0 || r.Value.Count > 8) return;
+            var routes = PipeStore.All(doc.Database);
+            if (routes.Count < 2) return;
+            string cur = PipeStore.Current(doc.Database)?.AlignHandle ?? "";
+            foreach (ObjectId id in r.Value.GetObjectIds())
+            {
+                string h = CivilUtil.Handle(id);
+                var hit = routes.FirstOrDefault(q => q.AlignHandle == h || q.PipeProfileHandle == h);
+                if (hit == null || hit.AlignHandle == cur) continue;
+                _wantCurrent = hit.AlignHandle;
+                AcadApp.Idle -= OnIdleCurrent;
+                AcadApp.Idle += OnIdleCurrent;
+                return;
+            }
+        }
+        catch { }
+    }
+
+    private static void OnIdleCurrent(object? sender, EventArgs e)
+    {
+        AcadApp.Idle -= OnIdleCurrent;
+        var doc = AcadApp.DocumentManager.MdiActiveDocument;
+        string h = _wantCurrent;
+        _wantCurrent = "";
+        if (doc == null || h.Length == 0) return;
+        try
+        {
+            if (!string.IsNullOrEmpty(doc.CommandInProgress)) return;
+            using (doc.LockDocument()) PipeStore.SetCurrent(doc.Database, h);
+            var r = PipeStore.Current(doc.Database);
+            if (r != null) doc.Editor.WriteMessage("\n지금 노선 → «" + r.Name + "»\n");
+            PipePalette.RefreshSoon();
+        }
+        catch (System.Exception ex) { PipeLog.Line("[노선 고르기] " + ex.Message); }
+    }
+
     private static void OnPick(Document doc)
     {
+        if (!_redirect && !_busy) FollowPick(doc);
         if (_redirect || _busy || _pipeOf.Count == 0) return;
         try
         {

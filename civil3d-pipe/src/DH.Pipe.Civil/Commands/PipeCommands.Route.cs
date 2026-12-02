@@ -23,14 +23,13 @@ public sealed partial class PipeCommands
         var ed = doc.Editor;
         var surfs = RouteBuilder.Surfaces(db);
         if (surfs.Count == 0) throw new InvalidOperationException("원지반(TIN 지표면) 없음 → 먼저 만들기");
-        var peo = new PromptEntityOptions("\n노선으로 쓸 폴리선 선택: ");
-        peo.SetRejectMessage("\n폴리선 · 선만.");
-        peo.AddAllowedClass(typeof(Polyline), false);
-        peo.AddAllowedClass(typeof(Polyline2d), false);
-        peo.AddAllowedClass(typeof(Polyline3d), false);
-        peo.AddAllowedClass(typeof(Line), false);
-        var per = ed.GetEntity(peo);
-        if (per.Status != PromptStatus.OK) return;
+        // ★[JACK 1202 «폴리선이 끊어져 있어도 연속적으로 선택할 수 있게 · 떨어져 있으면 각각 별도로 종단도가»]
+        //   여러 개를 한 번에 고른다. 끝이 맞닿은 것(0.5 m 안)끼리는 이어 한 노선으로, 떨어진 것은 따로따로 노선으로 만든다.
+        var pso0 = new PromptSelectionOptions { MessageForAdding = "\n노선으로 쓸 폴리선 · 선 고르기(여러 개 가능 — 맞닿은 것은 한 노선으로 이음): " };
+        var psr0 = ed.GetSelection(pso0, new SelectionFilter(new[] { new TypedValue((int)DxfCode.Start, "LWPOLYLINE,POLYLINE,LINE") }));
+        if (psr0.Status != PromptStatus.OK) return;
+        var chains = Ops.ChainPolylines(db, psr0.Value.GetObjectIds(), 0.5);
+        if (chains.Count == 0) throw new InvalidOperationException("폴리선 점 부족");
         var pso = new PromptStringOptions("\n노선 이름") { DefaultValue = "관로", UseDefaultValue = true, AllowSpaces = true };
         string name = "관로";
         if (FromPanel) name = Arg("name") ?? name;
@@ -55,24 +54,36 @@ public sealed partial class PipeCommands
         ObjectId surf = CivilUtil.FromHandle(db, PipeStore.GetText(db, "SURFACE"));
         if (surf.IsNull || surfs.All(s => s.Id != surf)) surf = surfs.Count == 1 ? surfs[0].Id : ObjectId.Null;
         var log = new StringBuilder();
-        var route = Ops.CreateRoute(doc, per.ObjectId, surf, name, log);
-        try { Ops.DrawMarks(doc, route); } catch { }        // 측점 눈금 · 이름
-        route.Runs[0].Pipe = PipeCatalog.Make(mat == "S" ? "SP" : "DCIP", dia);
-        route.Std.BendSnap = Arg("snap") == "Y";
-        PipeStore.Save(db, route);
-        string snapMsg = "";
-        if (route.Std.BendSnap)
+        var made = new List<string>();
+        string pipeName = "", snapAll = "";
+        foreach (var chain in chains)
         {
-            try
+            var route = Ops.CreateRoute(doc, chain.Id, surf, name, log);
+            try { Ops.DrawMarks(doc, route); } catch { }        // 측점 눈금 · 이름
+            route.Runs[0].Pipe = PipeCatalog.Make(mat == "S" ? "SP" : "DCIP", dia);
+            route.Std.BendSnap = Arg("snap") == "Y";
+            PipeStore.Save(db, route);
+            string snapMsg = "";
+            if (route.Std.BendSnap)
             {
-                var raw = PlanOps.Vertices(db, route);
-                if (ArgNum("snaptol") is double tol0) route.Std.SnapTol = Math.Clamp(tol0, 0, 1000);
-                var fixedPts = BendSnap.Snap(raw, route.Std.JointAdjustDeg, route.Std.SnapTol, out _);
-                if (BendSnap.MaxShift(raw, fixedPts) > 1e-4) { PlanOps.SetVertices(doc, route, fixedPts); snapMsg = $" · 규격 보정(굽은 점 최대 {BendSnap.MaxShift(raw, fixedPts):0.00} m 옮김)"; }
+                try
+                {
+                    var raw = PlanOps.Vertices(db, route);
+                    if (ArgNum("snaptol") is double tol0) route.Std.SnapTol = Math.Clamp(tol0, 0, 1000);
+                    var fixedPts = BendSnap.Snap(raw, route.Std.JointAdjustDeg, route.Std.SnapTol, out _);
+                    if (BendSnap.MaxShift(raw, fixedPts) > 1e-4) { PlanOps.SetVertices(doc, route, fixedPts); snapMsg = $" · 규격 보정(굽은 점 최대 {BendSnap.MaxShift(raw, fixedPts):0.00} m 옮김)"; }
+                }
+                catch (InvalidOperationException ex) { snapMsg = " · 규격 보정 못 함(" + ex.Message + ")"; }
             }
-            catch (InvalidOperationException ex) { snapMsg = " · 규격 보정 못 함(" + ex.Message + ")"; }
+            made.Add(route.Name);
+            pipeName = route.Runs[0].Pipe.Name;
+            snapAll += snapMsg;
+            // 이어 붙이려고 만든 임시 폴리선은 지운다(선형이 따로 생겼다)
+            if (chain.Temp) try { using var trT = db.TransactionManager.StartTransaction(); if (!chain.Id.IsErased) trT.GetObject(chain.Id, OpenMode.ForWrite).Erase(); trT.Commit(); } catch { }
         }
-        Say(log.ToString().TrimEnd() + $" · {route.Runs[0].Pipe.Name}" + snapMsg + (surf.IsNull ? " · 원지반 여럿 → [지표면 고르기]" : ""));
+        Say(log.ToString().TrimEnd() + $" · {pipeName}" + snapAll + (surf.IsNull ? " · 원지반 여럿 → [지표면 고르기]" : "")
+            + (chains.Count > 1 ? $"\n떨어진 선 {chains.Count}묶음 → 노선 {made.Count}개(종단은 [종단 만들기]를 누르면 노선마다 따로)" : "")
+            + (chains.Any(c => c.Parts > 1) ? $" · 맞닿은 선을 이음({string.Join(" · ", chains.Where(c => c.Parts > 1).Select(c => c.Parts + "개 → 하나"))})" : ""));
     });
 
     [CommandMethod("DH_PIPE", "DHPIPERUN", CommandFlags.Modal)]
