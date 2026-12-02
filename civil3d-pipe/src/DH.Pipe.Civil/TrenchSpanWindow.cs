@@ -477,7 +477,8 @@ internal sealed class TrenchSpanWindow : Window
         }
         double mid = _pts.Count > 0 ? 0.5 * (_pts[0].S + _pts[^1].S) : 0;
         double od = 0.3, cover = 1.2;
-        try { var pipe = route.PipeAt(mid); od = pipe.Od > 0.01 ? pipe.Od : od; cover = route.Std.MinCover(pipe); } catch { }
+        int dn = 0;
+        try { var pipe = route.PipeAt(mid); od = pipe.Od > 0.01 ? pipe.Od : od; dn = pipe.Dn; cover = route.Std.MinCover(pipe); } catch { }
         foreach (var t in Sorted(route.TrenchTypes))
         {
             var one = t;
@@ -493,7 +494,7 @@ internal sealed class TrenchSpanWindow : Window
             {
                 try
                 {
-                    var (draw, _) = DH.Pipe.Core.Draw.TrenchSketch.Build(one, route.Std, new DH.Pipe.Core.Draw.TrenchSketch.Cond { Od = od, Cover = cover, Surface = SurfaceKind.Asphalt });
+                    var (draw, _) = DH.Pipe.Core.Draw.TrenchSketch.Build(one, route.Std, new DH.Pipe.Core.Draw.TrenchSketch.Cond { Od = od, Dn = dn, Cover = cover, Surface = SurfaceKind.Asphalt });
                     _peekCanvas.Set(draw);
                     _peek ??= new System.Windows.Controls.Primitives.Popup
                     {

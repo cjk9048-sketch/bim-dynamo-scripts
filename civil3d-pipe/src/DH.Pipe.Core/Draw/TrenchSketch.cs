@@ -17,6 +17,8 @@ public static class TrenchSketch
     public sealed class Cond
     {
         public double Od { get; set; } = 0.3;
+        /// <summary>호칭 구경(mm) — 있으면 그림에 «D300»으로 적는다(없으면 외경 m).</summary>
+        public int Dn { get; set; }
         public double Cover { get; set; } = 1.2;
         /// <summary>유형이 지표를 안 정했을 때(기본) 그림에 쓸 지표.</summary>
         public SurfaceKind Surface { get; set; } = SurfaceKind.Asphalt;
@@ -257,7 +259,8 @@ public static class TrenchSketch
             DimH(d, od / 2, xbR, y1, F(side), h); d.Items[^1].Key = "Clearance";
         }
         DimH(d, -od / 2, od / 2, y1, "", h);
-        d.Text(Lay.Dim, 0, y1 - 1.35 * h, h, "D " + N(od), 1).Key = "Od";
+        // 구경은 예시 화면의 조건 칸(드롭박스)에서 고른다 → 그림에서는 눌러 고치는 상자가 아니다
+        d.Text(Lay.Dim, 0, y1 - 1.35 * h, h, c.Dn > 0 ? "D" + c.Dn : "D " + N(od), 1).Key = c.Dn > 0 ? "" : "Od";
         DimH(d, xbL, xbR, y2, "바닥폭 B = " + F(B), h);
         // ---- 치수: 위(윗폭 · 절단 여유) — 절단 여유 값은 바깥쪽에
         double yTop = 4.4 * h + Math.Max(0, layers.Count(l => l.Thk < 1.25 * h) - 2) * 1.35 * h;
@@ -302,7 +305,7 @@ public static class TrenchSketch
                 if (nn < 0.005) { d.Text(Tag, mx + 0.6 * h, my, 0.8 * h, "수직", 1, 90, 1); continue; }
                 double tx = mx + 0.5 * h, tri = 1.2 * h;
                 d.Poly(Lay.Dim, new[] { new P2(tx, my + tri / 2), new P2(tx, my - tri / 2), new P2(tx + nn * tri, my - tri / 2), new P2(tx, my + tri / 2) });
-                d.Text(Tag, tx + Math.Max(nn * tri, 0.2 * h) + 0.4 * h, my, 0.85 * h, "1 : " + N(nn), 0, 0, 1).Key = c.SoilThk <= 0 && c.WrThk <= 0 ? "SlopeSoil" : "";
+                d.Text(Tag, tx + Math.Max(nn * tri, 0.2 * h) + 0.4 * h, my, 0.85 * h, "1 : " + N(nn), 0, 0, 1).Key = (c.SoilThk ?? 0) <= 0 && (c.WrThk ?? 0) <= 0 ? "SlopeSoil" : "";      // 지층을 안 준 예시(전부 토사)에서만 — 빈 값끼리의 견줌은 늘 거짓이라 상자가 안 됐다
             }
         }
 

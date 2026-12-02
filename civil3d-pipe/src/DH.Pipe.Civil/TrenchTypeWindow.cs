@@ -125,7 +125,15 @@ internal sealed class TrenchTypeWindow : Window
     private readonly StackPanel _grpPave = new(), _grpProtect = new();
     private readonly TextBlock _paveNote = PipeUi.Note("");
     private readonly List<PaveLayer> _layers = new();
-    private readonly NumBox _od = new(0.05, 0.05, 5, 54), _cover = new(0.1, 0.1, 15, 54);
+    private readonly NumBox _cover = new(0.1, 0.1, 15, 54);
+    /// <summary>
+    /// ★[JACK 1202 스샷 «관 외경이라고 하지 말고 관 구경(mm) · 대표 구경 50 ~ 1200»] 예시 화면의 관 = 대표 호칭 구경에서 고른다.
+    /// 외경은 주철관 규격표에서 온다(D50 은 표에 없어 60 mm).
+    /// </summary>
+    private static readonly int[] DnList = { 50, 80, 100, 150, 200, 250, 300, 350, 400, 450, 500, 600, 700, 800, 900, 1000, 1100, 1200 };
+    private readonly ComboBox _dn = new() { Width = 70, Height = 28, Margin = new Thickness(0, 0, 6, 6), ToolTip = "예시 화면에 그릴 관의 호칭 구경(mm)" };
+    private int DnNow => DnList[Math.Clamp(_dn.SelectedIndex, 0, DnList.Length - 1)];
+    private static double OdOf(int dn) => dn < 80 ? 0.060 : PipeCatalog.Make("DCIP", dn).Od;
     private readonly DrawCanvas _canvas = new() { MinHeight = 320, Interactive = true, TopRoom = 46 };
     private readonly TextBlock _info = new() { Foreground = PipeUi.Ink, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
     private readonly TextBlock _state = new() { Foreground = PipeUi.Warn, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 6) };
@@ -198,7 +206,13 @@ internal sealed class TrenchTypeWindow : Window
         _std = std.Clone();
         foreach (var t in types) { _list.Add(t.Clone()); _orig.Add(t.Name); }
         _defIx = defaultName.Length > 0 ? _list.FindIndex(x => x.Name == defaultName) : -1;
-        _od.Value = od > 0.01 ? od : 0.3;
+        foreach (int q in DnList) _dn.Items.Add(q.ToString(CultureInfo.InvariantCulture));
+        // 넘겨받은 외경에 가장 가까운 구경(없으면 D300)
+        {
+            int best = Array.IndexOf(DnList, 300);
+            if (od > 0.01) { double gap = double.MaxValue; for (int q = 0; q < DnList.Length; q++) { double g = Math.Abs(OdOf(DnList[q]) - od); if (g < gap) { gap = g; best = q; } } }
+            _dn.SelectedIndex = best;
+        }
         _cover.Value = cover > 0.01 ? cover : 1.2;
         // ★[JACK 1202 스샷 «작성기를 켤 때마다 전에 쓴 횡단 이름이 적혀 있으면 안 됨»] 창은 늘 «새 횡단»으로 연다:
         //   전에 만든 횡단은 아래 목록에서 눌러야 올라온다. 이름 칸에는 마지막 횡단의 다음 숫자를 넣어 둔다(«1구간» → «2구간»).
@@ -292,7 +306,7 @@ internal sealed class TrenchTypeWindow : Window
             Margin = new Thickness(0, 0, 10, 6), VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock { Text = "예시 화면", Foreground = PipeUi.Accent, FontSize = 11, FontWeight = FontWeights.SemiBold },
         });
-        cond.Children.Add(Lab("관 외경(m)")); cond.Children.Add(_od);
+        cond.Children.Add(Lab("관 구경(mm)")); cond.Children.Add(_dn);
         cond.Children.Add(Lab("토피(m)")); cond.Children.Add(_cover);
         var condBox = new Border
         {
@@ -332,7 +346,7 @@ internal sealed class TrenchTypeWindow : Window
             if (kind != SurfaceKind.Unpaved) _layers.AddRange(PaveLayer.Defaults(kind, _std));
             FillLayers(); Shape(); Preview();
         };
-        _od.Changed += () => { if (!_loading) Preview(); };
+        _dn.SelectionChanged += (_, _) => { if (!_loading) Preview(); };
         _cover.Changed += () => { if (!_loading) Preview(); };
         FillList();
         Load();
@@ -347,7 +361,7 @@ internal sealed class TrenchTypeWindow : Window
     private void OpenDim(string key, Rect at)
     {
         CloseDim();
-        NumBox? src = key == "Od" ? _od : key == "Cover" ? _cover : _num.TryGetValue(key, out var nb) ? nb : null;
+        NumBox? src = key == "Cover" ? _cover : _num.TryGetValue(key, out var nb) ? nb : null;
         int layer = key.StartsWith("Layer:") && int.TryParse(key[6..], out int li) && li >= 0 && li < _layers.Count ? li : -1;
         if (src == null && layer < 0) return;
         var box = src != null ? new NumBox(src.Step, src.Min, src.Max, 58) : new NumBox(0.01, 0.01, 2, 58);
@@ -685,7 +699,7 @@ internal sealed class TrenchTypeWindow : Window
         try
         {
             var t = Read();
-            var cond = new TrenchSketch.Cond { Od = _od.Value, Cover = _cover.Value, Surface = SurfaceKind.Asphalt };
+            var cond = new TrenchSketch.Cond { Od = OdOf(DnNow), Dn = DnNow, Cover = _cover.Value, Surface = SurfaceKind.Asphalt };
             var (draw, r) = TrenchSketch.Build(t, _std, cond);
             _canvas.Set(draw);
             if (!r.Ok) { _info.Text = "단면 없음 — " + string.Join(" · ", r.Messages); return; }
