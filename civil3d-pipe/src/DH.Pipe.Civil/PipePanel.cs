@@ -85,13 +85,17 @@ internal sealed class PipePanel : UserControl
     private readonly StackPanel _oRound = new() { Orientation = Orientation.Horizontal }, _oBox = new() { Orientation = Orientation.Horizontal };
     private readonly StackPanel _obstList = new(), _issues = new(), _strataList = new();
     private readonly CheckBox _avoid = new() { Content = "지장물 회피(종단 다시)", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6), ToolTip = "지장물을 피하게 종단을 다시 만든 뒤 자리 제안 — 지금 PVI 는 지워짐" };
-    private readonly TextBox _hs = Txt("", 64), _vs = Txt("", 56), _sc = Txt("", 48), _pBreak = Txt("2", 34);
-    /// <summary>표고 차가 커서 넣은 세로 축척으로 안 들어갈 때 어떻게 할지(JACK 1202 «직관적인 UI로»).</summary>
-    private readonly ComboBox _pFit = Pick(176, "끊어서 이음 · 축척 지킴", "끊어서 이음 · 정한 곳까지", "안 끊음 · 축척을 줄임");
-    private readonly TextBlock _pBreakLab = Lab("곳");
+    private readonly TextBox _hs = Txt("", 64), _vs = Txt("", 56), _sc = Txt("", 48), _pBreakUnused = Txt("2", 34);
+    /// <summary>
+    /// ★[JACK 1202 «종단 축척 기능이 도저히 이해가 안 됨 · 단추도 너무 많음 · 쉽게»] 축척은 «자동 / 직접» 둘 중 하나,
+    ///   직접일 때 표고 차가 커서 안 들어가는 곳은 체크 하나로: 켬 = 끊어서 이음(넣은 축척 그대로) · 끔 = 안 끊고 축척을 줄임.
+    /// </summary>
+    private readonly CheckBox _pCut = new() { Content = "급한 곳은 끊어서 이음", IsChecked = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6) };
+    private readonly RadioButton _scAuto = new() { Content = "자동", GroupName = "DhPipeScale", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 14, 6) },
+        _scManual = new() { Content = "직접 넣기", GroupName = "DhPipeScale", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6) };
     private readonly TextBlock _pScaleNote = new() { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = DhBrand.Sub, Margin = new Thickness(0, 0, 0, 6) };
     /// <summary>명령에 넘기는 끊는 곳의 한도: 지킴 = 한도 없음 · 정한 곳까지 = 칸의 수(1 이상) · 안 끊음 = 0.</summary>
-    private string BreakArg() => _pFit.SelectedIndex == 2 ? "0" : _pFit.SelectedIndex == 1 ? (int.TryParse(_pBreak.Text, out int n) && n >= 1 ? Math.Min(n, Standards.BreaksFree - 1) : 2).ToString(CultureInfo.InvariantCulture) : Standards.BreaksFree.ToString(CultureInfo.InvariantCulture);
+    private string BreakArg() => _pCut.IsChecked == true ? Standards.BreaksFree.ToString(CultureInfo.InvariantCulture) : "0";
     private readonly TextBox _planH = Txt("", 56), _pClear = Txt("", 52);
     private readonly CheckBox _scaleAuto = new() { Content = "자동", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6) };
     private readonly CheckBox _pAvoid = new() { Content = "지장물 피하기", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6) };
@@ -389,49 +393,78 @@ internal sealed class PipePanel : UserControl
         _pBand.ToolTip = "여유(m) — 토피보다 이만큼 더 깊어져도 됨. 크면 꺾임(PVI)이 적고, 작으면 지반을 바짝 따라감";
         HookDemo(_pCover, "cover"); HookDemo(_pBand, "band");
         var b3 = new StackPanel();
-        b3.Children.Add(new TextBlock { Text = "처음 한 번 자리를 찍음 · 그 뒤 다시 만들기는 같은 자리에 바로 반영", Foreground = DhBrand.Sub, FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
         b3.Children.Add(_prof);
-        b3.Children.Add(Row(Lab("토피"), _pCover, Lab("m"), Lab("  여유"), _pBand, Lab("m")));
+        // 이름표 칸의 너비를 맞춘 줄 — 창을 넓혀도 칸들이 한 줄로 가지런하다
+        Grid Line(string label, params UIElement[] items)
+        {
+            var g = new Grid();
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(74) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var lb = Lab(label);
+            g.Children.Add(lb);
+            var w = new WrapPanel();
+            foreach (var i in items) w.Children.Add(i);
+            Grid.SetColumn(w, 1);
+            g.Children.Add(w);
+            return g;
+        }
+
+        // ════ ㉮ 관 높이(설계) — 값을 바꾸고 [종단 다시 만들기]
+        b3.Children.Add(Head("관 높이 — 값을 바꾸면 [종단 다시 만들기]"));
+        b3.Children.Add(Line("토피", _pCover, Lab("m"), Lab("   여유"), _pBand, Lab("m")));
         _pRef.SelectedIndex = 0;
         _pRef.ToolTip = "끌어 고치는 PVI 선이 관의 어디인지 — 관 하단(관저고) · 관 중심 · 관 상단. 바꿔도 관은 제자리이고 PVI 선만 그 높이로 옮겨짐";
         _pRef.SelectionChanged += (_, _) => { if (!_filling && _routeData != null) Send("DHPIPEPROFMARKS", D(("ref", "BCT"[Math.Max(0, _pRef.SelectedIndex)].ToString()))); };
         HookDemo(_pRef, "pref");
-        b3.Children.Add(Row(Lab("PVI 선"), _pRef));
-        _hs.ToolTip = "가로 축척(샘플 1:1000) — 작게 하면(1:500 …) 한 장에 담는 길이가 줄어 종단도가 여러 장으로 나뉨";
-        _vs.ToolTip = "세로 축척(샘플 1:200) — 넣은 값으로 그림 · 표고 차가 커서 안 들어가면 아래 «안 들어가면»에서 고른 대로";
-        HookDemo(_hs, "pplace"); HookDemo(_vs, "pplace");
-        _scaleAuto.ToolTip = "축척을 프로그램이 정함 — 가로: 노선이 한 장에 들어가면 크게(1:200 ~ 1:500), 아니면 1:1000 여러 장 · 세로: 1:200 부터, 2곳까지 끊어 보고 안 들어가면 줄임(«안 들어가면»은 안 쓰임)";
-        _scaleAuto.Checked += (_, _) => { _hs.IsEnabled = false; _vs.IsEnabled = false; _pFit.IsEnabled = false; _pBreak.IsEnabled = false; };
-        _scaleAuto.Unchecked += (_, _) => { _hs.IsEnabled = true; _vs.IsEnabled = true; _pFit.IsEnabled = true; _pBreak.IsEnabled = true; };
-        HookDemo(_scaleAuto, "pplace");
+        b3.Children.Add(Line("PVI 선", _pRef));
         _pAvoid.ToolTip = "종단을 만들 때 지장물(횡단 매설물)을 이격만큼 위 · 아래로 비켜 감 — 하천 횡단 · 추진 구간은 늘 반영";
         _pClear.ToolTip = "다른 매설물과 띄울 거리(m) — 0 이면 용도에 따름(도 · 송수 0.5 · 배수 0.3)";
         HookDemo(_pAvoid, "prof"); HookDemo(_pClear, "prof");
-        b3.Children.Add(Row(_pAvoid, Lab("이격"), _pClear, Lab("m")));
-        b3.Children.Add(Row(Lab("축척 가로 1:"), _hs, Lab("세로 1:"), _vs, _scaleAuto));
-        // ★[JACK 1202 «세로 100 을 넣었는데 150 · 종단 축척 기능을 다시 검토 · 직관적인 UI»]
-        //   넣은 세로 축척은 그대로 지키는 것이 기본. 표고 차가 커서 안 들어갈 때 어떻게 할지를 말로 고른다 → 결과는 아래 한 줄로 늘 보인다
-        _pFit.ToolTip = "표고 차가 커서 넣은 세로 축척으로 종단 자리에 안 들어갈 때 —\n· 끊어서 이음 · 축척 지킴: 중간에 축을 다시 세워 필요한 만큼 끊음(넣은 축척 그대로)\n· 끊어서 이음 · 정한 곳까지: 그 수까지만 끊고, 더 끊어야 하면 축척을 줄임\n· 안 끊음 · 축척을 줄임: 한 줄로 이어 그리고 들어갈 때까지 축척을 줄임";
-        _pBreak.ToolTip = "한 장에서 끊는 곳의 수(최대)";
-        void FitShape() { _pBreak.Visibility = _pBreakLab.Visibility = _pFit.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed; }
-        _pFit.SelectionChanged += (_, _) => FitShape();
-        FitShape();
-        HookDemo(_pFit, "pbreak"); HookDemo(_pBreak, "pbreak");
-        b3.Children.Add(Row(Lab("안 들어가면"), _pFit, _pBreak, _pBreakLab));
+        _pAvoid.Content = "피해 감";
+        b3.Children.Add(Line("지장물", _pAvoid, Lab("이격"), _pClear, Lab("m")));
+        _profBtn.ToolTip = "관 높이를 새로 계산해 종단을 다시 그림 — 손으로 고친 PVI 는 지워짐(처음에는 놓을 자리를 한 번 찍음)";
+        b3.Children.Add(Btns(_profBtn));
+        b3.Children.Add(Scroll(_issues, 90));
+
+        // ════ ㉯ 도면(축척 · 자리) — 관 높이는 그대로 두고 그림만 바꾼다 → [축척 적용]
+        b3.Children.Add(Head("도면 축척 — 관 높이는 그대로 · [축척 적용]"));
+        _hs.ToolTip = "가로 축척(샘플 1:1000) — 작게 하면(1:500 …) 한 장에 담는 길이가 줄어 종단도가 여러 장으로 나뉨";
+        _vs.ToolTip = "세로 축척(샘플 1:200) — 넣은 값으로 그림";
+        HookDemo(_hs, "pplace"); HookDemo(_vs, "pplace");
+        _scAuto.ToolTip = "프로그램이 정함 — 가로: 노선이 한 장에 들어가면 크게(1:200 ~ 1:500), 아니면 1:1000 여러 장 · 세로: 1:200 부터 들어갈 때까지";
+        _scManual.ToolTip = "가로 · 세로 축척을 직접 넣음 — 세로는 넣은 값 그대로 그림";
+        _pCut.ToolTip = "표고 차가 커서 넣은 세로 축척으로 종단 자리에 안 들어가는 곳 —\n· 켬: 중간에 축을 다시 세워 끊어 이음(넣은 축척 그대로)\n· 끔: 끊지 않고, 들어갈 때까지 세로 축척을 줄임";
+        void ScaleShape()
+        {
+            bool auto = _scaleAuto.IsChecked == true;
+            _hs.IsEnabled = _vs.IsEnabled = _pCut.IsEnabled = !auto;
+            if (_scAuto.IsChecked != auto) _scAuto.IsChecked = auto;
+            if (_scManual.IsChecked != !auto) _scManual.IsChecked = !auto;
+        }
+        _scaleAuto.Checked += (_, _) => ScaleShape();
+        _scaleAuto.Unchecked += (_, _) => ScaleShape();
+        _scAuto.Checked += (_, _) => { if (_scaleAuto.IsChecked != true) _scaleAuto.IsChecked = true; };
+        _scManual.Checked += (_, _) => { if (_scaleAuto.IsChecked != false) _scaleAuto.IsChecked = false; };
+        ScaleShape();
+        HookDemo(_scAuto, "pplace"); HookDemo(_scManual, "pplace"); HookDemo(_pCut, "pbreak");
+        b3.Children.Add(Line("축척", _scAuto, _scManual));
+        b3.Children.Add(Line("", Lab("가로 1:"), _hs, Lab("   세로 1:"), _vs));
+        b3.Children.Add(Line("", _pCut));
+        _planH.ToolTip = "장 안 평면 자리의 높이(종이 mm) — 위 왼쪽이 평면, 그 아래가 종단. 줄이면 종단 자리가 커져 덜 끊김";
+        HookDemo(_planH, "psheet");
+        b3.Children.Add(Line("평면 높이", _planH, Lab("mm")));
         _pScaleNote.ToolTip = "지난번 종단을 만들 때 세로 축척이 어떻게 정해졌는지";
         b3.Children.Add(_pScaleNote);
-        _planH.ToolTip = "장 안 평면 자리의 높이(종이 mm) — 위 왼쪽이 평면, 그 아래가 종단, 오른쪽이 키맵 · 범례 · 노트. 종단이 높으면 줄임";
-        HookDemo(_planH, "psheet");
-        b3.Children.Add(Row(Lab("평면 높이"), _planH, Lab("mm")));
-        b3.Children.Add(Btns(_profBtn,
-            A("축척만 반영", "DHPIPEPROFPLACE", "PVI(손으로 고친 관 높이)는 그대로 두고 축척 · 평면 높이만 바꿔 같은 자리에 다시 그림", () => D(("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text), ("sauto", _scaleAuto.IsChecked == true ? "Y" : "N"), ("pbreak", BreakArg())), null, demo: "pplace"),
-            A("위치 변경", "DHPIPEPROFPLACE", "종단도를 다른 자리로 옮김 — 놓을 자리를 찍음(PVI 는 그대로)", () => D(("pick", "Y"), ("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text), ("sauto", _scaleAuto.IsChecked == true ? "Y" : "N"), ("pbreak", BreakArg())), "자리 찍기", demo: "pplace")));
-        b3.Children.Add(Scroll(_issues, 90));
+        // 단추 둘은 나란히(창을 넓히면 같이 넓어진다)
+        var scaleBtns = new System.Windows.Controls.Primitives.UniformGrid { Columns = 2, Margin = new Thickness(0, 2, 0, 0) };
+        scaleBtns.Children.Add(A("축척 적용", "DHPIPEPROFPLACE", "관 높이(손으로 고친 PVI)는 그대로 두고 축척 · 평면 높이만 바꿔 같은 자리에 다시 그림", () => D(("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text), ("sauto", _scaleAuto.IsChecked == true ? "Y" : "N"), ("pbreak", BreakArg())), null, demo: "pplace"));
+        scaleBtns.Children.Add(A("자리 옮기기", "DHPIPEPROFPLACE", "종단도를 다른 자리로 옮김 — 놓을 자리를 찍음(관 높이는 그대로)", () => D(("pick", "Y"), ("hs", _hs.Text), ("vs", _vs.Text), ("planh", _planH.Text), ("sauto", _scaleAuto.IsChecked == true ? "Y" : "N"), ("pbreak", BreakArg())), "자리 찍기", demo: "pplace"));
+        b3.Children.Add(scaleBtns);
         Add(3, Card("① 종단 설계", b3));
 
         var b3b = new StackPanel();
         b3b.Children.Add(_pBendSum);
-        b3b.Children.Add(Scroll(_pBends, 150));
+        b3b.Children.Add(Scroll(_pBends, 196));
         _joint.SelectedIndex = 0;
         _joint.ToolTip = "주철관의 이음 형식 — 이음에서 받을 수 있는 작은 꺾임(형식 · 관경별 최대 굴곡 허용각 안)은 곡관을 안 적음. 강관은 용접";
         _joint.SelectionChanged += (_, _) => { if (!_filling && _routeData != null && !PipeStage.BendInPlan) Send("DHPIPEPROFMARKS", D(("joint", _joint.SelectedIndex == 1 ? "T" : "K"))); };
@@ -644,15 +677,49 @@ internal sealed class PipePanel : UserControl
     private UIElement ProfBendView(ProfBendRow row)
     {
         bool sel = !double.IsNaN(_selBendSta) && Math.Abs(_selBendSta - row.Sta) < 0.5 && _selBendVertical == row.Vertical;
+        // ★[JACK 1202 «목록을 단순한 글 말고 긴 상자 안에 넣어 단추처럼 · 화살표는 기호 말고 그림으로»]
+        //   한 줄 = 둥근 상자: 상태 점 · 측점(굵게) · 수평/수직 이름표 · 각 · 그린 화살표 · 제원(굵게)
         var color = row.Ok ? Brushes.SeaGreen : Brushes.DarkOrange;
-        var line = new StackPanel { Orientation = Orientation.Horizontal };
-        line.Children.Add(new TextBlock { Text = row.Ok ? "● " : "▲ ", Foreground = color, FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
-        line.Children.Add(new TextBlock { Text = row.Text, Foreground = row.Ok ? DhBrand.Ink : Brushes.DarkOrange, FontWeight = sel ? FontWeights.SemiBold : FontWeights.Normal });
+        string[] halves = row.Text.Split('→');
+        string leftText = halves[0].Trim(), spec = halves.Length > 1 ? halves[1].Trim() : "";
+        string[] toks = leftText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string sta = toks.Length > 0 ? toks[0] : "", rest = string.Join(" ", toks.Skip(1));
+        string kindName = row.Vertical ? "수직" : "수평";
+        string angle = rest.Replace("수직곡관", "").Replace("수평곡관", "").Trim();
+        var kindBrush = row.Vertical ? new SolidColorBrush(Color.FromRgb(0x2E, 0x8B, 0x57)) : new SolidColorBrush(Color.FromRgb(0x00, 0x7C, 0x8C));
+        var g = new Grid();
+        foreach (var w in new[] { new GridLength(16), new GridLength(84), GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star) })
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
+        void Put(UIElement e, int c) { Grid.SetColumn(e, c); g.Children.Add(e); }
+        Put(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = color, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left }, 0);
+        Put(new TextBlock { Text = sta, Foreground = DhBrand.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, 1);
+        Put(new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(0x22, kindBrush.Color.R, kindBrush.Color.G, kindBrush.Color.B)), CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1, 8, 2), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = kindName, Foreground = kindBrush, FontSize = 11, FontWeight = FontWeights.SemiBold },
+        }, 2);
+        Put(new TextBlock { Text = angle, Foreground = row.Ok ? DhBrand.Ink : Brushes.DarkOrange, FontSize = 12, MinWidth = 38, VerticalAlignment = VerticalAlignment.Center }, 3);
+        if (spec.Length > 0)
+        {
+            // 화살표 = 그린 것(둥근 끝의 선 + 화살촉)
+            Put(new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse("M 0,5 L 20,5 M 14.5,0.8 L 20,5 L 14.5,9.2"), Stroke = DhBrand.Sub, StrokeThickness = 1.5, Width = 22, Height = 10, Margin = new Thickness(6, 0, 8, 0),
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, VerticalAlignment = VerticalAlignment.Center,
+            }, 4);
+            Put(new TextBlock { Text = spec, Foreground = DhBrand.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center }, 5);
+        }
+        var idle = new SolidColorBrush(Color.FromRgb(0xFB, 0xFC, 0xFC));
+        var hover = new SolidColorBrush(Color.FromRgb(0xEE, 0xF6, 0xF7));
+        var picked = new SolidColorBrush(Color.FromRgb(0xDD, 0xEF, 0xF2));
         var box = new Border
         {
-            Child = line, Padding = new Thickness(3, 2, 3, 2), Margin = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(3), Cursor = System.Windows.Input.Cursors.Hand,
-            Background = sel ? new SolidColorBrush(Color.FromArgb(40, 0, 120, 140)) : Brushes.Transparent, ToolTip = (row.Ok ? "정상 — " : "조정 필요 — ") + row.Note + (row.Vertical ? " · 누르면 종단도의 그 자리로" : " · 누르면 평면의 그 굽은 점으로") + "(주황 고리로 표시)",
+            Child = g, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 4, 4), CornerRadius = new CornerRadius(7), Cursor = System.Windows.Input.Cursors.Hand,
+            Background = sel ? picked : idle, BorderBrush = sel ? kindBrush : DhBrand.Line, BorderThickness = new Thickness(sel ? 1.5 : 1),
+            ToolTip = (row.Ok ? "정상 — " : "조정 필요 — ") + row.Note + (row.Vertical ? " · 누르면 종단도의 그 자리로" : " · 누르면 평면의 그 굽은 점으로") + "(주황 고리로 표시)",
         };
+        box.MouseEnter += (_, _) => { if (!sel) box.Background = hover; };
+        box.MouseLeave += (_, _) => { if (!sel) box.Background = idle; };
         box.MouseLeftButtonUp += (_, _) =>
         {
             _selBendSta = row.Sta; _selBendVertical = row.Vertical;
@@ -1439,8 +1506,7 @@ internal sealed class PipePanel : UserControl
                 _formFor = rt.AlignHandle;
                 string F(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
                 _hs.Text = F(rt.Std.ProfileHScale); _vs.Text = F(rt.Std.ProfileVAsked > 0 ? rt.Std.ProfileVAsked : rt.Std.ProfileVScale); _sc.Text = F(rt.Std.XsecScale);
-                _pFit.SelectedIndex = rt.Std.ProfileBreaks <= 0 ? 2 : rt.Std.ProfileBreaks >= Standards.BreaksFree ? 0 : 1;
-                if (_pFit.SelectedIndex == 1) _pBreak.Text = rt.Std.ProfileBreaks.ToString(CultureInfo.InvariantCulture);
+                _pCut.IsChecked = rt.Std.ProfileBreaks > 0;
                 _planH.Text = F(rt.Std.PlanBandMm > 0 ? rt.Std.PlanBandMm : 140);
                 if (!_notes.IsKeyboardFocusWithin) _notes.Text = (rt.Std.SheetNotes ?? "").Replace("\r", "").Replace("\n", "\r\n");
 

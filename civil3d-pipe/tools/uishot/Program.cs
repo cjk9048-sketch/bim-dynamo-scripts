@@ -74,6 +74,7 @@ internal static class Program
         planWin.DemoAt("bend", 4.0);
         Shot(planWin, PipePanel.PanelWidth, null, Path.Combine(outDir, "win_plan.png"));
         d.ProfBends.AddRange(new[] { "No.0+10.00  수평곡관 41.5°  →  D=150x45°", "No.1+14.00  수평곡관 12.0°  →  D=150x11+1/4°", "No.1+32.60  수직곡관 20.4°  →  D=150x22+1/2°", "No.2+20.50  수평곡관 54.7°  →  D=150x45°+11+1/4°" });
+        { int bi = 0; foreach (string bl in d.ProfBends) { d.ProfBendRows.Add(new ProfBendRow { Sta = 10 + 20 * bi, Vertical = bl.Contains("수직"), Text = bl, Ok = bi != 3, Note = "남는 각 1.0°" }); bi++; } }
         d.ProfBendSum = "수량: D150 45° 2개 · D150 22+1/2° 1개 · D150 11+1/4° 2개";
         var profWin = new PipePanel(3);
         profWin.Fill(d);
