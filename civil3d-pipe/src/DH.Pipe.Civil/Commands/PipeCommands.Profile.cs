@@ -29,6 +29,7 @@ public sealed partial class PipeCommands
             route.Std.Joint = j == "T" ? DH.Pipe.Core.Fitting.JointKind.Tyton : DH.Pipe.Core.Fitting.JointKind.KpMechanical;
             PipeStore.Save(db, route);
         }
+        if (Arg("small") is string sm) { route.Std.SmallBendByJoints = sm == "Y"; PipeStore.Save(db, route); }
         if (Arg("notes") is string nt) { route.Std.SheetNotes = nt.Replace("|", "\n"); PipeStore.Save(db, route); }
         string refMsg = "";
         if (Arg("ref") is string rf) refMsg = Ops.SetProfileRef(doc, route, rf == "T" ? 2 : rf == "C" ? 1 : 0) + " · ";

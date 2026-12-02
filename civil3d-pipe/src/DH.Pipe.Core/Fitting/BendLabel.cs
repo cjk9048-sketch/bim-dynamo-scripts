@@ -34,7 +34,7 @@ public static class BendLabel
     {
         var joint = BendPlan.JointOf(route, pipe);
         double lim = FittingCatalog.MaxDeflection(joint, pipe.Dn) ?? 0;
-        return lim > 0 ? lim : 5.625;
+        return lim > 0 ? lim * (route.Std.SmallBendByJoints ? 2 : 1) : 5.625;
     }
 
     /// <summary>꺾인 각에 가장 가까운 규격 곡관(하나 또는 둘). 곡관이 필요 없으면 null.</summary>

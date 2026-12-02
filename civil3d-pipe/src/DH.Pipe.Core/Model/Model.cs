@@ -497,6 +497,11 @@ public sealed class Standards
     public double BendGap { get; set; }
     /// <summary>주철관의 이음 형식 — 굴곡 허용각이 형식마다 다르다(처음 값 = KP 메커니컬: 허용각이 작은 쪽).</summary>
     public DH.Pipe.Core.Fitting.JointKind Joint { get; set; } = DH.Pipe.Core.Fitting.JointKind.KpMechanical;
+    /// <summary>
+    /// ★[JACK 1202 «4° 곡관 건은 옵션으로 · 디폴트는 다 생기는 걸로»] 작은 꺾임을 곡관 없이 이음 두 곳에서 나눠 받는다(허용각의 2배까지 곡관을 안 적는다).
+    /// 꺼 두면(처음 값) 이음 한 곳의 허용각을 넘는 꺾임에는 모두 곡관이 생긴다.
+    /// </summary>
+    public bool SmallBendByJoints { get; set; }
     /// <summary>나누기 후보에 90° 곡관을 넣는다(기본은 안 넣음 — 90° 는 손으로 고를 때만).</summary>
     public bool Allow90InSplit { get; set; }
     /// <summary>주철관: 규격 곡관과 실제 꺾인 각의 차이를 이음에서 흡수할 수 있는 한도(도). 내가 정한 기본값 — 관경 · 이음 형식의 허용 굴곡각으로 고칠 것.</summary>

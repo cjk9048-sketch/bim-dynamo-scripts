@@ -21,7 +21,8 @@ internal sealed partial class PipePanel : UserControl
         bool sel = !double.IsNaN(_selBendSta) && Math.Abs(_selBendSta - row.Sta) < 0.5 && _selBendVertical == row.Vertical;
         // ★[JACK 1202 «목록을 단순한 글 말고 긴 상자 안에 넣어 단추처럼 · 화살표는 기호 말고 그림으로»]
         //   한 줄 = 둥근 상자: 상태 점 · 측점(굵게) · 수평/수직 이름표 · 각 · 그린 화살표 · 제원(굵게)
-        var color = row.Ok ? Brushes.SeaGreen : Brushes.DarkOrange;
+        // ★[JACK 1202 «허용되고 안 되고는 앞의 색으로 · 점 말고 더 잘 보이게»] 앞 = 둥근 표(초록 ✓ / 빨강 !) + 상자 왼쪽의 색 띠
+        var color = new SolidColorBrush(row.Ok ? Color.FromRgb(0x2E, 0x9E, 0x5B) : Color.FromRgb(0xD6, 0x45, 0x45));
         string[] halves = row.Text.Split('→');
         string leftText = halves[0].Trim(), spec = halves.Length > 1 ? halves[1].Trim() : "";
         string[] toks = leftText.Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -30,17 +31,26 @@ internal sealed partial class PipePanel : UserControl
         string angle = rest.Replace("수직곡관", "").Replace("수평곡관", "").Trim();
         var kindBrush = row.Vertical ? new SolidColorBrush(Color.FromRgb(0x2E, 0x8B, 0x57)) : new SolidColorBrush(Color.FromRgb(0x00, 0x7C, 0x8C));
         var g = new Grid();
-        foreach (var w in new[] { new GridLength(16), new GridLength(84), GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star) })
+        foreach (var w in new[] { new GridLength(28), new GridLength(84), GridLength.Auto, GridLength.Auto, GridLength.Auto, new GridLength(1, GridUnitType.Star) })
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = w });
         void Put(UIElement e, int c) { Grid.SetColumn(e, c); g.Children.Add(e); }
-        Put(new System.Windows.Shapes.Ellipse { Width = 8, Height = 8, Fill = color, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Left }, 0);
+        {
+            var badge = new Grid { Width = 20, Height = 20, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+            badge.Children.Add(new System.Windows.Shapes.Ellipse { Fill = color });
+            badge.Children.Add(new System.Windows.Shapes.Path
+            {
+                Data = Geometry.Parse(row.Ok ? "M 5.2,10.4 L 8.6,13.6 L 14.8,6.8" : "M 10,5 L 10,11.2 M 10,14.6 L 10,14.7"), Stroke = Brushes.White, StrokeThickness = 2.2,
+                StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+            });
+            Put(badge, 0);
+        }
         Put(new TextBlock { Text = sta, Foreground = DhBrand.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, 1);
         Put(new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(0x22, kindBrush.Color.R, kindBrush.Color.G, kindBrush.Color.B)), CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1, 8, 2), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center,
             Child = new TextBlock { Text = kindName, Foreground = kindBrush, FontSize = 11, FontWeight = FontWeights.SemiBold },
         }, 2);
-        Put(new TextBlock { Text = angle, Foreground = row.Ok ? DhBrand.Ink : Brushes.DarkOrange, FontSize = 12, MinWidth = 38, VerticalAlignment = VerticalAlignment.Center }, 3);
+        Put(new TextBlock { Text = angle, Foreground = row.Ok ? DhBrand.Ink : color, FontWeight = row.Ok ? FontWeights.Normal : FontWeights.SemiBold, FontSize = 12, MinWidth = 38, VerticalAlignment = VerticalAlignment.Center }, 3);
         if (spec.Length > 0)
         {
             // 화살표 = 그린 것(둥근 끝의 선 + 화살촉)
@@ -56,12 +66,24 @@ internal sealed partial class PipePanel : UserControl
         var picked = new SolidColorBrush(Color.FromRgb(0xDD, 0xEF, 0xF2));
         var box = new Border
         {
-            Child = g, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 0, 4, 4), CornerRadius = new CornerRadius(7), Cursor = System.Windows.Input.Cursors.Hand,
-            Background = sel ? picked : idle, BorderBrush = sel ? kindBrush : DhBrand.Line, BorderThickness = new Thickness(sel ? 1.5 : 1),
-            ToolTip = (row.Ok ? "정상 — " : "조정 필요 — ") + row.Note + (row.Vertical ? " · 누르면 종단도의 그 자리로" : " · 누르면 평면의 그 굽은 점으로") + "(주황 고리로 표시)",
+            Child = g, Padding = new Thickness(8, 6, 10, 6), Cursor = System.Windows.Input.Cursors.Hand,
+            Background = sel ? picked : idle,
+            ToolTip = (row.Ok ? "허용각 안 — " : "허용각 밖 — ") + row.Note + (row.Vertical ? " · 누르면 종단도의 그 자리로" : " · 누르면 평면의 그 굽은 점으로") + "(주황 고리로 표시)",
         };
         box.MouseEnter += (_, _) => { if (!sel) box.Background = hover; };
         box.MouseLeave += (_, _) => { if (!sel) box.Background = idle; };
+        // 바깥 틀: 둥근 테 + 왼쪽의 색 띠(초록 = 허용각 안 · 빨강 = 밖)
+        var stripe = new Grid();
+        stripe.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+        stripe.ColumnDefinitions.Add(new ColumnDefinition());
+        stripe.Children.Add(new Border { Background = color });
+        Grid.SetColumn(box, 1); stripe.Children.Add(box);
+        var frame = new Border
+        {
+            Child = stripe, Margin = new Thickness(0, 0, 4, 4), CornerRadius = new CornerRadius(7), ClipToBounds = true,
+            BorderBrush = sel ? kindBrush : DhBrand.Line, BorderThickness = new Thickness(sel ? 1.5 : 1),
+        };
+        frame.SizeChanged += (_, _) => frame.Clip = new RectangleGeometry(new Rect(0, 0, frame.ActualWidth, frame.ActualHeight), 7, 7);
         box.MouseLeftButtonUp += (_, _) =>
         {
             _selBendSta = row.Sta; _selBendVertical = row.Vertical;
@@ -70,8 +92,8 @@ internal sealed partial class PipePanel : UserControl
             foreach (var r in _bendRows) _pBends.Children.Add(ProfBendView(r));
             Send("DHPIPEBENDGO", D(("sta", row.Sta.ToString("0.###", CultureInfo.InvariantCulture)), ("v", row.Vertical ? "Y" : "N")));
         };
-        if (!sel) return box;
-        // 고른 줄 아래: [각 맞춤] · [단관 포함 분리](수평곡관이고 조정이 필요할 때만 눌림)
+        if (!sel) return frame;
+        // 고른 줄 아래: [각 맞춤](늘 눌림 — 허용각과 상관없이 부품 각에 딱 맞춘다) · [단관 포함 분리](수평곡관이고 허용각 밖일 때만 눌림)
         Button Act(string text, string tip, string mode, bool enabled)
         {
             var b = new Button
@@ -85,11 +107,11 @@ internal sealed partial class PipePanel : UserControl
         }
         bool canSplit = !row.Vertical && !row.Ok;
         var acts = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(26, 0, 4, 8) };
-        acts.Children.Add(Act("각 맞춤", row.Ok ? "이미 정상(이음 허용각 안) — 맞출 것이 없음"
-            : row.Vertical ? "이 수직곡관을 규격 각에 맞춤 — PVI 높이를 조금 옮김" : "이 수평곡관을 규격 각에 맞춤 — 굽은 점을 조금 옮김(시점 · 종점은 그대로)", "M", !row.Ok));
+        // ★[JACK 1202 «각 맞춤은 허용각과 관계없이 부품에 딱 맞추는 기능 → 무조건 실행 가능하게»]
+        acts.Children.Add(Act("각 맞춤", row.Vertical ? "이 수직곡관을 규격 각에 딱 맞춤 — PVI 높이를 조금 옮김" : "이 수평곡관을 규격 각에 딱 맞춤 — 굽은 점을 조금 옮김(시점 · 종점은 그대로)", "M", true));
         acts.Children.Add(Act("단관 포함 분리", canSplit ? "이 수평곡관을 곡관 + 단관 + 곡관으로 나눔" : row.Vertical ? "수직곡관은 해당 없음(수평곡관만 나눔)" : "이미 정상 — 나눌 필요 없음", "S", canSplit));
         var wrap = new StackPanel();
-        wrap.Children.Add(box);
+        wrap.Children.Add(frame);
         wrap.Children.Add(acts);
         return wrap;
     }

@@ -211,8 +211,8 @@ internal sealed partial class PipePanel : UserControl
                 _bendRows = d.ProfBendRows;
                 foreach (var row in d.ProfBendRows) _pBends.Children.Add(ProfBendView(row));
                 int bad = d.ProfBendRows.Count(r => !r.Ok);
-                _pBendState.Text = bad == 0 ? "모두 정상(이음 허용각 안)" : $"조정 필요 {bad}곳 — 줄을 누르면 단추가 나옴";
-                _pBendState.Foreground = bad == 0 ? Brushes.SeaGreen : Brushes.DarkOrange;
+                _pBendState.Text = bad == 0 ? "모두 허용각 안" : $"허용각 밖 {bad}곳 — 줄을 누르면 단추가 나옴";
+                _pBendState.Foreground = bad == 0 ? Brushes.SeaGreen : new SolidColorBrush(Color.FromRgb(0xD6, 0x45, 0x45));
             }
             else foreach (string line in d.ProfBends)
                 _pBends.Children.Add(new TextBlock { Text = line, Foreground = line.Contains("수직") ? Brushes.SeaGreen : DhBrand.Ink, Margin = new Thickness(0, 1, 0, 1) });

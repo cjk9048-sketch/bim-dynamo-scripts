@@ -180,6 +180,7 @@ internal sealed partial class PipePanel : UserControl
             foreach (var (key, tb) in _lbl) tb.Text = LabelFormat.Of(s.Labels, key);
             _snapOn.IsChecked = s.BendSnap; _snapOff.IsChecked = !s.BendSnap;
             _joint.SelectedIndex = s.Joint == JointKind.Tyton ? 1 : 0;
+            _smallBend.IsChecked = s.SmallBendByJoints;
             _pRef.SelectedIndex = Math.Clamp(s.ProfileRef, 0, 2);
             _pCover.Text = s.CoverSmall.ToString("0.##", CultureInfo.InvariantCulture);
             _pBand.Text = s.SmoothBand.ToString("0.##", CultureInfo.InvariantCulture);

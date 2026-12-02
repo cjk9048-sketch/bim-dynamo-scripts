@@ -57,6 +57,7 @@ internal sealed partial class PipePanel : UserControl
     private readonly TextBox _pCover = Txt("", 60), _pBand = Txt("", 60);
     private readonly ComboBox _pKind = Pick(96, "제수밸브", "공기밸브", "이토밸브", "소화전");
     private readonly StackPanel _pBends = new();
+    private readonly CheckBox _smallBend = new() { Content = "작은 꺾임은 곡관 없이 이음 2곳으로", FontSize = 12, Margin = new Thickness(0, 0, 0, 6), VerticalContentAlignment = VerticalAlignment.Center };
     private readonly ComboBox _pRef = Pick(110, "관 하단(관저)", "관 중심", "관 상단");
     private readonly TextBlock _pBendSum = Status();
     private readonly CheckBox _allow90 = new() { Content = "나눌 때 90° 곡관도 후보에", Margin = new Thickness(0, 0, 0, 8), ToolTip = "기본은 90° 곡관을 저절로 안 씀(90° 꺾임 = 45° + 단관 + 45°) — 켜면 나누기 후보에 90° 곡관도 넣음" };
@@ -445,12 +446,19 @@ internal sealed partial class PipePanel : UserControl
 
         var b3b = new StackPanel();
         b3b.Children.Add(_pBendSum);
-        b3b.Children.Add(Scroll(_pBends, 196));
         _joint.SelectedIndex = 0;
         _joint.ToolTip = "주철관의 이음 형식 — 이음에서 받을 수 있는 작은 꺾임(형식 · 관경별 최대 굴곡 허용각 안)은 곡관을 안 적음. 강관은 용접";
         _joint.SelectionChanged += (_, _) => { if (!_filling && _routeData != null && !PipeStage.BendInPlan) Send("DHPIPEPROFMARKS", D(("joint", _joint.SelectedIndex == 1 ? "T" : "K"))); };
         HookDemo(_joint, "joint");
-        if (!PipeStage.BendInPlan) b3b.Children.Add(Row(Lab("주철관 이음"), _joint));
+        // ★[JACK 1202 «아래 주철관 이음은 허용각 설정이라고 바꾸고 목록 위에 · 4° 곡관 건은 옵션으로(처음 값 = 다 생김)»]
+        _smallBend.ToolTip = "켜면: 이음 한 곳의 허용각을 조금 넘는 꺾임(허용각의 2배까지)은 곡관 없이 이음 두 곳에서 나눠 받음 · 끄면: 허용각을 넘으면 모두 곡관";
+        _smallBend.Click += (_, _) => { if (!_filling && _routeData != null) Send("DHPIPEPROFMARKS", D(("small", _smallBend.IsChecked == true ? "Y" : "N"))); };
+        if (!PipeStage.BendInPlan)
+        {
+            b3b.Children.Add(Row(Lab("허용각 설정"), _joint));
+            b3b.Children.Add(_smallBend);
+        }
+        b3b.Children.Add(Scroll(_pBends, 196));
         b3b.Children.Add(_pBendState);
         // ★[JACK 1202 «목록의 줄을 누르면 그 아래에 [각 맞춤] · [단관 포함 분리]가 바로 나오게 · 아래의 단추 셋은 없앰»]
         //   [곡관 라벨 다시 그리기]도 뺀다 — 라벨은 PVI · 노선을 고치면 저절로 다시 그려진다(명령 DHPIPEPROFMARKS 는 남아 있다)
