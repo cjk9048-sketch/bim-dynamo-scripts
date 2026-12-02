@@ -297,8 +297,23 @@ internal sealed class DrawCanvas : FrameworkElement
             if (Interactive && it.Layer == Lay.Title)
             {
                 // ★[JACK 1202 «제목은 확대 · 축소와 관계없이 왼쪽 위에 고정»] 예시 그림의 제목은 그림을 따라가지 않는다
-                var tt = new FormattedText(it.Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, PipeUi.FaceBold, 15, new SolidColorBrush(c), dpi);
-                dc.DrawText(tt, new Point(14, 10));
+                // ★[JACK 1202 «너무 멋이 없으니 텍스트 상자로 꾸며»] 어두운 둥근 상자 + 청록 띠 · 이름은 굵은 청록, 방식은 옅은 글
+                int cutAt = it.Text.IndexOf(" — ", StringComparison.Ordinal);
+                string tName = cutAt > 0 ? it.Text[..cutAt] : it.Text, tKind = cutAt > 0 ? it.Text[(cutAt + 3)..] : "";
+                var f1 = new FormattedText(tName, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, PipeUi.FaceBold, 14.5, PipeUi.Accent, dpi);
+                var f2 = new FormattedText(tKind, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Face, 12.5, PipeUi.Ink, dpi);
+                double gap = tKind.Length > 0 ? 10 : 0, bw2 = 14 + f1.Width + gap + (tKind.Length > 0 ? 1 + gap + f2.Width : 0) + 14, bh2 = 34;
+                var card = new Rect(10, 10, bw2, bh2);
+                dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(0xF0, 0x22, 0x24, 0x27)), new Pen(PipeUi.Line, 1), card, 7, 7);
+                dc.DrawRoundedRectangle(PipeUi.Accent, null, new Rect(card.X + 6, card.Y + 9, 3, bh2 - 18), 1.5, 1.5);
+                double tx0 = card.X + 16;
+                dc.DrawText(f1, new Point(tx0, card.Y + (bh2 - f1.Height) / 2));
+                if (tKind.Length > 0)
+                {
+                    double sx = tx0 + f1.Width + gap;
+                    dc.DrawRectangle(PipeUi.Line, null, new Rect(sx, card.Y + 10, 1, bh2 - 20));
+                    dc.DrawText(f2, new Point(sx + 1 + gap, card.Y + (bh2 - f2.Height) / 2));
+                }
                 continue;
             }
             var p = P(it.Pts[0].X, it.Pts[0].Y);

@@ -110,6 +110,7 @@ internal sealed class TrenchTypeWindow : Window
     /// <summary>아직 목록에 없는 새 횡단(«새 횡단 등록» 뒤 · 저장 전).</summary>
     private TrenchType _draft;
     private readonly StackPanel _listRows = new();
+    private Button _save = null!;
     /// <summary>«기본으로 저장»을 켜기 전의 이름 — 끄면 되돌린다.</summary>
     private string _ownName = "";
     private readonly ComboBox _kind = Combo(150);
@@ -208,7 +209,6 @@ internal sealed class TrenchTypeWindow : Window
 
         // ★[JACK 1202 «횡단 작성 한 상자(새 횡단 등록 · 이름 · 기본으로 저장 · 유형 · 설정 · 보호공 · 옆에 포장 층 · 저장) + 그 아래 목록 상자 · 아래에는 닫기만»]
         var form = new StackPanel();
-        form.Children.Add(Row(PipeUi.Btn("새 횡단 등록", "빈 새 횡단 — 값을 넣고 [저장]을 누르면 목록에 오름", NewType)));
         _name.ToolTip = "횡단 이름 — 구간에 지정할 때 이 이름으로 고름";
         // ★[JACK 1202 «유형을 위로 · 그 아래 횡단 이름 · 기본으로 저장을 켜면 이름은 저절로 "기본" · 못 고치게»]
         foreach (var k in Kinds) _kind.Items.Add(MethodSpan.NameOf(k));
@@ -270,9 +270,10 @@ internal sealed class TrenchTypeWindow : Window
         cols.Children.Add(colA);
         cols.Children.Add(colB);
         form.Children.Add(cols);
-        var save = PipeUi.Btn("저장", "이 횡단을 목록에 저장 — 목록에서 고른 횡단이면 그 횡단을 고침", Save, primary: true);
-        save.MinWidth = 96;
-        form.Children.Add(Row(save, _state));
+        // ★[JACK 1202 «새 횡단 등록 단추는 필요 없음 · 저장만 · 목록에서 고른 상태에서는 저장이 수정으로»]
+        _save = PipeUi.Btn("저장", "이 값으로 새 횡단을 목록에 저장", Save, primary: true);
+        _save.MinWidth = 96;
+        form.Children.Add(Row(_save, _state));
 
         var listScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = 136, Content = _listRows };
         var options = new StackPanel { Width = 862, Margin = new Thickness(0, 0, 10, 0) };
@@ -418,7 +419,7 @@ internal sealed class TrenchTypeWindow : Window
     private void FillList()
     {
         _listRows.Children.Clear();
-        if (_list.Count == 0) { _listRows.Children.Add(PipeUi.Note("저장한 횡단 없음 — 위에서 값을 넣고 [저장]")); return; }
+        if (_list.Count == 0) { _listRows.Children.Add(PipeUi.Note("저장한 횡단 없음 — 위에서 이름 · 값을 넣고 [저장]")); return; }
         for (int i = 0; i < _list.Count; i++)
         {
             int ix = i;
@@ -439,9 +440,13 @@ internal sealed class TrenchTypeWindow : Window
             {
                 Background = sel ? PipeUi.Tint : PipeUi.Field, BorderBrush = sel ? PipeUi.Accent : PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
                 Padding = new Thickness(10, 4, 4, 4), Margin = new Thickness(0, 0, 0, 4), Cursor = System.Windows.Input.Cursors.Hand, Child = line,
-                ToolTip = "누르면 이 횡단의 값이 위에 오름 — 고친 뒤 [저장]",
+                ToolTip = sel ? "고르는 중 — 고친 뒤 [수정] · 다시 누르면 풀림(새 횡단)" : "누르면 이 횡단의 값이 위에 오름 — 고친 뒤 [수정]",
             };
-            row.MouseLeftButtonUp += (_, _) => { _cur = ix; Say("", false); FillList(); Load(); };
+            row.MouseLeftButtonUp += (_, _) =>
+            {
+                if (_cur == ix) { NewType(); return; }          // 고른 줄을 다시 누르면 풀린다 → 새 횡단
+                _cur = ix; Say("", false); FillList(); Load();
+            };
             _listRows.Children.Add(row);
         }
     }
@@ -549,6 +554,8 @@ internal sealed class TrenchTypeWindow : Window
         try
         {
             CloseDim();
+            _save.Content = _cur >= 0 ? "수정" : "저장";
+            _save.ToolTip = _cur >= 0 ? "목록에서 고른 횡단을 이 값으로 고침" : "이 값으로 새 횡단을 목록에 저장";
             var t = _cur >= 0 ? _list[_cur] : _draft;
             // 저장한 것이 하나도 없을 때의 첫 횡단은 «기본으로 저장»을 켜 둔다
             bool def = _cur >= 0 ? _cur == _defIx : _list.Count == 0;
@@ -626,28 +633,23 @@ internal sealed class TrenchTypeWindow : Window
         else if (_defIx == _cur) _defIx = -1;
         Ok = true;
         string said = (isNew ? "등록 «" : "고침 «") + t.Name + "»" + (_defIx == _cur ? " · 기본" : "");
-        if (isNew)
-        {
-            // 새로 등록한 뒤에는 칸을 다음 횡단으로 넘긴다: 값은 그대로(본보기) · 이름은 다음 숫자 · 기본 체크는 끔
-            _draft = t.Clone();
-            _draft.Name = NextName(_ownName.Length > 0 ? _ownName : t.Name);
-            _cur = -1;
-            FillList();
-            Load();
-            Say(said + " → 다음 «" + _draft.Name + "»", false);
-            return;
-        }
+        // 저장 · 수정한 뒤에는 칸을 다음 횡단으로 넘긴다: 값은 그대로(본보기) · 이름은 다음 숫자 · 기본 체크는 끔 · 단추는 다시 [저장]
+        _draft = t.Clone();
+        string last = isNew ? (_ownName.Length > 0 ? _ownName : t.Name) : _list.LastOrDefault(x => x.Name != BaseName)?.Name ?? "";
+        _draft.Name = NextName(last);
+        _cur = -1;
         FillList();
-        Say(said, false);
+        Load();
+        Say(said + " → 다음 «" + _draft.Name + "»", false);
     }
 
-    /// <summary>[새 횡단 등록] 칸을 처음 값으로 비운다 — [저장]을 눌러야 목록에 오른다.</summary>
+    /// <summary>목록 고르기를 풀고 새 횡단으로 — 값은 보던 그대로 · 이름은 다음 숫자. [저장]을 눌러야 목록에 오른다.</summary>
     private void NewType()
     {
-        // 이름 = 마지막으로 만든 횡단의 다음 숫자(«1구간» → «2구간»)
         string last = _list.LastOrDefault(x => x.Name != BaseName)?.Name ?? "";
+        _draft = Read();
+        _draft.Name = NextName(last);
         _cur = -1;
-        _draft = Fresh(NextName(last));
         Say("새 횡단 — 값을 넣고 [저장]", false);
         FillList();
         Load();
