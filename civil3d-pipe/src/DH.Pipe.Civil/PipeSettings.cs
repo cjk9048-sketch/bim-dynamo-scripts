@@ -6,7 +6,7 @@ namespace DH.Pipe.Civil;
 public static class PipeSettings
 {
     /// <summary>판 — 도구가 이 줄을 읽는다(형식 유지).</summary>
-    public const string Version = "v0.24.2 (2026-12-02)";
+    public const string Version = "v0.24.3 (2026-12-02)";
 
     public const string ProductName = "DH 관로";
     internal const string PrefsRegKey = @"Software\DHPipe";
