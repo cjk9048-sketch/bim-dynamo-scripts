@@ -79,7 +79,7 @@ public sealed partial class PipeCommands
         int vtx = -1;
         for (int k = 1; k + 1 < b.Ctx.Plan.Pts.Count; k++) if (Math.Abs(b.Ctx.Plan.Cum[k] - sta) < 0.05) vtx = k;
         if (vtx < 0) throw new InvalidOperationException("그 자리에 굽은 점 없음");
-        Say(split ? PlanOps.SplitAt(doc, route, vtx) : PlanOps.MoveFix(doc, route, vtx));
+        Say(split ? PlanOps.SplitAt(doc, route, vtx) : PlanOps.MoveExact(doc, route, vtx));
         // 고친 뒤의 굽은 점에 표시를 다시(옮겼으면 새 자리 · 나눴으면 첫 굽은 점)
         try
         {

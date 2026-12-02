@@ -26,6 +26,43 @@ public static class BendFix
 {
     private static bool Fine(BendVerdict v) => v.Confirmed || v.Status == BendStatus.None;
 
+    /// <summary>
+    /// ★[JACK 1202 «각 맞춤은 허용각과 관계없이 부품 각에 딱 맞추는 기능 — 무조건 실행» · 기록 «못 옮김 — 이웃 IP 가 안 맞게 됨 · 허용폭 1 m»]
+    /// 그 굽은 점을 가장 덜 옮겨서 규격 각(11¼ · 22½ · 33¾ · 45 · 56¼ · 67½ · 90)에 딱 맞춘다.
+    /// 이웃이 어떻게 되는지 · 옮기는 거리는 따지지 않는다(결과 글에 옮긴 거리를 적는다 — 이웃은 곡관 목록의 표시로 본다).
+    /// 앞 · 뒤 굽은 점은 그대로 두므로, 이 점에서 앞 · 뒤 점을 보는 각이 (180 − 규격 각)인 원 위의 가장 가까운 점으로 옮긴다.
+    /// </summary>
+    public static MoveFit? MoveExact(IReadOnlyList<P2> pts, int vertex, out string why)
+    {
+        why = "";
+        if (vertex <= 0 || vertex >= pts.Count - 1) { why = "굽은 점 아님(시점 · 종점은 고정)"; return null; }
+        P2 a = pts[vertex - 1], p = pts[vertex], b = pts[vertex + 1];
+        double abx = b.X - a.X, aby = b.Y - a.Y, ab = Math.Sqrt(abx * abx + aby * aby);
+        if (ab < 1e-6) { why = "앞 · 뒤 점이 같은 자리"; return null; }
+        double mx = (a.X + b.X) / 2, my = (a.Y + b.Y) / 2;
+        double nx = -aby / ab, ny = abx / ab;
+        if ((p.X - mx) * nx + (p.Y - my) * ny < 0) { nx = -nx; ny = -ny; }
+        MoveFit? best = null;
+        foreach (double deg in BendLabel.Targets)
+        {
+            if (deg >= 179) continue;
+            double theta = (180 - deg) * Math.PI / 180;
+            double r = ab / (2 * Math.Sin(theta));
+            double cx = mx + nx * r * Math.Cos(theta), cy = my + ny * r * Math.Cos(theta);
+            double dx = p.X - cx, dy = p.Y - cy, dl = Math.Sqrt(dx * dx + dy * dy);
+            if (dl < 1e-9) continue;
+            var q = new P2(cx + dx / dl * r, cy + dy / dl * r);
+            if ((q.X - mx) * nx + (q.Y - my) * ny <= 1e-9) continue;
+            double shift = Math.Sqrt(Math.Pow(q.X - p.X, 2) + Math.Pow(q.Y - p.Y, 2));
+            if (best != null && shift >= best.Shift) continue;
+            var moved = pts.ToList();
+            moved[vertex] = q;
+            best = new MoveFit { Pts = moved, Shift = shift, Name = BendLabel.Name(deg) + "°", To = q };
+        }
+        if (best == null) why = "맞는 자리 없음";
+        return best;
+    }
+
     /// <summary>그 꼭짓점을 옮겨 맞춘다 — 못 맞추면 null 과 까닭.</summary>
     public static MoveFit? Move(RouteData route, IReadOnlyList<P2> pts, int vertex, double maxShift, out string why)
     {

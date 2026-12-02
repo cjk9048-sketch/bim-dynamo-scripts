@@ -132,4 +132,20 @@ public class BendPlanTests
         Assert.True(fit2 != null, why);
         Assert.All(BendPlan.Evaluate(di, new PlanLine(fit2!.Pts)), b => Assert.True(b.Verdict.Confirmed, b.Verdict.Text));
     }
+
+    [Fact]
+    public void 각_맞춤은_검사_없이_가장_가까운_규격_각에_딱_맞춘다()
+    {
+        // 47.2° → 45° · 30° → 33¾°(22½ + 11¼) · 4° → 11¼° — 이웃 · 옮기는 거리는 따지지 않는다
+        foreach (var (deg, want) in new[] { (47.2, 45.0), (30.0, 33.75), (4.0, 11.25), (80.0, 90.0) })
+        {
+            var pts = Line(40, 0, deg);
+            var fit = BendFix.MoveExact(pts, 1, out string why);
+            Assert.True(fit != null, why);
+            Assert.Equal(pts[0], fit!.Pts[0]);
+            Assert.Equal(pts[^1], fit.Pts[^1]);
+            Assert.Equal(want, Math.Abs(new PlanLine(fit.Pts).Deflections().Single().Deg), 6);
+        }
+        Assert.Null(BendFix.MoveExact(Line(40, 0, 30), 0, out _));
+    }
 }

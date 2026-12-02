@@ -143,6 +143,16 @@ internal static class PlanOps
     /// <summary>
     /// 보정 — 미해결(⚠) 굽은 점 하나를 허용폭 안에서 옮겨 편각이 규격 곡관 각이 되게 한다(시점 · 종점 고정 · 멀쩡한 이웃이 나빠지면 안 옮김).
     /// </summary>
+    /// <summary>[각 맞춤](곡관 목록) — 검사 없이 가장 가까운 규격 각에 딱 맞춘다.</summary>
+    internal static string MoveExact(Document doc, RouteData route, int vertex)
+    {
+        var pts = Vertices(doc.Database, route);
+        var fit = DH.Pipe.Core.Fitting.BendFix.MoveExact(pts, vertex, out string why)
+            ?? throw new InvalidOperationException("못 맞춤 — " + why);
+        if (fit.Shift < 1e-4) return $"이미 {fit.Name}";
+        return SetVertices(doc, route, fit.Pts) + $" · 굽은 점 {fit.Shift:0.00} m 옮김 → {fit.Name}";
+    }
+
     internal static string MoveFix(Document doc, RouteData route, int vertex)
     {
         var pts = Vertices(doc.Database, route);
