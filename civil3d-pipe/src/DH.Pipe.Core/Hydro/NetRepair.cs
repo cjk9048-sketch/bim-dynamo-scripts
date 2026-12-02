@@ -420,7 +420,40 @@ public static class NetRepair
 
     // ───────────────────────────────────────── 수요 배분 · 관망 만들기
     /// <summary>계량기 하나가 붙은 자리.</summary>
-    public sealed record MeterLink(int Meter, int Pipe, double T, double Distance, bool ByRoad);
+    /// <param name="Path">급수관이 지나는 길(계량기 → 도로 → 도로를 따라 → 관). 도로를 못 쓴 것은 계량기 → 관의 곧은 선.</param>
+    public sealed record MeterLink(int Meter, int Pipe, double T, double Distance, bool ByRoad, List<P2> Path);
+
+    /// <summary>꺾은선 위에서 비율 t(0 ~ 1)인 점.</summary>
+    public static P2 PointAt(RawPipe p, double t)
+    {
+        double total = p.Length, at = total * Math.Clamp(t, 0, 1), acc = 0;
+        for (int k = 0; k + 1 < p.Pts.Count; k++)
+        {
+            double seg = RawPipe.Dist(p.Pts[k], p.Pts[k + 1]);
+            if (acc + seg >= at - 1e-9 && seg > 0) { double u = (at - acc) / seg; return new P2(p.Pts[k].X + (p.Pts[k + 1].X - p.Pts[k].X) * u, p.Pts[k].Y + (p.Pts[k + 1].Y - p.Pts[k].Y) * u); }
+            acc += seg;
+        }
+        return p.Pts[^1];
+    }
+
+    /// <summary>꺾은선의 ta ~ tb 사이(비율) 토막 — 그 사이의 꼭짓점을 따라간다(tb &lt; ta 면 거꾸로).</summary>
+    private static List<P2> Sub(RawPipe p, double ta, double tb)
+    {
+        var res = new List<P2> { PointAt(p, ta) };
+        double total = p.Length, acc = 0;
+        var mids = new List<(double T, P2 P)>();
+        for (int k = 0; k + 1 < p.Pts.Count; k++)
+        {
+            acc += RawPipe.Dist(p.Pts[k], p.Pts[k + 1]);
+            if (k + 1 < p.Pts.Count - 1 && total > 0) mids.Add((acc / total, p.Pts[k + 1]));
+        }
+        double lo = Math.Min(ta, tb), hi = Math.Max(ta, tb);
+        var inside = mids.Where(q => q.T > lo + 1e-9 && q.T < hi - 1e-9).Select(q => q.P).ToList();
+        if (tb < ta) inside.Reverse();
+        res.AddRange(inside);
+        res.Add(PointAt(p, tb));
+        return res;
+    }
 
     /// <summary>
     /// ★[JACK 1202 «급수관은 도로를 따라 설치된다 — 도로경계를 참고해 따라와서 가장 가까운 배수관의 양 끝 절점에 배분»]
@@ -440,6 +473,7 @@ public static class NetRepair
         {
             P2 at = net.Meters[m].At;
             int best = -1; double bestD = double.MaxValue, bestT = 0; bool byRoad = false;
+            List<P2> path = new();
             // 앞 도로
             int road = -1; double roadD = double.MaxValue; (P2 Q, double T, double D, int Seg) rp = default;
             for (int r = 0; r < roadPipes.Count; r++)
@@ -459,7 +493,14 @@ public static class NetRepair
                     var onRoad = Project(roadPipes[road], pj.Q);
                     if (onRoad.D > half) continue;
                     double d = roadD + Math.Abs(onRoad.T - rp.T) * rlen + onRoad.D;
-                    if (d < bestD) { bestD = d; best = j; bestT = pj.T; byRoad = true; }
+                    if (d < bestD)
+                    {
+                        bestD = d; best = j; bestT = pj.T; byRoad = true;
+                        // 길: 계량기 → 앞 도로 → 도로를 따라 → 관
+                        path = new List<P2> { at };
+                        path.AddRange(Sub(roadPipes[road], rp.T, onRoad.T));
+                        path.Add(pj.Q);
+                    }
                 }
             }
             if (best < 0)
@@ -467,9 +508,9 @@ public static class NetRepair
                 {
                     if (pipes[j].Pts.Count < 2) continue;
                     var pj = Project(pipes[j], at);
-                    if (pj.D < bestD) { bestD = pj.D; best = j; bestT = pj.T; }
+                    if (pj.D < bestD) { bestD = pj.D; best = j; bestT = pj.T; path = new List<P2> { at, pj.Q }; }
                 }
-            if (best >= 0 && bestD <= o.MeterRange * (byRoad ? 3 : 1)) res.Add(new MeterLink(m, best, bestT, bestD, byRoad));
+            if (best >= 0 && bestD <= o.MeterRange * (byRoad ? 3 : 1)) res.Add(new MeterLink(m, best, bestT, bestD, byRoad, path));
         }
         return res;
     }
@@ -483,6 +524,9 @@ public static class NetRepair
         public List<string> Notes { get; } = new();
         public double DemandTotal { get; set; }
         public double DemandLost { get; set; }
+        /// <summary>공급 점과 이어지지 않아 해석에서 뺀 관(불러온 관 번호) · 그 길이의 합.</summary>
+        public List<int> Cut { get; } = new();
+        public double CutLength { get; set; }
     }
 
     /// <summary>
@@ -544,6 +588,33 @@ public static class NetRepair
             var n = b.Net.Nodes[best];
             n.Kind = HydroNodeKind.Reservoir; n.Head = s.Head; n.Label = s.Label;
             if (n.Demand > 0) { b.Notes.Add($"공급 점 {s.Label} 의 수요 {n.Demand:0.###} L/s 는 뺌"); b.DemandTotal -= n.Demand; n.Demand = 0; }
+        }
+        // ★[JACK 1202 스샷 «해석을 눌러도 결과를 볼 수 없어» — 끊긴 관이 몇 개만 있어도 해석 전체가 거절됐다]
+        //   공급 점과 이어지지 않은 덩어리는 빼고 나머지를 해석한다(뺀 관 · 빠진 수요는 알림 — 고치려면 [검증] · [자동 보정]).
+        if (raw.Sources.Count > 0 && b.Net.Pipes.Count > 0)
+        {
+            var adj = new Dictionary<string, List<string>>();
+            foreach (var p in b.Net.Pipes)
+            {
+                (adj.TryGetValue(p.From, out var a1) ? a1 : adj[p.From] = new()).Add(p.To);
+                (adj.TryGetValue(p.To, out var a2) ? a2 : adj[p.To] = new()).Add(p.From);
+            }
+            var seen = new HashSet<string>();
+            var todo = new Stack<string>(b.Net.Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir).Select(n => n.Id));
+            while (todo.Count > 0) { string id = todo.Pop(); if (!seen.Add(id)) continue; if (adj.TryGetValue(id, out var nb)) foreach (string q in nb) todo.Push(q); }
+            double lostQ = 0;
+            for (int i = b.Net.Pipes.Count - 1; i >= 0; i--)
+            {
+                if (seen.Contains(b.Net.Pipes[i].From)) continue;
+                b.Cut.Add(b.PipeOf[i]); b.CutLength += b.Net.Pipes[i].Length;
+                b.Net.Pipes.RemoveAt(i); b.PipeOf.RemoveAt(i);
+            }
+            foreach (var n in b.Net.Nodes.Where(n => !seen.Contains(n.Id))) lostQ += n.Demand;
+            if (b.Cut.Count > 0)
+            {
+                b.DemandTotal -= lostQ; b.DemandLost += lostQ;
+                b.Notes.Add($"공급 점과 안 이어진 관 {b.Cut.Count:N0}개({b.CutLength:N0} m · 수요 {lostQ:0.###} L/s)는 빼고 해석 → [검증] · [자동 보정]으로 이으면 함께 해석");
+            }
         }
         // 관이 하나도 안 붙은 절점은 뺀다
         var used = new HashSet<string>(b.Net.Pipes.SelectMany(p => new[] { p.From, p.To }));

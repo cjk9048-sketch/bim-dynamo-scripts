@@ -14,6 +14,105 @@ using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
 
 namespace DH.Pipe.Civil;
 
+/// <summary>관망 그림(창에 맞춤) — 해석 전 = 구경별 색 · 해석 뒤 = 적합 초록 / 부적합 굵은 빨강 / 해석에서 뺀 관 주황. 급수관의 길 · 공급 점 · 계량기도 그린다.</summary>
+internal sealed class HydroNetView : FrameworkElement
+{
+    internal List<(List<P2> Pts, Color C, double W)> Lines = new();
+    internal List<(P2 At, Color C, double R)> Dots = new();
+    // 보는 자리: 확대(1 = 창에 맞춤) · 옮김(화면 점) · 표시 고리
+    private double _zoom = 1, _px, _py;
+    private P2? _mark;
+    private Point _drag; private bool _dragging;
+
+    internal HydroNetView()
+    {
+        ClipToBounds = true;
+        Focusable = true;
+        MouseWheel += (_, e) =>
+        {
+            var m = e.GetPosition(this);
+            double f = e.Delta > 0 ? 1.25 : 0.8, nz = Math.Clamp(_zoom * f, 0.5, 400);
+            f = nz / _zoom;
+            // 커서 자리가 그대로 있게
+            double cx = ActualWidth / 2, cy = ActualHeight / 2;
+            _px = (m.X - cx) - ((m.X - cx) - _px) * f;
+            _py = (m.Y - cy) - ((m.Y - cy) - _py) * f;
+            _zoom = nz;
+            InvalidateVisual();
+            e.Handled = true;
+        };
+        MouseDown += (_, e) =>
+        {
+            if (e.ClickCount == 2) { Fit(); return; }
+            _drag = e.GetPosition(this); _dragging = true; CaptureMouse();
+        };
+        MouseMove += (_, e) =>
+        {
+            if (!_dragging) return;
+            var m = e.GetPosition(this);
+            _px += m.X - _drag.X; _py += m.Y - _drag.Y; _drag = m;
+            InvalidateVisual();
+        };
+        MouseUp += (_, _) => { _dragging = false; ReleaseMouseCapture(); };
+        Cursor = System.Windows.Input.Cursors.SizeAll;
+    }
+
+    /// <summary>전체가 보이게.</summary>
+    internal void Fit() { _zoom = 1; _px = _py = 0; _mark = null; InvalidateVisual(); }
+
+    private (double X0, double Y0, double K, double Ox, double Oy) Base()
+    {
+        double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+        foreach (var it in Lines) foreach (var p in it.Pts) { x0 = Math.Min(x0, p.X); x1 = Math.Max(x1, p.X); y0 = Math.Min(y0, p.Y); y1 = Math.Max(y1, p.Y); }
+        double w = Math.Max(x1 - x0, 1e-6), h = Math.Max(y1 - y0, 1e-6), pad = 12;
+        double k = Math.Min((ActualWidth - 2 * pad) / w, (ActualHeight - 2 * pad) / h);
+        return (x0, y0, k, pad + (ActualWidth - 2 * pad - w * k) / 2, pad + (ActualHeight - 2 * pad - h * k) / 2);
+    }
+
+    /// <summary>그 점이 가운데에 오게 확대하고 고리로 표시한다(목록의 줄을 눌렀을 때).</summary>
+    internal void Focus(P2 at, double span)
+    {
+        if (Lines.Count == 0 || ActualWidth < 20) return;
+        var b = Base();
+        _zoom = Math.Clamp(Math.Min(ActualWidth, ActualHeight) / Math.Max(span * b.K, 1e-6), 1, 400);
+        double bx = b.Ox + (at.X - b.X0) * b.K, by = ActualHeight - (b.Oy + (at.Y - b.Y0) * b.K);
+        double cx = ActualWidth / 2, cy = ActualHeight / 2;
+        _px = -(bx - cx) * _zoom; _py = -(by - cy) * _zoom;
+        _mark = at;
+        InvalidateVisual();
+    }
+
+    protected override void OnRender(DrawingContext dc)
+    {
+        dc.DrawRectangle(PipeUi.View, null, new Rect(0, 0, ActualWidth, ActualHeight));
+        if (Lines.Count == 0 || ActualWidth < 20 || ActualHeight < 20) return;
+        var b = Base();
+        double cx = ActualWidth / 2, cy = ActualHeight / 2;
+        Point T(P2 p)
+        {
+            double bx = b.Ox + (p.X - b.X0) * b.K, by = ActualHeight - (b.Oy + (p.Y - b.Y0) * b.K);
+            return new Point(cx + (bx - cx) * _zoom + _px, cy + (by - cy) * _zoom + _py);
+        }
+        var pens = new Dictionary<(Color, double), Pen>();
+        foreach (var it in Lines.OrderBy(q => q.W))
+        {
+            if (it.Pts.Count < 2) continue;
+            if (!pens.TryGetValue((it.C, it.W), out var pen)) { pen = new Pen(new SolidColorBrush(it.C), it.W) { LineJoin = PenLineJoin.Round }; pen.Freeze(); pens[(it.C, it.W)] = pen; }
+            var geo = new StreamGeometry();
+            using (var g = geo.Open())
+            {
+                g.BeginFigure(T(it.Pts[0]), false, false);
+                for (int i = 1; i < it.Pts.Count; i++) g.LineTo(T(it.Pts[i]), true, false);
+            }
+            geo.Freeze();
+            dc.DrawGeometry(null, pen, geo);
+        }
+        double dotK = Math.Clamp(Math.Sqrt(_zoom), 1, 3);
+        foreach (var d in Dots) dc.DrawEllipse(new SolidColorBrush(d.C), null, T(d.At), d.R * dotK, d.R * dotK);
+        if (_mark is { } mk) { var c = T(mk); dc.DrawEllipse(null, new Pen(Brushes.White, 2), c, 14, 14); dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromRgb(0x27, 0xC8, 0xE6)), 2), c, 18, 18); }
+    }
+}
+
 /// <summary>
 /// ★[JACK 1202 «관망해석을 Civil 3D 안에서 — 기존 관은 부적절한 관로를, 신설은 해석이 OK 인 노선을 실시설계»]
 /// 관망해석 창 — 위에서 아래로 한 단계씩: ① 관 ② 수요 ③ 공급 점 ④ 검증 · 보정 ⑤ 해석. 오른쪽 = 검증 목록 / 관 · 절점 결과(줄을 누르면 도면이 그 자리로).
@@ -41,6 +140,11 @@ internal sealed class HydroWindow : Window
     private readonly CheckBox _routes = new() { Content = "신설 노선 포함", Foreground = PipeUi.Ink, Margin = new Thickness(0, 0, 0, 6) },
         _join = new() { Content = "엇갈린 곳도 잇기", Foreground = PipeUi.Ink, Margin = new Thickness(0, 0, 0, 6), ToolTip = "가운데끼리 엇갈린 관을 이어진 것으로 봄 — 위아래로 지나가는 관일 수 있으니 확인 뒤에" };
     private readonly StackPanel _rows = new();
+    private readonly CheckBox _mode = new() { Content = "관망해석 모드 — 모형에도 표시", Foreground = PipeUi.Ink, Margin = new Thickness(0, 2, 0, 6), ToolTip = "켜면 관망 · 해석 결과(관 색 · 절점 압력 · 급수관)가 모형에도 그려짐 · 끄면 그 객체들을 지움(평소에는 이 창 안에서만 봄)" };
+    private readonly HydroNetView _view = new() { MinHeight = 160 };
+    /// <summary>★[JACK 1202 스샷 «해석을 눌러도 결과를 볼 수가 없어»] 마지막에 한 일 · 안 된 까닭을 크게 보이는 띠(아래의 작은 상태 글만으로는 안 보였다).</summary>
+    private readonly TextBlock _banner = new() { FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Foreground = PipeUi.Ink };
+    private Border? _bannerBox;
     private readonly TextBlock _listTitle = new() { Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 13, Margin = new Thickness(2, 0, 0, 8) };
     private string _shpPipes = "", _shpMeters = "", _usagePath = "";
     private List<string[]> _usageRows = new();
@@ -113,6 +217,9 @@ internal sealed class HydroWindow : Window
         c5.Children.Add(Row(PipeUi.Lab("동수경사(m/km)"), _grad, PipeUi.Lab("관 깊이(m)"), _depth));
         c5.Children.Add(Row(B("해석 실행", "EPANET 으로 정상 상태 해석 — 결과를 도면에 색으로(적합 초록 · 부적합 빨강)", Run, true),
             B("관 결과", "관마다 유량 · 유속 · 손실", () => ShowPipes(false)), B("부적합만", "기준에 안 맞는 관 · 절점만", () => ShowPipes(true)), B("절점 결과", "절점마다 수두 · 압력", ShowNodes)));
+        _mode.IsChecked = _p.ShowInModel;
+        _mode.Click += (_, _) => Safe(() => SetMode(_mode.IsChecked == true));
+        c5.Children.Add(_mode);
         c5.Children.Add(_runSum);
 
         var left = new StackPanel();
@@ -127,7 +234,17 @@ internal sealed class HydroWindow : Window
         DockPanel.SetDock(_listTitle, Dock.Top);
         rightBody.Children.Add(_listTitle);
         rightBody.Children.Add(new ScrollViewer { Content = _rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto });
-        var right = PipeUi.CardFill("목록 — 줄을 누르면 도면이 그 자리로", rightBody);
+        var listCard = PipeUi.CardFill("목록 — 줄을 누르면 위 그림이 그 자리로", rightBody, new Thickness(0, 8, 0, 0));
+        var viewCard = PipeUi.CardFill("관망 그림 — 휠 확대 · 끌어 옮기기 · 두 번 눌러 전체 | 해석 전 구경별 색 · 해석 뒤 적합 초록 / 부적합 빨강 / 뺀 관 주황 · 하늘색 = 급수관", PipeUi.Frame(_view), new Thickness(0, 8, 0, 0));
+        _bannerBox = new Border { Child = _banner, Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 10, 14, 10) };
+        _banner.Text = "① 관 → ② 수요 → ③ 공급 점 → ④ 검증 · 보정 → ⑤ 해석 차례로";
+        var right = new Grid();
+        right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1.15, GridUnitType.Star), MinHeight = 160 });
+        right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 120 });
+        right.Children.Add(_bannerBox);
+        Grid.SetRow(viewCard, 1); right.Children.Add(viewCard);
+        Grid.SetRow(listCard, 2); right.Children.Add(listCard);
 
         var mid = new Grid();
         mid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(560), MinWidth = 420 });
@@ -144,11 +261,20 @@ internal sealed class HydroWindow : Window
         PipeUi.Shell(this, "관망해석", "관 → 수요 → 공급 점 → 검증 · 보정 → 해석", root, _state, close);
         try { System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(7), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false }); } catch { }
         Closed += (_, _) => { ReadOptions(); if (_docOrNull != null) HydroOps.Save(_doc.Database, _p); };
+        // 모드가 꺼져 있는데 전에 모형에 그린 표시가 남아 있으면 지운다(첫 판은 늘 모형에 그렸다)
+        if (_docOrNull != null && !_p.ShowInModel)
+            try { using var trE = _doc.Database.TransactionManager.StartTransaction(); CivilUtil.EraseGroup(_doc.Database, trE, HydroOps.Group); trE.Commit(); } catch { }
         Rebuild(draw: false);
     }
 
     // ───────────────────────────────────────────────────────── 공통
-    private void Say(string msg, bool warn = false) { _state.Text = msg; _state.Foreground = warn ? PipeUi.Warn : PipeUi.Sub; PipeLog.Line("[관망] " + msg); }
+    private void Say(string msg, bool warn = false)
+    {
+        _state.Text = msg; _state.Foreground = warn ? PipeUi.Warn : PipeUi.Sub;
+        _banner.Text = msg; _banner.Foreground = warn ? PipeUi.Warn : PipeUi.Ink;
+        if (_bannerBox != null) _bannerBox.BorderBrush = warn ? PipeUi.Warn : PipeUi.Line;
+        PipeLog.Line("[관망] " + msg);
+    }
 
     private void Safe(Action run)
     {
@@ -178,17 +304,73 @@ internal sealed class HydroWindow : Window
         int noDia = _raw.Pipes.Count(q => q.DiaMm < 1);
         _pipeSum.Text = $"기존 관 {_p.Pipes.Count:N0}개({_p.Pipes.Sum(q => q.Length):N0} m) · 신설 노선 {nRoute}개" + (noDia > 0 ? $" · 관경 없음 {noDia}개" : "");
         int noUse = _p.Meters.Count(m => m.NoUsage);
-        _meterSum.Text = $"계량기 · 수요점 {_p.Meters.Count:N0}개 · 수요 합 {_p.Meters.Sum(m => m.Demand):0.###} L/s" + (noUse > 0 ? $" · 사용량 없음 {noUse}개" : "") + $" · 도로 {_p.Roads.Count:N0}줄";
+        _meterSum.Text = $"계량기 · 수요점 {_p.Meters.Count:N0}개 · 수요 합 {_p.Meters.Sum(m => m.Demand):0.###} L/s" + (noUse > 0 ? $" · 사용량 없음 {noUse}개" : "") + (_p.Roads.Count > 0 ? $" · 도로 {_p.Roads.Count:N0}줄" : _p.Meters.Count > 0 ? " · 도로 없음 → [도로 받기]를 눌러야 급수관이 도로를 따라 붙음(지금은 곧은 선)" : "");
         _srcSum.Text = _p.Sources.Count == 0 ? "공급 점 없음 → 하나 이상 찍기" : string.Join(" · ", _p.Sources.Select(s => $"{s.Label} H={s.Head:0.#}"));
         _runSum.Text = "";
-        if (draw) Redraw();
+        Picture();
+        if (draw) _view.Fit();
     }
 
+    /// <summary>창 안의 관망 그림을 다시 그린다.</summary>
+    private void Picture()
+    {
+        var lines = new List<(List<P2>, Color, double)>();
+        var dots = new List<(P2, Color, double)>();
+        var why = new Dictionary<string, bool>();
+        if (_verdicts != null) foreach (var v in _verdicts) if (v.IsPipe) why[v.Id] = v.Ok;
+        var cut = _built != null ? new HashSet<int>(_built.Cut) : new HashSet<int>();
+        foreach (var r in _raw.Roads) lines.Add((r.Pts, Color.FromRgb(0x4A, 0x50, 0x56), 0.8));
+        if (_built != null) foreach (var l in _built.Links) lines.Add((l.Path, l.ByRoad ? Color.FromRgb(0x3F, 0xB8, 0xE8) : Color.FromRgb(0x6A, 0x72, 0x78), 0.7));
+        for (int i = 0; i < _raw.Pipes.Count; i++)
+        {
+            var p = _raw.Pipes[i];
+            if (p.Pts.Count < 2) continue;
+            string id = "P" + (i + 1);
+            if (cut.Contains(i)) lines.Add((p.Pts, Color.FromRgb(0xFF, 0x9A, 0x2E), 2.4));
+            else if (why.TryGetValue(id, out bool ok)) lines.Add((p.Pts, ok ? Color.FromRgb(0x3F, 0xD0, 0x7A) : Color.FromRgb(0xFF, 0x4A, 0x40), ok ? 1.6 : 3.2));
+            else lines.Add((p.Pts, p.DiaMm < 1 ? Color.FromRgb(0xFF, 0x4A, 0x40) : PipeAttr.RgbOf(p.DiaMm), p.DiaMm < 1 ? 3.0 : 1.5));
+        }
+        if (_raw.Meters.Count <= 6000) foreach (var m in _raw.Meters) dots.Add((m.At, m.NoUsage ? Color.FromRgb(0xFF, 0x6A, 0x5E) : Color.FromRgb(0x9A, 0xA6, 0xAE), 1.2));
+        foreach (var s2 in _raw.Sources) dots.Add((s2.At, Color.FromRgb(0x4F, 0x8C, 0xFF), 6));
+        _view.Lines = lines; _view.Dots = dots;
+        _view.InvalidateVisual();
+    }
+
+    /// <summary>
+    /// ★[JACK 1202 «노드 같은 것을 모형탭에 그릴 필요는 없고 해석은 그냥 팝업 창에서»] 창 안의 그림만 다시 그린다.
+    /// 모형에는 그리지 않는다 — [도면에 표시]를 눌렀을 때만(전에 그린 것이 남아 있으면 [도면 표시 지우기]).
+    /// </summary>
     private void Redraw()
     {
+        Picture();
+        if (_p.ShowInModel) DrawToModel(quiet: true);
+    }
+
+    /// <summary>관망해석 모드: 켜면 지금 관망 · 결과를 모형에 그리고(바뀔 때마다 다시), 끄면 그린 것을 지운다.</summary>
+    private void SetMode(bool on)
+    {
+        _p.ShowInModel = on;
+        if (on) DrawToModel(quiet: false); else EraseModel();
+    }
+
+    private void DrawToModel(bool quiet)
+    {
         if (_docOrNull == null) return;
-        try { HydroOps.Draw(_doc, _raw, _built, _res, _verdicts, _issues, _scale); _doc.Editor.UpdateScreen(); }
-        catch (System.Exception ex) { PipeLog.Line("[관망] 그리기 — " + ex.Message); }
+        try
+        {
+            int n = HydroOps.Draw(_doc, _raw, _built, _res, _verdicts, null, _scale);
+            try { _doc.Editor.UpdateScreen(); } catch { }
+            if (!quiet) Say($"관망해석 모드 켬 — 모형에 표시(객체 {n:N0}개 · 레이어 DHP-관망-*) · 끄면 지워짐");
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 모형 표시 — " + ex.Message); }
+    }
+
+    private void EraseModel()
+    {
+        if (_docOrNull == null) return;
+        using (var tr = _doc.Database.TransactionManager.StartTransaction()) { CivilUtil.EraseGroup(_doc.Database, tr, HydroOps.Group); tr.Commit(); }
+        try { _doc.Editor.UpdateScreen(); } catch { }
+        Say("관망해석 모드 끔 — 모형의 관망 표시를 지움");
     }
 
     private static string? OpenFile(string title, string filter)
@@ -225,7 +407,6 @@ internal sealed class HydroWindow : Window
         _p.Pipes.AddRange(list);
         Say($"관 {list.Count:N0}개 넣음(관경 없음 {list.Count(q => q.DiaMm < 1)}개 · 여러 조각 {list.Count(q => q.FromMulti)}개)");
         Rebuild();
-        ZoomAll();
     }
 
     private void PickEntities()
@@ -427,7 +608,7 @@ internal sealed class HydroWindow : Window
             var row = new Border { Child = Line(cells, bad ? PipeUi.Warn : PipeUi.Ink, false), Padding = new Thickness(0, 5, 0, 5), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(0, 0, 0, 0.5), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             row.MouseEnter += (_, _) => row.Background = PipeUi.Tint;
             row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-            row.MouseLeftButtonUp += (_, _) => { if (_docOrNull == null) return; HydroOps.ZoomTo(_doc, at.X, at.Y, Math.Max(30, _scale * 0.06)); _doc.Editor.UpdateScreen(); };
+            row.MouseLeftButtonUp += (_, _) => _view.Focus(at, 120);
             _rows.Children.Add(row);
         }
         if (total > 600) _rows.Children.Add(PipeUi.Note($"… {total - 600:N0}줄 더 있음(처음 600줄만 보임)"));

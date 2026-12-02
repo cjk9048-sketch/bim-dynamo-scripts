@@ -26,6 +26,10 @@ internal sealed class HydroProject
     public bool IncludeRoutes { get; set; } = true;
     /// <summary>기존 관의 관 중심 깊이(m) — 절점 표고 = 지반 − 이 값.</summary>
     public double Depth { get; set; } = 1.5;
+    /// <summary>
+    /// ★[JACK 1202 «관망해석 모드 — 켜면 해석 결과가 모형탭에 뜨고, 끄면 관련 객체는 삭제»] 관망해석 모드(모형에도 표시).
+    /// </summary>
+    public bool ShowInModel { get; set; }
     /// <summary>표고를 읽을 지표면(핸들). 비면 노선의 지표면 · 그것도 없으면 표고 0.</summary>
     public string SurfaceHandle { get; set; } = "";
 
@@ -271,7 +275,8 @@ internal static class HydroOps
             var p = raw.Pipes[i];
             if (p.Pts.Count < 2) continue;
             string id = "P" + (i + 1);
-            short color = bad.ContainsKey("P:" + id) ? (short)1 : good.Contains("P:" + id) ? (short)3 : p.Existing ? (short)8 : (short)5;
+            bool cut = built != null && built.Cut.Contains(i);
+            short color = cut ? (short)30 : bad.ContainsKey("P:" + id) ? (short)1 : good.Contains("P:" + id) ? (short)3 : p.Existing ? (short)8 : (short)5;
             var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
             for (int k = 0; k < p.Pts.Count; k++) pl.AddVertexAt(k, new Point2d(p.Pts[k].X, p.Pts[k].Y), 0, 0, 0);
             pl.ConstantWidth = (bad.ContainsKey("P:" + id) ? 0.9 : 0.5) * f;
@@ -300,19 +305,14 @@ internal static class HydroOps
             pl.Closed = true;
             Put(pl, lm, m.NoUsage ? (short)1 : (short)256);
         }
-        // 계량기 → 붙은 관(가는 선)
+        // 계량기 → 붙은 관: 급수관의 길(도로를 따라 붙인 것은 계량기 → 도로 → 도로를 따라 → 관 · 아니면 곧은 선)
         if (built != null)
             foreach (var l in built.Links)
             {
-                var m = raw.Meters[l.Meter]; var p = raw.Pipes[l.Pipe];
-                double total = p.Length, at = total * l.T, acc = 0; P2 q = p.Pts[0];
-                for (int k = 0; k + 1 < p.Pts.Count; k++)
-                {
-                    double seg = RawPipe.DistPublic(p.Pts[k], p.Pts[k + 1]);
-                    if (acc + seg >= at - 1e-9 && seg > 0) { double u = (at - acc) / seg; q = new P2(p.Pts[k].X + (p.Pts[k + 1].X - p.Pts[k].X) * u, p.Pts[k].Y + (p.Pts[k + 1].Y - p.Pts[k].Y) * u); break; }
-                    acc += seg;
-                }
-                Put(new Line(new Point3d(m.At.X, m.At.Y, 0), new Point3d(q.X, q.Y, 0)), lm, 252);
+                if (l.Path.Count < 2) continue;
+                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                for (int k = 0; k < l.Path.Count; k++) pl.AddVertexAt(k, new Point2d(l.Path[k].X, l.Path[k].Y), 0, 0, 0);
+                Put(pl, lm, l.ByRoad ? (short)140 : (short)252);
             }
         // 검증에서 나온 자리(고리)
         if (issues != null)
