@@ -153,6 +153,51 @@ internal static class Program
             var c3 = new DH.Pipe.Core.Quantity.RouteContext { Route = r2, Plan = c.Plan, Tin = c.Tin, Profile = c.Profile, Zones = c.Zones, Curbs = c.Curbs, Features = c.Features, Strata = c.Strata };
             var slices3 = DH.Pipe.Core.Draw.Trench3D.Build(c3);
             Console.WriteLine($"3D 장 {slices3.Count} · 터파기 {slices3.Count(q => q.Trench.Count >= 3)} · 땅 {slices3.Count(q => q.Ground.Count >= 2)}");
+            // 웹 3D 화면이 읽는 폴더(브라우저로 따로 찍어 본다)
+            {
+                var pal = new[] { Color.FromRgb(0x27, 0xC8, 0xE6), Color.FromRgb(0xF2, 0x8C, 0x45), Color.FromRgb(0x8C, 0x8E, 0xF0), Color.FromRgb(0xE8, 0x63, 0xB0) };
+                string wdir = Path.Combine(outDir, "web3d");
+                bool cut = Web3DScene.Write(wdir, slices3, i => i < 0 ? Color.FromRgb(0x6F, 0x79, 0x80) : pal[i % pal.Length], 1, true, true, null);
+                Console.WriteLine($"웹 3D 폴더: {wdir} · 터파기 {(cut ? "있음" : "없음")} · scene.bin {new FileInfo(Path.Combine(wdir, "scene.bin")).Length / 1024} KB");
+            }
+            // 실제 웹 보기 부품으로 띄워 본다(인자에 web 이 있을 때 · 화면 밖 창) — 뜨는지 · 장면을 읽는지 · 그려진 그림
+            if (args.Contains("web"))
+            {
+                var pal2 = new[] { Color.FromRgb(0x27, 0xC8, 0xE6), Color.FromRgb(0xF2, 0x8C, 0x45), Color.FromRgb(0x8C, 0x8E, 0xF0), Color.FromRgb(0xE8, 0x63, 0xB0) };
+                var view = new Web3DView();
+                var win = new Window { Width = 1000, Height = 720, Left = -3000, Top = 0, WindowStartupLocation = WindowStartupLocation.Manual, ShowInTaskbar = false, Content = view, Title = "웹 3D 시험" };
+                string result = "시간 넘김(20초)";
+                bool done = false;
+                view.Ready += n => { result = $"읽음 · 세모 번호 {n}"; done = true; };
+                view.Failed += why => { result = "못 띄움 — " + why; done = true; };
+                win.Show();
+                // 웹 보기는 창의 일 처리 고리가 돌고 있어야 뜬다 → 고리를 돌리면서 기다린다
+                void Pump(Func<bool> stop, double seconds)
+                {
+                    var frame = new DispatcherFrame();
+                    var until = DateTime.UtcNow.AddSeconds(seconds);
+                    var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+                    tick.Tick += (_, _) => { if (stop() || DateTime.UtcNow > until) { tick.Stop(); frame.Continue = false; } };
+                    tick.Start();
+                    Dispatcher.PushFrame(frame);
+                }
+                Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() =>
+                {
+                    view.Set(slices3, i => i < 0 ? Color.FromRgb(0x6F, 0x79, 0x80) : pal2[i % pal2.Length], false);
+                    view.Select(1);
+                }));
+                Pump(() => done, 25);
+                Console.WriteLine("웹 보기 시험: " + result);
+                if (done && result.StartsWith("읽음"))
+                {
+                    Pump(() => false, 2);
+                    var cap = view.CaptureAsync(Path.Combine(outDir, "web_host.png"));
+                    Pump(() => cap.IsCompleted, 10);
+                    Console.WriteLine("웹 보기 그림: " + (cap.IsCompletedSuccessfully ? "찍음" : "못 찍음 " + cap.Exception?.GetBaseException().Message));
+                }
+                view.Close();
+                win.Close();
+            }
             var sw3 = TrenchSpanWindow.Make(r2, mapPts, -2, slices3);
             Shot((FrameworkElement)sw3.Content, 1320, 800, Path.Combine(outDir, "span_window_3d_all.png"), 1.5);
             foreach (var (sel, name, dist, yaw, pitch) in new[] { (1, "shore", 15.0, 0.0, 30.0), (0, "open", 15.0, 0.0, 30.0) })

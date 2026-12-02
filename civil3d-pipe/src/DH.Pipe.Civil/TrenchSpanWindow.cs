@@ -93,6 +93,12 @@ internal sealed class TrenchSpanWindow : Window
     private readonly RouteMap _map = new();
     /// <summary>3D 노선도(땅 · 터파기 · 관) — 자료가 있으면 이것을 보이고, 없으면(원지반 없음 등) 평면 노선도를 보인다.</summary>
     private readonly Trench3DView _view3 = new();
+    /// <summary>
+    /// ★[JACK 1202 «웹 방식 3D로 바꿔»] 웹 3D 노선도(WebGL · 에어로사이트의 셰이더) — 이것이 기본이다.
+    /// 못 띄우면(_webFailed) 위의 WPF 3D 가 대신 보인다.
+    /// </summary>
+    private readonly Web3DView _web3 = new();
+    private bool _webFailed;
     private List<DH.Pipe.Core.Draw.TrenchSlice> _slices = new();
     private string _slicesFor = "";
     private bool _flat;
@@ -213,16 +219,29 @@ internal sealed class TrenchSpanWindow : Window
         var legendCard = PipeUi.CardOf("범례", _legend, new Thickness(0, 8, 0, 0));
         DockPanel.SetDock(legendCard, Dock.Bottom);
         right.Children.Add(legendCard);
-        var fit = PipeUi.Btn("전체 보기", "노선도를 창에 맞춤", () => { _map.Fit(); _view3.Fit(); });
+        var fit = PipeUi.Btn("전체 보기", "노선도를 창에 맞춤", () => { _map.Fit(); _view3.Fit(); _web3.Fit(); });
         _modeBtn = PipeUi.Btn("평면", "3D 노선도 ↔ 평면 노선도", () => { _flat = !_flat; ShowMode(); });
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 4, 0) };
+        // 단추는 노선도 위의 띠에 둔다 — 웹 보기는 따로 뜨는 창이라 그 위에 얹은 단추는 가려진다
+        var tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 2) };
         tools.Children.Add(_modeBtn);
         tools.Children.Add(fit);
+        DockPanel.SetDock(tools, Dock.Top);
+        right.Children.Add(tools);
         var mapBox = new Grid();
         mapBox.Children.Add(PipeUi.Frame(_map));
         mapBox.Children.Add(PipeUi.Frame(_view3));
-        mapBox.Children.Add(tools);
+        mapBox.Children.Add(PipeUi.Frame(_web3));
         right.Children.Add(mapBox);
+        _web3.Picked += i => Select(i, zoom: false);
+        _web3.Failed += why =>
+        {
+            // 웹 3D 를 못 띄우면 WPF 3D 로 바꿔 보인다(자료는 그대로)
+            _webFailed = true;
+            _state.Text = "웹 3D 못 띄움 → 기본 3D 로 보임";
+            Feed3D(keepView: false);
+            _view3.SetBackdrop(_pic3);
+            ShowMode();
+        };
         _map.Picked += i => Select(i, zoom: false);
         _view3.Picked += i => Select(i, zoom: false);
         ShowMode();
@@ -269,7 +288,7 @@ internal sealed class TrenchSpanWindow : Window
         var close = PipeUi.Btn("닫기", "창 닫기 — 구간은 이미 저장돼 있음", Close);
         PipeUi.Shell(this, "터파기 구간 설정", "구간마다 터파기 방식 또는 횡단을 정함", root, _state, close);
 
-        Closed += (_, _) => { _open = null; try { if (_peek != null) _peek.IsOpen = false; PipePreview.ClearSpan(); } catch { } };
+        Closed += (_, _) => { _open = null; try { _web3.Close(); } catch { } try { if (_peek != null) _peek.IsOpen = false; PipePreview.ClearSpan(); } catch { } };
         Deactivated += (_, _) => { if (_peek != null) _peek.IsOpen = false; };
         Loaded += (_, _) => { if (_route == null) Reload(); };
     }
@@ -307,7 +326,8 @@ internal sealed class TrenchSpanWindow : Window
                         catch { _csCode = ""; }
                     }
                     _map.SetBackdrop(null);
-                    _view3.SetBackdrop(null);
+                    _pic3 = null;
+                    if (_webFailed) _view3.SetBackdrop(null); else _web3.SetBackdrop(null);
                     LoadBackdrop(route.AlignHandle + "|" + doc.Name);
                     _mapFor = route.AlignHandle + "|" + doc.Name;
                     _sel = -2;
@@ -343,7 +363,8 @@ internal sealed class TrenchSpanWindow : Window
     /// <summary>화면 밖 그리기 · 시험용(Civil 없이) — 노선 자료와 평면 꼭짓점을 직접 준다.</summary>
     internal static TrenchSpanWindow Make(RouteData route, List<(double S, double X, double Y)> pts, int select = -2, List<DH.Pipe.Core.Draw.TrenchSlice>? slices = null)
     {
-        var w = new TrenchSpanWindow { _pts = pts, _sel = select, _slices = slices ?? new() };
+        // 화면 밖 그리기에서는 웹 보기를 띄우지 않는다(브라우저 프로세스가 뜬다) → WPF 3D 로 찍는다
+        var w = new TrenchSpanWindow { _pts = pts, _sel = select, _slices = slices ?? new(), _webFailed = true };
         w.Fill(route);
         return w;
     }
@@ -395,8 +416,7 @@ internal sealed class TrenchSpanWindow : Window
             }
             if (s1 - at > 0.01) _spans.Add(new MapSpan { From = at, To = s1, Color = PipeUi.BaseColor, Label = baseLabel });
             _map.Set(_pts, _spans, Sta, keepView: sameRoute);
-            var spansNow = _spans;
-            _view3.Set(_slices, i => spansNow.FirstOrDefault(s => s.Index == i)?.Color ?? PipeUi.BaseColor, keepView: sameRoute);
+            Feed3D(keepView: sameRoute);
             ShowMode();
 
             // ---- 목록
@@ -515,7 +535,18 @@ internal sealed class TrenchSpanWindow : Window
     private string _csCode = "";
 
     /// <summary>화면 밖 그리기 · 시험용.</summary>
-    internal void Backdrop(PipeSat.Backdrop? pic) { _map.SetBackdrop(pic); _view3.SetBackdrop(pic); }
+    internal void Backdrop(PipeSat.Backdrop? pic) { _map.SetBackdrop(pic); _pic3 = pic; if (_webFailed) _view3.SetBackdrop(pic); else _web3.SetBackdrop(pic); }
+
+    private PipeSat.Backdrop? _pic3;
+
+    /// <summary>3D 노선도에 자료를 넣는다 — 웹 3D(기본) 또는 못 띄웠을 때의 WPF 3D 한쪽에만(둘 다 만들면 느리다).</summary>
+    private void Feed3D(bool keepView)
+    {
+        var spansNow = _spans;
+        Color ColorOf(int i) => spansNow.FirstOrDefault(s => s.Index == i)?.Color ?? PipeUi.BaseColor;
+        if (_webFailed) _view3.Set(_slices, ColorOf, keepView);
+        else if (_slices.Count(s => s.Ground.Count >= 2) >= 2) _web3.Set(_slices, ColorOf, keepView);
+    }
 
     /// <summary>화면 밖 그리기 · 시험용 — 3D 노선도의 보는 자리.</summary>
     internal void Look3D(double dist, double yawAdd, double pitch) => _view3.Look(dist, yawAdd, pitch);
@@ -525,7 +556,8 @@ internal sealed class TrenchSpanWindow : Window
     {
         bool can3 = _slices.Count(s => s.Ground.Count >= 2) >= 2;
         bool show3 = can3 && !_flat;
-        _view3.Visibility = show3 ? Visibility.Visible : Visibility.Collapsed;
+        _web3.Visibility = show3 && !_webFailed ? Visibility.Visible : Visibility.Collapsed;
+        _view3.Visibility = show3 && _webFailed ? Visibility.Visible : Visibility.Collapsed;
         _map.Visibility = show3 ? Visibility.Collapsed : Visibility.Visible;
         if (_modeBtn != null) { _modeBtn.Content = show3 ? "평면" : "3D"; _modeBtn.IsEnabled = can3; }
     }
@@ -542,7 +574,8 @@ internal sealed class TrenchSpanWindow : Window
             var (pic, note) = await PipeSat.Load(x0 - pad, y0 - pad, x1 + pad, y1 + pad, lon0, fn);
             if (_mapFor != forKey) return;                      // 그사이 다른 노선 · 도면으로 바뀜
             _map.SetBackdrop(pic);
-            _view3.SetBackdrop(pic);
+            _pic3 = pic;
+            if (_webFailed) _view3.SetBackdrop(pic); else _web3.SetBackdrop(pic);
             string say = string.Join(" · ", new[] { note, pic != null ? csNote : "" }.Where(s => s.Length > 0));
             if (say.Length > 0) _state.Text = say;
         }
@@ -558,7 +591,7 @@ internal sealed class TrenchSpanWindow : Window
         foreach (var c in _rows.Children)
             if (c is Border b && b.Tag is int i) b.Background = i == _sel ? PipeUi.Tint : Brushes.Transparent;
         _map.Select(_sel);
-        _view3.Select(_sel);
+        if (_webFailed) _view3.Select(_sel); else _web3.Select(_sel);
     }
 
     /// <summary>구간을 고른다 — 목록 · 노선도에 표시하고, zoom 이면 도면을 그 구간으로 옮겨 굵은 선으로 보인다.</summary>

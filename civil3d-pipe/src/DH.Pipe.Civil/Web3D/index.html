@@ -1,0 +1,382 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>DH 관로 3D 노선도</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: linear-gradient(#2a3b4c, #0e1319); font-family: "Pretendard", "Malgun Gothic", sans-serif; user-select: none; }
+  #c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+  .tag { position: absolute; transform: translate(-50%, -100%); white-space: nowrap; padding: 3px 10px 4px 9px; border-radius: 11px;
+         background: rgba(22, 26, 31, .93); border: 1px solid rgba(90, 100, 110, .5); color: #fff; font-size: 11.5px; font-weight: 600; }
+  .tag i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .tag.sel { border-color: var(--c); }
+  #note { position: absolute; left: 12px; bottom: 10px; color: #b4bec6; font-size: 11.5px; pointer-events: none; }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #c8d2d8; font-size: 13px; pointer-events: none; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="labels"></div>
+<div id="msg"></div>
+<div id="note">왼쪽 끌기 = 돌리기 &nbsp; 휠 단추 · 오른쪽 끌기 = 옮기기 &nbsp; 휠 = 확대 · 축소 &nbsp; 두 번 누르기 = 전체</div>
+<script>
+'use strict';
+// DH 관로 3D 노선도 — 땅(위성사진) · 터파기 · 가시설 · 관.
+// 그물은 애드인(Trench3DMesh)이 만들어 scene.bin 으로 넘기고, 여기서는 그린다.
+// 재질의 색 무늬 · 빛은 DH 에어로사이트 3D 보기의 셰이더 식을 그대로 쓴다(흙벽 · 포장 · 바닥 · 강재 · 나무 · 관).
+const STRIDE = 14;
+const cv = document.getElementById('c'), box = document.getElementById('labels'), msg = document.getElementById('msg');
+const gl = cv.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false });
+const post = (o) => { try { window.chrome.webview.postMessage(JSON.stringify(o)); } catch (e) { } };
+if (!gl) { msg.textContent = '3D 를 그릴 수 없음(WebGL2 없음)'; post({ fail: 'webgl2' }); }
+
+const VS = `#version 300 es
+in vec3 a_pos; in vec3 a_nrm; in vec3 a_col; in vec4 a_aux; in float a_span;
+uniform mat4 u_vp;
+out vec3 v_pos, v_nrm, v_col; out vec4 v_aux; flat out float v_span;
+void main(){ v_pos = a_pos; v_nrm = a_nrm; v_col = a_col; v_aux = a_aux; v_span = a_span; gl_Position = u_vp * vec4(a_pos, 1.0); }`;
+
+const FS = `#version 300 es
+precision highp float; precision highp int;
+in vec3 v_pos, v_nrm, v_col; in vec4 v_aux; flat in float v_span;
+uniform vec3 u_eye; uniform float u_sel; uniform int u_hasSat; uniform sampler2D u_sat; uniform vec2 u_tl, u_a, u_b;
+out vec4 o;
+const vec3 SUN = vec3(-0.36682, 0.44833, 0.81514);
+float FW;
+uint hu(uvec3 v){ v = v * 1664525u + 1013904223u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y;
+  v ^= v >> 16u; v.x += v.y * v.z; v.y += v.z * v.x; v.z += v.x * v.y; return v.x ^ v.y ^ v.z; }
+float hf(ivec3 c){ return float(hu(uvec3(c)) & 0xffffffu) / 16777215.0; }
+float vn(vec3 x){ vec3 fl = floor(x), f = x - fl; ivec3 i = ivec3(fl); f = f * f * (3.0 - 2.0 * f);
+  float a = mix(hf(i), hf(i + ivec3(1, 0, 0)), f.x), b = mix(hf(i + ivec3(0, 1, 0)), hf(i + ivec3(1, 1, 0)), f.x);
+  float c = mix(hf(i + ivec3(0, 0, 1)), hf(i + ivec3(1, 0, 1)), f.x), d = mix(hf(i + ivec3(0, 1, 1)), hf(i + ivec3(1, 1, 1)), f.x);
+  return mix(mix(a, b, f.y), mix(c, d, f.y), f.z); }
+float fk(float l){ return clamp(l / FW * 0.5 - 0.5, 0.0, 1.0); }
+float nz(vec3 W, float l, float s){ float k = fk(l); return k > 0.0 ? mix(0.5, vn(W / l + s), k) : 0.5; }
+float nz3(vec3 W, vec3 l, float s){ float k = fk(min(min(l.x, l.y), l.z)); return k > 0.0 ? mix(0.5, vn(W / l + s), k) : 0.5; }
+vec3 wall(vec3 W, vec3 N, vec3 b){
+  float c1 = nz(W, 0.22, 3.1), c2 = nz(W, 0.07, 7.7), g1 = nz(W, 0.022, 1.3), g2 = nz(W, 0.008, 5.9);
+  float t = 1.0 + 0.6 * (c1 * 0.55 + c2 * 0.45 - 0.5) + 0.3 * (g1 - 0.5) + 0.22 * (g2 - 0.5);
+  float hl = length(N.xy);
+  if (hl > 0.2) {
+    float u = dot(W.xy, vec2(-N.y, N.x) / hl), ps = floor(u / 0.64), off = hf(ivec3(int(ps), int(floor(W.z / 0.8)), 17));
+    float q = u / 0.16 + off * 4.0 + 0.3 * sin(W.z * 3.1 + off * 6.283);
+    float gr = abs(fract(q) - 0.5) * 2.0, aw = max(0.3, 1.5 * FW / 0.16);
+    float k = (1.0 - smoothstep(0.03, 0.07, FW)) * smoothstep(0.3, 0.5, vn(vec3(ps * 1.7 + off, W.z * 2.0, 3.0)));
+    t *= 1.0 - k * (0.36 * (1.0 - smoothstep(0.0, aw, gr)) - 0.1 * smoothstep(0.55, 0.95, gr));
+  }
+  vec3 c = mix(b * t, vec3(0.5, 0.48, 0.45) * (0.8 + 0.4 * g2), smoothstep(0.8, 0.86, nz(W, 0.05, 17.0)) * 0.6);
+  return c * (1.0 - 0.3 * (1.0 - smoothstep(0.06, 0.1, nz(W, 0.016, 23.0)))); }
+vec3 flr(vec3 W, vec3 b){
+  float m1 = nz(W, 0.4, 8.8), m2 = nz(W, 0.012, 2.2), m3 = nz(W, 0.005, 4.4);
+  vec3 c = b * (1.0 + 0.1 * (m1 - 0.5) + 0.12 * (m2 - 0.5) + 0.1 * (m3 - 0.5));
+  return mix(c, vec3(0.6, 0.57, 0.52) * (0.85 + 0.3 * m3), smoothstep(0.86, 0.9, nz(W, 0.03, 13.0)) * 0.5); }
+vec3 asph(vec3 W, vec3 b){
+  vec3 c = b * (1.15 + 0.34 * (nz(W, 0.018, 1.7) - 0.5) + 0.26 * (nz(W, 0.008, 3.9) - 0.5) + 0.1 * (nz(W, 0.12, 2.9) - 0.5));
+  c = mix(c, b * 1.55, smoothstep(0.7, 0.76, nz(W, 0.03, 5.3)) * 0.6);
+  return mix(c, b * 0.6, smoothstep(0.74, 0.8, nz(W, 0.022, 7.1)) * 0.5); }
+vec3 steel(vec3 W, vec3 b, float r){
+  vec3 c = b * (1.0 + 0.1 * (nz(W, 0.05, 1.9) - 0.5) + 0.08 * (nz3(W, vec3(0.6, 0.6, 0.03), 3.3) - 0.5));
+  float rs = smoothstep(0.5, 0.72, nz(W, 0.3, 6.1) * 0.6 + nz(W, 0.06, 2.4) * 0.4) * r;
+  float st = smoothstep(0.55, 0.8, nz3(W, vec3(0.05, 0.05, 1.2), 9.4)) * r;
+  return mix(c, vec3(0.4, 0.22, 0.11) * (0.75 + 0.5 * nz(W, 0.02, 8.3)), clamp(rs + 0.5 * st, 0.0, 0.85)); }
+vec3 wood(vec3 W, vec3 b){
+  float f = fract(W.z / 0.2), tn = 0.84 + 0.3 * hf(ivec3(int(floor(W.z / 0.2)), int(b.g * 4096.0), 5));
+  vec3 c = b * tn * (0.86 + 0.28 * nz3(W, vec3(0.9, 0.9, 0.02), 4.1));
+  c *= 1.0 - 0.35 * smoothstep(0.86, 0.9, nz(W, 0.05, 12.0));
+  float gap = 1.0 - smoothstep(0.0, max(0.05, 1.2 * FW / 0.2), min(f, 1.0 - f));
+  return c * (1.0 - 0.6 * gap * (1.0 - smoothstep(0.02, 0.05, FW))); }
+void main(){
+  vec3 W = v_pos;
+  FW = max(length(dFdx(W)), length(dFdy(W))) + 1e-5;
+  vec3 V = normalize(u_eye - W), N = normalize(v_nrm);
+  int m = int(v_aux.x + 0.5);
+  if (m == 21) {                                   // 관: 하늘 · 해 · 보조 빛 · 반사 · 테두리 빛
+    float sky = 0.5 + 0.5 * N.z, dif = max(dot(N, SUN), 0.0);
+    float fill = max(dot(N, normalize(V + vec3(0.0, 0.0, 0.6))), 0.0);
+    float sp = pow(max(dot(N, normalize(SUN + V)), 0.0), 36.0);
+    float rim = pow(1.0 - abs(dot(N, V)), 3.0);
+    vec3 c = v_col * (0.10 + 0.30 * sky + 0.45 * dif + 0.22 * fill) + 0.32 * sp + 0.10 * rim * mix(v_col, vec3(1.0), 0.5);
+    o = vec4(min(c, vec3(1.0)), 1.0); return;
+  }
+  if (dot(N, V) < 0.0) N = -N;                     // 면은 보는 쪽이 앞
+  if (m == 20) {                                   // 땅: 위성사진(빛을 안 먹인다) · 없으면 풀빛 바탕
+    if (u_hasSat == 1) {
+      vec2 uv = vec2(dot(W.xy - u_tl, u_a), dot(W.xy - u_tl, u_b));
+      if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) { o = vec4(texture(u_sat, uv).rgb, 1.0); return; }
+    }
+    vec3 g = v_col * (0.92 + 0.16 * nz(W, 1.6, 2.0) + 0.1 * (nz(W, 0.25, 5.0) - 0.5));
+    o = vec4(g * (0.62 + 0.4 * max(dot(N, SUN), 0.0)), 1.0); return;
+  }
+  vec3 c = v_col;
+  if (m == 1) c = asph(W, v_col);
+  else if (m == 2) c = wall(W, N, v_col);
+  else if (m == 3) c = flr(W, v_col);
+  else if (m == 8) c = steel(W, v_col, 0.12);
+  else if (m == 9) c = wood(W, v_col);
+  else if (m == 10) c = steel(W, v_col, 0.45);
+  else if (m == 11) c = steel(W, v_col, 0.7);
+  else if (m == 12) c = steel(W, v_col, 0.15);
+  float li = m == 0 ? 1.0 : 0.52 + 0.5 * max(dot(N, SUN), 0.0);
+  float sh = 1.0;                                  // 바닥의 관 그림자(관 바로 밑 + 해 반대쪽)
+  if (v_aux.z < 50.0) sh = (1.0 - 0.5 * (1.0 - smoothstep(0.8, 2.2, abs(v_aux.w)))) * (1.0 - 0.3 * (1.0 - smoothstep(1.0, 1.8, abs(v_aux.z))));
+  vec3 col = c * li * v_aux.y * sh;
+  if (m >= 8 && m != 9) col += (m == 11 ? 0.1 : 0.2) * v_aux.y * pow(max(dot(N, normalize(SUN + V)), 0.0), 28.0);
+  if (m == 0 && abs(v_span - u_sel) < 0.5) col = mix(col, vec3(1.0), 0.4);   // 고른 구간의 테는 밝게
+  o = vec4(col, 1.0);
+}`;
+
+function shader(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader');
+  return s;
+}
+let prog = null, U = {}, vao = null, vbo = null, ibo = null, nIdx = 0, satTex = null;
+let Vt = new Float32Array(0), Ix = new Uint32Array(0), meta = null, sel = -2, dirty = false, hasSat = false, loadedOnce = false;
+const cam = { tx: 0, ty: 0, tz: 0, dist: 200, yaw: -62, pitch: 36 };
+
+function init() {
+  prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, FS));
+  ['a_pos', 'a_nrm', 'a_col', 'a_aux', 'a_span'].forEach((n, i) => gl.bindAttribLocation(prog, i, n));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link');
+  for (const n of ['u_vp', 'u_eye', 'u_sel', 'u_hasSat', 'u_sat', 'u_tl', 'u_a', 'u_b']) U[n] = gl.getUniformLocation(prog, n);
+  vao = gl.createVertexArray(); vbo = gl.createBuffer(); ibo = gl.createBuffer();
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+  const B = STRIDE * 4;
+  [[0, 3, 0], [1, 3, 12], [2, 3, 24], [3, 4, 36], [4, 1, 52]].forEach(([loc, n, off]) => { gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, B, off); });
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+  gl.bindVertexArray(null);
+  gl.enable(gl.DEPTH_TEST);
+}
+
+// ---- 행렬(열 우선)
+function mul(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; }
+function persp(fovy, asp, n, f) { const t = 1 / Math.tan(fovy / 2), o = new Float32Array(16); o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o; }
+const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const unit3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+function look(eye, at) {
+  const f = unit3(sub3(at, eye)), s = unit3(cross3(f, [0, 0, 1])), u = cross3(s, f), o = new Float32Array(16);
+  o[0] = s[0]; o[4] = s[1]; o[8] = s[2]; o[1] = u[0]; o[5] = u[1]; o[9] = u[2]; o[2] = -f[0]; o[6] = -f[1]; o[10] = -f[2];
+  o[12] = -dot3(s, eye); o[13] = -dot3(u, eye); o[14] = dot3(f, eye); o[15] = 1;
+  return o;
+}
+const FOV = 38 * Math.PI / 180;
+function eyeOf() {
+  const yr = cam.yaw * Math.PI / 180, pr = cam.pitch * Math.PI / 180;
+  return [cam.tx + cam.dist * Math.cos(pr) * Math.cos(yr), cam.ty + cam.dist * Math.cos(pr) * Math.sin(yr), cam.tz + cam.dist * Math.sin(pr)];
+}
+let VP = null, EYE = [0, 0, 0];
+
+function draw() {
+  dirty = false;
+  const dpr = window.devicePixelRatio || 1, w = Math.max(2, Math.round(cv.clientWidth * dpr)), h = Math.max(2, Math.round(cv.clientHeight * dpr));
+  if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+  gl.viewport(0, 0, w, h);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  EYE = eyeOf();
+  VP = mul(persp(FOV, w / h, Math.max(0.1, cam.dist / 400), Math.max(3000, cam.dist * 30)), look(EYE, [cam.tx, cam.ty, cam.tz]));
+  if (nIdx > 0) {
+    gl.useProgram(prog);
+    gl.uniformMatrix4fv(U.u_vp, false, VP); gl.uniform3fv(U.u_eye, EYE); gl.uniform1f(U.u_sel, sel);
+    gl.uniform1i(U.u_hasSat, hasSat ? 1 : 0);
+    if (hasSat && meta && meta.sat) {
+      const s = meta.sat, ax = s.tr[0] - s.tl[0], ay = s.tr[1] - s.tl[1], bx = s.bl[0] - s.tl[0], by = s.bl[1] - s.tl[1];
+      const la = ax * ax + ay * ay || 1, lb = bx * bx + by * by || 1;
+      gl.uniform2f(U.u_tl, s.tl[0], s.tl[1]); gl.uniform2f(U.u_a, ax / la, ay / la); gl.uniform2f(U.u_b, bx / lb, by / lb);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, satTex); gl.uniform1i(U.u_sat, 0);
+    }
+    gl.bindVertexArray(vao);
+    gl.drawElements(gl.TRIANGLES, nIdx, gl.UNSIGNED_INT, 0);
+    gl.bindVertexArray(null);
+  }
+  placeTags();
+}
+function ask() { if (!dirty) { dirty = true; requestAnimationFrame(draw); } }
+
+// ---- 이름표: 3D 자리를 화면에 비춰 놓는다(화면 밖 · 뒤 · 겹치는 것은 감춘다)
+let tags = [];
+function buildTags() {
+  box.innerHTML = ''; tags = [];
+  if (!meta) return;
+  for (const l of meta.labels || []) {
+    const d = document.createElement('div');
+    d.className = 'tag' + (l.span === sel ? ' sel' : '');
+    d.style.setProperty('--c', l.color);
+    d.innerHTML = '<i style="background:' + l.color + '"></i>';
+    d.appendChild(document.createTextNode(l.text));
+    box.appendChild(d);
+    tags.push({ el: d, p: [l.x, l.y, l.z], span: l.span });
+  }
+}
+function project(p) {
+  const x = VP[0] * p[0] + VP[4] * p[1] + VP[8] * p[2] + VP[12], y = VP[1] * p[0] + VP[5] * p[1] + VP[9] * p[2] + VP[13], w = VP[3] * p[0] + VP[7] * p[1] + VP[11] * p[2] + VP[15];
+  if (w <= 0.01) return null;
+  return [(x / w * 0.5 + 0.5) * cv.clientWidth, (1 - (y / w * 0.5 + 0.5)) * cv.clientHeight];
+}
+function placeTags() {
+  const used = [], W = cv.clientWidth, H = cv.clientHeight;
+  for (const t of tags) {
+    const s = VP ? project(t.p) : null;
+    if (!s) { t.el.style.display = 'none'; continue; }
+    const w = t.el.offsetWidth || 110, h = t.el.offsetHeight || 22, r = [s[0] - w / 2, s[1] - h - 4, s[0] + w / 2, s[1] - 4];
+    if (r[2] < 0 || r[0] > W || r[3] < 0 || r[1] > H - 26 || used.some((u) => !(r[2] < u[0] || r[0] > u[2] || r[3] < u[1] || r[1] > u[3]))) { t.el.style.display = 'none'; continue; }
+    used.push(r);
+    t.el.style.display = ''; t.el.style.left = s[0] + 'px'; t.el.style.top = (s[1] - 4) + 'px';
+  }
+}
+
+// ---- 보는 자리
+function fit() {
+  if (!meta || !meta.box) return;
+  const b = meta.box;
+  cam.tx = (b[0] + b[2]) / 2; cam.ty = (b[1] + b[3]) / 2; cam.tz = 0;
+  cam.dist = Math.max(60, Math.hypot(b[2] - b[0], b[3] - b[1]) * 1.25);
+  cam.pitch = 40; cam.yaw = (meta.dir || 0) - 90;
+  ask();
+}
+function flyTo(span) {
+  // 그 구간의 테(재질 0) 꼭짓점으로 범위 · 방향을 잰다 → 구간을 따라 비스듬히 내려다본다
+  let first = null, last = null, sx = 0, sy = 0, sz = 0, n = 0;
+  for (let i = 0; i < Vt.length; i += STRIDE) {
+    if (Vt[i + 13] !== span || Vt[i + 9] > 0.5) continue;
+    const p = [Vt[i], Vt[i + 1], Vt[i + 2]];
+    if (!first) first = p; last = p; sx += p[0]; sy += p[1]; sz += p[2]; n++;
+  }
+  if (!n) return;
+  cam.tx = sx / n; cam.ty = sy / n; cam.tz = sz / n;
+  const len = Math.hypot(last[0] - first[0], last[1] - first[1]);
+  cam.dist = Math.min(400, Math.max(16, len * 0.7));
+  cam.yaw = Math.atan2(last[1] - first[1], last[0] - first[0]) * 180 / Math.PI + 180 + 16; cam.pitch = 34;
+  ask();
+}
+function setSel(i, fly) {
+  sel = i;
+  for (const t of tags) t.el.classList.toggle('sel', t.span === sel);
+  if (fly && i >= 0) flyTo(i); else ask();
+}
+
+// ---- 마우스
+let btn = -1, down = [0, 0], last = [0, 0], moved = false;
+cv.addEventListener('contextmenu', (e) => e.preventDefault());
+cv.addEventListener('dblclick', () => fit());
+cv.addEventListener('pointerdown', (e) => { btn = e.button; down = last = [e.clientX, e.clientY]; moved = false; cv.setPointerCapture(e.pointerId); e.preventDefault(); });
+cv.addEventListener('pointermove', (e) => {
+  if (btn < 0) return;
+  const dx = e.clientX - last[0], dy = e.clientY - last[1];
+  last = [e.clientX, e.clientY];
+  if (Math.abs(e.clientX - down[0]) + Math.abs(e.clientY - down[1]) > 3) moved = true;
+  if (!moved) return;
+  if (btn === 0) { cam.yaw -= dx * 0.35; cam.pitch = Math.min(89, Math.max(6, cam.pitch + dy * 0.3)); }
+  else {
+    // 잡은 땅이 마우스를 따라온다 — 오른쪽으로 끌면 그림이 오른쪽으로 · 아래로 끌면 그림이 아래로
+    const yr = cam.yaw * Math.PI / 180, k = cam.dist * 2 * Math.tan(FOV / 2) / Math.max(1, cv.clientHeight);
+    const rx = -Math.sin(yr), ry = Math.cos(yr), fx = -Math.cos(yr), fy = -Math.sin(yr), tilt = Math.max(0.3, Math.sin(cam.pitch * Math.PI / 180));
+    cam.tx += rx * (-dx * k) + fx * (dy * k / tilt); cam.ty += ry * (-dx * k) + fy * (dy * k / tilt);
+  }
+  ask();
+});
+cv.addEventListener('pointerup', (e) => {
+  const click = !moved && btn === 0;
+  btn = -1;
+  try { cv.releasePointerCapture(e.pointerId); } catch (x) { }
+  if (click) pick(e.clientX, e.clientY);
+});
+cv.addEventListener('wheel', (e) => { e.preventDefault(); cam.dist = Math.min(50000, Math.max(2, cam.dist * (e.deltaY < 0 ? 0.85 : 1.18))); ask(); }, { passive: false });
+window.addEventListener('resize', ask);
+
+// ---- 누른 자리의 구간: 눈에서 쏜 선과 세모들을 견준다(가장 가까운 것이 터파기 · 가시설이면 그 구간)
+function pick(cx, cy) {
+  if (!VP || !nIdx) return;
+  const yr = cam.yaw * Math.PI / 180, pr = cam.pitch * Math.PI / 180;
+  const f = unit3(sub3([cam.tx, cam.ty, cam.tz], EYE)), s = unit3(cross3(f, [0, 0, 1])), u = cross3(s, f);
+  const h = Math.tan(FOV / 2), asp = cv.clientWidth / cv.clientHeight;
+  const nx = (cx / cv.clientWidth * 2 - 1) * h * asp, ny = (1 - cy / cv.clientHeight * 2) * h;
+  const d = unit3([f[0] + s[0] * nx + u[0] * ny, f[1] + s[1] * nx + u[1] * ny, f[2] + s[2] * nx + u[2] * ny]);
+  let best = Infinity, span = -9;
+  for (let t = 0; t < Ix.length; t += 3) {
+    const a = Ix[t] * STRIDE, b = Ix[t + 1] * STRIDE, c = Ix[t + 2] * STRIDE;
+    const e1 = [Vt[b] - Vt[a], Vt[b + 1] - Vt[a + 1], Vt[b + 2] - Vt[a + 2]], e2 = [Vt[c] - Vt[a], Vt[c + 1] - Vt[a + 1], Vt[c + 2] - Vt[a + 2]];
+    const p = cross3(d, e2), det = dot3(e1, p);
+    if (Math.abs(det) < 1e-12) continue;
+    const inv = 1 / det, tv = [EYE[0] - Vt[a], EYE[1] - Vt[a + 1], EYE[2] - Vt[a + 2]], uu = dot3(tv, p) * inv;
+    if (uu < 0 || uu > 1) continue;
+    const q = cross3(tv, e1), vv = dot3(d, q) * inv;
+    if (vv < 0 || uu + vv > 1) continue;
+    const tt = dot3(e2, q) * inv;
+    if (tt > 0.05 && tt < best) { best = tt; span = Vt[a + 13]; }
+  }
+  if (span > -5) post({ pick: span });
+}
+
+// ---- 자료 읽기(애드인이 scene.json · scene.bin · sat.jpg 를 같은 폴더에 써 둔다)
+function get(url, type) {
+  return new Promise((ok, no) => { const x = new XMLHttpRequest(); x.open('GET', url); x.responseType = type; x.onload = () => (x.status === 200 || x.status === 0) && x.response ? ok(x.response) : no(new Error(url)); x.onerror = () => no(new Error(url)); x.send(); });
+}
+async function load() {
+  try {
+    const t = Date.now();
+    const m = JSON.parse(await get('scene.json?t=' + t, 'text'));
+    const buf = await get('scene.bin?t=' + t, 'arraybuffer');
+    const head = new Uint32Array(buf, 0, 2);
+    Vt = new Float32Array(buf, 8, head[0]); Ix = new Uint32Array(buf, 8 + head[0] * 4, head[1]);
+    gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo); gl.bufferData(gl.ARRAY_BUFFER, Vt, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Ix, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    nIdx = Ix.length;
+    const satWas = meta && meta.sat ? meta.sat.url : '';
+    meta = m; sel = m.sel;
+    msg.textContent = m.note || '';
+    buildTags();
+    if (!m.sat) hasSat = false;
+    else if (m.sat.url !== satWas || !satTex) loadSat(m.sat.url);
+    if (!loadedOnce || m.fit) { loadedOnce = true; if (sel >= 0 && m.fly) flyTo(sel); else fit(); }
+    ask();
+    post({ ready: nIdx });
+  } catch (e) { msg.textContent = '3D 자료를 못 읽음'; post({ fail: String(e && e.message || e) }); }
+}
+function loadSat(url) {
+  const im = new Image();
+  im.onload = () => {
+    try {
+      const max = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+      let src = im;
+      if (im.width > max || im.height > max) {                 // 그래픽 카드의 한도를 넘으면 줄인다
+        const k = Math.min(max / im.width, max / im.height), c = document.createElement('canvas');
+        c.width = Math.floor(im.width * k); c.height = Math.floor(im.height * k); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); src = c;
+      }
+      if (!satTex) satTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, satTex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, src);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const an = gl.getExtension('EXT_texture_filter_anisotropic');
+      if (an) gl.texParameterf(gl.TEXTURE_2D, an.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(an.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+      hasSat = true; ask();
+    } catch (e) { hasSat = false; }
+  };
+  im.onerror = () => { hasSat = false; ask(); };
+  im.src = url;
+}
+
+// ---- 애드인에서 오는 말: {cmd:'load'} · {cmd:'sel', i, fly} · {cmd:'fit'}
+try {
+  window.chrome.webview.addEventListener('message', (e) => {
+    let m = e.data; try { if (typeof m === 'string') m = JSON.parse(m); } catch (x) { return; }
+    if (m.cmd === 'load') load(); else if (m.cmd === 'sel') setSel(m.i, !!m.fly); else if (m.cmd === 'fit') fit();
+  });
+} catch (e) { }
+
+if (gl) {
+  try { init(); load(); } catch (e) { msg.textContent = '3D 를 그릴 수 없음'; post({ fail: String(e && e.message || e) }); }
+  // 화면 밖 시험: 주소 끝에 #보는거리,돌림,기울기 를 주면 그 자리에서 본다
+  window.addEventListener('load', () => { const q = location.hash.slice(1).split(',').map(Number); if (q.length === 3 && q.every(Number.isFinite)) setTimeout(() => { cam.dist = q[0]; cam.yaw += q[1]; cam.pitch = q[2]; ask(); }, 600); });
+}
+</script>
+</body>
+</html>
