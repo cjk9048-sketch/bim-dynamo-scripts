@@ -42,6 +42,9 @@ internal static class EpaMode
         public bool SaveDirty, DrawDirty;
         /// <summary>관에 안 붙은 절점(먼저 찍어 둔 절점)의 이름 → 자리.</summary>
         public Dictionary<string, P2> LooseIds = new();
+        /// <summary>절점 기호의 자리(이름표 → 자리 · 배수지인가) · 지금 그려진 반지름 · 그때의 화면 높이 — 확대 · 축소 뒤 기호 크기를 다시 맞출 때 쓴다.</summary>
+        public Dictionary<string, (P2 At, bool Res)> NodeAt = new();
+        public double NodeR, DrawnView;
     }
 
     private static readonly Dictionary<Document, State> _on = new();
@@ -107,9 +110,13 @@ internal static class EpaMode
     internal static void Rebuild(Document doc, State s)
     {
         var db = doc.Database;
+        // ★[JACK 1202 «원지반 때문인지 너무 느린데»] 어디가 느린지 재서 기록에 남긴다(노선 읽기 · 잇기 · 지반고 읽기 + 관망 만들기)
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         var stored = s.P.ToRaw();
         var routes = s.P.IncludeRoutes ? HydroOps.RoutePipes(db) : new List<RawPipe>();
+        long tRoutes = sw.ElapsedMilliseconds; sw.Restart();
         s.Raw = NetRepair.Join(stored, routes, s.P.Options);
+        long tJoin = sw.ElapsedMilliseconds; sw.Restart();
         using (var tr = db.TransactionManager.StartTransaction())
         {
             var elev = HydroOps.ElevFunc(db, tr, s.P);
@@ -124,6 +131,7 @@ internal static class EpaMode
             }
             tr.Commit();
         }
+        PipeLog.Line($"[EPANET] 관망 다시 만듦 — 노선 읽기 {tRoutes} ms · 잇기 {tJoin} ms · 지반고 + 관망 {sw.ElapsedMilliseconds} ms · 절점 {s.Built.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}");
         s.Built.Net.Options = s.P.Hydro;
         s.Lost = s.P.Edits.Apply(s.Built.Net);
         s.Res = null;
@@ -176,6 +184,7 @@ internal static class EpaMode
     internal static void Draw(Document doc, State s)
     {
         var db = doc.Database;
+        var swDraw = System.Diagnostics.Stopwatch.StartNew();
         s.Ent.Clear();
         s.DrawDirty = false;
         using var tr = db.TransactionManager.StartTransaction();
@@ -198,7 +207,11 @@ internal static class EpaMode
         foreach (var p in s.Raw.Pipes) foreach (var q in p.Pts) { x0 = Math.Min(x0, q.X); y0 = Math.Min(y0, q.Y); x1 = Math.Max(x1, q.X); y1 = Math.Max(y1, q.Y); }
         foreach (var q in s.LooseIds.Values) { x0 = Math.Min(x0, q.X); y0 = Math.Min(y0, q.Y); x1 = Math.Max(x1, q.X); y1 = Math.Max(y1, q.Y); }
         double diag = x1 > x0 ? Math.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) : 100;
-        double r = Math.Clamp(diag / 700, 0.15, 12);
+        // ★[JACK 1202 «확대 · 축소해도 노드 크기가 그대로 유지되어야»] 기호 크기 = 지금 화면 높이의 일정 비율(EPANET 의 Node Size 3 쯤).
+        //   화면 배율이 바뀌면 한가할 때 다시 맞춘다(OnIdle → ResizeNodes). 화면 없는 Civil 에서는 관망 크기에 맞춘다
+        double view = ViewSize();
+        double r = view > 0 ? view * NodeRatio : Math.Clamp(diag / 700, 0.15, 12);
+        s.NodeR = r; s.DrawnView = view; s.NodeAt.Clear();
         var net = s.Built?.Net;
         // 관
         var pipeOfRaw = new Dictionary<int, HydroPipe>();
@@ -241,11 +254,52 @@ internal static class EpaMode
                     Put(box, ln, c, "N:" + n.Id);
                 }
                 else Put(Dot(n.X, n.Y, r), ln, c, "N:" + n.Id);
+                s.NodeAt["N:" + n.Id] = (new P2(n.X, n.Y), n.Kind == HydroNodeKind.Reservoir);
             }
-        foreach (var (id, q) in s.LooseIds) Put(Dot(q.X, q.Y, r), ln, 8, "N:" + id);
+        foreach (var (id, q) in s.LooseIds) { Put(Dot(q.X, q.Y, r), ln, 8, "N:" + id); s.NodeAt["N:" + id] = (q, false); }
         CivilUtil.MakeGroup(db, tr, Group, ids, "DH 관로 — EPANET 모드");
         tr.Commit();
+        PipeLog.Line($"[EPANET] 모형에 그림 — 객체 {ids.Count} · {swDraw.ElapsedMilliseconds} ms");
         if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
+    }
+
+    private const double NodeRatio = 0.0042;
+
+    private static double ViewSize()
+    {
+        if (PipeLog.Headless) return 0;
+        try { return Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE"), CultureInfo.InvariantCulture); } catch { return 0; }
+    }
+
+    /// <summary>
+    /// 화면 배율이 바뀌었으면 절점 기호의 크기만 다시 맞춘다(문서를 잠근 채 부른다). 되돌리기 기록에는 남기지 않는다 — 확대할 때마다 «되돌리기» 한 칸이 생기면 안 된다.
+    /// </summary>
+    private static void ResizeNodes(Document doc, State s)
+    {
+        double view = ViewSize();
+        if (view <= 0 || s.DrawnView <= 0 || s.NodeAt.Count == 0) return;
+        double k = view / s.DrawnView;
+        if (k < 1.12 && k > 0.89) return;
+        double r = view * NodeRatio;
+        var db = doc.Database;
+        bool undoOff = false;
+        try { db.DisableUndoRecording(true); undoOff = true; } catch { }
+        try
+        {
+            using var tr = db.TransactionManager.StartTransaction();
+            foreach (var (tag, (at, res)) in s.NodeAt)
+            {
+                if (!s.Ent.TryGetValue(tag, out var id) || id.IsNull || id.IsErased) continue;
+                if (tr.GetObject(id, OpenMode.ForWrite, false, true) is not Autodesk.AutoCAD.DatabaseServices.Polyline pl || pl.NumberOfVertices != 2) continue;
+                double half = res ? 2.2 * r : r / 2, w = res ? 2.6 * r : r;
+                pl.SetPointAt(0, new Point2d(at.X - half, at.Y)); pl.SetPointAt(1, new Point2d(at.X + half, at.Y));
+                pl.SetStartWidthAt(0, w); pl.SetEndWidthAt(0, w); pl.SetStartWidthAt(1, w); pl.SetEndWidthAt(1, w);
+            }
+            tr.Commit();
+            s.NodeR = r; s.DrawnView = view;
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 기호 크기 맞추기 — " + ex.Message); s.DrawnView = view; }
+        finally { if (undoOff) try { db.DisableUndoRecording(false); } catch { } }
     }
 
     // ───────────────────────────────────────────────────────── 해석
@@ -265,7 +319,9 @@ internal static class EpaMode
         }
         else
         {
+            var swRun = System.Diagnostics.Stopwatch.StartNew();
             s.Res = HydroRunner.Run(net, HydroOps.RunnerPath(), Path.Combine(Path.GetTempPath(), "dhpipe-hydro"));
+            PipeLog.Line($"[EPANET] 엔진 해석 {swRun.ElapsedMilliseconds} ms");
             if (!s.Res.Ok) { report.Add(s.Res.Error); s.Status = File.Exists(HydroOps.RunnerPath()) ? "Run was unsuccessful. See Status Report for reasons." : "Unable to run simulator."; }
             else if (s.Res.Warnings.Count > 0) { report.AddRange(s.Res.Warnings.Take(12)); s.Status = "Warning messages were generated. See Status Report for details."; }
             else s.Status = "Run was successful.";
@@ -616,6 +672,10 @@ internal static class EpaMode
                 if (s != null) _browser?.Reload();
             }
             if (s == null) return;
+            // 확대 · 축소 뒤: 절점 기호를 지금 화면에 맞는 크기로
+            double vnow = ViewSize();
+            if (!s.DrawDirty && vnow > 0 && s.DrawnView > 0 && (vnow / s.DrawnView >= 1.12 || vnow / s.DrawnView <= 0.89))
+                using (doc.LockDocument()) ResizeNodes(doc, s);
             if (s.DrawDirty || s.SaveDirty)
             {
                 using (doc.LockDocument())
