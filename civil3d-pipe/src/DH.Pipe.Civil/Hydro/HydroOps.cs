@@ -1,0 +1,339 @@
+using System.Globalization;
+using System.IO;
+using System.Net.Http;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
+using DH.Pipe.Core.Geom;
+using DH.Pipe.Core.Hydro;
+using CivilDb = Autodesk.Civil.DatabaseServices;
+
+namespace DH.Pipe.Civil;
+
+/// <summary>도면에 저장하는 관망해석 자료 한 벌(불러온 관 · 계량기 · 도로 · 공급 점 + 설정).</summary>
+internal sealed class HydroProject
+{
+    public List<RawPipe> Pipes { get; set; } = new();
+    public List<RawMeter> Meters { get; set; } = new();
+    public List<RoadLine> Roads { get; set; } = new();
+    public List<RawSource> Sources { get; set; } = new();
+    public RepairOptions Options { get; set; } = new();
+    public HydroCriteria Criteria { get; set; } = new();
+    /// <summary>신설 노선(이 도면의 DH 관로 노선)도 관망에 넣는다.</summary>
+    public bool IncludeRoutes { get; set; } = true;
+    /// <summary>기존 관의 관 중심 깊이(m) — 절점 표고 = 지반 − 이 값.</summary>
+    public double Depth { get; set; } = 1.5;
+    /// <summary>표고를 읽을 지표면(핸들). 비면 노선의 지표면 · 그것도 없으면 표고 0.</summary>
+    public string SurfaceHandle { get; set; } = "";
+
+    public RawNet ToRaw()
+    {
+        var n = new RawNet();
+        n.Pipes.AddRange(Pipes); n.Meters.AddRange(Meters); n.Roads.AddRange(Roads); n.Sources.AddRange(Sources);
+        return n;
+    }
+
+    public void TakePipes(RawNet n) { Pipes = n.Pipes.Where(p => p.Source != RouteSource).ToList(); }
+
+    /// <summary>신설 노선에서 온 관의 표시(저장하지 않고 해석할 때마다 다시 만든다).</summary>
+    internal const string RouteSource = "ROUTE";
+}
+
+/// <summary>
+/// ★[JACK 1202 «관망해석을 Civil 3D 안에서»] 관망해석의 도면 쪽 일 — 저장 · 불러오기 · 도로 받기 · 관망 만들기 · 해석 · 도면에 그리기.
+/// </summary>
+internal static class HydroOps
+{
+    private const string Key = "HYDRO";
+    private static readonly JsonSerializerOptions Opt = new() { NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
+
+    internal static HydroProject Load(Database db)
+    {
+        try
+        {
+            string json = PipeStore.GetText(db, Key);
+            if (json.Length > 0) return JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject();
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 저장된 자료 못 읽음 — " + ex.Message); }
+        return new HydroProject();
+    }
+
+    internal static void Save(Database db, HydroProject p)
+    {
+        try { PipeStore.SetText(db, Key, JsonSerializer.Serialize(p, Opt)); }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 저장 실패 — " + ex.Message); }
+    }
+
+    /// <summary>해석 도우미(DH.Pipe.Epanet.exe)의 자리 — 애드인 DLL 곁의 Epanet 폴더.</summary>
+    internal static string RunnerPath()
+    {
+        string dir = Path.GetDirectoryName(typeof(HydroOps).Assembly.Location) ?? "";
+        foreach (string p in new[] { Path.Combine(dir, "Epanet", "DH.Pipe.Epanet.exe"), Path.Combine(dir, "..", "Epanet", "DH.Pipe.Epanet.exe") })
+            if (File.Exists(p)) return Path.GetFullPath(p);
+        return Path.Combine(dir, "Epanet", "DH.Pipe.Epanet.exe");
+    }
+
+    /// <summary>이 도면의 신설 노선을 관으로(굽은 점 그대로 한 줄 · 관경 = 노선의 관).</summary>
+    internal static List<RawPipe> RoutePipes(Database db)
+    {
+        var res = new List<RawPipe>();
+        foreach (var r in PipeStore.All(db))
+        {
+            try
+            {
+                var b = RouteBuilder.Build(db, r, needProfile: false);
+                var pts = b.Ctx.Plan.Pts.Select(q => new P2(q.X, q.Y)).ToList();
+                if (pts.Count < 2) continue;
+                // 관이 바뀌는 곳(구간)마다 나눈다
+                var cuts = new SortedSet<double> { 0, b.Ctx.Plan.Length };
+                foreach (var run in r.Runs) { if (run.StaFrom > 0.01 && run.StaFrom < b.Ctx.Plan.Length - 0.01) cuts.Add(run.StaFrom); if (run.StaTo > 0.01 && run.StaTo < b.Ctx.Plan.Length - 0.01) cuts.Add(run.StaTo); }
+                var cl = cuts.ToList();
+                for (int i = 0; i + 1 < cl.Count; i++)
+                {
+                    var seg = new List<P2> { b.Ctx.Plan.PointAt(cl[i]) };
+                    for (int k = 1; k + 1 < b.Ctx.Plan.Pts.Count; k++) if (b.Ctx.Plan.Cum[k] > cl[i] + 1e-6 && b.Ctx.Plan.Cum[k] < cl[i + 1] - 1e-6) seg.Add(new P2(b.Ctx.Plan.Pts[k].X, b.Ctx.Plan.Pts[k].Y));
+                    seg.Add(b.Ctx.Plan.PointAt(cl[i + 1]));
+                    var pipe = r.PipeAt(0.5 * (cl[i] + cl[i + 1]));
+                    res.Add(new RawPipe { Pts = seg, DiaMm = pipe.Dn, Existing = false, Source = HydroProject.RouteSource, Label = r.Name });
+                }
+            }
+            catch (System.Exception ex) { PipeLog.Line($"[관망] 노선 «{r.Name}» 못 읽음 — " + ex.Message); }
+        }
+        return res;
+    }
+
+    /// <summary>지표면에서 높이를 읽는 함수(없으면 null).</summary>
+    internal static Func<P2, double?>? ElevFunc(Database db, Transaction tr, HydroProject p)
+    {
+        ObjectId id = CivilUtil.FromHandle(db, p.SurfaceHandle);
+        if (id.IsNull) foreach (var r in PipeStore.All(db)) { id = CivilUtil.FromHandle(db, r.SurfaceHandle); if (!id.IsNull) break; }
+        if (id.IsNull || tr.GetObject(id, OpenMode.ForRead) is not CivilDb.TinSurface surf) return null;
+        return q => { try { return surf.FindElevationAtXY(q.X, q.Y); } catch { return null; } };
+    }
+
+    /// <summary>도면에서 고른 선(폴리선 · 선)을 관으로 — 관경은 레이어 이름의 숫자(예 «상수_D150») · 없으면 기본값.</summary>
+    internal static List<RawPipe> FromEntities(Database db, IEnumerable<ObjectId> ids, double defaultDia)
+    {
+        var res = new List<RawPipe>();
+        using var tr = db.TransactionManager.StartTransaction();
+        foreach (ObjectId id in ids)
+        {
+            var pts = new List<P2>();
+            string layer = "";
+            var ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+            if (ent == null) continue;
+            layer = ent.Layer;
+            switch (ent)
+            {
+                case Autodesk.AutoCAD.DatabaseServices.Polyline pl:
+                    for (int i = 0; i < pl.NumberOfVertices; i++) { var q = pl.GetPoint2dAt(i); pts.Add(new P2(q.X, q.Y)); }
+                    if (pl.Closed && pts.Count > 2) pts.Add(pts[0]);
+                    break;
+                case Line ln: pts.Add(new P2(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new P2(ln.EndPoint.X, ln.EndPoint.Y)); break;
+                case Polyline3d p3:
+                    foreach (ObjectId vid in p3) if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v) pts.Add(new P2(v.Position.X, v.Position.Y));
+                    break;
+                case Polyline2d p2:
+                    foreach (ObjectId vid in p2) if (tr.GetObject(vid, OpenMode.ForRead) is Vertex2d v) pts.Add(new P2(v.Position.X, v.Position.Y));
+                    break;
+            }
+            if (pts.Count < 2) continue;
+            var m = Regex.Match(layer, @"(?<![0-9])(\d{2,4})(?![0-9])");
+            double dia = m.Success ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : defaultDia;
+            res.Add(new RawPipe { Pts = pts, DiaMm = dia, Source = "DWG:" + id.Handle, Label = layer });
+        }
+        tr.Commit();
+        return res;
+    }
+
+    // ───────────────────────────────────────────────────────── 도로(VWorld 도로중심선 — 폭 포함)
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+
+    private static string VWorldKey()
+    {
+        try
+        {
+            string p = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Autodesk", "ApplicationPlugins", "DH.Grading.bundle", "Contents", "dh.keys.json");
+            if (!File.Exists(p)) return "";
+            using var doc = JsonDocument.Parse(File.ReadAllText(p));
+            string k = doc.RootElement.TryGetProperty("vworld", out var v) && v.ValueKind == JsonValueKind.String ? (v.GetString() ?? "").Trim() : "";
+            return Regex.IsMatch(k, "^[0-9A-Fa-f-]{20,60}$") ? k : "";
+        }
+        catch { return ""; }
+    }
+
+    /// <summary>도면 좌표계 코드 → EPSG(2010 원점 5185 ~ 5188 · 옛 원점 5173 ~ 5176 어림). 못 읽으면 중부원점 5186.</summary>
+    internal static int EpsgOf(string code)
+    {
+        var m = Regex.Match(code ?? "", @"(125|127|129|131)");
+        bool old = Regex.IsMatch(code ?? "", "BESSEL|TOKYO", RegexOptions.IgnoreCase);
+        int belt = m.Success ? int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : 127;
+        return old ? belt switch { 125 => 5173, 129 => 5176, 131 => 5177, _ => 5174 } : belt switch { 125 => 5185, 129 => 5187, 131 => 5188, _ => 5186 };
+    }
+
+    /// <summary>범위 안의 도로 중심선(폭 포함)을 받는다. 못 받으면 빈 목록 + 까닭.</summary>
+    internal static (List<RoadLine> Roads, string Note) FetchRoads(double x0, double y0, double x1, double y1, int epsg)
+    {
+        var res = new List<RoadLine>();
+        string key = VWorldKey();
+        if (key.Length == 0) return (res, "지도 열쇠 없음 → 부지정지 애드인의 키 설치가 필요");
+        try
+        {
+            // 넓으면 2 km 칸으로 나눠 받는다
+            int nx = Math.Max(1, (int)Math.Ceiling((x1 - x0) / 2000)), ny = Math.Max(1, (int)Math.Ceiling((y1 - y0) / 2000));
+            if (nx * ny > 60) return (res, "범위가 너무 넓음(60칸 넘음)");
+            string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+            for (int ix = 0; ix < nx; ix++)
+                for (int iy = 0; iy < ny; iy++)
+                {
+                    double bx0 = x0 + (x1 - x0) * ix / nx, bx1 = x0 + (x1 - x0) * (ix + 1) / nx, by0 = y0 + (y1 - y0) * iy / ny, by1 = y0 + (y1 - y0) * (iy + 1) / ny;
+                    for (int page = 1; page <= 30; page++)
+                    {
+                        string url = "https://api.vworld.kr/req/data?service=data&version=2.0&request=GetFeature&format=json"
+                            + $"&size=1000&page={page}&data=LT_L_N3A0020000&crs=EPSG:{epsg}&geomFilter=BOX({F(bx0)},{F(by0)},{F(bx1)},{F(by1)})&geometry=true&attribute=true&key={Uri.EscapeDataString(key)}";
+                        string body = Task.Run(() => Http.GetStringAsync(url)).GetAwaiter().GetResult();
+                        using var doc = JsonDocument.Parse(body);
+                        if (!doc.RootElement.TryGetProperty("response", out var r)) break;
+                        string status = r.TryGetProperty("status", out var st) ? st.GetString() ?? "" : "";
+                        if (status == "NOT_FOUND") break;
+                        if (status != "OK") return (res, "도로 받기 오류 — " + status);
+                        int pages = r.TryGetProperty("page", out var pg) && pg.TryGetProperty("total", out var pt) ? int.Parse(pt.ToString(), CultureInfo.InvariantCulture) : 1;
+                        if (r.TryGetProperty("result", out var rs) && rs.TryGetProperty("featureCollection", out var fc) && fc.TryGetProperty("features", out var fs))
+                            foreach (var f in fs.EnumerateArray())
+                            {
+                                if (!f.TryGetProperty("geometry", out var g) || !g.TryGetProperty("coordinates", out var c)) continue;
+                                double w = 0; int lanes = 0;
+                                if (f.TryGetProperty("properties", out var pr))
+                                {
+                                    if (pr.TryGetProperty("rvwd", out var wv)) double.TryParse(wv.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out w);
+                                    if (pr.TryGetProperty("rdln", out var lv)) int.TryParse(lv.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out lanes);
+                                }
+                                double width = w > 0.5 ? w : lanes > 0 ? lanes * 3.25 + 1.0 : 6.0;
+                                string type = g.TryGetProperty("type", out var tv) ? tv.GetString() ?? "" : "";
+                                IEnumerable<JsonElement> parts = type == "MultiLineString" ? c.EnumerateArray() : new[] { c };
+                                foreach (var part in parts)
+                                {
+                                    var pts = new List<P2>();
+                                    foreach (var q in part.EnumerateArray()) if (q.ValueKind == JsonValueKind.Array && q.GetArrayLength() >= 2) pts.Add(new P2(q[0].GetDouble(), q[1].GetDouble()));
+                                    if (pts.Count >= 2) res.Add(new RoadLine { Pts = pts, Width = width });
+                                }
+                            }
+                        if (page >= pages) break;
+                    }
+                }
+            return (res, res.Count == 0 ? "범위 안에 도로 없음" : "");
+        }
+        catch (System.Exception ex) { return (res, "도로 받기 실패 — " + (ex.InnerException?.Message ?? ex.Message)); }
+    }
+
+    // ───────────────────────────────────────────────────────── 도면에 그리기
+    internal const string Group = "DHP_HYDRO";
+    private const string LPipe = "DHP-관망-관", LNode = "DHP-관망-절점", LMeter = "DHP-관망-계량기", LRoad = "DHP-관망-도로", LText = "DHP-관망-글", LIssue = "DHP-관망-검증";
+
+    /// <summary>
+    /// 관망을 도면에 그린다(전에 그린 것은 지우고). 해석 결과가 있으면 관 · 절점을 판정 색으로(적합 초록 · 부적합 빨강) · 없으면 회색.
+    /// 돌려줌 = 그린 객체 수.
+    /// </summary>
+    internal static int Draw(Document doc, RawNet raw, NetRepair.Built? built, HydroResult? res, List<HydroCriteria.Verdict>? verdicts, IEnumerable<NetIssue>? issues, double scale)
+    {
+        var db = doc.Database;
+        double f = Math.Max(1, scale) / 1000.0;
+        using var tr = db.TransactionManager.StartTransaction();
+        CivilUtil.EraseGroup(db, tr, Group);
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+        ObjectId lp = CivilUtil.EnsureLayer(db, tr, LPipe, 8), ln = CivilUtil.EnsureLayer(db, tr, LNode, 7), lm = CivilUtil.EnsureLayer(db, tr, LMeter, 4),
+            lr = CivilUtil.EnsureLayer(db, tr, LRoad, 9), lt = CivilUtil.EnsureLayer(db, tr, LText, 7), li = CivilUtil.EnsureLayer(db, tr, LIssue, 6);
+        ObjectId style = CivilUtil.EnsureTextStyle(db, tr);
+        var ids = new ObjectIdCollection();
+        void Put(Entity e, ObjectId layer, short color) { e.LayerId = layer; e.ColorIndex = color; ids.Add(ms.AppendEntity(e)); tr.AddNewlyCreatedDBObject(e, true); }
+        void Text(double x, double y, string s, short color, double h = 2.0)
+        {
+            var t = new DBText { TextString = s, Height = h * f, TextStyleId = style, Position = new Point3d(x, y, 0) };
+            Put(t, lt, color);
+        }
+        var bad = new Dictionary<string, string>();
+        var good = new HashSet<string>();
+        if (verdicts != null) foreach (var v in verdicts) { if (v.Ok) good.Add((v.IsPipe ? "P:" : "N:") + v.Id); else bad[(v.IsPipe ? "P:" : "N:") + v.Id] = v.Why; }
+        foreach (var r in raw.Roads)
+        {
+            var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+            for (int i = 0; i < r.Pts.Count; i++) pl.AddVertexAt(i, new Point2d(r.Pts[i].X, r.Pts[i].Y), 0, 0, 0);
+            Put(pl, lr, 256);
+        }
+        // 관: 해석용 관망이 있으면 그 관(보정 뒤) · 없으면 불러온 그대로
+        for (int i = 0; i < raw.Pipes.Count; i++)
+        {
+            var p = raw.Pipes[i];
+            if (p.Pts.Count < 2) continue;
+            string id = "P" + (i + 1);
+            short color = bad.ContainsKey("P:" + id) ? (short)1 : good.Contains("P:" + id) ? (short)3 : p.Existing ? (short)8 : (short)5;
+            var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+            for (int k = 0; k < p.Pts.Count; k++) pl.AddVertexAt(k, new Point2d(p.Pts[k].X, p.Pts[k].Y), 0, 0, 0);
+            pl.ConstantWidth = (bad.ContainsKey("P:" + id) ? 0.9 : 0.5) * f;
+            Put(pl, lp, color);
+            if (res != null && res.Pipes.TryGetValue(id, out var o))
+            {
+                var a = p.Pts[(p.Pts.Count - 1) / 2]; var b2 = p.Pts[(p.Pts.Count - 1) / 2 + 1];
+                Text((a.X + b2.X) / 2, (a.Y + b2.Y) / 2 + 1.0 * f, $"D{p.DiaMm:0} · {Math.Abs(o.Flow):0.0#} L/s · {Math.Abs(o.Velocity):0.00} m/s", color, 1.8);
+            }
+        }
+        if (built != null)
+            foreach (var n in built.Net.Nodes)
+            {
+                bool src = n.Kind == HydroNodeKind.Reservoir;
+                short color = src ? (short)5 : bad.ContainsKey("N:" + n.Id) ? (short)1 : good.Contains("N:" + n.Id) ? (short)3 : (short)7;
+                Put(new Circle(new Point3d(n.X, n.Y, 0), Vector3d.ZAxis, (src ? 2.2 : 1.0) * f), ln, color);
+                if (src) { Put(new Circle(new Point3d(n.X, n.Y, 0), Vector3d.ZAxis, 3.0 * f), ln, color); Text(n.X + 3.5 * f, n.Y, $"{n.Label} H={n.Head:0.0}", color, 2.5); }
+                else if (res != null && res.Nodes.TryGetValue(n.Id, out var o)) Text(n.X + 1.5 * f, n.Y - 2.6 * f, $"{o.Pressure:0.0} m", color, 1.8);
+            }
+        foreach (var m in raw.Meters)
+        {
+            double r = 0.6 * f;
+            var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+            pl.AddVertexAt(0, new Point2d(m.At.X - r, m.At.Y - r), 0, 0, 0); pl.AddVertexAt(1, new Point2d(m.At.X + r, m.At.Y - r), 0, 0, 0);
+            pl.AddVertexAt(2, new Point2d(m.At.X + r, m.At.Y + r), 0, 0, 0); pl.AddVertexAt(3, new Point2d(m.At.X - r, m.At.Y + r), 0, 0, 0);
+            pl.Closed = true;
+            Put(pl, lm, m.NoUsage ? (short)1 : (short)256);
+        }
+        // 계량기 → 붙은 관(가는 선)
+        if (built != null)
+            foreach (var l in built.Links)
+            {
+                var m = raw.Meters[l.Meter]; var p = raw.Pipes[l.Pipe];
+                double total = p.Length, at = total * l.T, acc = 0; P2 q = p.Pts[0];
+                for (int k = 0; k + 1 < p.Pts.Count; k++)
+                {
+                    double seg = RawPipe.DistPublic(p.Pts[k], p.Pts[k + 1]);
+                    if (acc + seg >= at - 1e-9 && seg > 0) { double u = (at - acc) / seg; q = new P2(p.Pts[k].X + (p.Pts[k + 1].X - p.Pts[k].X) * u, p.Pts[k].Y + (p.Pts[k + 1].Y - p.Pts[k].Y) * u); break; }
+                    acc += seg;
+                }
+                Put(new Line(new Point3d(m.At.X, m.At.Y, 0), new Point3d(q.X, q.Y, 0)), lm, 252);
+            }
+        // 검증에서 나온 자리(고리)
+        if (issues != null)
+            foreach (var iss in issues)
+                Put(new Circle(new Point3d(iss.At.X, iss.At.Y, 0), Vector3d.ZAxis, 2.5 * f), li, iss.Fixable ? (short)2 : (short)6);
+        if (ids.Count > 0) CivilUtil.MakeGroup(db, tr, Group, ids, "관망해석");
+        tr.Commit();
+        return ids.Count;
+    }
+
+    /// <summary>그 점이 화면 가운데에 오게 옮긴다(크기 = 반경 r 의 네모).</summary>
+    internal static void ZoomTo(Document doc, double x, double y, double r)
+    {
+        try
+        {
+            using var v = doc.Editor.GetCurrentView();
+            var toDcs = (Matrix3d.Rotation(-v.ViewTwist, v.ViewDirection, v.Target) * Matrix3d.Displacement(v.Target - Point3d.Origin) * Matrix3d.PlaneToWorld(v.ViewDirection)).Inverse();
+            var c = new Point3d(x, y, 0).TransformBy(toDcs);
+            v.CenterPoint = new Point2d(c.X, c.Y);
+            double ratio = v.Width / Math.Max(v.Height, 1e-9);
+            v.Height = 2 * r; v.Width = 2 * r * ratio;
+            doc.Editor.SetCurrentView(v);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 화면 옮기기 — " + ex.Message); }
+    }
+}

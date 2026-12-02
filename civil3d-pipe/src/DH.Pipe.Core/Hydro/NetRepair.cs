@@ -18,6 +18,7 @@ public sealed class RawPipe
 
     public double Length { get { double l = 0; for (int i = 0; i + 1 < Pts.Count; i++) l += Dist(Pts[i], Pts[i + 1]); return l; } }
     internal static double Dist(P2 a, P2 b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+    public static double DistPublic(P2 a, P2 b) => Dist(a, b);
 }
 
 /// <summary>급수 계량기(점) — 수용가번호로 사용량 표와 잇는다. 신설 관의 수요점도 같은 꼴(번호 없이 수요량만).</summary>

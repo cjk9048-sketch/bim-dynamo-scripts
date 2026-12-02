@@ -99,6 +99,14 @@
       <_FramePayload Include="$(GradingSrc)DH.Grading.bundle\Contents\Frames\*.*" />
     </ItemGroup>
     <Copy SourceFiles="@(_FramePayload)" DestinationFolder="$(MSBuildProjectDirectory)\DH.Pipe.bundle\Contents\Frames" SkipUnchangedFiles="true" Condition="'@(_FramePayload)' != ''" />
+    <!-- 관망해석 도우미(EPANET · 32비트) — 2026 · 2027 이 함께 쓰는 Contents\Epanet 한 벌. epanet2.dll 이 없으면(참고자료 폴더가 없는 PC) 도우미만 들어간다 -->
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\DH.Pipe.Epanet\DH.Pipe.Epanet.csproj" Properties="Configuration=Release" ContinueOnError="true" />
+    <ItemGroup>
+      <_EpanetPayload Include="$(MSBuildProjectDirectory)\..\DH.Pipe.Epanet\bin\Release\net48\DH.Pipe.Epanet.exe" />
+      <_EpanetPayload Include="$(MSBuildProjectDirectory)\..\DH.Pipe.Epanet\bin\Release\net48\DH.Pipe.Epanet.exe.config" />
+      <_EpanetPayload Include="$(MSBuildProjectDirectory)\..\DH.Pipe.Epanet\bin\Release\net48\epanet2.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_EpanetPayload)" DestinationFolder="$(MSBuildProjectDirectory)\DH.Pipe.bundle\Contents\Epanet" SkipUnchangedFiles="true" Condition="Exists('%(FullPath)')" ContinueOnError="true" />
     <Message Importance="high" Text="번들 갱신 — 구성 $(Configuration) · Civil $(CivilYear) → Contents$(_BundleSub)" />
   </Target>
 

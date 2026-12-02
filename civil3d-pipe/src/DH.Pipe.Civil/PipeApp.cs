@@ -130,6 +130,7 @@ public sealed class PipeApp : IExtensionApplication
                 WinBtn("평면도", PipeStage.Plan, "route", "평면도 창을 엽니다: 계획노선 · 측점 · 굽은 점 · 분기 · 밸브 자리 · 포장 구역 · 매개변수."),
                 WinBtn("종평면도", PipeStage.Prof, "profsheet", "종평면도 창을 엽니다: 종단(토피) · 수평 · 수직곡관 라벨 · 밸브 자리 · 종평면도 그리기 · 매개변수."),
                 WinBtn("현황", PipeStage.Exist, "zone", "현황 창을 엽니다: 기존 시설물(포장 · 보도 · 연석 · 측구 · 석축 · 옹벽 · 담장)을 평면에 그리거나 있는 선을 지정."),
+                Btn("관망해석", "DHPIPENET", "관망해석 창을 엽니다: 기존 관(SHP · 도면) · 계량기 수요 · 공급 점 · 검증 · 자동 보정 · EPANET 해석.", "check"),
                 WinBtn("횡단면도", PipeStage.Xsec, "xsec", "횡단면도 창을 엽니다: 구간 공법 · 터파기 설정 · 단면 미리보기 · 횡단면도 그리기 · 토적표."),
                 Btn("정보", "DHPIPEABOUT", PipeSettings.ProductName + " " + PipeSettings.Version, "info"));
             PipeLog.Line("[리본] 탭 만듦");
