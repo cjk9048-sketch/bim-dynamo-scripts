@@ -203,7 +203,7 @@ internal sealed class TrenchTypeWindow : Window
         // ★[JACK 1202 «유형을 위로 · 그 아래 횡단 이름 · 기본으로 저장을 켜면 이름은 저절로 "기본" · 못 고치게»]
         foreach (var k in Kinds) _kind.Items.Add(MethodSpan.NameOf(k));
         _kind.ToolTip = "터파기 방식 — 고른 방식에 따라 아래 «터파기 횡단 설정»의 항목이 바뀜";
-        form.Children.Add(Row(Lab("유형"), _kind));
+        form.Children.Add(Row(Lab("방식"), _kind));
         form.Children.Add(Row(Lab("횡단 이름"), _name, _isDefault));
         _isDefault.Click += (_, _) =>
         {
@@ -294,7 +294,7 @@ internal sealed class TrenchTypeWindow : Window
 
         var close = PipeUi.Btn("닫기", "닫기 — 저장한 횡단이 구간 · 단면 · 수량에 반영됨(저장 안 한 값은 버림)", Close);
         close.IsCancel = true;
-        PipeUi.Shell(this, "터파기 횡단 작성기", "유형별 표준횡단 — 값을 고치면 그림 · 치수가 바로 바뀜", root, new TextBlock(), close);
+        PipeUi.Shell(this, "터파기 횡단 작성기", "표준횡단을 만들고 저장 — 값을 고치면 그림 · 치수가 바로 바뀜", root, new TextBlock(), close);
 
         // ---- 사건
         _name.TextChanged += (_, _) => { if (!_loading) Preview(); };
