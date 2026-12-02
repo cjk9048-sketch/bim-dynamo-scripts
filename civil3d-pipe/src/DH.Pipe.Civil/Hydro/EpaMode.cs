@@ -355,30 +355,122 @@ internal static class EpaMode
             CommandHandler = new Cmd(command, args), CommandParameter = command,
         };
 
+    /// <summary>EPANET 원본 아이콘(16×16 · 원본 화면 파일에서 꺼낸 것 — EPANET 은 공개 소프트웨어). 큰 단추에는 점을 그대로 살려 두 배로.</summary>
+    private static System.Windows.Media.ImageSource? Icon(string name, int size)
+    {
+        try
+        {
+            var asm = typeof(EpaMode).Assembly;
+            string? res = asm.GetManifestResourceNames().FirstOrDefault(n => n.EndsWith("EpaIcons." + name + ".png", StringComparison.OrdinalIgnoreCase));
+            if (res == null) return null;
+            using var st = asm.GetManifestResourceStream(res)!;
+            var bmp = new System.Windows.Media.Imaging.BitmapImage();
+            bmp.BeginInit(); bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bmp.StreamSource = st; bmp.EndInit(); bmp.Freeze();
+            if (size <= 16) return bmp;
+            var dv = new System.Windows.Media.DrawingVisual();
+            System.Windows.Media.RenderOptions.SetBitmapScalingMode(dv, System.Windows.Media.BitmapScalingMode.NearestNeighbor);
+            using (var dc = dv.RenderOpen()) dc.DrawImage(bmp, new System.Windows.Rect(0, 0, size, size));
+            var rt = new System.Windows.Media.Imaging.RenderTargetBitmap(size, size, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            rt.Render(dv); rt.Freeze();
+            return rt;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>캐드 명령을 그대로 보낸다(확대 · 이동 · 저장 · 인쇄 — EPANET 의 그 단추가 하던 일을 캐드가 대신한다).</summary>
+    private sealed class Raw(string text) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter) => AcadApp.DocumentManager.MdiActiveDocument?.SendStringToExecute(text, true, false, true);
+    }
+
+    /// <summary>EPANET 도구줄의 단추 하나 — 글 없이 그림만(마우스를 올리면 EPANET 의 이름 + 한글 풀이).</summary>
+    private static RibbonButton Tool(string icon, string name, string tip, ICommand run)
+        => new()
+        {
+            Text = name, ShowText = false, ShowImage = true, LargeImage = Icon(icon, 32), Image = Icon(icon, 16),
+            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical,
+            ToolTip = new RibbonToolTip { Title = name, Content = tip, IsHelpEnabled = false },
+            CommandHandler = run, CommandParameter = name,
+        };
+
+    private static Cmd Soon(string what) => new("DHEPASOON", new() { ["what"] = what });
+
+    private static RibbonLabel? _spacer;
+    private static bool _sizeHooked;
+
+    /// <summary>★[JACK 1202 «EPANET 모드일 때는 UI 아이콘을 왼쪽 정렬 말고 중간 정렬»] 탭 맨 앞의 빈 칸 너비를 리본 너비에 맞춰 단추들이 가운데 오게 한다.</summary>
+    private static void Center()
+    {
+        try
+        {
+            var ribbon = ComponentManager.Ribbon;
+            if (ribbon == null || _spacer == null) return;
+            // 단추 묶음의 너비(어림): 그림 단추 26개 · 글 단추 4개 · 칸 테두리
+            const double content = 26 * 44 + 6 * 10 + 4 * 76 + 4 * 14;
+            double w = Math.Max(0, (ribbon.ActualWidth - content) / 2 - 12);
+            if (Math.Abs(_spacer.Width - w) > 4) { _spacer.Width = w; _spacer.MinWidth = w; }
+        }
+        catch { }
+    }
+
     private static RibbonTab BuildTab()
     {
         var tab = new RibbonTab { Title = "EPANET", Id = TabId };
-        void Panel(string title, params RibbonButton[] buttons)
+        void Panel(string title, params RibbonItem[] items)
         {
             var src = new RibbonPanelSource { Title = title };
-            foreach (var b in buttons) src.Items.Add(b);
+            foreach (var b in items) src.Items.Add(b);
             tab.Panels.Add(new RibbonPanel { Source = src });
         }
-        // EPANET 도구줄의 차례: Delete | Run | Options || Add Junction · Reservoir · Pipe
-        Panel("Project",
-            Btn("Run", "Run Analysis — 지금의 노선 · 종단 · 넣은 값으로 해석", "check", "DHEPARUN"),
-            Btn("Options", "Analysis Options — 브라우저의 Options › Hydraulics", "panel", "DHEPAOPT"),
-            Btn("Delete", "고른 객체를 지움(Delete selected object)", "del", "DHEPADEL"));
+        RibbonItem Sep() => new RibbonSeparator { SeparatorStyle = RibbonSeparatorStyle.Line };
+        _spacer = new RibbonLabel { Text = " ", Width = 0 };
+        Panel(" ", _spacer);
+        // ★[JACK 1202 스샷(EPANET 도구줄) «똑같은 아이콘에 똑같은 배치로»] 차례 = EPANET 의 Standard 도구줄 · Map 도구줄 그대로
+        Panel("Standard",
+            Tool("std_00", "New", "새 프로젝트 — 여기서는 도면이 곧 프로젝트(새 도면은 캐드의 «새로 만들기»)", Soon("New — 도면이 곧 프로젝트 · 새 도면은 캐드의 «새로 만들기»")),
+            Tool("std_01", "Open", "자료 불러오기 — 기존 관 SHP · 계량기 SHP · 도면의 선(자료 준비 창)", new Cmd("DHEPAPREP")),
+            Tool("std_02", "Save", "저장 — 관망 자료는 도면 안에 저장됨(도면 저장)", new Raw("\u0003\u0003_.QSAVE ")),
+            Tool("std_03", "Print", "인쇄 — 캐드의 플롯", new Raw("\u0003\u0003_.PLOT ")),
+            Sep(),
+            Tool("std_04", "Copy", "Copy To — 고른 객체를 클립보드로(캐드의 복사)", new Raw("_.COPYCLIP ")),
+            Tool("std_05", "Delete", "Delete — 고른 객체를 지움", new Cmd("DHEPADEL")),
+            Tool("std_06", "Find", "Find — 이름(ID)으로 절점 · 관을 찾아 그 자리로", new Cmd("DHEPAFIND")),
+            Sep(),
+            Tool("std_07", "Run", "Run Analysis — 지금의 노선 · 종단 · 넣은 값으로 해석", new Cmd("DHEPARUN")),
+            Sep(),
+            Tool("std_08", "Query", "Query — 조건에 맞는 객체 찾기", Soon("Query — 4단계(결과 보기)에서")),
+            Tool("std_09", "Graph", "Graph — 그래프", Soon("Graph — 4단계(결과 보기)에서")),
+            Tool("std_10", "Table", "Table — 표", Soon("Table — 4단계(결과 보기)에서")),
+            Tool("std_11", "Options", "Options — 브라우저의 Options › Hydraulics", new Cmd("DHEPAOPT")));
         Panel("Map",
-            Btn("Add\nJunction", "절점을 찍음 — 관 위를 찍으면 그 관을 나눔", "pipe", "DHEPAADD", new() { ["kind"] = "J" }),
-            Btn("Add\nReservoir", "배수지(수두 고정 점)를 찍음 — Total Head 는 브라우저에서", "zone", "DHEPAADD", new() { ["kind"] = "R" }),
-            Btn("Add\nPipe", "관을 그림 — 시작 절점 · 꺾인 점들 · 끝 절점(Enter 로 끝)", "route", "DHEPAADD", new() { ["kind"] = "P" }));
+            Tool("map_00", "Select Object", "객체 고르기 — 캐드의 고르기(돌던 명령을 끝냄)", new Raw("\u0003\u0003")),
+            Tool("map_01", "Select Vertex", "꺾인 점 고르기", Soon("Select Vertex — 3단계에서")),
+            Tool("map_02", "Select Region", "영역 고르기 — 캐드의 창 고르기(빈 곳에서 끌기)", new Raw("\u0003\u0003")),
+            Tool("map_03", "Pan", "Pan — 화면 옮기기", new Raw("'_.PAN ")),
+            Tool("map_04", "Zoom In", "Zoom In — 확대", new Raw("'_.ZOOM 2X ")),
+            Tool("map_05", "Zoom Out", "Zoom Out — 축소", new Raw("'_.ZOOM .5X ")),
+            Tool("map_06", "Full Extent", "Full Extent — 전체 보기", new Raw("'_.ZOOM _E ")),
+            Sep(),
+            Tool("map_07", "Add Junction", "절점을 찍음 — 관 위를 찍으면 그 관을 나눔", new Cmd("DHEPAADD", new() { ["kind"] = "J" })),
+            Tool("map_08", "Add Reservoir", "배수지(수두 고정 점)를 찍음 — Total Head 는 브라우저에서", new Cmd("DHEPAADD", new() { ["kind"] = "R" })),
+            Tool("map_09", "Add Tank", "탱크", Soon("Add Tank — 3단계에서")),
+            Tool("map_10", "Add Pipe", "관을 그림 — 시작 절점 · 꺾인 점들 · 끝 절점(Enter 로 끝)", new Cmd("DHEPAADD", new() { ["kind"] = "P" })),
+            Tool("map_11", "Add Pump", "펌프", Soon("Add Pump — 3단계에서")),
+            Tool("map_12", "Add Valve", "밸브", Soon("Add Valve — 3단계에서")),
+            Tool("map_13", "Add Label", "라벨", Soon("Add Label — 3단계에서")));
+        // 우리가 더한 것 — EPANET 부분과 섞지 않고 따로
         Panel("DH 관로",
-            Btn("자료 준비", "기존 관 SHP · 계량기 · 검증 / 보정 · 자료조인 창(닫으면 관망을 다시 읽음)", "obst", "DHEPAPREP"),
             Btn("다시 읽기", "지금의 노선 · 종단 · 저장된 관망으로 관망도를 다시 만듦", "pick", "DHEPAREFRESH"),
-            Btn("INP 생성", "지금 관망을 EPANET 입력 파일(.inp)로 내보냄 — EPANET 에서 그대로 열림", "sheet", "DHEPAINP"));
-        Panel("모드",
+            Btn("INP 생성", "지금 관망을 EPANET 입력 파일(.inp)로 내보냄 — EPANET 에서 그대로 열림", "sheet", "DHEPAINP"),
             Btn("EPANET\n모드 끄기", "탭 · 브라우저 · 모형의 관망 객체를 모두 없앰(자료는 도면에 남음)", "del", "DHEPANET"));
+        if (!_sizeHooked)
+        {
+            _sizeHooked = true;
+            try { ComponentManager.Ribbon.SizeChanged += (_, _) => Center(); } catch { }
+        }
+        Center();
         return tab;
     }
 
@@ -497,4 +589,5 @@ internal static class EpaMode
 
     internal static void ReloadBrowser() { if (!PipeLog.Headless) _browser?.Reload(); }
     internal static void ShowOptions() => _browser?.SelectTag("O:Hydraulics");
+    internal static void SelectInBrowser(string tag) { if (!PipeLog.Headless) _browser?.SelectTag(tag); }
 }

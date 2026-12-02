@@ -383,6 +383,10 @@ internal sealed class HydroStudio : Window
     private void Go(int step)
     {
         _step = step;
+        // ★[JACK 1202 스샷 «지정한 요소가 이미 다른 요소의 논리 자식입니다»] 칸(콤보 · 글상자)은 단계마다 같은 것을 다시 쓴다 →
+        //   앞 단계의 틀에서 먼저 떼어 내야 새 틀에 넣을 수 있다(안 떼면 같은 단계를 두 번째 열 때 이 오류가 났다)
+        if (_stepBody.Content is Panel old) Detach(old);
+        _stepBody.Content = null;
         for (int i = 0; i < _stepBtns.Count; i++) { if (i == step) PipeUi.Primary(_stepBtns[i]); else _stepBtns[i].ClearValue(StyleProperty); }
         var p = new StackPanel();
         switch (step)
@@ -400,10 +404,10 @@ internal sealed class HydroStudio : Window
                     p.Children.Add(Row(PipeUi.Lab($"«{l.Name}» 의 {(l.Kind == "계량기" ? "수용가번호" : "관경")} 칸"), _mapField, B("적용", "고른 칸으로 다시 읽음", Remap, true)));
                 }
                 else p.Children.Add(PipeUi.Note(_p.Layers.Count == 0 ? "" : "목록에서 SHP 묶음을 누르면 여기에 속성 칸이 나옴"));
-                p.Children.Add(Row(PipeUi.Lab("도면에서 고를 때 기본 관경"), _defDia));
+                p.Children.Add(Row(PipeUi.Lab("[도면에서 고르기] 때만 — 관경을 못 읽은 선의 관경"), _defDia));
                 p.Children.Add(_routes);
                 p.Children.Add(_sumLoad);
-                ShowLayerTable();
+                if (_p.Layers.FirstOrDefault(q => q.Name == _pickLayer)?.Kind == "계량기") ShowMeters(_pickLayer); else ShowLayerTable();
                 break;
             case 1:
                 _stepTitle.Text = "② 관망도 검증 · 보정";
@@ -453,6 +457,12 @@ internal sealed class HydroStudio : Window
         }
         _stepBody.Content = p;
         FillLayers(_raw.Pipes.Count(q => q.Source == HydroProject.RouteSource));
+    }
+
+    private static void Detach(Panel panel)
+    {
+        foreach (UIElement c in panel.Children) if (c is Panel inner) Detach(inner);
+        panel.Children.Clear();
     }
 
     private void SurfChanged(object sender, SelectionChangedEventArgs e) { if (_surf.SelectedItem is ComboBoxItem it) _p.SurfaceHandle = (string)it.Tag; }
@@ -745,7 +755,9 @@ internal sealed class HydroStudio : Window
             if (_pickLayer.Length > 0 && p.Layer != _pickLayer) continue;
             rows.Add((new[] { (i + 1).ToString(CultureInfo.InvariantCulture), p.Layer.Length > 0 ? p.Layer : p.Existing ? "-" : "신설", p.DiaMm >= 1 ? "D" + p.DiaMm.ToString("0", CultureInfo.InvariantCulture) : "없음", p.Length.ToString("0.0", CultureInfo.InvariantCulture), p.Source }, MidOf(i), p.DiaMm < 1));
         }
-        ListRows((_pickLayer.Length > 0 ? $"«{_pickLayer}» " : "") + $"관 {rows.Count:N0}개", new[] { "번호", "묶음", "관경", "길이 m", "원본" }, new[] { 54.0, 130, 60, 70, 110 }, rows.OrderByDescending(r => r.Item3), rows.Count);
+        var lay = _p.Layers.FirstOrDefault(q => q.Name == _pickLayer);
+        string from = lay == null ? "" : lay.Kind == "도면" ? " · 관경 = 객체 속성 → 레이어 이름의 숫자 → 기본값" : lay.DiaField.Length > 0 ? $" · 관경 = SHP 의 «{lay.DiaField}» 칸" : " · 관경 칸을 못 찾음 → 위에서 칸을 고르고 [적용]";
+        ListRows((_pickLayer.Length > 0 ? $"«{_pickLayer}» " : "") + $"관 {rows.Count:N0}개" + from, new[] { "번호", "묶음", "관경", "길이 m", "원본" }, new[] { 54.0, 130, 60, 70, 110 }, rows.OrderByDescending(r => r.Item3), rows.Count);
     }
 
     private void ShowIssues()
@@ -755,9 +767,9 @@ internal sealed class HydroStudio : Window
             list.Select((i, k) => (new[] { (k + 1).ToString(CultureInfo.InvariantCulture), NameOf(i.Kind), i.Pipe >= 0 ? (i.Pipe + 1).ToString(CultureInfo.InvariantCulture) : "-", i.Pipe >= 0 && i.Pipe < _raw.Pipes.Count ? _raw.Pipes[i.Pipe].Layer : "", i.Text, i.Fixable ? "자동" : "확인" }, i.At, !i.Fixable)), list.Count);
     }
 
-    private void ShowMeters()
+    private void ShowMeters(string layer = "")
     {
-        var rows = _p.Meters.OrderByDescending(m => m.NoUsage).Select(m => (new[] { m.Key.Length > 0 ? m.Key : "(수요점)", m.Layer, m.NoUsage ? "사용량 없음" : m.Demand.ToString("0.####", CultureInfo.InvariantCulture) }, m.At, m.NoUsage)).ToList();
+        var rows = _p.Meters.Where(m => layer.Length == 0 || m.Layer == layer).OrderByDescending(m => m.NoUsage).Select(m => (new[] { m.Key.Length > 0 ? m.Key : "(수요점)", m.Layer, m.NoUsage ? "사용량 없음" : m.Demand.ToString("0.####", CultureInfo.InvariantCulture) }, m.At, m.NoUsage)).ToList();
         ListRows($"계량기 · 수요점 — {rows.Count:N0}개", new[] { "수용가번호", "묶음", "수요 L/s" }, new[] { 150.0, 150, 110 }, rows, rows.Count);
     }
 

@@ -60,6 +60,24 @@ public sealed partial class PipeCommands
         if (!PipeLog.Headless) System.Windows.MessageBox.Show(msg, "Run Status");
     });
 
+    /// <summary>아직 없는 EPANET 단추 — 어느 단계에서 들어오는지 알린다(EPANET 과 같은 자리에 단추는 둔다 — JACK 1202 «똑같은 배치»).</summary>
+    [CommandMethod("DH_PIPE", "DHEPASOON", CommandFlags.Modal)]
+    public void EpaSoon() => Run("EPANET", doc => Say(Arg("what") ?? "준비 중"));
+
+    /// <summary>Find — 이름으로 절점 · 관을 찾아 그 자리로 가고 브라우저에서 고른다.</summary>
+    [CommandMethod("DH_PIPE", "DHEPAFIND", CommandFlags.Modal)]
+    public void EpaFind() => Run("EPANET Find", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        var r = doc.Editor.GetString(new PromptStringOptions("\nFind — 절점 · 관의 ID(예: N12 · P3): ") { AllowSpaces = false });
+        if (r.Status != PromptStatus.OK || r.StringResult.Trim().Length == 0) return;
+        string id = r.StringResult.Trim();
+        string? tag = s.Ent.Keys.FirstOrDefault(t => string.Equals(t[2..], id, StringComparison.OrdinalIgnoreCase) && !t.StartsWith("X:", StringComparison.Ordinal));
+        if (tag == null) { Say($"«{id}» 없음"); return; }
+        EpaMode.GoTo(tag);
+        EpaMode.SelectInBrowser(tag);
+    });
+
     [CommandMethod("DH_PIPE", "DHEPAOPT", CommandFlags.Modal)]
     public void EpaOptions() => Run("EPANET Options", doc => { if (Epa(doc) != null) EpaMode.ShowOptions(); });
 
