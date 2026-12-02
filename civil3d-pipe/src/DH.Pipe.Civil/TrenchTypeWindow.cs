@@ -391,6 +391,27 @@ internal sealed class TrenchTypeWindow : Window
         }
     }
 
+    /// <summary>
+    /// ★[JACK 1202 «전에 작업한 이름이 남아 있지 않게 · "1구간" · "1지역"처럼 숫자가 있으면 숫자를 알아보고 다음 숫자로»]
+    /// 앞 이름의 (마지막) 숫자를 하나 올린 이름 — 이미 있으면 더 올린다. 숫자가 없으면 뒤에 2 를 붙인다. 앞 이름이 없거나 «기본»이면 «횡단 n».
+    /// </summary>
+    private string NextName(string from)
+    {
+        from = (from ?? "").Trim();
+        if (from.Length == 0 || from == BaseName) return FreeName();
+        var m = System.Text.RegularExpressions.Regex.Match(from, @"\d+(?!.*\d)");
+        string head = m.Success ? from[..m.Index] : from + " ", tail = m.Success ? from[(m.Index + m.Length)..] : "";
+        long n = m.Success && long.TryParse(m.Value, out long v) ? v : 1;
+        int width = m.Success && m.Value.StartsWith('0') ? m.Length : 0;       // «01구간» → «02구간»
+        for (int tries = 0; tries < 10000; tries++)
+        {
+            n++;
+            string s = head + n.ToString(new string('0', Math.Max(1, width))) + tail;
+            if (_list.All(x => !string.Equals(x.Name, s, StringComparison.OrdinalIgnoreCase))) return s;
+        }
+        return FreeName();
+    }
+
     /// <summary>아직 안 쓴 이름 «횡단 n».</summary>
     private string FreeName()
     {
@@ -548,15 +569,29 @@ internal sealed class TrenchTypeWindow : Window
         if (def) _defIx = _cur;
         else if (_defIx == _cur) _defIx = -1;
         Ok = true;
+        string said = (isNew ? "등록 «" : "고침 «") + t.Name + "»" + (_defIx == _cur ? " · 기본" : "");
+        if (isNew)
+        {
+            // 새로 등록한 뒤에는 칸을 다음 횡단으로 넘긴다: 값은 그대로(본보기) · 이름은 다음 숫자 · 기본 체크는 끔
+            _draft = t.Clone();
+            _draft.Name = NextName(_ownName.Length > 0 ? _ownName : t.Name);
+            _cur = -1;
+            FillList();
+            Load();
+            Say(said + " → 다음 «" + _draft.Name + "»", false);
+            return;
+        }
         FillList();
-        Say((isNew ? "등록 «" : "고침 «") + t.Name + "»" + (_defIx == _cur ? " · 기본" : ""), false);
+        Say(said, false);
     }
 
     /// <summary>[새 횡단 등록] 칸을 처음 값으로 비운다 — [저장]을 눌러야 목록에 오른다.</summary>
     private void NewType()
     {
+        // 이름 = 마지막으로 만든 횡단의 다음 숫자(«1구간» → «2구간»)
+        string last = _list.LastOrDefault(x => x.Name != BaseName)?.Name ?? "";
         _cur = -1;
-        _draft = Fresh(FreeName());
+        _draft = Fresh(NextName(last));
         Say("새 횡단 — 값을 넣고 [저장]", false);
         FillList();
         Load();
