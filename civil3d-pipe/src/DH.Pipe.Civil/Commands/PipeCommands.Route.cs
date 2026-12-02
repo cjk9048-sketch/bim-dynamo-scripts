@@ -16,7 +16,7 @@ namespace DH.Pipe.Civil.Commands;
 public sealed partial class PipeCommands
 {
     // ================================================================ ② 노선
-    [CommandMethod("DH_PIPE", "DHPIPEROUTE", CommandFlags.Modal)]
+    [CommandMethod("DH_PIPE", "DHPIPEROUTE", CommandFlags.Modal | CommandFlags.UsePickSet)]
     public void MakeRoute() => Run("노선", doc =>
     {
         var db = doc.Database;
@@ -26,8 +26,12 @@ public sealed partial class PipeCommands
         // ★[JACK 1202 «폴리선이 끊어져 있어도 연속적으로 선택할 수 있게 · 떨어져 있으면 각각 별도로 종단도가»]
         //   여러 개를 한 번에 고른다. 끝이 맞닿은 것(0.5 m 안)끼리는 이어 한 노선으로, 떨어진 것은 따로따로 노선으로 만든다.
         var pso0 = new PromptSelectionOptions { MessageForAdding = "\n노선으로 쓸 폴리선 · 선 고르기(여러 개 가능 — 맞닿은 것은 한 노선으로 이음): " };
-        var psr0 = ed.GetSelection(pso0, new SelectionFilter(new[] { new TypedValue((int)DxfCode.Start, "LWPOLYLINE,POLYLINE,LINE") }));
+        // 미리 골라 둔 것이 있으면 그것으로([노선 가져오기] 창의 «노선으로 만들기»)
+        var psr0 = ed.SelectImplied();
+        if (psr0.Status != PromptStatus.OK || psr0.Value == null || psr0.Value.Count == 0)
+            psr0 = ed.GetSelection(pso0, new SelectionFilter(new[] { new TypedValue((int)DxfCode.Start, "LWPOLYLINE,POLYLINE,LINE") }));
         if (psr0.Status != PromptStatus.OK) return;
+        try { ed.SetImpliedSelection(Array.Empty<ObjectId>()); } catch { }
         var chains = Ops.ChainPolylines(db, psr0.Value.GetObjectIds(), 0.5);
         if (chains.Count == 0) throw new InvalidOperationException("폴리선 점 부족");
         var pso = new PromptStringOptions("\n노선 이름") { DefaultValue = "관로", UseDefaultValue = true, AllowSpaces = true };
@@ -60,7 +64,11 @@ public sealed partial class PipeCommands
         {
             var route = Ops.CreateRoute(doc, chain.Id, surf, name, log);
             try { Ops.DrawMarks(doc, route); } catch { }        // 측점 눈금 · 이름
-            route.Runs[0].Pipe = PipeCatalog.Make(mat == "S" ? "SP" : "DCIP", dia);
+            // 고른 선에 속성(구경 · 관재질)이 있으면 그 값으로 — 없으면 창 · 명령줄의 값
+            var attr = PipeAttr.Read(db, chain.First);
+            int diaC = attr != null && attr.Dn >= 50 ? (int)Math.Clamp(Math.Round(attr.Dn), 50, 3000) : dia;
+            string matC = attr != null && attr.Mat.Length > 0 ? (attr.Mat.Contains("강", StringComparison.Ordinal) || attr.Mat.StartsWith("S", StringComparison.OrdinalIgnoreCase) ? "SP" : "DCIP") : mat == "S" ? "SP" : "DCIP";
+            route.Runs[0].Pipe = PipeCatalog.Make(matC, diaC);
             route.Std.BendSnap = Arg("snap") == "Y";
             PipeStore.Save(db, route);
             string snapMsg = "";
@@ -76,6 +84,7 @@ public sealed partial class PipeCommands
                 catch (InvalidOperationException ex) { snapMsg = " · 규격 보정 못 함(" + ex.Message + ")"; }
             }
             made.Add(route.Name);
+            PipeAttr.Sync(db, route);
             pipeName = route.Runs[0].Pipe.Name;
             snapAll += snapMsg;
             // 이어 붙이려고 만든 임시 폴리선은 지운다(선형이 따로 생겼다)
@@ -110,6 +119,7 @@ public sealed partial class PipeCommands
         var pipe = PipeCatalog.Make(mat == "S" ? "SP" : "DCIP", dia);
         Ops.SetRun(route, a ?? 0, e ?? len, pipe, len);
         PipeStore.Save(db, route);
+        PipeAttr.Sync(db, route);
         try { Ops.DrawMarks(doc, route); } catch { }
         Say($"{Sta(route, a ?? 0)} ~ {Sta(route, e ?? len)} = {pipe.Name} (외경 {pipe.Od * 1000:0} mm)");
     });
@@ -322,6 +332,7 @@ public sealed partial class PipeCommands
                 snapMsg = $" · 보정: ⚠ {fx.Moved}곳 옮겨 맞춤" + (fx.Moved > 0 ? $"(최대 {fx.MaxShift:0.00} m)" : "") + (fx.Left > 0 ? $" · {fx.Left}곳은 남음 → 목록에서 [나누기]" : "");
         }
         try { Ops.DrawMarks(doc, route); } catch { }
+        PipeAttr.Sync(db, route);          // 그린 노선에 구경 · 관재질 · 연장을 속성으로
         Say(log.ToString().TrimEnd() + $" · {route.Runs[0].Pipe.Name}" + snapMsg + (surf.IsNull ? " · 원지반 여럿 → 지표면 고르기" : ""));
     });
 

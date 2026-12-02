@@ -243,9 +243,12 @@ internal sealed partial class PipePanel : UserControl
         b2.Children.Add(_route);
         b2.Children.Add(Row(Lab("이름"), _rName, Lab("관"), _rMat, _rDn, Lab("mm")));
         if (PipeStage.BendInPlan) b2.Children.Add(Row(Lab("곡관"), _snapOff, _snapOn));
+        // ★[JACK 1202 «노선 그리기를 누르면 바로 수행하지 말고 팝업 — 구경별 단추 · 이어서 작업 / 폴리선으로 노선 만들기는 노선 가져오기로»]
+        var drawBtn = A("노선 그리기", "DHPIPEDRAW", "노선 그리기 창을 엶 — 구경 단추를 누르면 그 구경으로 그리기 시작(이어서 다른 구경으로)", null, "창 열기", primary: true, send: false, demo: "route");
+        drawBtn.Click += (_, _) => RouteDrawWindow.ShowIt(_rName.Text);
         b2.Children.Add(Btns(
-            A("노선 그리기", "DHPIPEDRAW", "평면에 점을 찍어 계획노선을 바로 그리기(Enter 로 끝) — 위의 이름 · 관 · 곡관 방식으로", pipeArgs, "점 찍기", primary: true, demo: "route"),
-            A("폴리선으로 노선 만들기", "DHPIPEROUTE", "그려 둔 폴리선을 고르면 그 선이 노선(Civil 선형) — 위의 이름 · 관 · 곡관 방식으로", pipeArgs, "폴리선 고르기", primary: true, demo: "poly"),
+            drawBtn,
+            A("노선 가져오기", "DHPIPEIMPORT", "SHP 또는 도면의 기존 관(레이어)을 불러 구경 · 재질을 맞추고 속성을 넣음 — 고른 관을 노선으로도 만듦", pipeArgs, "창 열기", primary: true, demo: "poly"),
             // ★[JACK 1202 «관 바꾸기 · 다룰 노선 고르기가 뭔지 모르겠어 — 복잡하니 빼도 되면 빼자»]
             //   «다룰 노선 고르기»는 뺐다 — 도면에서 노선(선형)이나 그 종단선을 누르면 그 노선이 지금 노선이 된다.
             //   관 바꾸기는 남긴다(노선을 만든 뒤 관종 · 관경을 바꾸는 길이 이것뿐이다) — 이름만 뜻이 드러나게.

@@ -39,6 +39,8 @@
     <Reference Include="AdWindows"><HintPath>$(AcadDir)AdWindows.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="AecBaseMgd"><HintPath>$(AcaDir)AecBaseMgd.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="AeccDbMgd"><HintPath>$(CivilDir)AeccDbMgd.dll</HintPath><Private>false</Private></Reference>
+    <!-- Map 3D 객체 자료(Object Data) 읽기 — 기존 관망도 DWG 의 관경 · 재질 -->
+    <Reference Include="ManagedMapApi"><HintPath>$(AcadDir)Map/ManagedMapApi.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
   <ItemGroup>

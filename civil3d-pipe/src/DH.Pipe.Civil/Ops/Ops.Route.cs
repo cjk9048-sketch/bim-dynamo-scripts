@@ -71,7 +71,7 @@ internal static partial class Ops
     /// 여럿을 이은 사슬은 임시 폴리선을 새로 만들어 돌려준다(Temp = true — 노선을 만든 뒤 지운다).
     /// 한 점에서 셋 이상이 만나면(가지) 먼저 맞는 둘만 잇고 나머지는 따로 사슬이 된다.
     /// </summary>
-    internal static List<(ObjectId Id, bool Temp, int Parts)> ChainPolylines(Database db, IEnumerable<ObjectId> ids, double tol)
+    internal static List<(ObjectId Id, bool Temp, int Parts, ObjectId First)> ChainPolylines(Database db, IEnumerable<ObjectId> ids, double tol)
     {
         var items = new List<(ObjectId Id, List<Point2d> Pts)>();
         using (var tr = db.TransactionManager.StartTransaction())
@@ -90,7 +90,7 @@ internal static partial class Ops
             }
             tr.Commit();
         }
-        var res = new List<(ObjectId, bool, int)>();
+        var res = new List<(ObjectId, bool, int, ObjectId)>();
         var used = new bool[items.Count];
         for (int i = 0; i < items.Count; i++)
         {
@@ -114,7 +114,7 @@ internal static partial class Ops
                     used[j] = true; parts++; grew = true;
                 }
             }
-            if (parts == 1) { res.Add((items[i].Id, false, 1)); continue; }
+            if (parts == 1) { res.Add((items[i].Id, false, 1, items[i].Id)); continue; }
             using var tr2 = db.TransactionManager.StartTransaction();
             var ms = (BlockTableRecord)tr2.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
             var np = new Polyline();
@@ -123,7 +123,7 @@ internal static partial class Ops
             ObjectId nid = ms.AppendEntity(np);
             tr2.AddNewlyCreatedDBObject(np, true);
             tr2.Commit();
-            res.Add((nid, true, parts));
+            res.Add((nid, true, parts, items[i].Id));
         }
         return res;
     }

@@ -141,8 +141,10 @@ internal static class HydroOps
                     break;
             }
             if (pts.Count < 2) continue;
+            // 관경: 객체의 속성(노선 가져오기에서 넣은 것) → 레이어 이름의 숫자 → 기본값
             var m = Regex.Match(layer, @"(?<![0-9])(\d{2,4})(?![0-9])");
-            double dia = m.Success ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : defaultDia;
+            var attr = PipeAttr.Read(ent);
+            double dia = attr != null && attr.Dn >= 1 ? attr.Dn : m.Success ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : defaultDia;
             res.Add(new RawPipe { Pts = pts, DiaMm = dia, Source = "DWG:" + id.Handle, Label = layer });
         }
         tr.Commit();
