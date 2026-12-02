@@ -181,20 +181,30 @@ internal static class HydroOps
     }
 
     /// <summary>범위 안의 도로 중심선(폭 포함)을 받는다. 못 받으면 빈 목록 + 까닭.</summary>
-    internal static (List<RoadLine> Roads, string Note) FetchRoads(double x0, double y0, double x1, double y1, int epsg)
+    internal static (List<RoadLine> Roads, string Note) FetchRoads(double x0, double y0, double x1, double y1, int epsg, IReadOnlyList<P2>? near = null)
     {
         var res = new List<RoadLine>();
         string key = VWorldKey();
         if (key.Length == 0) return (res, "지도 열쇠 없음 → 부지정지 애드인의 키 설치가 필요");
         try
         {
-            // 넓으면 2 km 칸으로 나눠 받는다
-            int nx = Math.Max(1, (int)Math.Ceiling((x1 - x0) / 2000)), ny = Math.Max(1, (int)Math.Ceiling((y1 - y0) / 2000));
-            if (nx * ny > 60) return (res, "범위가 너무 넓음(60칸 넘음)");
+            // 한 번에 받을 수 있는 넓이에 한도(약 1.9 ㎢)가 있다 → 1.3 km 칸으로 나눠 받는다. 관이 없는 칸은 건너뛴다(관망이 길쭉하면 빈 칸이 많다)
+            int nx = Math.Max(1, (int)Math.Ceiling((x1 - x0) / 1300)), ny = Math.Max(1, (int)Math.Ceiling((y1 - y0) / 1300));
+            var want = new HashSet<(int, int)>();
+            if (near != null)
+                foreach (var q in near)
+                {
+                    int cx = (int)Math.Clamp(Math.Floor((q.X - x0) / (x1 - x0) * nx), 0, nx - 1), cy = (int)Math.Clamp(Math.Floor((q.Y - y0) / (y1 - y0) * ny), 0, ny - 1);
+                    want.Add((cx, cy));
+                }
+            int tiles = near != null ? want.Count : nx * ny;
+            if (tiles > 400) return (res, $"범위가 너무 넓음({tiles}칸 — 400칸까지)");
+            var seenRoad = new HashSet<(long, long, long, long)>();
             string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
             for (int ix = 0; ix < nx; ix++)
                 for (int iy = 0; iy < ny; iy++)
                 {
+                    if (near != null && !want.Contains((ix, iy))) continue;
                     double bx0 = x0 + (x1 - x0) * ix / nx, bx1 = x0 + (x1 - x0) * (ix + 1) / nx, by0 = y0 + (y1 - y0) * iy / ny, by1 = y0 + (y1 - y0) * (iy + 1) / ny;
                     for (int page = 1; page <= 30; page++)
                     {
@@ -224,7 +234,9 @@ internal static class HydroOps
                                 {
                                     var pts = new List<P2>();
                                     foreach (var q in part.EnumerateArray()) if (q.ValueKind == JsonValueKind.Array && q.GetArrayLength() >= 2) pts.Add(new P2(q[0].GetDouble(), q[1].GetDouble()));
-                                    if (pts.Count >= 2) res.Add(new RoadLine { Pts = pts, Width = width });
+                                    // 칸의 경계에 걸친 도로는 두 칸에서 다 온다 → 같은 것은 한 번만
+                                    if (pts.Count >= 2 && seenRoad.Add(((long)Math.Round(pts[0].X * 10), (long)Math.Round(pts[0].Y * 10), (long)Math.Round(pts[^1].X * 10), (long)Math.Round(pts[^1].Y * 10))))
+                                        res.Add(new RoadLine { Pts = pts, Width = width });
                                 }
                             }
                         if (page >= pages) break;
@@ -305,15 +317,13 @@ internal static class HydroOps
             pl.Closed = true;
             Put(pl, lm, m.NoUsage ? (short)1 : (short)256);
         }
-        // 계량기 → 붙은 관: 급수관의 길(도로를 따라 붙인 것은 계량기 → 도로 → 도로를 따라 → 관 · 아니면 곧은 선)
+        // 급수관: 도로를 따라 뻗은 줄기(여러 계량기가 함께 쓰는 토막은 한 번만) + 계량기에서 줄기까지의 인입선
         if (built != null)
-            foreach (var l in built.Links)
-            {
-                if (l.Path.Count < 2) continue;
-                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
-                for (int k = 0; k < l.Path.Count; k++) pl.AddVertexAt(k, new Point2d(l.Path[k].X, l.Path[k].Y), 0, 0, 0);
-                Put(pl, lm, l.ByRoad ? (short)140 : (short)252);
-            }
+        {
+            var (trunks, stubs) = NetRepair.ServiceLines(built.Links);
+            foreach (var (a2, b3) in trunks) Put(new Line(new Point3d(a2.X, a2.Y, 0), new Point3d(b3.X, b3.Y, 0)), lm, 140);
+            foreach (var (a2, b3) in stubs) Put(new Line(new Point3d(a2.X, a2.Y, 0), new Point3d(b3.X, b3.Y, 0)), lm, 252);
+        }
         // 검증에서 나온 자리(고리)
         if (issues != null)
             foreach (var iss in issues)

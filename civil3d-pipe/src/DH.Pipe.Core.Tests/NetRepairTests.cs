@@ -120,4 +120,34 @@ public class NetRepairTests
         Assert.Equal(0, NetImport.Number("미상"));
         Assert.Throws<InvalidOperationException>(() => NetImport.ApplyUsage(meters, rows, "수용가", "사용량", UsageUnit.Lps));
     }
+
+    [Fact]
+    public void 급수관은_배수관에서_도로를_따라_나뭇가지처럼_뻗는다()
+    {
+        // 큰길(y = 0 · x 0 ~ 200)에 배수관. 골목(x = 100 · y 0 ~ 120)에는 관이 없고 집 넷이 골목 양쪽에 있다.
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (200, 0)));
+        net.Roads.Add(new RoadLine { Pts = new() { new P2(0, 0), new P2(200, 0) }, Width = 10 });
+        net.Roads.Add(new RoadLine { Pts = new() { new P2(100, 0), new P2(100, 120) }, Width = 6 });
+        foreach (var (x, y) in new[] { (92.0, 30.0), (108.0, 60.0), (92.0, 90.0), (108.0, 110.0) }) net.Meters.Add(new RawMeter { At = new P2(x, y), Demand = 1 });
+        var links = NetRepair.LinkMeters(net, new RepairOptions());
+        Assert.Equal(4, links.Count);
+        Assert.All(links, l => { Assert.True(l.ByRoad); Assert.Equal(0, l.Pipe); Assert.Equal(0.5, l.T, 2); });   // 모두 골목 어귀(x = 100)에서 배수관에 닿는다
+        // 길: 계량기 → 골목의 점 → 골목을 따라 내려와 → 배수관
+        var far = links.Single(l => l.Meter == 3);
+        Assert.Equal(new P2(108, 110), far.Path[0]);
+        Assert.Equal(100, far.Path[1].X, 6);
+        Assert.Equal(100, far.Path[^1].X, 1);
+        Assert.Equal(0, far.Path[^1].Y, 1);
+        Assert.True(far.Distance > 110);
+        // 줄기는 함께 쓴다: 겹치는 토막을 하나로 치면 골목 길이(110 m)쯤 — 계량기마다 따로였다면 30 + 60 + 90 + 110 = 290 m
+        var (trunks, stubs) = NetRepair.ServiceLines(links);
+        Assert.Equal(4, stubs.Count);
+        double trunkLen = trunks.Sum(t => Math.Sqrt(Math.Pow(t.A.X - t.B.X, 2) + Math.Pow(t.A.Y - t.B.Y, 2)));
+        Assert.InRange(trunkLen, 105, 125);
+        // 수요는 닿은 자리의 비율로 관의 양 끝에
+        net.Sources.Add(new RawSource { At = new P2(0, 0), Head = 50 });
+        var b = NetRepair.Build(net, new RepairOptions());
+        Assert.Equal(2.0, b.Net.Nodes.Single(n => Math.Abs(n.X - 200) < 1e-6).Demand, 1);
+    }
 }

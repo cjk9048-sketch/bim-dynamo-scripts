@@ -140,6 +140,8 @@ internal sealed class HydroWindow : Window
     private readonly CheckBox _routes = new() { Content = "신설 노선 포함", Foreground = PipeUi.Ink, Margin = new Thickness(0, 0, 0, 6) },
         _join = new() { Content = "엇갈린 곳도 잇기", Foreground = PipeUi.Ink, Margin = new Thickness(0, 0, 0, 6), ToolTip = "가운데끼리 엇갈린 관을 이어진 것으로 봄 — 위아래로 지나가는 관일 수 있으니 확인 뒤에" };
     private readonly StackPanel _rows = new();
+    private List<NetRepair.MeterLink>? _links;        // 급수관(계량기 → 관) — 자료가 바뀌면 비운다
+    private bool _roadTried;                           // 도로를 저절로 받아 봤는가(이 창에서 한 번)
     private readonly CheckBox _mode = new() { Content = "관망해석 모드 — 모형에도 표시", Foreground = PipeUi.Ink, Margin = new Thickness(0, 2, 0, 6), ToolTip = "켜면 관망 · 해석 결과(관 색 · 절점 압력 · 급수관)가 모형에도 그려짐 · 끄면 그 객체들을 지움(평소에는 이 창 안에서만 봄)" };
     private readonly HydroNetView _view = new() { MinHeight = 160 };
     /// <summary>★[JACK 1202 스샷 «해석을 눌러도 결과를 볼 수가 없어»] 마지막에 한 일 · 안 된 까닭을 크게 보이는 띠(아래의 작은 상태 글만으로는 안 보였다).</summary>
@@ -300,11 +302,17 @@ internal sealed class HydroWindow : Window
         _raw = _p.ToRaw();
         int nRoute = 0;
         if (_p.IncludeRoutes && _docOrNull != null) { var rp = HydroOps.RoutePipes(_doc.Database); nRoute = rp.Count; _raw.Pipes.AddRange(rp); }
-        _built = null; _res = null; _verdicts = null;
+        _built = null; _res = null; _verdicts = null; _links = null;
         int noDia = _raw.Pipes.Count(q => q.DiaMm < 1);
         _pipeSum.Text = $"기존 관 {_p.Pipes.Count:N0}개({_p.Pipes.Sum(q => q.Length):N0} m) · 신설 노선 {nRoute}개" + (noDia > 0 ? $" · 관경 없음 {noDia}개" : "");
         int noUse = _p.Meters.Count(m => m.NoUsage);
-        _meterSum.Text = $"계량기 · 수요점 {_p.Meters.Count:N0}개 · 수요 합 {_p.Meters.Sum(m => m.Demand):0.###} L/s" + (noUse > 0 ? $" · 사용량 없음 {noUse}개" : "") + (_p.Roads.Count > 0 ? $" · 도로 {_p.Roads.Count:N0}줄" : _p.Meters.Count > 0 ? " · 도로 없음 → [도로 받기]를 눌러야 급수관이 도로를 따라 붙음(지금은 곧은 선)" : "");
+        _meterSum.Text = $"계량기 · 수요점 {_p.Meters.Count:N0}개 · 수요 합 {_p.Meters.Sum(m => m.Demand):0.###} L/s" + (noUse > 0 ? $" · 사용량 없음 {noUse}개" : "") + (_p.Roads.Count > 0 ? $" · 도로 {_p.Roads.Count:N0}줄" : _p.Meters.Count > 0 ? " · 도로 없음(급수관이 곧은 선) → [도로 받기]" : "");
+        if (_links == null && _raw.Meters.Count > 0 && _raw.Pipes.Count > 0)
+        {
+            _links = NetRepair.LinkMeters(_raw, _p.Options);
+            int byRoad = _links.Count(l => l.ByRoad);
+            _meterSum.Text += $"\n급수관: 도로를 따라 {byRoad:N0}개 · 곧은 선 {_links.Count - byRoad:N0}개 · 못 붙임 {_raw.Meters.Count - _links.Count:N0}개";
+        }
         _srcSum.Text = _p.Sources.Count == 0 ? "공급 점 없음 → 하나 이상 찍기" : string.Join(" · ", _p.Sources.Select(s => $"{s.Label} H={s.Head:0.#}"));
         _runSum.Text = "";
         Picture();
@@ -320,7 +328,11 @@ internal sealed class HydroWindow : Window
         if (_verdicts != null) foreach (var v in _verdicts) if (v.IsPipe) why[v.Id] = v.Ok;
         var cut = _built != null ? new HashSet<int>(_built.Cut) : new HashSet<int>();
         foreach (var r in _raw.Roads) lines.Add((r.Pts, Color.FromRgb(0x4A, 0x50, 0x56), 0.8));
-        if (_built != null) foreach (var l in _built.Links) lines.Add((l.Path, l.ByRoad ? Color.FromRgb(0x3F, 0xB8, 0xE8) : Color.FromRgb(0x6A, 0x72, 0x78), 0.7));
+        // 급수관: 해석 전에도 보이게 그 자리에서 정한다(관 · 계량기 · 도로가 바뀌면 다시)
+        _links ??= _raw.Meters.Count > 0 && _raw.Pipes.Count > 0 ? (_built?.Links ?? NetRepair.LinkMeters(_raw, _p.Options)) : new List<NetRepair.MeterLink>();
+        var (trunks, stubs) = NetRepair.ServiceLines(_links);
+        foreach (var (a2, b2) in stubs) lines.Add((new List<P2> { a2, b2 }, Color.FromRgb(0x6A, 0x72, 0x78), 0.6));
+        foreach (var (a2, b2) in trunks) lines.Add((new List<P2> { a2, b2 }, Color.FromRgb(0x3F, 0xB8, 0xE8), 1.3));
         for (int i = 0; i < _raw.Pipes.Count; i++)
         {
             var p = _raw.Pipes[i];
@@ -453,6 +465,7 @@ internal sealed class HydroWindow : Window
         _p.Meters.AddRange(list);
         Say($"계량기 {list.Count:N0}개 넣음 → [사용량 엑셀] 로 수요량 넣기");
         Rebuild();
+        AutoRoads();
     }
 
     private void PickUsage()
@@ -494,13 +507,28 @@ internal sealed class HydroWindow : Window
         if (n > 0) { Say($"수요점 {n}개({q:0.###} L/s 씩) 넣음"); Rebuild(); }
     }
 
+    /// <summary>
+    /// ★[JACK 1202 «도로경계를 가져와서 급수관을 자동으로 그려 주는 기능이 구현이 안 됐어»] 계량기가 있는데 도로가 없으면 저절로 한 번 받는다.
+    /// </summary>
+    private void AutoRoads()
+    {
+        if (_roadTried || _docOrNull == null || _p.Roads.Count > 0 || _p.Meters.Count == 0 || _raw.Pipes.Count == 0) return;
+        _roadTried = true;
+        Say("도로를 받는 중… (급수관을 도로를 따라 그리려고 — 잠깐 걸림)");
+        try { Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Render); } catch { }
+        FetchRoads();
+    }
+
     private void FetchRoads()
     {
         if (_raw.Pipes.Count == 0) { Say("관이 먼저 있어야 범위를 앎", true); return; }
         double x0 = _raw.Pipes.Min(p => p.Pts.Min(q => q.X)) - 100, x1 = _raw.Pipes.Max(p => p.Pts.Max(q => q.X)) + 100, y0 = _raw.Pipes.Min(p => p.Pts.Min(q => q.Y)) - 100, y1 = _raw.Pipes.Max(p => p.Pts.Max(q => q.Y)) + 100;
         string cs = "";
         try { cs = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(_doc.Database).Settings.DrawingSettings.UnitZoneSettings.CoordinateSystemCode ?? ""; } catch { }
-        var (roads, note) = HydroOps.FetchRoads(x0, y0, x1, y1, HydroOps.EpsgOf(cs));
+        var near = new List<P2>();
+        foreach (var p in _raw.Pipes) foreach (var q in p.Pts) near.Add(q);
+        foreach (var m in _raw.Meters) near.Add(m.At);
+        var (roads, note) = HydroOps.FetchRoads(x0, y0, x1, y1, HydroOps.EpsgOf(cs), near);
         if (roads.Count == 0) { Say("도로 못 받음 — " + note, true); return; }
         _p.Roads = roads;
         Say($"도로 중심선 {roads.Count:N0}줄 받음" + (cs.Length == 0 ? " · 도면 좌표계 미지정 → 중부원점으로 봄" : ""));
@@ -558,6 +586,7 @@ internal sealed class HydroWindow : Window
     private void Run()
     {
         ReadOptions();
+        AutoRoads();
         using var tr = _doc.Database.TransactionManager.StartTransaction();
         var elev = HydroOps.ElevFunc(_doc.Database, tr, _p);
         _built = NetRepair.Build(_raw, _p.Options, elev, _p.Depth);
@@ -574,6 +603,7 @@ internal sealed class HydroWindow : Window
         _res = HydroRunner.Run(_built.Net, HydroOps.RunnerPath(), work);
         if (!_res.Ok) { _verdicts = null; Say("해석 실패 — " + _res.Error, true); Redraw(); return; }
         _verdicts = _p.Criteria.Judge(_built.Net, _res);
+        _links = _built.Links;
         int badP = _verdicts.Count(v => v.IsPipe && !v.Ok), badN = _verdicts.Count(v => !v.IsPipe && !v.Ok);
         double pmin = _res.Nodes.Where(kv => _built.Net.Node(kv.Key)?.Kind == HydroNodeKind.Junction).Select(kv => kv.Value.Pressure).DefaultIfEmpty(0).Min();
         double vmax = _res.Pipes.Values.Select(o => Math.Abs(o.Velocity)).DefaultIfEmpty(0).Max();
