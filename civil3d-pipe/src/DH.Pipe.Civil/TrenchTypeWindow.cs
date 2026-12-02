@@ -200,9 +200,11 @@ internal sealed class TrenchTypeWindow : Window
         _defIx = defaultName.Length > 0 ? _list.FindIndex(x => x.Name == defaultName) : -1;
         _od.Value = od > 0.01 ? od : 0.3;
         _cover.Value = cover > 0.01 ? cover : 1.2;
-        _cur = open != null ? _list.FindIndex(x => x.Name == open) : -1;
-        if (_cur < 0) _cur = _defIx >= 0 ? _defIx : _list.Count > 0 ? 0 : -1;
-        _draft = Fresh(FreeName());
+        // ★[JACK 1202 스샷 «작성기를 켤 때마다 전에 쓴 횡단 이름이 적혀 있으면 안 됨»] 창은 늘 «새 횡단»으로 연다:
+        //   전에 만든 횡단은 아래 목록에서 눌러야 올라온다. 이름 칸에는 마지막 횡단의 다음 숫자를 넣어 둔다(«1구간» → «2구간»).
+        _ = open;
+        _cur = -1;
+        _draft = Fresh(NextName(_list.LastOrDefault(x => x.Name != BaseName)?.Name ?? ""));
 
         Width = 1560; Height = 940; MinWidth = 1180; MinHeight = 620;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;

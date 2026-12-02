@@ -130,6 +130,9 @@ internal sealed class Trench3DView : Grid
         Aim();
     }
 
+    /// <summary>이름표를 켜고 끈다.</summary>
+    internal void ShowLabels(bool on) => _labels.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+
     /// <summary>전체가 보이게.</summary>
     internal void Fit()
     {

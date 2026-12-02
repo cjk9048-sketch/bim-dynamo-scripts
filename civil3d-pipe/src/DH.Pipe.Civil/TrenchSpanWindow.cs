@@ -224,6 +224,10 @@ internal sealed class TrenchSpanWindow : Window
         _modeBtn = PipeUi.Btn("평면", "3D 노선도 ↔ 평면 노선도", () => { _flat = !_flat; ShowMode(); });
         // 단추는 노선도 위의 띠에 둔다 — 웹 보기는 따로 뜨는 창이라 그 위에 얹은 단추는 가려진다
         var tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 2) };
+        // ★[JACK 1202 «이름표를 껐다 켰다 하는 단추»]
+        var tagBox = new CheckBox { Content = "이름표", IsChecked = true, Foreground = PipeUi.Ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 6), ToolTip = "3D 노선도의 구간 이름표(측점 · 터파기 · 길이)를 켜고 끔" };
+        tagBox.Click += (_, _) => { bool on = tagBox.IsChecked == true; _web3.ShowLabels(on); _view3.ShowLabels(on); };
+        tools.Children.Add(tagBox);
         tools.Children.Add(_modeBtn);
         tools.Children.Add(fit);
         DockPanel.SetDock(tools, Dock.Top);
@@ -593,8 +597,15 @@ internal sealed class TrenchSpanWindow : Window
     {
         var spansNow = _spans;
         Color ColorOf(int i) => spansNow.FirstOrDefault(s => s.Index == i)?.Color ?? PipeUi.BaseColor;
+        // ★[JACK 1202 «이름표에 구경 · 토피는 필요 없고 그 구간의 측점 · 터파기 형식 · 거리»]
+        var route = _route;
+        string LabelText(int span, double a, double b)
+        {
+            string what = route == null ? "" : span >= 0 && span < route.Methods.Count ? LabelOf(route.Methods[span]) : LabelOf(route.DefaultMethod);
+            return $"{Sta(a)} ~ {Sta(b)} · {what} · {(b - a).ToString("0.0", CultureInfo.InvariantCulture)} m";
+        }
         if (_webFailed) _view3.Set(_slices, ColorOf, keepView);
-        else if (_slices.Count(s => s.Ground.Count >= 2) >= 2) _web3.Set(_slices, ColorOf, keepView);
+        else if (_slices.Count(s => s.Ground.Count >= 2) >= 2) _web3.Set(_slices, ColorOf, keepView, LabelText);
     }
 
     /// <summary>화면 밖 그리기 · 시험용 — 3D 노선도의 보는 자리.</summary>

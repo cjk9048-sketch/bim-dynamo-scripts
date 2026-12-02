@@ -11,6 +11,9 @@ public sealed class Label3D
     public double Z { get; set; }
     public string Text { get; set; } = "";
     public int Span { get; set; }
+    /// <summary>이 이름표가 가리키는 토막의 시작 · 끝 측점(m).</summary>
+    public double From { get; set; }
+    public double To { get; set; }
 }
 
 /// <summary>
@@ -307,7 +310,7 @@ public static class Trench3DMesh
             {
                 var m = run[run.Count / 2];
                 var p = L(m, m.PipeX, Trench3D.ZAt(m.Ground, m.PipeX) + 0.5);
-                s.Labels.Add(new Label3D { X = p.X, Y = p.Y, Z = p.Z, Span = m.Span, Text = $"D{m.Dn} · 토피 {m.Cover.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} m" });
+                s.Labels.Add(new Label3D { X = p.X, Y = p.Y, Z = p.Z, Span = m.Span, From = use[i].Sta, To = use[j].Sta, Text = $"D{m.Dn} · 토피 {m.Cover.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} m" });
             }
             i = j + 1;
         }

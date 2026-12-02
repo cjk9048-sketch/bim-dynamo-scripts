@@ -369,6 +369,7 @@ try {
   window.chrome.webview.addEventListener('message', (e) => {
     let m = e.data; try { if (typeof m === 'string') m = JSON.parse(m); } catch (x) { return; }
     if (m.cmd === 'load') load(); else if (m.cmd === 'sel') setSel(m.i, !!m.fly); else if (m.cmd === 'fit') fit();
+    else if (m.cmd === 'labels') box.style.display = m.on ? '' : 'none';
   });
 } catch (e) { }
 

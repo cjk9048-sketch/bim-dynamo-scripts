@@ -30,6 +30,11 @@ internal sealed class Web3DView : Grid
     private PipeSat.Backdrop? _pic;
     private int _sel = -2;
     private bool _everSet;
+    private Func<int, double, double, string>? _labelOf;
+    private bool _labelsOn = true;
+
+    /// <summary>이름표를 켜고 끈다.</summary>
+    internal void ShowLabels(bool on) { _labelsOn = on; Say("{\"cmd\":\"labels\",\"on\":" + (on ? "true" : "false") + "}"); }
 
     /// <summary>터파기를 눌렀다(구간 번호 · 전체 구간 기본 = −1).</summary>
     internal event Action<int>? Picked;
@@ -52,9 +57,9 @@ internal sealed class Web3DView : Grid
     }
 
     /// <summary>자료를 넣고 다시 그린다. keepView = 보는 자리를 그대로 둔다(같은 노선을 고쳤을 때).</summary>
-    internal void Set(List<TrenchSlice> slices, Func<int, Color> colorOf, bool keepView)
+    internal void Set(List<TrenchSlice> slices, Func<int, Color> colorOf, bool keepView, Func<int, double, double, string>? labelOf = null)
     {
-        _slices = slices; _colorOf = colorOf;
+        _slices = slices; _colorOf = colorOf; _labelOf = labelOf;
         Push(fit: !keepView || !_everSet);
         _everSet = true;
     }
@@ -83,7 +88,7 @@ internal sealed class Web3DView : Grid
         if (_dead) return;
         try
         {
-            Web3DScene.Write(SceneDir, _slices, _colorOf, _sel, fit, fly: fit && _sel >= 0, _pic);
+            Web3DScene.Write(SceneDir, _slices, _colorOf, _sel, fit, fly: fit && _sel >= 0, _pic, _labelOf);
         }
         catch (Exception ex) { Fail("장면을 못 씀 — " + ex.Message); return; }
         if (_ready) { Say("{\"cmd\":\"load\"}"); return; }
@@ -125,7 +130,7 @@ internal sealed class Web3DView : Grid
             };
             core.NewWindowRequested += (_, e) => { e.Handled = true; };
             // 띄우는 사이에 고른 구간 · 위성사진이 바뀌었을 수 있다 → 지금 값으로 장면을 한 번 더 쓴 뒤 화면을 연다
-            try { Web3DScene.Write(SceneDir, _slices, _colorOf, _sel, fit: true, fly: _sel >= 0, _pic); } catch (Exception ex) { PipeLog.Line("[웹 3D] 장면 다시 쓰기 — " + ex.Message); }
+            try { Web3DScene.Write(SceneDir, _slices, _colorOf, _sel, fit: true, fly: _sel >= 0, _pic, _labelOf); } catch (Exception ex) { PipeLog.Line("[웹 3D] 장면 다시 쓰기 — " + ex.Message); }
             _ready = true;
             _wait.Visibility = Visibility.Collapsed;
             core.Navigate($"https://{Host}/index.html");          // 화면이 뜨면서 scene.json · scene.bin 을 스스로 읽는다
@@ -144,7 +149,7 @@ internal sealed class Web3DView : Grid
             using var doc = JsonDocument.Parse(e.TryGetWebMessageAsString());
             var root = doc.RootElement;
             if (root.TryGetProperty("pick", out var p)) Picked?.Invoke((int)Math.Round(p.GetDouble()));
-            else if (root.TryGetProperty("ready", out var r)) Ready?.Invoke((int)Math.Round(r.GetDouble()));
+            else if (root.TryGetProperty("ready", out var r)) { if (!_labelsOn) ShowLabels(false); Ready?.Invoke((int)Math.Round(r.GetDouble())); }
             else if (root.TryGetProperty("fail", out var f)) Fail("화면 — " + f.GetString());
         }
         catch (Exception ex) { PipeLog.Line("[웹 3D] 받은 말 — " + ex.Message); }

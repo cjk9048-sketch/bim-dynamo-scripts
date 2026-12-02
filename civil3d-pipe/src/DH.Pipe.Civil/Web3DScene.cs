@@ -31,7 +31,8 @@ internal static class Web3DScene
     }
 
     /// <summary>장면을 폴더에 쓴다. 터파기가 하나라도 있으면 true.</summary>
-    internal static bool Write(string dir, List<TrenchSlice> slices, Func<int, Color> colorOf, int sel, bool fit, bool fly, PipeSat.Backdrop? pic)
+    /// <param name="labelOf">이름표의 글(구간 번호 · 시작 측점 · 끝 측점 → 글) — 없으면 «D300 · 토피 1.2 m».</param>
+    internal static bool Write(string dir, List<TrenchSlice> slices, Func<int, Color> colorOf, int sel, bool fit, bool fly, PipeSat.Backdrop? pic, Func<int, double, double, string>? labelOf = null)
     {
         EnsurePage(dir);
         var scene = Trench3DMesh.Build(slices, i => { var c = colorOf(i); return (c.R / 255.0, c.G / 255.0, c.B / 255.0); });
@@ -54,7 +55,7 @@ internal static class Web3DScene
             var c = colorOf(l.Span);
             if (i > 0) sb.Append(',');
             sb.Append("{\"x\":").Append(F(l.X)).Append(",\"y\":").Append(F(l.Y)).Append(",\"z\":").Append(F(l.Z)).Append(",\"span\":").Append(l.Span)
-              .Append(",\"color\":\"#").Append(c.R.ToString("x2")).Append(c.G.ToString("x2")).Append(c.B.ToString("x2")).Append("\",\"text\":").Append(JsonSerializer.Serialize(l.Text)).Append('}');
+              .Append(",\"color\":\"#").Append(c.R.ToString("x2")).Append(c.G.ToString("x2")).Append(c.B.ToString("x2")).Append("\",\"text\":").Append(JsonSerializer.Serialize(labelOf != null ? labelOf(l.Span, l.From, l.To) : l.Text)).Append('}');
         }
         sb.Append("],");
         if (pic != null)
