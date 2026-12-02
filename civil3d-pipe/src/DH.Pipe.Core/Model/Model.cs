@@ -475,7 +475,14 @@ public sealed class Standards
     /// ★[JACK 1201 스샷 «너무 과하게 종단이 잘림 — 조정하는 매개변수»] 표고 차가 커서 한 장에 안 들어갈 때 한 장에서 축을 다시 세워 끊는 곳의 수(최대).
     /// 이보다 많이 끊어야 하면 끊지 않고 세로 축척을 줄인다. 0 = 안 끊음(늘 축척을 줄임).
     /// </summary>
-    public int ProfileBreaks { get; set; } = 2;
+    public int ProfileBreaks { get; set; } = 60;
+    /// <summary>ProfileBreaks 가 이 값 이상이면 «끊는 수에 한도 없음 = 넣은 세로 축척을 지킨다».</summary>
+    public const int BreaksFree = 60;
+    /// <summary>
+    /// ★[JACK 1202 «세로 100 을 넣었는데 150 으로 나와 · 직관적으로»] 사용자가 넣은 세로 축척(0 = 없음).
+    /// ProfileVScale 은 «그려진» 축척이라 안 들어가면 바뀐다 — 칸에는 넣은 값을 그대로 보여 주고, 다시 만들 때도 넣은 값에서 시작한다.
+    /// </summary>
+    public double ProfileVAsked { get; set; }
     /// <summary>종단을 만들 때 지장물(횡단 매설물)을 이격만큼 피해 간다.</summary>
     public bool AvoidObstacles { get; set; } = true;
     /// <summary>종평면도 노트 칸의 글(줄바꿈으로 나눈 줄들).</summary>
@@ -658,6 +665,8 @@ public sealed class RouteData
     public double[]? ProfileSheetAt { get; set; }
     /// <summary>종단도를 만든 축척(가로 · 세로). 지금 축척과 다르면 종평면도를 만들 때 종단도를 다시 놓는다.</summary>
     public double[]? ProfileSheetScale { get; set; }
+    /// <summary>지난번 종단을 만들 때 세로 축척이 어떻게 정해졌는지(패널의 결과 줄) — «세로 1:100 그대로 · 3곳 끊어 이음» 같은 한 줄.</summary>
+    public string ProfileScaleNote { get; set; } = "";
 
     public Standards Std { get; set; } = new();
     /// <summary>이름 붙인 터파기 설정들 — Open Cut 구간마다 지정한다(<see cref="MethodSpan.TrenchType"/>).</summary>

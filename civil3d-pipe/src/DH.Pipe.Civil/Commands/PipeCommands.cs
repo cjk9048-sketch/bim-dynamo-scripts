@@ -1059,13 +1059,13 @@ public sealed class PipeCommands
             if (ArgNum("cover") is double cv && cv > 0) { route.Std.CoverSmall = cv; route.Std.CoverLarge = cv; }
         }
         if (ArgNum("planh") is double ph && ph > 0) route.Std.PlanBandMm = Math.Clamp(ph, 60, 300);
-        if (Arg("sauto") is string sa) route.Std.ScaleAuto = sa == "Y"; if (ArgNum("pbreak") is double pbk && pbk >= 0) route.Std.ProfileBreaks = (int)Math.Clamp(Math.Round(pbk), 0, 60);
+        if (Arg("sauto") is string sa) route.Std.ScaleAuto = sa == "Y"; if (ArgNum("pbreak") is double pbk && pbk >= 0) route.Std.ProfileBreaks = (int)Math.Clamp(Math.Round(pbk), 0, Standards.BreaksFree);
         if (Arg("avoid") is string av) route.Std.AvoidObstacles = av == "Y";
         if (ArgNum("clear") is double cl && cl >= 0) route.Std.ObstacleClearance = Math.Min(cl, 5);
         if (FromPanel)
         {
             if (ArgNum("hs") is double h1 && h1 >= 1) route.Std.ProfileHScale = Math.Clamp(h1, 50, 20000);
-            if (ArgNum("vs") is double v1 && v1 >= 1) route.Std.ProfileVScale = Math.Clamp(v1, 10, 20000);
+            if (ArgNum("vs") is double v1 && v1 >= 1) route.Std.ProfileVScale = route.Std.ProfileVAsked = Math.Clamp(v1, 10, 20000);
         }
         else
         {
@@ -1073,7 +1073,7 @@ public sealed class PipeCommands
             double? vs = hs == null ? null : Number(doc, "vs", "세로 축척 1:", route.Std.ProfileVScale, false);
             if (vs == null) return;
             route.Std.ProfileHScale = Math.Clamp(hs!.Value, 50, 20000);
-            route.Std.ProfileVScale = Math.Clamp(vs.Value, 10, 20000);
+            route.Std.ProfileVScale = route.Std.ProfileVAsked = Math.Clamp(vs.Value, 10, 20000);
         }
         // 놓을 자리 — 장 수만큼의 주황 가이드가 커서를 따라온다. Enter = 지난 자리(없으면 도면 아래 빈 곳)
         var b0 = RouteBuilder.Build(db, route, needProfile: false);
@@ -1368,7 +1368,7 @@ public sealed class PipeCommands
         double? vs = hs == null ? null : Number(doc, "vs", "세로 축척 1:", route.Std.ProfileVScale, false);
         if (vs == null) return;
         route.Std.ProfileHScale = hs!.Value;
-        route.Std.ProfileVScale = vs.Value;
+        route.Std.ProfileVScale = route.Std.ProfileVAsked = vs.Value;
         var ppr = doc.Editor.GetPoint("\n종단도면 놓을 자리(왼쪽 아래): ");
         if (ppr.Status != PromptStatus.OK) return;
         PipeStore.Save(doc.Database, route);
@@ -1642,8 +1642,8 @@ public sealed class PipeCommands
         {
             if (ArgNum("hs") is double hs && hs >= 1) route.Std.ProfileHScale = hs;
             if (ArgNum("planh") is double ph && ph > 0) route.Std.PlanBandMm = Math.Clamp(ph, 60, 300);
-            if (Arg("sauto") is string sa) route.Std.ScaleAuto = sa == "Y"; if (ArgNum("pbreak") is double pbk && pbk >= 0) route.Std.ProfileBreaks = (int)Math.Clamp(Math.Round(pbk), 0, 60);
-            if (ArgNum("vs") is double vs && vs >= 1) route.Std.ProfileVScale = vs;
+            if (Arg("sauto") is string sa) route.Std.ScaleAuto = sa == "Y"; if (ArgNum("pbreak") is double pbk && pbk >= 0) route.Std.ProfileBreaks = (int)Math.Clamp(Math.Round(pbk), 0, Standards.BreaksFree);
+            if (ArgNum("vs") is double vs && vs >= 1) route.Std.ProfileVScale = route.Std.ProfileVAsked = vs;
             PipeStore.Save(doc.Database, route);
             inp.PlanProf = true; inp.Xsec = false;
         }

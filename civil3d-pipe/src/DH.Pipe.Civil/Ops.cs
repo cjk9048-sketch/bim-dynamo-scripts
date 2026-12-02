@@ -458,7 +458,11 @@ internal static class Ops
         // 장마다의 조각(측점 구간 · 표고 범위 · 장 번호) — 표고 차가 종단 자리보다 크면 먼저 중간에 축을 다시 세워 나눠 보고, 그래도 안 되면 세로 축척을 줄인다
         var segs = new List<(double A, double B, double Lo, double Hi, int Sheet, double SheetA)>();
         {
-            double asked = Math.Max(1, route.Std.ProfileVScale), start = route.Std.ScaleAuto ? 200 : asked;
+            // 넣은 세로 축척(없으면 지금 축척)에서 시작한다 — 지난번에 줄여 그렸어도 다시 넣은 값부터 본다
+            double asked = Math.Max(1, route.Std.ProfileVAsked > 0 ? route.Std.ProfileVAsked : route.Std.ProfileVScale), start = route.Std.ScaleAuto ? 200 : asked;
+            // 끊는 곳의 한도: 0 = 안 끊음 · BreaksFree 이상 = 한도 없음(넣은 축척을 지킴) · 자동은 2곳까지
+            int maxBreaks = Math.Clamp(route.Std.ProfileBreaks, 0, Standards.BreaksFree);
+            if (route.Std.ScaleAuto) maxBreaks = Math.Min(maxBreaks, 2);
             double hs1 = Math.Max(1, route.Std.ProfileHScale);
             double spaceMm = SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 - ProfileMarks.BaseMm;
             // ★[JACK 1201 스샷 «라벨이 평면 칸을 침범»] 라벨이 설 자리는 고정 값이 아니라 장마다 잰다:
@@ -481,7 +485,7 @@ internal static class Ops
                 return Math.Clamp(42 + 10.5 * most, LabelRoomMm, spaceMm * 0.6);
             }
             double availMm = spaceMm - LabelRoomMm;
-            bool Plan(double v, bool split)
+            bool Plan(double v, int breaks)
             {
                 segs.Clear();
                 double room = SpanRowsMm * v / 1000.0;
@@ -490,9 +494,9 @@ internal static class Ops
                     double heightM = (spaceMm - LabelRoom(ranges[k].A, ranges[k].B)) * v / 1000.0;
                     var (lo, hi) = SheetElev(b, route, line, ranges[k].A, ranges[k].B, room);
                     if (hi - lo <= heightM + 1e-6) { segs.Add((ranges[k].A, ranges[k].B, lo, hi, k, ranges[k].A)); continue; }
-                    if (!split || route.Std.ProfileBreaks <= 0) return false;
+                    if (breaks <= 0) return false;
                     // 넣은 축척을 지키고 필요한 만큼 끊는다 — 측점 한 간격(종이 20 mm 이상)조차 안 들어갈 때만 못 나눈다
-                    var parts = SplitByRelief(b, route, line, ranges[k].A, ranges[k].B, heightM, room, Math.Max(route.Std.StationInterval > 0 ? route.Std.StationInterval : 20, 0.02 * hs1), Math.Clamp(route.Std.ProfileBreaks, 1, 60) + 1);
+                    var parts = SplitByRelief(b, route, line, ranges[k].A, ranges[k].B, heightM, room, Math.Max(route.Std.StationInterval > 0 ? route.Std.StationInterval : 20, 0.02 * hs1), breaks + 1);
                     if (parts == null) return false;
                     // 한 장의 조각들은 같은 높이의 그래프로(위 끝이 나란하게)
                     double hc = parts.Max(p => p.Hi - p.Lo);
@@ -501,24 +505,34 @@ internal static class Ops
                 return true;
             }
             double pick = start;
-            if (!Plan(pick, true))
+            // 넣은 축척이 한도 안에 안 들어갈 때: 한도 없이 끊으면 몇 곳인지(결과 줄에 알린다) · −1 = 끊어도 안 들어감
+            int need = -1;
+            if (!Plan(pick, maxBreaks))
             {
+                if (!route.Std.ScaleAuto && Plan(asked, Standards.BreaksFree)) need = segs.Count - ranges.Count;
                 // ★[JACK 1202 스샷 «세로 200 은 200 으로 나오는데 100 은 250 으로 나와»] 축척을 줄여 볼 때도 끊기(단차)를 함께 쓴다 —
                 //   전에는 줄인 축척에서는 안 끊고 통째로만 재서, 1:200(두 곳 끊으면 들어감)을 건너뛰고 1:250 으로 갔다
                 bool fit = false;
                 foreach (double v in new[] { 100.0, 125, 150, 200, 250, 300, 400, 500, 600, 800, 1000, 1500, 2000, 3000, 5000 })
                 {
-                    if (v <= start + 1e-9 || !Plan(v, true)) continue;
+                    if (v <= start + 1e-9 || !Plan(v, maxBreaks)) continue;
                     pick = v; fit = true; break;
                 }
                 if (!fit) { pick = 5000; segs.Clear(); for (int k = 0; k < ranges.Count; k++) { var (lo, hi) = SheetElev(b, route, line, ranges[k].A, ranges[k].B, SpanRowsMm * pick / 1000.0); segs.Add((ranges[k].A, ranges[k].B, lo, hi, k, ranges[k].A)); } }
             }
-            if (Math.Abs(pick - asked) > 1e-6)
-            {
-                if (!route.Std.ScaleAuto) log.AppendLine($"세로 축척 1:{asked:0} → 1:{pick:0} — 1:{asked:0} 은 단차 {Math.Max(0, route.Std.ProfileBreaks)}곳으로 종단 자리({availMm:0} mm)에 안 들어감 · 1:{asked:0} 을 지키려면 단차 수를 늘릴 것");
-                route.Std.ProfileVScale = pick;
-            }
             int cutN = segs.Count - ranges.Count;
+            // ---- 결과 한 줄(패널에 그대로 보인다): 넣은 축척이 어떻게 됐는지 · 왜 · 지키려면
+            string note;
+            if (route.Std.ScaleAuto) note = $"자동 → 세로 1:{pick:0}" + (cutN > 0 ? $" · {cutN}곳 끊어 이음" : "");
+            else if (Math.Abs(pick - asked) <= 1e-6) note = $"세로 1:{pick:0} 그대로" + (cutN > 0 ? $" · {cutN}곳 끊어 이음" : "");
+            else
+            {
+                string why = need < 0 ? $"1:{asked:0} 은 끊어도 안 들어감" : maxBreaks <= 0 ? $"1:{asked:0} 은 {need}곳 끊어야 들어감(지금 = 안 끊음)" : $"1:{asked:0} 은 {need}곳 끊어야 들어감(지금 = {maxBreaks}곳까지)";
+                note = $"세로 1:{asked:0} → 1:{pick:0}" + (cutN > 0 ? $" · {cutN}곳 끊어 이음" : "") + " — " + why;
+                log.AppendLine($"세로 축척 1:{asked:0} → 1:{pick:0} — {why} · 종단 자리 {availMm:0} mm");
+            }
+            route.ProfileScaleNote = note;
+            route.Std.ProfileVScale = pick;
             if (cutN > 0) log.AppendLine($"표고 차가 커서 종단을 {cutN}곳에서 끊어 축을 다시 세움");
         }
         double hs = Math.Max(1, route.Std.ProfileHScale), vs = Math.Max(1, route.Std.ProfileVScale), f = hs / 1000.0, ev = hs / vs;

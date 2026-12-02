@@ -51,7 +51,7 @@ internal sealed class PipeDemoView : Border
         ["pref"] = (4.0, "PVI 선 — 끌어 고치는 선이 관 하단 · 중심 · 상단 가운데 어디인지(관은 제자리)"),
         ["pvalve"] = (4.0, "밸브 — 종단뷰에서 찍음 · 높은 곳 공기밸브 · 낮은 곳 이토밸브"),
         ["psheet"] = (4.2, "종평면도 — 위 평면 · 아래 종단 · 맨 아래 띠 표를 한 장에"),
-        ["pbreak"] = (4.6, "단차 — 한 장에 안 들어가면 중간에 축을 다시 세움 · 칸의 수 = 끊는 곳(한 장)"),
+        ["pbreak"] = (4.6, "안 들어가면 — 축을 다시 세워 끊어 이음(넣은 축척 그대로) · 또는 안 끊고 축척을 줄임"),
         ["pplace"] = (4.6, "자리 · 축척 — 찍은 곳에 주황 가이드(A1) · 축척이 작으면 여러 장으로 나뉨"),
     };
 
@@ -408,7 +408,7 @@ internal sealed class PipeDemoView : Border
                 Tx(66, 46, "EL 20 ~ 40", 9.5, Dim, false, two);
                 Tx(206, 46, "EL 35 ~ 55", 9.5, Dim, false, two);
                 Tx(150, 16, "축을 다시 세움", 10.5, red, true, two);
-                Tx(206, 150, "더 끊어야 하면 축척을 줄임", 9.5, Dim, false, three);
+                Tx(206, 150, "넣은 축척 그대로 이어 그림", 9.5, Dim, false, three);
                 break;
             }
             case "psheet":

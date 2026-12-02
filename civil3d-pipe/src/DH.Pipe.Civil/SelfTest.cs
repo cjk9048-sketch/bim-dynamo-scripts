@@ -398,16 +398,20 @@ public sealed class SelfTest
                 }
                 // ★[JACK 1130 «평면 높이에 따라 종단 세로가 줄어들어야 · 축척 자동 모드»] 세로 축척이 종단 자리를 넘으면 들어가는 축척까지 줄인다 · 자동은 가로도 정한다
                 route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = 20;
+                int breaks0 = route.Std.ProfileBreaks;
+                route.Std.ProfileBreaks = 0;                                       // 안 끊음 → 들어갈 때까지 축척을 줄인다
                 Ops.EraseProfileView(db, route);
                 var log3 = new StringBuilder();
                 Ops.MakeViews(db, route, b, b.Ctx.Profile, at2, log3);
                 double vFit = route.Std.ProfileVScale;
+                string note3 = route.ProfileScaleNote;
+                route.Std.ProfileBreaks = breaks0;
                 route.Std.ScaleAuto = true; route.Std.ProfileHScale = 300; route.Std.ProfileVScale = 50;
                 Ops.EraseProfileView(db, route);
                 Ops.MakeViews(db, route, b, b.Ctx.Profile, at2, log3);
                 double hAuto = route.Std.ProfileHScale, vAuto = route.Std.ProfileVScale;
                 route.Std.ScaleAuto = false;
-                Check("③ 세로 축척 = 종단 자리에 맞춤 · 축척 자동", vFit > 20 && log3.ToString().Contains("세로 축척 1:20") && hAuto == Ops.AutoHScale(route, b.S1 - b.S0) && vAuto >= 200,
+                Check("③ 세로 축척 = 종단 자리에 맞춤 · 축척 자동", vFit > 20 && log3.ToString().Contains("세로 축척 1:20") && note3.StartsWith("세로 1:20 → 1:") && hAuto == Ops.AutoHScale(route, b.S1 - b.S0) && vAuto >= 200,
                     $"1:20 → 1:{vFit:0} · 자동 H 1:{hAuto:0} V 1:{vAuto:0} · {log3.ToString().Trim()}");
                 route.Std.ProfileVScale = 200;
                 // 원래 축척 · 자리로 되돌린다(뒤 시험은 한 장 기준)
