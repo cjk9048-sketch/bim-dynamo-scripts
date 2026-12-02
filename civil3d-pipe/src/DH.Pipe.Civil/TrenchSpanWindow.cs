@@ -190,7 +190,7 @@ internal sealed class TrenchSpanWindow : Window
         var barCard = new Border { Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 9, 8, 3), Margin = new Thickness(0, 10, 0, 10), Child = bar };
         DockPanel.SetDock(barCard, Dock.Bottom);
         left.Children.Add(barCard);
-        left.Children.Add(PipeUi.CardOf("구간 목록 — 줄을 누르면 도면이 그 구간으로", listBody, new Thickness(0)));
+        left.Children.Add(PipeUi.CardFill("구간 목록 — 줄을 누르면 도면이 그 구간으로", listBody, new Thickness(0)));
 
         // ════ 오른쪽: 노선도(위성지도 배경) + 범례
         var right = new DockPanel();

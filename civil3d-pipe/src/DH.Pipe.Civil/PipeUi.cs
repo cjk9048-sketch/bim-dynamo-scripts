@@ -76,6 +76,26 @@ internal static class PipeUi
         };
     }
 
+    /// <summary>
+    /// 남는 높이를 다 쓰는 카드 — 내용이 길면 그 안에서 스크롤된다.
+    /// (CardOf 는 내용을 제 높이대로 쌓아서, 안의 스크롤 칸이 끝없이 늘어나 스크롤이 안 생긴다 — JACK 1202 «구간 목록이 많아져도 스크롤이 안 생겨»)
+    /// </summary>
+    internal static Border CardFill(string title, UIElement body, Thickness? margin = null)
+    {
+        var dock = new DockPanel();
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 9) };
+        head.Children.Add(new Border { Width = 3, Height = 13, Background = Accent, CornerRadius = new CornerRadius(1.5), Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
+        head.Children.Add(new TextBlock { Text = title, Foreground = Ink, FontSize = 13, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+        DockPanel.SetDock(head, Dock.Top);
+        dock.Children.Add(head);
+        dock.Children.Add(body);
+        return new Border
+        {
+            Background = Card, BorderBrush = Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(14, 12, 12, 8), Margin = margin ?? new Thickness(0, 0, 0, 10), Child = dock,
+        };
+    }
+
     /// <summary>그림 자리(어두운 바탕 · 둥근 테두리).</summary>
     internal static Border Frame(UIElement child) => new()
     {
