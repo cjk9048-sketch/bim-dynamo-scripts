@@ -539,6 +539,21 @@ internal static class MapPage
       var m=(typeof ev.data==='string')?ev.data:'';
       if(m.indexOf('geo:')===0){ onGeo(m.substring(4)); return; }
       if(m.indexOf('unlock:')===0){ pickLock(false); return; }
+      // ★[JACK 1202] 미리 받은 네모(관망 범위) — 그려 두고 [가져오기]를 켠다. 고치려면 지도에서 다시 찍으면 된다.
+      if(m.indexOf('preset:')===0){
+        var a=m.substring(7).split(',').map(Number);
+        if(a.length===4&&a.every(isFinite)) setTimeout(function(){
+          if(picking||mode!=='box') return;
+          reset();
+          var b=L.latLngBounds([a[1],a[0]],[a[3],a[2]]);
+          try{ map.fitBounds(b,{padding:[40,40]}); }catch(e){}
+          var s=drawLive(b);
+          box={minLon:a[0],minLat:a[1],maxLon:a[2],maxLat:a[3]};
+          send.disabled=false;
+          info.textContent='관망 범위 약 '+Math.round(s.w)+'m × '+Math.round(s.h)+'m · 고치려면 지도에서 다시 찍기';
+        },300);
+        return;
+      }
       if(m.indexOf('reject:')===0){ info.textContent=m.substring(7); if(!picking) send.disabled=!(box||poly); TS.sending=false; }
     });
   }

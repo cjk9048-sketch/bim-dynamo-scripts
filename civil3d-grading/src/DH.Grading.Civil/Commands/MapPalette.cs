@@ -29,6 +29,19 @@ public static class MapPalette
     private static PaletteSet _ps;
     private static MapPanel _panel;
 
+    /// <summary>
+    /// ★[JACK 1202 «원지반 가져오기를 하면 서버에서 가져오기 창이 뜨고 관망 위치에 맞게 구역이 지정된 상태여야»]
+    /// 다음에 여는 지도에 미리 그려 둘 네모(도면 좌표 · m). DH 관로 애드인이 관망의 범위를 넣고 DHCONTOUR 를 태운다.
+    /// 지도가 다 뜨면 그 네모가 그려져 있고 [가져오기]가 바로 눌린다(고치려면 지도에서 다시 찍으면 된다). 1분이 지나면 버린다.
+    /// </summary>
+    public static void Preset(double x0, double y0, double x1, double y1)
+    {
+        PresetBox = (Math.Min(x0, x1), Math.Min(y0, y1), Math.Max(x0, x1), Math.Max(y0, y1));
+        PresetAt = DateTime.UtcNow;
+    }
+    internal static (double X0, double Y0, double X1, double Y1)? PresetBox;
+    internal static DateTime PresetAt;
+
     /// <summary>지도가 넘겨준 범위 — <c>DHCONTOURBOX</c>가 받아 쓴다.
     /// <para>★팔레트 단추에서는 도면을 못 고친다(명령 문맥이 아니다). 그래서 여기 놔두고
     /// 명령을 한 줄 태워 <b>명령 문맥 안에서</b> 가져오게 한다 — 이 저장소가 쓰는 방식이다.</para></summary>
@@ -559,6 +572,7 @@ internal sealed class MapPanel : UserControl
             core.NavigationCompleted += (_, e2) =>
             {
                 _loaded = e2.IsSuccess;
+                if (e2.IsSuccess) SendPreset();
                 try
                 {
                     DiagLog.Append($"\n[지도도킹바] 페이지 {(e2.IsSuccess ? "떴다" : "실패 " + e2.WebErrorStatus)}"
@@ -722,6 +736,27 @@ internal sealed class MapPanel : UserControl
     }
 
     /// <summary>지도가 건넨 말 — <c>{kind:'box'|'cancel', box:{...}}</c>.</summary>
+    /// <summary>미리 받은 네모(도면 좌표)를 경위도로 바꿔 지도에 보낸다 — 지도가 그 네모를 그리고 [가져오기]를 켠다.</summary>
+    private void SendPreset()
+    {
+        try
+        {
+            var p = MapPalette.PresetBox;
+            MapPalette.PresetBox = null;
+            if (p == null || (DateTime.UtcNow - MapPalette.PresetAt).TotalSeconds > 60) return;
+            var belt = ShapefileWriter.Belt(_epsg);
+            if (belt == null) return;
+            var a = KoreaTm.ToLonLat(p.Value.X0, p.Value.Y0, belt.Value.cm, belt.Value.fn);
+            var b = KoreaTm.ToLonLat(p.Value.X1, p.Value.Y1, belt.Value.cm, belt.Value.fn);
+            if (!(a.Lon >= 122 && b.Lon <= 134 && a.Lat >= 32 && b.Lat <= 40)) { DiagLog.Append("\n[지도도킹바] 미리 받은 네모가 국내 밖 → 안 그림(좌표계 확인)"); return; }
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            string msg = "preset:" + string.Join(",", new[] { a.Lon, a.Lat, b.Lon, b.Lat }.Select(v => v.ToString("0.########", inv)));
+            _web?.CoreWebView2?.PostWebMessageAsString(msg);
+            DiagLog.Append($"\n[지도도킹바] 미리 받은 네모 {p.Value.X1 - p.Value.X0:0} × {p.Value.Y1 - p.Value.Y0:0} m 를 지도에 그림");
+        }
+        catch (System.Exception ex) { try { DiagLog.Append("\n[지도도킹바] 미리 받은 네모 — " + ex.Message); } catch { } }
+    }
+
     private void OnMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
     {
         // ★터지면 AutoCAD가 통째로 죽는 자리다(WPF 이벤트 안이라 받아 줄 사람이 없다).
