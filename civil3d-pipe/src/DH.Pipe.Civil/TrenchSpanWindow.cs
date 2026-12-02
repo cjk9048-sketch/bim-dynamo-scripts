@@ -22,7 +22,52 @@ internal sealed class TrenchSpanWindow : Window
     private const string KindCodes = "OSTHPRJ";
     /// <summary>«전체 구간 기본»에 넣는 방식의 수(Open Cut + 흙막이 넷 — 하천 횡단 · 추진은 구간으로만).</summary>
     private const int DefaultKinds = 5;
-    private const string TypePrefix = "횡단: ";
+    /// <summary>방식만 고른 것(작성기에서 만든 횡단이 아닌 것)의 이름.</summary>
+    private const string BaseName = "기본";
+
+    /// <summary>
+    /// ★[JACK 1202 «처음부터 있는 것은 기본이라고 써 있어야 · 표현은 무조건 방식_이름»] 드롭박스의 한 줄.
+    /// Type == "" 이면 방식만(프로그램 기준값) = «방식 (기본)», 아니면 작성기에서 만든 횡단 = «방식_횡단 이름».
+    /// </summary>
+    private sealed record Choice(string Label, MethodKind Kind, string Type);
+
+    private static MethodKind KindOf(TrenchType t) => t.IsShore ? t.Shore : MethodKind.Open;
+    private static string NameOf(MethodKind k, string type) => type.Length == 0 || type == BaseName ? MethodSpan.NameOf(k) + " (기본)" : MethodSpan.NameOf(k) + "_" + type;
+
+    /// <summary>
+    /// 고를 것들: 앞 = 방식 kinds 개(«방식 (기본)») · 뒤 = 저장한 횡단(«방식_이름»).
+    /// 이름이 «기본»인 횡단(기본으로 저장한 것)은 그 방식의 «방식 (기본)» 자리를 대신한다(같은 글이 두 번 안 나오게).
+    /// </summary>
+    private static List<Choice> Choices(RouteData route, int kinds)
+    {
+        var list = new List<Choice>();
+        for (int q = 0; q < kinds; q++)
+        {
+            var k = Kinds[q];
+            if (route.TrenchTypes.Any(t => t.Name == BaseName && KindOf(t) == k)) continue;
+            list.Add(new Choice(NameOf(k, ""), k, ""));
+        }
+        foreach (var t in route.TrenchTypes) list.Add(new Choice(NameOf(KindOf(t), t.Name), KindOf(t), t.Name));
+        return list;
+    }
+
+    private static void SetChoices(ComboBox box, List<Choice> list)
+    {
+        box.Items.Clear();
+        foreach (var c in list) box.Items.Add(c.Label);
+        box.Tag = list;
+    }
+
+    private static Choice? Picked(ComboBox box) => box.Tag is List<Choice> l && box.SelectedIndex >= 0 && box.SelectedIndex < l.Count ? l[box.SelectedIndex] : null;
+
+    /// <summary>방식 · 횡단 이름에 맞는 줄(없으면 그 방식의 첫 줄 · 그것도 없으면 0).</summary>
+    private static int IndexOf(ComboBox box, MethodKind kind, string type)
+    {
+        if (box.Tag is not List<Choice> l) return -1;
+        int i = l.FindIndex(c => c.Type == type && (type.Length > 0 || c.Kind == kind));
+        if (i < 0) i = l.FindIndex(c => c.Kind == kind);
+        return Math.Max(0, i);
+    }
 
     /// <summary>
     /// ★[JACK 1202 검토 «한 가지를 두 칸으로 정함 · "기본"이 두 번 나옴»] 구간의 터파기는 드롭박스 하나로 고른다:
@@ -83,7 +128,7 @@ internal sealed class TrenchSpanWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
         // ════ 왼쪽: 새 구간 + 목록
-        _newWhat.ToolTip = "새 구간의 터파기 — 방식(Open Cut · 흙막이 · 하천 횡단 · 추진) 또는 [터파기 횡단 작성기]에서 저장한 횡단";
+        _newWhat.ToolTip = "새 구간의 터파기 — «방식 (기본)» = 프로그램 기준값 · «방식_이름» = [터파기 횡단 작성기]에서 저장한 횡단";
         _newWhat.SelectionChanged += (_, _) => { if (!_filling) OptShape(); };
         _oDam.Items.Add("톤마대"); _oDam.Items.Add("시트파일"); _oDam.SelectedIndex = 0; _oDam.ToolTip = "가물막이";
         _oShaft.Items.Add("사각"); _oShaft.Items.Add("원형"); _oShaft.SelectedIndex = 0; _oShaft.ToolTip = "수직구 모양";
@@ -108,7 +153,7 @@ internal sealed class TrenchSpanWindow : Window
         var listHead = new Grid { Margin = new Thickness(0, 0, 0, 4) };
         RowCols(listHead);
         void H(string t, int c) { var tb = new TextBlock { Text = t, Foreground = PipeUi.Sub, FontSize = 11 }; Grid.SetColumn(tb, c); listHead.Children.Add(tb); }
-        H("구간", 1); H("길이", 2); H("터파기 — 방식 또는 횡단", 3);
+        H("구간", 1); H("길이", 2); H("터파기", 3);
         var listBody = new DockPanel();
         DockPanel.SetDock(listHead, Dock.Top);
         DockPanel.SetDock(_total, Dock.Bottom);
@@ -127,11 +172,8 @@ internal sealed class TrenchSpanWindow : Window
         _default.SelectionChanged += (_, _) =>
         {
             if (_filling || _route == null || _default.SelectedIndex < 0) return;
-            // 앞쪽 다섯 = 방식(Open Cut · 흙막이 넷) · 그 뒤 = 저장한 유형
-            int ix = _default.SelectedIndex;
-            string name = ix < DefaultKinds ? "" : (_default.SelectedItem as string ?? "")[TypePrefix.Length..];
-            var kind = ix < DefaultKinds ? Kinds[ix] : MethodKind.Open;
-            Edit(r => { r.DefaultTrenchType = name; r.DefaultKind = kind; }, "전체 구간 기본 = " + (name.Length > 0 ? name : MethodSpan.NameOf(kind)));
+            if (Picked(_default) is not { } c) return;
+            Edit(r => { r.DefaultTrenchType = c.Type; r.DefaultKind = c.Type.Length > 0 ? MethodKind.Open : c.Kind; }, "전체 구간 기본 = " + c.Label);
         };
         var bar = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
         var editor = PipeUi.Btn("터파기 횡단 작성기", "표준횡단(방식 · 구배 · 포장 층 · 가시설 · 관보호공)을 만들고 저장하는 창", OpenEditor, primary: true);
@@ -218,7 +260,7 @@ internal sealed class TrenchSpanWindow : Window
 
     private string Sta(double s) => StationPlan.Name(s, _route?.Std.StationInterval ?? 20);
 
-    private static string LabelOf(MethodSpan m) => MethodSpan.NameOf(m.Kind) + (m.TrenchType.Length > 0 ? $" ({m.TrenchType})" : "");
+    private static string LabelOf(MethodSpan m) => NameOf(m.Kind, m.TrenchType);
 
     // ---------------------------------------------------------------- 읽기
     /// <summary>도면에서 노선을 다시 읽어 목록 · 노선도 · 범례를 채운다.</summary>
@@ -282,17 +324,14 @@ internal sealed class TrenchSpanWindow : Window
         _filling = true;
         try
         {
-            string keepNew = _newWhat.SelectedItem as string ?? "";
-            _newWhat.Items.Clear(); _default.Items.Clear();
-            foreach (var k in Kinds) _newWhat.Items.Add(MethodSpan.NameOf(k));
-            for (int q = 0; q < DefaultKinds; q++) _default.Items.Add(MethodSpan.NameOf(Kinds[q]));
-            foreach (var t in route.TrenchTypes) { _newWhat.Items.Add(TypePrefix + t.Name); _default.Items.Add(TypePrefix + t.Name); }
-            _newWhat.SelectedIndex = Math.Max(0, _newWhat.Items.IndexOf(keepNew));
+            var keep = Picked(_newWhat);
+            SetChoices(_newWhat, Choices(route, Kinds.Length));
+            SetChoices(_default, Choices(route, DefaultKinds));
+            _newWhat.SelectedIndex = keep == null ? 0 : IndexOf(_newWhat, keep.Kind, keep.Type);
+            _default.SelectedIndex = IndexOf(_default, route.DefaultKind, route.DefaultTrenchType);
             if (_oCoverR.Text.Length == 0) _oCoverR.Text = route.Std.RiverCover.ToString("0.##", CultureInfo.InvariantCulture);
             if (_oCoverJ.Text.Length == 0) _oCoverJ.Text = route.Std.JackCover.ToString("0.##", CultureInfo.InvariantCulture);
             OptShape();
-            _default.SelectedIndex = route.DefaultTrenchType.Length > 0 ? Math.Max(0, _default.Items.IndexOf(TypePrefix + route.DefaultTrenchType))
-                : Math.Clamp(Array.IndexOf(Kinds, route.DefaultKind), 0, DefaultKinds - 1);
 
             FillTypes(route);
 
@@ -358,8 +397,8 @@ internal sealed class TrenchSpanWindow : Window
         {
             var one = t;
             var txt = new StackPanel { Orientation = Orientation.Horizontal };
-            txt.Children.Add(new TextBlock { Text = t.Name, Foreground = PipeUi.Ink, FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-            txt.Children.Add(new TextBlock { Text = "  " + MethodSpan.NameOf(t.IsShore ? t.Shore : MethodKind.Open) + (t.Name == route.DefaultTrenchType ? " · ✓ 기본" : ""), Foreground = PipeUi.Sub, FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
+            txt.Children.Add(new TextBlock { Text = NameOf(KindOf(t), t.Name), Foreground = PipeUi.Ink, FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            if (t.Name == route.DefaultTrenchType) txt.Children.Add(new TextBlock { Text = "  ✓ 전체 구간 기본", Foreground = PipeUi.Accent, FontSize = 11, VerticalAlignment = VerticalAlignment.Center });
             var chip = new Border
             {
                 Background = PipeUi.Field, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
@@ -400,31 +439,26 @@ internal sealed class TrenchSpanWindow : Window
         Put(new TextBlock { Text = $"{Sta(m.StaFrom)} ~ {Sta(m.StaTo)}", Foreground = PipeUi.Ink, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, 1);
         Put(new TextBlock { Text = $"{m.StaTo - m.StaFrom:0.0} m", Foreground = PipeUi.Sub, FontSize = 12, VerticalAlignment = VerticalAlignment.Center }, 2);
 
-        var what = new ComboBox { Height = 26, Margin = new Thickness(0, 0, 6, 0), ToolTip = "이 구간의 터파기 — 방식 또는 저장한 횡단(횡단은 방식까지 정해져 있음)" };
-        foreach (var k in Kinds) what.Items.Add(MethodSpan.NameOf(k));
-        foreach (var t in route.TrenchTypes) what.Items.Add(TypePrefix + t.Name);
-        int at = m.TrenchType.Length > 0 ? what.Items.IndexOf(TypePrefix + m.TrenchType) : -1;
-        what.SelectedIndex = at >= 0 ? at : Math.Max(0, Array.IndexOf(Kinds, m.Kind));
+        var what = new ComboBox { Height = 26, Margin = new Thickness(0, 0, 6, 0), ToolTip = "이 구간의 터파기 — «방식 (기본)» = 프로그램 기준값 · «방식_이름» = 작성기에서 저장한 횡단" };
+        SetChoices(what, Choices(route, Kinds.Length));
+        what.SelectedIndex = IndexOf(what, m.Kind, m.TrenchType);
         double from = m.StaFrom, to = m.StaTo;
         what.SelectionChanged += (_, _) =>
         {
-            if (_filling || what.SelectedIndex < 0) return;
-            int ix = what.SelectedIndex;
-            if (ix < Kinds.Length)
+            if (_filling || Picked(what) is not { } c) return;
+            if (c.Type.Length == 0)
             {
-                var k = Kinds[ix];
                 Edit(r =>
                 {
                     var x = Find(r, from, to);
-                    TrenchType.Clear(x);          // 방식을 고르면 횡단은 뗀다
-                    x.Kind = k;
+                    TrenchType.Clear(x);          // 방식만 고르면 횡단은 뗀다
+                    x.Kind = c.Kind;
                     x.Width = null;
-                }, $"{Sta(from)} ~ {Sta(to)} = {MethodSpan.NameOf(k)}");
+                }, $"{Sta(from)} ~ {Sta(to)} = {c.Label}");
                 return;
             }
-            string name = (what.SelectedItem as string ?? "")[TypePrefix.Length..];
-            Edit(r => (r.TrenchTypes.FirstOrDefault(t => t.Name == name) ?? throw new InvalidOperationException($"횡단 «{name}» 없음")).ApplyTo(Find(r, from, to)),
-                $"{Sta(from)} ~ {Sta(to)} = 횡단 «{name}»");
+            Edit(r => (r.TrenchTypes.FirstOrDefault(t => t.Name == c.Type) ?? throw new InvalidOperationException($"횡단 «{c.Type}» 없음")).ApplyTo(Find(r, from, to)),
+                $"{Sta(from)} ~ {Sta(to)} = {c.Label}");
         };
         Put(what, 3);
         var del = new Button { Content = "✕", Width = 24, Height = 24, Padding = new Thickness(0), Foreground = PipeUi.Warn, ToolTip = "이 구간 지우기 → 전체 구간 기본으로" };
@@ -541,7 +575,9 @@ internal sealed class TrenchSpanWindow : Window
     /// <summary>새 구간의 방식에 딸린 칸만 보인다(흙막이 = 바닥폭 · 하천 횡단 · 추진 = 토피 등).</summary>
     private void OptShape()
     {
-        int ix = _newWhat.SelectedIndex;
+        // 방식만 고른 것(«방식 (기본)»)일 때만 딸린 값을 넣는다 — 횡단은 값이 이미 정해져 있다
+        var c = Picked(_newWhat);
+        int ix = c == null || c.Type.Length > 0 ? -1 : Array.IndexOf(Kinds, c.Kind);
         _optShore.Visibility = ix >= 1 && ix <= 4 ? Visibility.Visible : Visibility.Collapsed;
         _optRiver.Visibility = ix == 5 ? Visibility.Visible : Visibility.Collapsed;
         _optJack.Visibility = ix == 6 ? Visibility.Visible : Visibility.Collapsed;
@@ -550,19 +586,13 @@ internal sealed class TrenchSpanWindow : Window
     private void AddSpan()
     {
         if (_route == null) { _state.Text = "노선 없음 → [노선 만들기]"; return; }
-        int ix = Math.Max(0, _newWhat.SelectedIndex);
+        if (Picked(_newWhat) is not { } c) return;
         var args = new Dictionary<string, string>();
-        if (ix >= Kinds.Length)
-        {
-            string tn = (_newWhat.SelectedItem as string ?? "")[TypePrefix.Length..];
-            var type = _route.TrenchTypes.FirstOrDefault(t => t.Name == tn);
-            if (type == null) { _state.Text = $"횡단 «{tn}» 없음 → [터파기 횡단 작성기]"; return; }
-            args["mkind"] = KindCodes[Math.Max(0, Array.IndexOf(Kinds, type.IsShore ? type.Shore : MethodKind.Open))].ToString();
-            args["ttype"] = type.Name;
-        }
+        int ix = Array.IndexOf(Kinds, c.Kind);
+        args["mkind"] = KindCodes[Math.Max(0, ix)].ToString();
+        if (c.Type.Length > 0) args["ttype"] = c.Type;
         else
         {
-            args["mkind"] = KindCodes[ix].ToString();
             if (ix >= 1 && ix <= 4 && _oWidth.Text.Trim().Length > 0) args["width"] = _oWidth.Text.Trim();
             if (ix == 5) { args["cover"] = _oCoverR.Text.Trim(); args["encase"] = _oEncase.IsChecked == true ? "Y" : "N"; args["dam"] = _oDam.SelectedIndex == 1 ? "S" : "B"; }
             if (ix == 6) { args["cover"] = _oCoverJ.Text.Trim(); args["shaft"] = _oShaft.SelectedIndex == 1 ? "C" : "R"; args["wall"] = _oWall.SelectedIndex == 1 ? "S" : "H"; }
