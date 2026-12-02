@@ -325,6 +325,8 @@ public sealed partial class PipeCommands
         }
         Point3d at = got ?? last ?? Ops.AutoViewSpot(db, route);
         if (Ops.ProfileViews(db, route).Count > 0) Ops.EraseProfileView(db, route);
+        // 노선을 고친 뒤일 수 있다 → 평면 표시(측점 눈금 · IP)도 지금 노선으로 다시
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ex) { PipeLog.Line("[평면 표시] " + ex.Message); }
         var log = new StringBuilder();
         string msg;
         if (keep)

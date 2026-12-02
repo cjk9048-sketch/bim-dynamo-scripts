@@ -768,6 +768,8 @@ internal static class ProfileMarks
     // ---------------------------------------------------------------- 저절로 다시 그리기
     private static readonly HashSet<IntPtr> _watched = new();
     private static bool _busy, _pending, _redirect;
+    /// <summary>선형(노선)이 바뀌었다 — 평면의 측점 눈금 · IP 표시도 다시 그려야 한다.</summary>
+    private static bool _alignDirty;
     /// <summary>우리가 그린 관 선 → 그 노선의 설계 종단(Civil 종단 · PVI 선).</summary>
     private static readonly Dictionary<ObjectId, ObjectId> _pipeOf = new();
 
@@ -812,7 +814,9 @@ internal static class ProfileMarks
             {
                 try
                 {
-                    if (_busy || _pending) return;
+                    if (_busy) return;
+                    if (e.DBObject is CivilDb.Alignment) _alignDirty = true;
+                    if (_pending) return;
                     if (e.DBObject is not (CivilDb.Profile or CivilDb.Alignment)) return;
                     _pending = true;
                     AcadApp.Idle += OnIdle;
@@ -833,9 +837,18 @@ internal static class ProfileMarks
         _pending = false;
         try
         {
+            // ★[JACK 1202 스샷 «노선을 끌어 바꿔도 보라색 IP 점 · 측점이 옛 자리»] 선형이 바뀌었으면 평면 표시(측점 눈금 · IP · 밸브)도 다시 그린다
+            bool marks = _alignDirty;
+            _alignDirty = false;
             using (doc.LockDocument())
                 foreach (var r in PipeStore.All(doc.Database))
                 {
+                    if (marks)
+                    {
+                        _busy = true;
+                        try { Ops.DrawMarks(doc, r); } catch (System.Exception ex) { PipeLog.Line("[평면 표시] " + ex.Message); }
+                        finally { _busy = false; }
+                    }
                     if (Ops.ProfileViews(doc.Database, r).Count > 0) Draw(doc, r);
                     // 종단(PVI)을 끌어 관 깊이가 바뀌면 평면의 터파기 테두리도 바로 다시(JACK 1201)
                     try { TrenchPlan.Draw(doc, r); } catch (System.Exception ex) { PipeLog.Line("[터파기 평면] " + ex.Message); }
