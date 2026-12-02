@@ -289,10 +289,19 @@ internal sealed class XsecTableWindow : Window
         _sync = true;
         _form.Items.Clear();
         _form.Items.Add(new ComboBoxItem { Content = "(지금 표)", Tag = null });
-        foreach (var bi in _builtins) _form.Items.Add(new ComboBoxItem { Content = bi.Name, Tag = bi, ToolTip = bi.Tip });
-        foreach (var kv in TableStore.All().OrderBy(k => k.Key, StringComparer.CurrentCulture)) _form.Items.Add(new ComboBoxItem { Content = "★ " + kv.Key, Tag = kv.Value });
+        // ★[JACK 1202 «뽑을 수 있는 값이 있는지 없는지를 실시간으로 반영한 양식들»] 양식마다 지금 뽑을 수 없는 칸을 세어 빨갛게 적는다
+        ComboBoxItem Item(string name, object tag, TableDef def, string tip)
+        {
+            int miss = 0;
+            try { def.Fix(); var own = def.Owners(); for (int i = 0; i < def.Rows.Count; i++) for (int c = 0; c < def.Cols; c++) if (own[i, c] == (i, c) && TableItems.MissingOf(def.Rows[i][c], _missing, _depthLimit) != null) miss++; } catch { }
+            var it = new ComboBoxItem { Content = miss > 0 ? $"{name}   — 뽑을 수 없는 칸 {miss}" : name, Uid = name, Tag = tag, ToolTip = tip.Length > 0 ? tip : null };
+            if (miss > 0) it.Foreground = MissInk;
+            return it;
+        }
+        foreach (var bi in _builtins) _form.Items.Add(Item(bi.Name, bi, bi.Make(), bi.Tip));
+        foreach (var kv in TableStore.All().OrderBy(k => k.Key, StringComparer.CurrentCulture)) _form.Items.Add(Item("★ " + kv.Key, kv.Value, kv.Value.Clone(), ""));
         int idx = 0;
-        for (int i = 1; i < _form.Items.Count; i++) if ((string)((ComboBoxItem)_form.Items[i]).Content == select) idx = i;
+        for (int i = 1; i < _form.Items.Count; i++) if (((ComboBoxItem)_form.Items[i]).Uid == select) idx = i;
         _form.SelectedIndex = idx;
         _sync = false;
     }
@@ -300,7 +309,7 @@ internal sealed class XsecTableWindow : Window
     private void LoadForm()
     {
         if (_form.SelectedItem is not ComboBoxItem it || it.Tag == null) return;
-        string name = (string)it.Content;
+        string name = it.Uid;
         if (it.Tag is TableDef saved) { _t = saved.Clone(); _formName.Text = name[2..]; }
         else { var bi = ((string Name, string Tip, Func<TableDef> Make))it.Tag; _t = bi.Make(); _t.Name = bi.Name; }
         _t.Name = name;
@@ -323,7 +332,7 @@ internal sealed class XsecTableWindow : Window
     private void DeleteForm()
     {
         if (_form.SelectedItem is not ComboBoxItem it || it.Tag is not TableDef) { Say("저장한 양식(★)을 먼저 고르기"); return; }
-        string name = ((string)it.Content)[2..];
+        string name = it.Uid[2..];
         TableStore.Delete(name);
         _t.Name = "";
         FillForms("");
