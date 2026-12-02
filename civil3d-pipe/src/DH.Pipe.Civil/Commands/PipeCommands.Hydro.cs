@@ -7,7 +7,16 @@ public sealed partial class PipeCommands
 {
     /// <summary>관망해석 창을 연다 — 기존 관 · 수요 · 공급 점 · 검증 · 보정 · EPANET 해석.</summary>
     [CommandMethod("DH_PIPE", "DHPIPENET", CommandFlags.Modal)]
-    public void HydroNet() => Run("관망해석", doc => HydroWindow.ShowIt(doc));
+    public void HydroNet() => Run("관망해석", doc =>
+    {
+        var w = HydroStudio.ShowIt(doc);
+        // ③ 원지반 단계의 [원지반 가져오기] — 창을 닫고 부지정지의 원지반 가져오기 창을 연다
+        if (w.After.Length > 0)
+        {
+            PipeArgs.Set(new System.Collections.Generic.Dictionary<string, string> { ["g"] = "G" });
+            doc.SendStringToExecute(w.After + " ", true, false, true);
+        }
+    });
 
     /// <summary>
     /// 노선 가져오기 창 — SHP 또는 도면의 기존 관(레이어)을 불러 구경 · 재질 칸을 맞추고 속성을 넣는다.

@@ -22,6 +22,9 @@ internal sealed class HydroProject
     public List<RawSource> Sources { get; set; } = new();
     public RepairOptions Options { get; set; } = new();
     public HydroCriteria Criteria { get; set; } = new();
+    /// <summary>불러온 묶음(«불러온 목록») · EPANET 옵션.</summary>
+    public List<HydroLayer> Layers { get; set; } = new();
+    public HydroOptions Hydro { get; set; } = new();
     /// <summary>신설 노선(이 도면의 DH 관로 노선)도 관망에 넣는다.</summary>
     public bool IncludeRoutes { get; set; } = true;
     /// <summary>기존 관의 관 중심 깊이(m) — 절점 표고 = 지반 − 이 값.</summary>
@@ -33,14 +36,21 @@ internal sealed class HydroProject
     /// <summary>표고를 읽을 지표면(핸들). 비면 노선의 지표면 · 그것도 없으면 표고 0.</summary>
     public string SurfaceHandle { get; set; } = "";
 
+    /// <summary>다음에 줄 관 고유 번호 · 절점 이름 책(자리 → 이름) — 관 · 절점의 이름이 흔들리지 않게(EPANET 모드 계획 4-3).</summary>
+    public int NextUid { get; set; } = 1;
+    public NodeBook Book { get; set; } = new();
+
+    /// <summary>저장된 자료(기존 관 · 계량기 · 도로 · 공급 점)만 — 신설 노선은 넣지 않는다. 자동 보정은 이것에만 한다.</summary>
     public RawNet ToRaw()
     {
-        var n = new RawNet();
+        var n = new RawNet { NextUid = NextUid };
         n.Pipes.AddRange(Pipes); n.Meters.AddRange(Meters); n.Roads.AddRange(Roads); n.Sources.AddRange(Sources);
+        n.EnsureUids();
+        NextUid = n.NextUid;
         return n;
     }
 
-    public void TakePipes(RawNet n) { Pipes = n.Pipes.Where(p => p.Source != RouteSource).ToList(); }
+    public void TakePipes(RawNet n) { Pipes = n.Pipes.Where(p => p.Source != RouteSource).ToList(); NextUid = Math.Max(NextUid, n.NextUid); }
 
     /// <summary>신설 노선에서 온 관의 표시(저장하지 않고 해석할 때마다 다시 만든다).</summary>
     internal const string RouteSource = "ROUTE";
@@ -101,7 +111,20 @@ internal static class HydroOps
                     for (int k = 1; k + 1 < b.Ctx.Plan.Pts.Count; k++) if (b.Ctx.Plan.Cum[k] > cl[i] + 1e-6 && b.Ctx.Plan.Cum[k] < cl[i + 1] - 1e-6) seg.Add(new P2(b.Ctx.Plan.Pts[k].X, b.Ctx.Plan.Pts[k].Y));
                     seg.Add(b.Ctx.Plan.PointAt(cl[i + 1]));
                     var pipe = r.PipeAt(0.5 * (cl[i] + cl[i + 1]));
-                    res.Add(new RawPipe { Pts = seg, DiaMm = pipe.Dn, Existing = false, Source = HydroProject.RouteSource, Label = r.Name });
+                    // 이름 = 선형 손잡이 + 구간 시작 측점(m) — 노선을 더하거나 다른 노선을 옮겨도 안 바뀐다
+                    var rp = new RawPipe
+                    {
+                        Pts = seg, DiaMm = pipe.Dn, Existing = false, Source = HydroProject.RouteSource, Label = r.Name,
+                        Uid = "R" + r.AlignHandle + "_" + ((int)Math.Round(cl[i])).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    };
+                    // 종단이 있으면 양 끝의 관 중심 높이와 종단을 따라 잰 길이(없으면 지표면 − 기본 깊이 · 평면 길이)
+                    if (!b.Ctx.Profile.IsEmpty)
+                    {
+                        double Centre(double s2) { var ps = r.PipeAt(s2); return b.Ctx.Profile.At(s2) - ps.Wall + ps.Od * 0.5; }
+                        rp.ZFrom = Centre(cl[i] + 1e-6); rp.ZTo = Centre(cl[i + 1] - 1e-6);
+                        rp.Len = b.Ctx.Profile.SlopeLength(cl[i], cl[i + 1]);
+                    }
+                    res.Add(rp);
                 }
             }
             catch (System.Exception ex) { PipeLog.Line($"[관망] 노선 «{r.Name}» 못 읽음 — " + ex.Message); }
@@ -282,11 +305,13 @@ internal static class HydroOps
             Put(pl, lr, 256);
         }
         // 관: 해석용 관망이 있으면 그 관(보정 뒤) · 없으면 불러온 그대로
+        var idOfRaw = new Dictionary<int, string>();
+        if (built != null) for (int k = 0; k < built.Net.Pipes.Count; k++) idOfRaw[built.PipeOf[k]] = built.Net.Pipes[k].Id;
         for (int i = 0; i < raw.Pipes.Count; i++)
         {
             var p = raw.Pipes[i];
             if (p.Pts.Count < 2) continue;
-            string id = "P" + (i + 1);
+            string id = built != null && idOfRaw.TryGetValue(i, out string? bid) ? bid : "P" + (raw.Pipes[i].Uid.Length > 0 ? raw.Pipes[i].Uid : (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
             bool cut = built != null && built.Cut.Contains(i);
             short color = cut ? (short)30 : bad.ContainsKey("P:" + id) ? (short)1 : good.Contains("P:" + id) ? (short)3 : p.Existing ? (short)8 : (short)5;
             var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();

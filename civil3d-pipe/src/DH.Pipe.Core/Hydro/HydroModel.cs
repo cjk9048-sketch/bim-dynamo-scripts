@@ -51,9 +51,23 @@ public sealed record HydroIssue(bool Fatal, string Where, string Text);
 /// 표준 관망 자료 — Civil 의 객체(노선 · 기존 관 선)와 EPANET 사이에 두는 것. 여기서 연결을 검사하고 INP 를 쓴다.
 /// 단위: 길이 m · 지름 mm · 유량 L/s · 수두 · 압력 m(수주).
 /// </summary>
+/// <summary>EPANET 해석 옵션([OPTIONS]) — INP 를 만들 때 쓴다.</summary>
+public sealed class HydroOptions
+{
+    /// <summary>손실 수두 공식: H-W(Hazen-Williams) · D-W(Darcy-Weisbach) · C-M(Chezy-Manning).</summary>
+    public string Headloss { get; set; } = "H-W";
+    /// <summary>수요 배수 — 모든 절점의 수요에 곱한다(시간계수를 여기서 줄 수도 있다).</summary>
+    public double DemandMultiplier { get; set; } = 1;
+    public int Trials { get; set; } = 100;
+    public double Accuracy { get; set; } = 0.0001;
+    /// <summary>관의 조도를 한꺼번에 바꿀 값(0 = 관마다의 값 그대로). H-W 는 C · D-W 는 mm · C-M 은 n.</summary>
+    public double RoughAll { get; set; }
+}
+
 public sealed class HydroNet
 {
     public string Title { get; set; } = "";
+    public HydroOptions Options { get; set; } = new();
     public List<HydroNode> Nodes { get; } = new();
     public List<HydroPipe> Pipes { get; } = new();
 
@@ -112,10 +126,12 @@ public sealed class HydroNet
         sb.AppendLine().AppendLine("[RESERVOIRS]");
         foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir)) sb.AppendLine($"{n.Id}\t{F(n.Head)}");
         sb.AppendLine().AppendLine("[PIPES]");
-        foreach (var p in Pipes) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(p.Rough)}\t0\tOpen");
+        foreach (var p in Pipes) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(Options.RoughAll > 0 ? Options.RoughAll : p.Rough)}\t0\tOpen");
         sb.AppendLine().AppendLine("[COORDINATES]");
         foreach (var n in Nodes) sb.AppendLine($"{n.Id}\t{F(n.X)}\t{F(n.Y)}");
-        sb.AppendLine().AppendLine("[OPTIONS]").AppendLine("Units\tLPS").AppendLine("Headloss\tH-W").AppendLine("Trials\t100").AppendLine("Accuracy\t0.0001");
+        string hl = Options.Headloss is "D-W" or "C-M" ? Options.Headloss : "H-W";
+        sb.AppendLine().AppendLine("[OPTIONS]").AppendLine("Units\tLPS").AppendLine("Headloss\t" + hl).AppendLine("Trials\t" + Math.Clamp(Options.Trials, 1, 10000))
+            .AppendLine("Accuracy\t" + F(Math.Clamp(Options.Accuracy, 1e-8, 0.1))).AppendLine("Demand Multiplier\t" + F(Options.DemandMultiplier > 0 ? Options.DemandMultiplier : 1));
         sb.AppendLine().AppendLine("[TIMES]").AppendLine("Duration\t0");
         sb.AppendLine().AppendLine("[END]");
         return sb.ToString();

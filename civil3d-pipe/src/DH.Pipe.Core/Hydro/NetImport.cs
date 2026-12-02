@@ -35,7 +35,7 @@ public static class NetImport
     }
 
     /// <summary>선 SHP → 관(조각마다 하나). diaField = 관경 칸 이름(없으면 관경 0).</summary>
-    public static List<RawPipe> Pipes(ShapeFile shp, string diaField, string labelField = "")
+    public static List<RawPipe> Pipes(ShapeFile shp, string diaField, string labelField = "", string layer = "")
     {
         int di = shp.Fields.IndexOf(diaField), li = shp.Fields.IndexOf(labelField);
         var res = new List<RawPipe>();
@@ -50,7 +50,7 @@ public static class NetImport
                 res.Add(new RawPipe
                 {
                     Pts = pts, DiaMm = di >= 0 && di < rec.Attr.Length ? Number(rec.Attr[di]) : 0, Source = "SHP:" + (r + 1) + (rec.Parts.Count > 1 ? "." + (k + 1) : ""),
-                    Label = li >= 0 && li < rec.Attr.Length ? rec.Attr[li].Trim() : "", FromMulti = rec.Parts.Count > 1,
+                    Label = li >= 0 && li < rec.Attr.Length ? rec.Attr[li].Trim() : "", FromMulti = rec.Parts.Count > 1, Layer = layer,
                 });
             }
         }
@@ -58,7 +58,7 @@ public static class NetImport
     }
 
     /// <summary>점 SHP → 계량기. keyField = 수용가번호 칸.</summary>
-    public static List<RawMeter> Meters(ShapeFile shp, string keyField)
+    public static List<RawMeter> Meters(ShapeFile shp, string keyField, string layer = "")
     {
         int ki = shp.Fields.IndexOf(keyField);
         var res = new List<RawMeter>();
@@ -66,7 +66,7 @@ public static class NetImport
         {
             if (rec.Parts.Count == 0 || rec.Parts[0].Count == 0) continue;
             var q = rec.Parts[0][0];
-            res.Add(new RawMeter { At = new P2(q.X, q.Y), Key = ki >= 0 && ki < rec.Attr.Length ? rec.Attr[ki].Trim() : "" });
+            res.Add(new RawMeter { At = new P2(q.X, q.Y), Key = ki >= 0 && ki < rec.Attr.Length ? rec.Attr[ki].Trim() : "", Layer = layer });
         }
         return res;
     }

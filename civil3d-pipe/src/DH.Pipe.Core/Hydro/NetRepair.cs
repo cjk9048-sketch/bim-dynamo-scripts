@@ -15,6 +15,21 @@ public sealed class RawPipe
     public string Label { get; set; } = "";
     /// <summary>여러 조각으로 된 도형(multi-part)에서 나눠 읽은 것인가.</summary>
     public bool FromMulti { get; set; }
+    /// <summary>불러온 묶음의 이름(SHP 파일 이름 · «도면») — 창의 «불러온 목록»에서 묶음째 지우거나 다시 맞춘다.</summary>
+    public string Layer { get; set; } = "";
+    /// <summary>
+    /// ★[EPANET 모드 계획 4-3] 한 번 받으면 안 바뀌는 고유 번호 — 관 이름(«P» + 번호)이 목록의 차례가 아니라 이것에서 나온다.
+    /// 그래서 관을 더하거나 지우거나 나눠도 다른 관의 이름과 거기 넣어 둔 값이 흔들리지 않는다. 지운 번호는 다시 쓰지 않는다.
+    /// </summary>
+    public string Uid { get; set; } = "";
+    /// <summary>나뉘어 생긴 관이면 원래 관의 고유 번호(값은 물려받는다).</summary>
+    public string Parent { get; set; } = "";
+    /// <summary>양 끝의 관 중심 높이(m) — 종단이 있는 신설 노선. 있으면 절점 표고가 지표면 어림 대신 이 값.</summary>
+    public double? ZFrom { get; set; }
+    public double? ZTo { get; set; }
+    /// <summary>해석에 쓸 길이(m) — 종단을 따라 잰 길이. 없으면 평면 길이.</summary>
+    public double? Len { get; set; }
+    public double HydLength => Len is double l && l > 0 ? l : Length;
 
     public double Length { get { double l = 0; for (int i = 0; i + 1 < Pts.Count; i++) l += Dist(Pts[i], Pts[i + 1]); return l; } }
     internal static double Dist(P2 a, P2 b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
@@ -30,6 +45,7 @@ public sealed class RawMeter
     public double Demand { get; set; }
     /// <summary>사용량 표에서 못 찾았는가.</summary>
     public bool NoUsage { get; set; }
+    public string Layer { get; set; } = "";
 }
 
 /// <summary>도로(중심선 + 폭) — 급수관은 도로를 따라 놓이므로, 계량기를 «같은 도로의 배수관»에 잇는 데 쓴다.</summary>
@@ -48,8 +64,64 @@ public sealed class RawSource
 }
 
 /// <summary>불러온 관망 자료 한 벌(보정 전 · 후).</summary>
+/// <summary>
+/// 절점의 이름을 자리로 기억하는 책 — 같은 자리(오차범위 안)의 절점은 관망을 다시 만들어도 같은 이름을 받는다.
+/// 그래서 절점에 넣어 둔 값(수요 · 표고 · 수두)이 노선을 더하거나 옮겨도 제 자리를 찾는다.
+/// </summary>
+public sealed class NodeBook
+{
+    public sealed class Mark { public double X { get; set; } public double Y { get; set; } public int N { get; set; } }
+    public List<Mark> Marks { get; set; } = new();
+    public int Next { get; set; } = 1;
+    private Dictionary<(long, long), List<Mark>>? _cells;
+    private const double Cell = 1.0;
+
+    /// <summary>그 자리의 절점 번호 — 책에 있으면 그 번호, 없으면 새 번호를 적는다.</summary>
+    public int At(P2 p, double tol)
+    {
+        if (_cells == null)
+        {
+            _cells = new();
+            foreach (var m in Marks) Put(m);
+        }
+        double r = Math.Max(tol, 0.02);
+        long cx = (long)Math.Floor(p.X / Cell), cy = (long)Math.Floor(p.Y / Cell);
+        Mark? best = null; double bd = r;
+        for (long ix = cx - 1; ix <= cx + 1; ix++)
+            for (long iy = cy - 1; iy <= cy + 1; iy++)
+                if (_cells.TryGetValue((ix, iy), out var l))
+                    foreach (var m in l)
+                    {
+                        double d = Math.Sqrt((m.X - p.X) * (m.X - p.X) + (m.Y - p.Y) * (m.Y - p.Y));
+                        if (d <= bd) { bd = d; best = m; }
+                    }
+        if (best != null) return best.N;
+        var nm = new Mark { X = p.X, Y = p.Y, N = Next++ };
+        Marks.Add(nm); Put(nm);
+        return nm.N;
+    }
+
+    private void Put(Mark m)
+    {
+        var key = ((long)Math.Floor(m.X / Cell), (long)Math.Floor(m.Y / Cell));
+        (_cells!.TryGetValue(key, out var l) ? l : _cells[key] = new()).Add(m);
+    }
+}
+
 public sealed class RawNet
 {
+    /// <summary>다음에 줄 관 고유 번호(지운 번호를 다시 쓰지 않으려고 따로 센다).</summary>
+    public int NextUid { get; set; } = 1;
+    public string NewUid() => (NextUid++).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>고유 번호가 없는 관에 번호를 준다(옛 자료 · 막 불러온 관).</summary>
+    public void EnsureUids()
+    {
+        foreach (var p in Pipes)
+            if (p.Uid.Length > 0 && int.TryParse(p.Uid, out int n) && n >= NextUid) NextUid = n + 1;
+        var seen = new HashSet<string>();
+        foreach (var p in Pipes)
+            if (p.Uid.Length == 0 || !seen.Add(p.Uid)) { p.Uid = NewUid(); seen.Add(p.Uid); }
+    }
     public List<RawPipe> Pipes { get; } = new();
     public List<RawMeter> Meters { get; } = new();
     public List<RoadLine> Roads { get; } = new();
@@ -322,7 +394,7 @@ public static class NetRepair
     }
 
     /// <summary>관을 그 점에서 둘로 나눈다(점이 끝 곁이면 안 나눈다). 뒤 토막을 목록 끝에 더한다.</summary>
-    private static bool Split(RawNet net, int index, P2 at, double tol)
+    private static bool Split(RawNet net, int index, P2 at, double tol, string? tailUid = null)
     {
         var p = net.Pipes[index];
         var pr = Project(p, at);
@@ -332,8 +404,19 @@ public static class NetRepair
         var tail = new List<P2> { pr.Q };
         foreach (var q in p.Pts.Skip(pr.Seg + 1)) if (RawPipe.Dist(tail[^1], q) > 1e-9) tail.Add(q);
         if (head.Count < 2 || tail.Count < 2) return false;
+        // 앞 토막이 원래 번호를 그대로 갖고, 뒤 토막은 새 번호 + 부모 번호(값은 물려받는다). 번호가 없는 관(옛 방식)은 그대로 빈 번호
+        double total = p.Length, t = total > 0 ? pr.T : 0.5;
+        double? zm = p.ZFrom is double za && p.ZTo is double zb ? za + (zb - za) * t : null;
+        var tailPipe = new RawPipe
+        {
+            Pts = tail, DiaMm = p.DiaMm, Rough = p.Rough, Existing = p.Existing, Source = p.Source, Label = p.Label, FromMulti = p.FromMulti, Layer = p.Layer,
+            Uid = p.Uid.Length > 0 ? (tailUid ?? net.NewUid()) : "", Parent = p.Parent.Length > 0 ? p.Parent : p.Uid,
+            ZFrom = zm, ZTo = p.ZTo, Len = p.Len is double l0 ? l0 * (1 - t) : null,
+        };
         p.Pts = head;
-        net.Pipes.Add(new RawPipe { Pts = tail, DiaMm = p.DiaMm, Rough = p.Rough, Existing = p.Existing, Source = p.Source, Label = p.Label, FromMulti = p.FromMulti });
+        if (zm != null) p.ZTo = zm;
+        if (p.Len is double l1) p.Len = l1 * t;
+        net.Pipes.Add(tailPipe);
         return true;
     }
 
@@ -416,6 +499,83 @@ public static class NetRepair
             Count(NetCheck.Isolated, kill.Count);
         }
         return done;
+    }
+
+    // ───────────────────────────────────────── 신설 노선 잇기(저장하지 않는 잇기)
+    private static RawPipe Copy(RawPipe q) => new()
+    {
+        Pts = q.Pts.ToList(), DiaMm = q.DiaMm, Rough = q.Rough, Existing = q.Existing, Source = q.Source, Label = q.Label, FromMulti = q.FromMulti, Layer = q.Layer,
+        Uid = q.Uid, Parent = q.Parent, ZFrom = q.ZFrom, ZTo = q.ZTo, Len = q.Len,
+    };
+
+    /// <summary>
+    /// ★[EPANET 모드 계획 4-4] 저장된 기존 관망 + 지금의 신설 노선을 이어 해석용 관망을 만든다 — <b>원본은 건드리지 않는다</b>(사본을 돌려준다).
+    /// 자동 보정(Fix)은 기존 관을 영구히 고치지만, 노선은 언제든 옮겨질 수 있으므로 노선과의 잇기는 켤 때마다 새로 센다.
+    ///   ① 노선의 끝이 다른 관(기존 관 · 다른 노선) 곁(보정범위 안)이면 그 관 위의 점(끝점 곁이면 그 끝점)으로 붙인다 — 기존 관의 끝은 옮기지 않는다.
+    ///   ② 노선의 끝 · 기존 관의 끝이 다른 관의 가운데에 닿으면 그 자리에서 그 관을 나눈다(분기 · T 자). 노선끼리도 같다.
+    /// 나뉘어 생긴 토막의 번호 = «원래 번호 + _ + 차례»(자리 차례라 같은 모양이면 늘 같은 번호).
+    /// </summary>
+    public static RawNet Join(RawNet stored, IEnumerable<RawPipe> routes, RepairOptions o)
+    {
+        var net = new RawNet { NextUid = stored.NextUid };
+        foreach (var q in stored.Pipes) net.Pipes.Add(Copy(q));
+        int first = net.Pipes.Count;
+        foreach (var q in routes) net.Pipes.Add(Copy(q));
+        net.Meters.AddRange(stored.Meters); net.Roads.AddRange(stored.Roads); net.Sources.AddRange(stored.Sources);
+        if (net.Pipes.Count == first) return net;
+        var grid = new Grid(net.Pipes, CellSize(net));
+        // ① 노선의 끝 붙이기
+        for (int i = first; i < net.Pipes.Count; i++)
+        {
+            var p = net.Pipes[i];
+            if (p.Pts.Count < 2) continue;
+            for (int side = 0; side < 2; side++)
+            {
+                P2 e = side == 0 ? p.Pts[0] : p.Pts[^1];
+                double best = double.MaxValue; P2 to = e;
+                foreach (int j in grid.Near(e, o.Gap))
+                {
+                    if (j == i || net.Pipes[j].Pts.Count < 2) continue;
+                    var pr = Project(net.Pipes[j], e);
+                    if (pr.D >= best || pr.D > o.Gap) continue;
+                    best = pr.D; to = pr.Q;
+                    foreach (var q in new[] { net.Pipes[j].Pts[0], net.Pipes[j].Pts[^1] }) if (RawPipe.Dist(q, pr.Q) <= o.Gap * 0.5 && RawPipe.Dist(q, e) <= o.Gap) to = q;
+                }
+                if (best > o.Gap || best <= 1e-9) continue;
+                if (side == 0) p.Pts[0] = to; else p.Pts[^1] = to;
+            }
+        }
+        // ② 닿은 자리에서 나누기 — 관마다 닿은 점을 모아 시점에서 가까운 차례로 한 번에(번호가 자리 차례로 정해진다)
+        int n0 = net.Pipes.Count;
+        var cuts = new Dictionary<int, List<double>>();
+        for (int i = 0; i < n0; i++)
+        {
+            var p = net.Pipes[i];
+            if (p.Pts.Count < 2) continue;
+            foreach (P2 e in new[] { p.Pts[0], p.Pts[^1] })
+                foreach (int j in grid.Near(e, o.Tol + 0.5))
+                {
+                    if (j == i || j >= n0 || net.Pipes[j].Pts.Count < 2) continue;
+                    if (i < first && j < first) continue;                    // 기존 관끼리는 자동 보정의 일
+                    var pr = Project(net.Pipes[j], e);
+                    if (pr.D > o.Tol) continue;
+                    if (RawPipe.Dist(pr.Q, net.Pipes[j].Pts[0]) <= o.Tol || RawPipe.Dist(pr.Q, net.Pipes[j].Pts[^1]) <= o.Tol) continue;
+                    (cuts.TryGetValue(j, out var l) ? l : cuts[j] = new()).Add(pr.T);
+                }
+        }
+        foreach (var (j, ts) in cuts)
+        {
+            // 끝에서부터 잘라 나가면 앞 토막(원래 번호)의 비율이 그대로다
+            var order = ts.Select(t => Math.Round(t, 9)).Distinct().OrderByDescending(t => t).Select(t => PointAt(net.Pipes[j], t)).ToList();   // 자르기 전에 자리를 먼저 정한다
+            string uid = net.Pipes[j].Uid;
+            int k = order.Count;
+            foreach (P2 at in order)
+            {
+                Split(net, j, at, o.Tol, uid.Length > 0 ? uid + "_" + k : null);
+                k--;
+            }
+        }
+        return net;
     }
 
     // ───────────────────────────────────────── 수요 배분 · 관망 만들기
@@ -638,18 +798,34 @@ public static class NetRepair
     ///   · 수요 = 계량기의 수요량을 붙은 관의 양 끝 절점에 나눔(가까운 쪽에 더 많이 — 관 위의 자리 비율)
     ///   · 공급 점 = 가장 가까운 절점을 수두 고정 점으로
     /// </summary>
-    public static Built Build(RawNet raw, RepairOptions o, Func<P2, double?>? elevAt = null, double depth = 1.5)
+    public static Built Build(RawNet raw, RepairOptions o, Func<P2, double?>? elevAt = null, double depth = 1.5, NodeBook? book = null)
     {
         var b = new Built();
         var (ends, nodes) = Nodes(raw, o.Tol);
+        // 종단이 있는 관(신설 노선)의 끝 높이 — 절점 표고는 이것이 먼저(여럿이 만나면 평균)
+        var zSum = new double[nodes.Count]; var zN = new int[nodes.Count];
+        for (int i = 0; i < raw.Pipes.Count; i++)
+        {
+            if (ends[i].A < 0) continue;
+            if (raw.Pipes[i].ZFrom is double za) { zSum[ends[i].A] += za; zN[ends[i].A]++; }
+            if (raw.Pipes[i].ZTo is double zb) { zSum[ends[i].B] += zb; zN[ends[i].B]++; }
+        }
         int noElev = 0;
+        var nid = new string[nodes.Count];
         for (int i = 0; i < nodes.Count; i++)
         {
-            double? g = elevAt?.Invoke(nodes[i]);
-            if (g == null) noElev++;
-            b.Net.Nodes.Add(new HydroNode { Id = "N" + (i + 1), X = nodes[i].X, Y = nodes[i].Y, Elev = (g ?? 0) - (g == null ? 0 : depth), Label = "N" + (i + 1) });
+            nid[i] = "N" + (book != null ? book.At(nodes[i], o.Tol) : i + 1);
+            double elev;
+            if (zN[i] > 0) elev = zSum[i] / zN[i];
+            else
+            {
+                double? g = elevAt?.Invoke(nodes[i]);
+                if (g == null) noElev++;
+                elev = (g ?? 0) - (g == null ? 0 : depth);
+            }
+            b.Net.Nodes.Add(new HydroNode { Id = nid[i], X = nodes[i].X, Y = nodes[i].Y, Elev = elev, Label = nid[i] });
         }
-        if (elevAt == null) b.Notes.Add("지표면 없음 → 절점 표고를 0 으로(압력 = 수두)");
+        if (elevAt == null && noElev > 0) b.Notes.Add(noElev == nodes.Count ? "지표면 없음 → 절점 표고를 0 으로(압력 = 수두)" : $"지표면 없음 → 종단이 없는 절점 {noElev}곳의 표고 0");
         else if (noElev > 0) b.Notes.Add($"지표면 밖 절점 {noElev}곳 → 표고 0");
         int noDia = 0;
         for (int i = 0; i < raw.Pipes.Count; i++)
@@ -659,7 +835,7 @@ public static class NetRepair
             if (p.DiaMm < 1) noDia++;
             b.Net.Pipes.Add(new HydroPipe
             {
-                Id = "P" + (i + 1), From = "N" + (ends[i].A + 1), To = "N" + (ends[i].B + 1), Length = p.Length, DiaMm = p.DiaMm, Rough = p.Rough,
+                Id = "P" + (p.Uid.Length > 0 ? p.Uid : (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)), From = nid[ends[i].A], To = nid[ends[i].B], Length = p.HydLength, DiaMm = p.DiaMm, Rough = p.Rough,
                 Source = p.Source, Existing = p.Existing, Label = p.Label,
             });
             b.PipeOf.Add(i);

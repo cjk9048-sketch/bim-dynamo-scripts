@@ -150,4 +150,86 @@ public class NetRepairTests
         var b = NetRepair.Build(net, new RepairOptions());
         Assert.Equal(2.0, b.Net.Nodes.Single(n => Math.Abs(n.X - 200) < 1e-6).Demand, 1);
     }
+
+    // ───────────────────────────── EPANET 모드 1a: 흔들리지 않는 이름 · 저장 안 하는 잇기 · 종단 높이
+    private static RawNet Stored()
+    {
+        // 기존 관 둘이 (100, 0) 에서 만난다. 공급 점은 (0, 0)
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (100, 0)));
+        net.Pipes.Add(P(150, (100, 0), (200, 0)));
+        net.Sources.Add(new RawSource { At = new P2(0, 0), Head = 50 });
+        net.EnsureUids();
+        return net;
+    }
+
+    private static RawPipe Route(string uid, params (double X, double Y)[] pts)
+    {
+        var r = P(100, pts); r.Existing = false; r.Uid = uid; return r;
+    }
+
+    [Fact]
+    public void 고유_번호는_관을_지우거나_나눠도_다른_관의_이름을_바꾸지_않는다()
+    {
+        var net = Stored();
+        Assert.Equal(new[] { "1", "2" }, net.Pipes.Select(p => p.Uid));
+        net.Pipes.Add(P(100, (50, 0.3), (50, 40)));          // 벌어진 끝 + 안 나뉨 → 보정이 관 1 을 나눈다
+        net.EnsureUids();
+        NetRepair.Fix(net, new RepairOptions());
+        Assert.Contains(net.Pipes, p => p.Uid == "1" && Math.Abs(p.Pts[^1].X - 50) < 1e-6);   // 앞 토막이 원래 번호
+        var tail = net.Pipes.Single(p => p.Parent == "1");
+        Assert.Equal("4", tail.Uid);                                                           // 뒤 토막 = 새 번호 · 부모 = 1
+        Assert.Equal(200, tail.DiaMm);                                                         // 값을 물려받음
+        net.Pipes.RemoveAll(p => p.Uid == "3");
+        net.Pipes.Add(P(80, (200, 0), (200, 50)));
+        net.EnsureUids();
+        Assert.Equal("5", net.Pipes[^1].Uid);                                                  // 지운 번호(3)는 다시 쓰지 않는다
+        var b = NetRepair.Build(net, new RepairOptions());
+        Assert.Contains(b.Net.Pipes, q => q.Id == "P2" && q.DiaMm == 150);
+    }
+
+    [Fact]
+    public void 노선_잇기는_저장된_기존_관을_건드리지_않고_노선을_옮겨도_이름이_그대로다()
+    {
+        var stored = Stored();
+        var book = new NodeBook();
+        var o = new RepairOptions();
+        // 노선 R1 이 기존 관 1 의 가운데(40, 0) 곁에서 시작한다(0.4 m 벌어짐 → 붙음)
+        var j1 = NetRepair.Join(stored, new[] { Route("R1", (40, 0.4), (40, 60)) }, o);
+        Assert.Equal(2, stored.Pipes.Count);                                  // 원본 그대로
+        Assert.Equal(2, stored.Pipes[0].Pts.Count);
+        var b1 = NetRepair.Build(j1, o, null, 1.5, book);
+        Assert.Empty(b1.Cut);                                                 // 모두 이어짐
+        Assert.Equal(4, b1.Net.Pipes.Count);                                  // 1 · 1_1 · 2 · R1
+        Assert.Contains(b1.Net.Pipes, p => p.Id == "P1" && Math.Abs(p.Length - 40) < 1e-6);
+        Assert.Contains(b1.Net.Pipes, p => p.Id == "P1_1" && Math.Abs(p.Length - 60) < 1e-6);
+        string end = b1.Net.Nodes.Single(n => Math.Abs(n.X - 200) < 1e-6).Id, mid = b1.Net.Nodes.Single(n => Math.Abs(n.X - 100) < 1e-6 && Math.Abs(n.Y) < 1e-6).Id;
+        // 노선을 (70, 0) 으로 옮기고 노선 R2 를 하나 더 — 기존 절점의 이름과 관 2 의 이름은 그대로
+        var j2 = NetRepair.Join(stored, new[] { Route("R1", (70, 0), (70, 60)), Route("R2", (70, 30), (120, 30)) }, o);
+        var b2 = NetRepair.Build(j2, o, null, 1.5, book);
+        Assert.Equal(2, stored.Pipes.Count);
+        Assert.Equal(end, b2.Net.Nodes.Single(n => Math.Abs(n.X - 200) < 1e-6).Id);
+        Assert.Equal(mid, b2.Net.Nodes.Single(n => Math.Abs(n.X - 100) < 1e-6 && Math.Abs(n.Y) < 1e-6).Id);
+        Assert.Contains(b2.Net.Pipes, p => p.Id == "P2" && p.DiaMm == 150);
+        // 노선끼리의 분기(T 자): R2 가 R1 의 가운데(70, 30)에서 갈라진다 → R1 이 나뉘고 R2 도 이어져 해석에 들어간다
+        Assert.Empty(b2.Cut);
+        Assert.Contains(b2.Net.Pipes, p => p.Id == "PR1_1");
+        Assert.Contains(b2.Net.Pipes, p => p.Id == "PR2");
+    }
+
+    [Fact]
+    public void 종단이_있는_노선은_절점_표고와_길이를_종단에서_받는다()
+    {
+        var stored = Stored();
+        var r = Route("R1", (100, 0), (100, 80));
+        r.ZFrom = 12.0; r.ZTo = 20.0; r.Len = 80.4;
+        var r2 = Route("R2", (60, 40), (100, 40));            // R1 의 가운데(100, 40)에서 갈라짐 → 그 자리 높이 = 16
+        var net = NetRepair.Join(stored, new[] { r, r2 }, new RepairOptions());
+        var b = NetRepair.Build(net, new RepairOptions(), _ => 30.0, 1.5);
+        Assert.Equal(12.0, b.Net.Nodes.Single(n => Math.Abs(n.X - 100) < 1e-6 && Math.Abs(n.Y) < 1e-6).Elev, 6);       // 기존 관과 만나는 절점 = 노선 쪽 높이
+        Assert.Equal(20.0, b.Net.Nodes.Single(n => Math.Abs(n.Y - 80) < 1e-6).Elev, 6);
+        Assert.Equal(16.0, b.Net.Nodes.Single(n => Math.Abs(n.X - 100) < 1e-6 && Math.Abs(n.Y - 40) < 1e-6).Elev, 6);
+        Assert.Equal(28.5, b.Net.Nodes.Single(n => Math.Abs(n.X - 200) < 1e-6).Elev, 6);                                // 종단 없는 절점 = 지표면 − 깊이
+        Assert.Equal(80.4, b.Net.Pipes.Where(p => p.Id.StartsWith("PR1")).Sum(p => p.Length), 6);                       // 종단을 따라 잰 길이를 나눠 가짐
+    }
 }
