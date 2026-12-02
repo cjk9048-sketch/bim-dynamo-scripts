@@ -64,6 +64,40 @@ public sealed partial class PipeCommands
     [CommandMethod("DH_PIPE", "DHEPASOON", CommandFlags.Modal)]
     public void EpaSoon() => Run("EPANET", doc => Say(Arg("what") ?? "준비 중"));
 
+    /// <summary>메뉴의 알림 창 — Project › Summary · Report › Status · Help › Units.</summary>
+    [CommandMethod("DH_PIPE", "DHEPAINFO", CommandFlags.Modal)]
+    public void EpaInfo() => Run("EPANET", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        string what = Arg("what") ?? "summary";
+        var net = s.Built?.Net;
+        string title, text;
+        if (what == "status") { title = "Status Report"; text = s.Report.Length > 0 ? s.Report : "해석 결과 없음 — Run"; }
+        else if (what == "units")
+        {
+            string u = s.P.Hydro.FlowUnits;
+            title = "Units";
+            text = string.Join("\n", new[]
+            {
+                $"Flow · Demand : {u}", "Head · Elevation · Pressure : m", "Length : m", "Diameter : mm", "Velocity : m/s", "Unit Headloss : m/km",
+                $"Roughness : {(s.P.Hydro.Headloss == "D-W" ? "mm (Darcy-Weisbach)" : s.P.Hydro.Headloss == "C-M" ? "Manning n" : "Hazen-Williams C")}",
+            });
+        }
+        else
+        {
+            title = "Summary";
+            int nj = net?.Nodes.Count(n => n.Kind == HydroNodeKind.Junction) ?? 0, nr = net?.Nodes.Count(n => n.Kind == HydroNodeKind.Reservoir) ?? 0, np = net?.Pipes.Count ?? 0;
+            text = string.Join("\n", new[]
+            {
+                $"Number of Junctions    {nj:N0}", $"Number of Reservoirs   {nr:N0}", "Number of Tanks        0", $"Number of Pipes        {np:N0}", "Number of Pumps        0", "Number of Valves       0",
+                $"Flow Units             {s.P.Hydro.FlowUnits}", $"Headloss Formula       {s.P.Hydro.Headloss}", "Quality Parameter      None",
+                "", $"해석에서 빠진 관(공급 점과 안 이어짐)  {s.Built?.Cut.Count ?? 0:N0}", $"수요 합  {(s.Built?.DemandTotal ?? 0) * HydroOptions.PerLps(s.P.Hydro.FlowUnits):0.###} {s.P.Hydro.FlowUnits}",
+            });
+        }
+        Say(title + " — " + text.Replace("\n", " / "));
+        if (!PipeLog.Headless) System.Windows.MessageBox.Show(text, title);
+    });
+
     /// <summary>Find — 이름으로 절점 · 관을 찾아 그 자리로 가고 브라우저에서 고른다.</summary>
     [CommandMethod("DH_PIPE", "DHEPAFIND", CommandFlags.Modal)]
     public void EpaFind() => Run("EPANET Find", doc =>

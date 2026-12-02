@@ -35,6 +35,8 @@ internal static class EpaMode
         public HydroResult? Res;
         public List<string> Lost = new();
         public string Status = "";
+        /// <summary>마지막 해석의 상태 보고(Report › Status).</summary>
+        public string Report = "";
         /// <summary>이름 → 모형의 객체(목록에서 고르면 그 객체로 간다).</summary>
         public Dictionary<string, ObjectId> Ent = new();
         public bool SaveDirty, DrawDirty;
@@ -268,6 +270,7 @@ internal static class EpaMode
             else if (s.Res.Warnings.Count > 0) { report.AddRange(s.Res.Warnings.Take(12)); s.Status = "Warning messages were generated. See Status Report for details."; }
             else s.Status = "Run was successful.";
         }
+        s.Report = s.Status + (report.Count > 0 ? "\n\n" + string.Join("\n", report) : "");
         Draw(doc, s);
         PipeLog.Line("[EPANET] " + s.Status + (report.Count > 0 ? " — " + string.Join(" / ", report) : ""));
         return s.Status + (report.Count > 0 ? "\n\n" + string.Join("\n", report) : "");
@@ -355,24 +358,14 @@ internal static class EpaMode
             CommandHandler = new Cmd(command, args), CommandParameter = command,
         };
 
-    /// <summary>EPANET 원본 아이콘(16×16 · 원본 화면 파일에서 꺼낸 것 — EPANET 은 공개 소프트웨어). 큰 단추에는 점을 그대로 살려 두 배로.</summary>
-    private static System.Windows.Media.ImageSource? Icon(string name, int size)
+    /// <summary>EPANET 도구줄 아이콘 — 원본과 같은 모양을 선 그림(벡터)으로 다시 그린 것(EpaIcons). 리본이 어두우면 밝은 선.</summary>
+    private static System.Windows.Media.ImageSource? Icon(string name)
     {
         try
         {
-            var asm = typeof(EpaMode).Assembly;
-            string? res = asm.GetManifestResourceNames().FirstOrDefault(n => n.EndsWith("EpaIcons." + name + ".png", StringComparison.OrdinalIgnoreCase));
-            if (res == null) return null;
-            using var st = asm.GetManifestResourceStream(res)!;
-            var bmp = new System.Windows.Media.Imaging.BitmapImage();
-            bmp.BeginInit(); bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad; bmp.StreamSource = st; bmp.EndInit(); bmp.Freeze();
-            if (size <= 16) return bmp;
-            var dv = new System.Windows.Media.DrawingVisual();
-            System.Windows.Media.RenderOptions.SetBitmapScalingMode(dv, System.Windows.Media.BitmapScalingMode.NearestNeighbor);
-            using (var dc = dv.RenderOpen()) dc.DrawImage(bmp, new System.Windows.Rect(0, 0, size, size));
-            var rt = new System.Windows.Media.Imaging.RenderTargetBitmap(size, size, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
-            rt.Render(dv); rt.Freeze();
-            return rt;
+            bool dark = true;
+            try { dark = Convert.ToInt32(AcadApp.GetSystemVariable("COLORTHEME")) == 0; } catch { }
+            return EpaIcons.Get(name, dark);
         }
         catch { return null; }
     }
@@ -389,13 +382,29 @@ internal static class EpaMode
     private static RibbonButton Tool(string icon, string name, string tip, ICommand run)
         => new()
         {
-            Text = name, ShowText = false, ShowImage = true, LargeImage = Icon(icon, 32), Image = Icon(icon, 16),
+            Text = name, ShowText = false, ShowImage = true, LargeImage = Icon(icon), Image = Icon(icon),
             Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical,
             ToolTip = new RibbonToolTip { Title = name, Content = tip, IsHelpEnabled = false },
             CommandHandler = run, CommandParameter = name,
         };
 
     private static Cmd Soon(string what) => new("DHEPASOON", new() { ["what"] = what });
+
+    /// <summary>EPANET 의 메뉴 하나(File · Edit …) — 누르면 아래로 펼쳐지는 목록. 항목 이름이 null 이면 구분선.</summary>
+    private static RibbonSplitButton Menu(string title, params (string? Text, ICommand? Run)[] items)
+    {
+        var m = new RibbonSplitButton
+        {
+            Text = title, ShowText = true, ShowImage = false, IsSplit = false, Size = RibbonItemSize.Standard,
+            IsSynchronizedWithCurrentItem = false, ListStyle = RibbonSplitButtonListStyle.List,
+        };
+        foreach (var (text, run) in items)
+        {
+            if (text == null) { m.Items.Add(new RibbonSeparator()); continue; }
+            m.Items.Add(new RibbonButton { Text = text, ShowText = true, ShowImage = false, CommandHandler = run, CommandParameter = text });
+        }
+        return m;
+    }
 
     private static RibbonLabel? _spacer;
     private static bool _sizeHooked;
@@ -407,8 +416,8 @@ internal static class EpaMode
         {
             var ribbon = ComponentManager.Ribbon;
             if (ribbon == null || _spacer == null) return;
-            // 단추 묶음의 너비(어림): 그림 단추 26개 · 글 단추 4개 · 칸 테두리
-            const double content = 26 * 44 + 6 * 10 + 4 * 76 + 4 * 14;
+            // 단추 묶음의 너비(어림): 그림 단추 26개 · 구분선 · 글 단추 3개 · 칸 테두리
+            const double content = 26 * 44 + 6 * 10 + 3 * 76 + 3 * 14;
             double w = Math.Max(0, (ribbon.ActualWidth - content) / 2 - 12);
             if (Math.Abs(_spacer.Width - w) > 4) { _spacer.Width = w; _spacer.MinWidth = w; }
         }
@@ -427,24 +436,102 @@ internal static class EpaMode
         RibbonItem Sep() => new RibbonSeparator { SeparatorStyle = RibbonSeparatorStyle.Line };
         _spacer = new RibbonLabel { Text = " ", Width = 0 };
         Panel(" ", _spacer);
-        // ★[JACK 1202 스샷(EPANET 도구줄) «똑같은 아이콘에 똑같은 배치로»] 차례 = EPANET 의 Standard 도구줄 · Map 도구줄 그대로
-        Panel("Standard",
+
+        // ★[JACK 1202 «버튼을 두 줄로 해서 원래 EPANET 처럼 File · Edit 부분도 구현»] 윗줄 = EPANET 의 메뉴 · 아랫줄 = Standard 도구줄 | Map 도구줄
+        var rows = new RibbonRowPanel();
+        Cmd C(string cmd, Dictionary<string, string>? args = null) => new(cmd, args);
+        rows.Items.Add(Menu("File",
+            ("New", Soon("New — 도면이 곧 프로젝트 · 새 도면은 캐드의 «새로 만들기»")),
+            ("Open...", C("DHEPAPREP")),
+            ("Save", new Raw("\u0003\u0003_.QSAVE ")),
+            ("Save As...", new Raw("\u0003\u0003_.SAVEAS ")),
+            (null, null),
+            ("Import  Map...", Soon("Import Map — 배경은 도면이 대신함")),
+            ("Import  Scenario...", Soon("Import Scenario — 저장 · 불러오기는 뺌(JACK 1202)")),
+            ("Import  Network...", C("DHEPAPREP")),
+            ("Export  Map...", Soon("Export Map — 도면이 곧 지도(캐드의 내보내기 · 플롯)")),
+            ("Export  Scenario...", Soon("Export Scenario — 저장 · 불러오기는 뺌(JACK 1202)")),
+            ("Export  Network...  (INP 생성)", C("DHEPAINP")),
+            (null, null),
+            ("Page Setup...", new Raw("\u0003\u0003_.PAGESETUP ")),
+            ("Print Preview", new Raw("\u0003\u0003_.PREVIEW ")),
+            ("Print", new Raw("\u0003\u0003_.PLOT ")),
+            (null, null),
+            ("Preferences...", Soon("Preferences — 4단계에서(글씨 크기 · 소수 자리)")),
+            (null, null),
+            ("Exit  (EPANET 모드 끄기)", C("DHEPANET"))));
+        rows.Items.Add(Menu("Edit",
+            ("Copy To...", new Raw("_.COPYCLIP ")),
+            (null, null),
+            ("Select Object", new Raw("\u0003\u0003")),
+            ("Select Vertex", Soon("Select Vertex — 3단계에서")),
+            ("Select Region", new Raw("\u0003\u0003")),
+            ("Select All", new Raw("\u0003\u0003_.AI_SELALL ")),
+            (null, null),
+            ("Group Edit...", Soon("Group Edit — 3단계에서(영역을 잡아 한꺼번에 고치기)"))));
+        rows.Items.Add(Menu("View",
+            ("Dimensions...", Soon("Dimensions — 지도 치수는 도면 좌표가 대신함")),
+            ("Backdrop", Soon("Backdrop — 배경은 도면이 대신함(위성지도는 DH 관로의 배경)")),
+            (null, null),
+            ("Pan", new Raw("'_.PAN ")),
+            ("Zoom In", new Raw("'_.ZOOM 2X ")),
+            ("Zoom Out", new Raw("'_.ZOOM .5X ")),
+            ("Full Extent", new Raw("'_.ZOOM _E ")),
+            (null, null),
+            ("Find...", C("DHEPAFIND")),
+            ("Query...", Soon("Query — 4단계에서")),
+            (null, null),
+            ("Overview Map", Soon("Overview Map — 캐드의 화면이 대신함")),
+            ("Legends", Soon("Legends — 브라우저의 Map 탭에서 구간을 고침")),
+            ("Toolbars", Soon("Toolbars — 이 탭이 도구줄")),
+            (null, null),
+            ("Options...", Soon("Map Options — 4단계에서(기호 크기 · 글씨 · 화살표)"))));
+        rows.Items.Add(Menu("Project",
+            ("Summary...", C("DHEPAINFO", new() { ["what"] = "summary" })),
+            ("Defaults...", Soon("Defaults — 3단계에서(이름 머리글 · 처음 값)")),
+            ("Calibration Data...", Soon("Calibration Data — 5단계에서")),
+            (null, null),
+            ("Analysis Options...", C("DHEPAOPT")),
+            ("Run Analysis", C("DHEPARUN"))));
+        rows.Items.Add(Menu("Report",
+            ("Status", C("DHEPAINFO", new() { ["what"] = "status" })),
+            ("Energy", Soon("Energy Report — 5단계에서")),
+            ("Calibration", Soon("Calibration Report — 5단계에서")),
+            ("Reaction", Soon("Reaction Report — 5단계에서")),
+            ("Full...", Soon("Full Report — 4단계에서")),
+            (null, null),
+            ("Graph...", Soon("Graph — 4단계에서")),
+            ("Table...", Soon("Table — 4단계에서")),
+            (null, null),
+            ("Options...", Soon("Report Options — 4단계에서"))));
+        rows.Items.Add(Menu("Window",
+            ("Arrange", Soon("Arrange — 창은 캐드가 관리함")),
+            ("Close All", Soon("Close All — 창은 캐드가 관리함"))));
+        rows.Items.Add(Menu("Help",
+            ("Help Topics", Soon("Help Topics — EPANET 2.2 사용 설명서(참고자료)의 내용과 같음")),
+            ("Units", C("DHEPAINFO", new() { ["what"] = "units" })),
+            ("Tutorial", Soon("Tutorial — 준비 중")),
+            (null, null),
+            ("About...", C("DHPIPEABOUT"))));
+        rows.Items.Add(new RibbonRowBreak());
+        foreach (var it in new RibbonItem[]
+        {
             Tool("std_00", "New", "새 프로젝트 — 여기서는 도면이 곧 프로젝트(새 도면은 캐드의 «새로 만들기»)", Soon("New — 도면이 곧 프로젝트 · 새 도면은 캐드의 «새로 만들기»")),
-            Tool("std_01", "Open", "자료 불러오기 — 기존 관 SHP · 계량기 SHP · 도면의 선(자료 준비 창)", new Cmd("DHEPAPREP")),
+            Tool("std_01", "Open", "자료 불러오기 — 기존 관 SHP · 계량기 SHP · 도면의 선(자료 준비 창)", C("DHEPAPREP")),
             Tool("std_02", "Save", "저장 — 관망 자료는 도면 안에 저장됨(도면 저장)", new Raw("\u0003\u0003_.QSAVE ")),
             Tool("std_03", "Print", "인쇄 — 캐드의 플롯", new Raw("\u0003\u0003_.PLOT ")),
             Sep(),
             Tool("std_04", "Copy", "Copy To — 고른 객체를 클립보드로(캐드의 복사)", new Raw("_.COPYCLIP ")),
-            Tool("std_05", "Delete", "Delete — 고른 객체를 지움", new Cmd("DHEPADEL")),
-            Tool("std_06", "Find", "Find — 이름(ID)으로 절점 · 관을 찾아 그 자리로", new Cmd("DHEPAFIND")),
+            Tool("std_05", "Delete", "Delete — 고른 객체를 지움", C("DHEPADEL")),
+            Tool("std_06", "Find", "Find — 이름(ID)으로 절점 · 관을 찾아 그 자리로", C("DHEPAFIND")),
             Sep(),
-            Tool("std_07", "Run", "Run Analysis — 지금의 노선 · 종단 · 넣은 값으로 해석", new Cmd("DHEPARUN")),
+            Tool("std_07", "Run", "Run Analysis — 지금의 노선 · 종단 · 넣은 값으로 해석", C("DHEPARUN")),
             Sep(),
             Tool("std_08", "Query", "Query — 조건에 맞는 객체 찾기", Soon("Query — 4단계(결과 보기)에서")),
             Tool("std_09", "Graph", "Graph — 그래프", Soon("Graph — 4단계(결과 보기)에서")),
             Tool("std_10", "Table", "Table — 표", Soon("Table — 4단계(결과 보기)에서")),
-            Tool("std_11", "Options", "Options — 브라우저의 Options › Hydraulics", new Cmd("DHEPAOPT")));
-        Panel("Map",
+            Tool("std_11", "Options", "Options — 브라우저의 Options › Hydraulics", C("DHEPAOPT")),
+            Sep(),
             Tool("map_00", "Select Object", "객체 고르기 — 캐드의 고르기(돌던 명령을 끝냄)", new Raw("\u0003\u0003")),
             Tool("map_01", "Select Vertex", "꺾인 점 고르기", Soon("Select Vertex — 3단계에서")),
             Tool("map_02", "Select Region", "영역 고르기 — 캐드의 창 고르기(빈 곳에서 끌기)", new Raw("\u0003\u0003")),
@@ -453,13 +540,15 @@ internal static class EpaMode
             Tool("map_05", "Zoom Out", "Zoom Out — 축소", new Raw("'_.ZOOM .5X ")),
             Tool("map_06", "Full Extent", "Full Extent — 전체 보기", new Raw("'_.ZOOM _E ")),
             Sep(),
-            Tool("map_07", "Add Junction", "절점을 찍음 — 관 위를 찍으면 그 관을 나눔", new Cmd("DHEPAADD", new() { ["kind"] = "J" })),
-            Tool("map_08", "Add Reservoir", "배수지(수두 고정 점)를 찍음 — Total Head 는 브라우저에서", new Cmd("DHEPAADD", new() { ["kind"] = "R" })),
+            Tool("map_07", "Add Junction", "절점을 찍음 — 관 위를 찍으면 그 관을 나눔", C("DHEPAADD", new() { ["kind"] = "J" })),
+            Tool("map_08", "Add Reservoir", "배수지(수두 고정 점)를 찍음 — Total Head 는 브라우저에서", C("DHEPAADD", new() { ["kind"] = "R" })),
             Tool("map_09", "Add Tank", "탱크", Soon("Add Tank — 3단계에서")),
-            Tool("map_10", "Add Pipe", "관을 그림 — 시작 절점 · 꺾인 점들 · 끝 절점(Enter 로 끝)", new Cmd("DHEPAADD", new() { ["kind"] = "P" })),
+            Tool("map_10", "Add Pipe", "관을 그림 — 시작 절점 · 꺾인 점들 · 끝 절점(Enter 로 끝)", C("DHEPAADD", new() { ["kind"] = "P" })),
             Tool("map_11", "Add Pump", "펌프", Soon("Add Pump — 3단계에서")),
             Tool("map_12", "Add Valve", "밸브", Soon("Add Valve — 3단계에서")),
-            Tool("map_13", "Add Label", "라벨", Soon("Add Label — 3단계에서")));
+            Tool("map_13", "Add Label", "라벨", Soon("Add Label — 3단계에서")),
+        }) rows.Items.Add(it);
+        Panel("EPANET", rows);
         // 우리가 더한 것 — EPANET 부분과 섞지 않고 따로
         Panel("DH 관로",
             Btn("다시 읽기", "지금의 노선 · 종단 · 저장된 관망으로 관망도를 다시 만듦", "pick", "DHEPAREFRESH"),

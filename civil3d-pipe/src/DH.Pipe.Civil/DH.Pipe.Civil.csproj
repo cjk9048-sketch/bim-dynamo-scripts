@@ -66,8 +66,6 @@
     <Compile Include="$(GradingSrc)..\DH.Grading.Core\KoreaTm.cs" Link="Shared\KoreaTm.cs" />
     <EmbeddedResource Include="$(GradingSrc)Resources\DohwaLogo.png" Link="Resources\DohwaLogo.png" />
     <EmbeddedResource Include="Resources\ReleaseNotes.txt" LogicalName="DH.Pipe.ReleaseNotes.txt" />
-    <!-- EPANET 2.2 원본 도구줄 아이콘(공개 소프트웨어 — 원본 화면 파일 Fmain.dfm 에서 꺼냄) -->
-    <EmbeddedResource Include="Hydro\EpaIcons\*.png" />
     <EmbeddedResource Include="Resources\ScaleBanner.dwg" LogicalName="DH.Pipe.ScaleBanner.dwg" />
     <EmbeddedResource Include="Resources\WaterCodes.dwg" LogicalName="DH.Pipe.WaterCodes.dwg" />
   </ItemGroup>
