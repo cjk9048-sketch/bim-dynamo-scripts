@@ -41,6 +41,79 @@ public sealed class HydroPipe
     /// <summary>기존 관인가(신설이 아닌).</summary>
     public bool Existing { get; set; }
     public string Label { get; set; } = "";
+    /// <summary>부손실 계수(Loss Coeff.) · 처음 상태(Initial Status: Open / Closed / CV).</summary>
+    public double Loss { get; set; }
+    public string Status { get; set; } = "Open";
+}
+
+/// <summary>
+/// EPANET 모드에서 사용자가 넣은 값 — 관망은 켤 때마다 다시 만들므로(신설 노선은 늘 지금 상태) 넣은 값은 이름으로 따로 기억했다가 덮어쓴다.
+/// 이름은 흔들리지 않는다(관 = 고유 번호 · 절점 = 자리). 나뉘어 생긴 토막(«P12_1»)은 제 값이 없으면 원래 관(«P12»)의 값을 받는다.
+/// </summary>
+public sealed class HydroEdits
+{
+    public sealed class NodeEdit
+    {
+        public double? Elev { get; set; }
+        /// <summary>기본 수요(L/s) — 넣으면 계량기에서 온 수요를 갈음한다.</summary>
+        public double? Demand { get; set; }
+        public string Description { get; set; } = "";
+        public string Tag { get; set; } = "";
+        public bool IsEmpty => Elev == null && Demand == null && Description.Length == 0 && Tag.Length == 0;
+    }
+
+    public sealed class PipeEdit
+    {
+        public double? Length { get; set; }
+        public double? DiaMm { get; set; }
+        public double? Rough { get; set; }
+        public double? Loss { get; set; }
+        public string Status { get; set; } = "";
+        public string Description { get; set; } = "";
+        public string Tag { get; set; } = "";
+        public bool IsEmpty => Length == null && DiaMm == null && Rough == null && Loss == null && Status.Length == 0 && Description.Length == 0 && Tag.Length == 0;
+    }
+
+    public Dictionary<string, NodeEdit> Nodes { get; set; } = new();
+    public Dictionary<string, PipeEdit> Pipes { get; set; } = new();
+
+    public NodeEdit? Node(string id) => Nodes.TryGetValue(id, out var e) ? e : null;
+
+    /// <summary>그 관의 값 — 제 이름에 없으면 원래 관(«_» 앞)의 값.</summary>
+    public PipeEdit? Pipe(string id)
+    {
+        if (Pipes.TryGetValue(id, out var e)) return e;
+        int k = id.LastIndexOf('_');
+        return k > 1 && Pipes.TryGetValue(id[..k], out e) ? e : null;
+    }
+
+    /// <summary>만든 관망에 넣은 값을 덮어쓴다. 돌려줌 = 주인을 못 찾은 값의 이름(노선이 옮겨져 그 절점 · 관이 사라짐).</summary>
+    public List<string> Apply(HydroNet net)
+    {
+        var lost = new List<string>();
+        var nodes = net.Nodes.ToDictionary(n => n.Id);
+        foreach (var (id, e) in Nodes)
+        {
+            if (!nodes.TryGetValue(id, out var n)) { if (!e.IsEmpty) lost.Add(id); continue; }
+            if (e.Elev is double z) n.Elev = z;
+            if (e.Demand is double q && n.Kind == HydroNodeKind.Junction) n.Demand = q;
+        }
+        var seen = new HashSet<string>();
+        foreach (var p in net.Pipes)
+        {
+            var e = Pipe(p.Id);
+            if (e == null) continue;
+            seen.Add(Pipes.ContainsKey(p.Id) ? p.Id : p.Id[..p.Id.LastIndexOf('_')]);
+            // 나뉜 토막은 길이를 물려받지 않는다(길이는 토막마다 다르다)
+            if (e.Length is double l && l > 0 && Pipes.ContainsKey(p.Id)) p.Length = l;
+            if (e.DiaMm is double d && d > 0) p.DiaMm = d;
+            if (e.Rough is double r && r > 0) p.Rough = r;
+            if (e.Loss is double k) p.Loss = k;
+            if (e.Status.Length > 0) p.Status = e.Status;
+        }
+        foreach (var (id, e) in Pipes) if (!seen.Contains(id) && !e.IsEmpty) lost.Add(id);
+        return lost;
+    }
 }
 
 /// <summary>검사에서 나온 것 하나.</summary>
@@ -60,6 +133,24 @@ public sealed class HydroOptions
     public double DemandMultiplier { get; set; } = 1;
     public int Trials { get; set; } = 100;
     public double Accuracy { get; set; } = 0.0001;
+    /// <summary>흐름 단위(Flow Units) — 미터계만: LPS · LPM · MLD · CMH · CMD. 압력 m · 길이 m · 관경 mm.</summary>
+    public string FlowUnits { get; set; } = "LPS";
+    public double SpecificGravity { get; set; } = 1;
+    public double Viscosity { get; set; } = 1;
+    /// <summary>풀리지 않을 때(If Unbalanced): Stop · Continue.</summary>
+    public string Unbalanced { get; set; } = "Continue";
+    /// <summary>수요 모형(Demand Model): DDA(수요 고정) · PDA(압력에 따라 수요가 줄어듦).</summary>
+    public string DemandModel { get; set; } = "DDA";
+    public double MinPressure { get; set; }
+    public double RequiredPressure { get; set; } = 0.1;
+    public double PressureExponent { get; set; } = 0.5;
+    public double HeadError { get; set; }
+    public double FlowChange { get; set; }
+
+    public static readonly string[] Units = { "LPS", "LPM", "MLD", "CMH", "CMD" };
+    public static string UnitName(string u) => Array.IndexOf(Units, u) >= 0 ? u : "LPS";
+    /// <summary>1 L/s 가 그 단위로 얼마인가.</summary>
+    public static double PerLps(string u) => UnitName(u) switch { "LPM" => 60, "MLD" => 0.0864, "CMH" => 3.6, "CMD" => 86.4, _ => 1 };
     /// <summary>관의 조도를 한꺼번에 바꿀 값(0 = 관마다의 값 그대로). H-W 는 C · D-W 는 mm · C-M 은 n.</summary>
     public double RoughAll { get; set; }
 }
@@ -122,16 +213,25 @@ public sealed class HydroNet
         var sb = new System.Text.StringBuilder();
         sb.AppendLine("[TITLE]").AppendLine("DH Pipe").AppendLine();
         sb.AppendLine("[JUNCTIONS]");
-        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Junction)) sb.AppendLine($"{n.Id}\t{F(n.Elev)}\t{F(n.Demand)}");
+        // 수요는 안에서 늘 L/s 로 들고, 고른 흐름 단위(Flow Units)로 바꿔 쓴다 — 결과의 유량 · 수요도 그 단위로 돌아온다
+        double qf = HydroOptions.PerLps(Options.FlowUnits);
+        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Junction)) sb.AppendLine($"{n.Id}\t{F(n.Elev)}\t{F(n.Demand * qf)}");
         sb.AppendLine().AppendLine("[RESERVOIRS]");
         foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir)) sb.AppendLine($"{n.Id}\t{F(n.Head)}");
         sb.AppendLine().AppendLine("[PIPES]");
-        foreach (var p in Pipes) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(Options.RoughAll > 0 ? Options.RoughAll : p.Rough)}\t0\tOpen");
+        foreach (var p in Pipes) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(Options.RoughAll > 0 ? Options.RoughAll : p.Rough)}\t{F(Math.Max(0, p.Loss))}\t{(p.Status is "Closed" or "CV" ? p.Status : "Open")}");
         sb.AppendLine().AppendLine("[COORDINATES]");
         foreach (var n in Nodes) sb.AppendLine($"{n.Id}\t{F(n.X)}\t{F(n.Y)}");
         string hl = Options.Headloss is "D-W" or "C-M" ? Options.Headloss : "H-W";
-        sb.AppendLine().AppendLine("[OPTIONS]").AppendLine("Units\tLPS").AppendLine("Headloss\t" + hl).AppendLine("Trials\t" + Math.Clamp(Options.Trials, 1, 10000))
-            .AppendLine("Accuracy\t" + F(Math.Clamp(Options.Accuracy, 1e-8, 0.1))).AppendLine("Demand Multiplier\t" + F(Options.DemandMultiplier > 0 ? Options.DemandMultiplier : 1));
+        sb.AppendLine().AppendLine("[OPTIONS]").AppendLine("Units\t" + HydroOptions.UnitName(Options.FlowUnits)).AppendLine("Headloss\t" + hl).AppendLine("Trials\t" + Math.Clamp(Options.Trials, 1, 10000))
+            .AppendLine("Accuracy\t" + F(Math.Clamp(Options.Accuracy, 1e-8, 0.1))).AppendLine("Demand Multiplier\t" + F(Options.DemandMultiplier > 0 ? Options.DemandMultiplier : 1))
+            .AppendLine("Specific Gravity\t" + F(Options.SpecificGravity > 0 ? Options.SpecificGravity : 1)).AppendLine("Viscosity\t" + F(Options.Viscosity > 0 ? Options.Viscosity : 1))
+            .AppendLine("Unbalanced\t" + (Options.Unbalanced == "Stop" ? "Stop" : "Continue 10"))
+            .AppendLine("Demand Model\t" + (Options.DemandModel == "PDA" ? "PDA" : "DDA"));
+        if (Options.DemandModel == "PDA")
+            sb.AppendLine("Minimum Pressure\t" + F(Options.MinPressure)).AppendLine("Required Pressure\t" + F(Math.Max(Options.RequiredPressure, Options.MinPressure + 0.1))).AppendLine("Pressure Exponent\t" + F(Options.PressureExponent > 0 ? Options.PressureExponent : 0.5));
+        if (Options.HeadError > 0) sb.AppendLine("HEADERROR\t" + F(Options.HeadError));
+        if (Options.FlowChange > 0) sb.AppendLine("FLOWCHANGE\t" + F(Options.FlowChange));
         sb.AppendLine().AppendLine("[TIMES]").AppendLine("Duration\t0");
         sb.AppendLine().AppendLine("[END]");
         return sb.ToString();

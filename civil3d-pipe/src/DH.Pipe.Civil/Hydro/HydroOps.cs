@@ -40,6 +40,33 @@ internal sealed class HydroProject
     public int NextUid { get; set; } = 1;
     public NodeBook Book { get; set; } = new();
 
+    // ── EPANET 모드
+    /// <summary>EPANET 모드에서 넣은 값(이름으로 기억 — 관망을 다시 만들 때마다 덮어쓴다).</summary>
+    public HydroEdits Edits { get; set; } = new();
+    /// <summary>관에 안 붙은 절점(먼저 찍어 둔 절점)의 자리.</summary>
+    public List<P2> Loose { get; set; } = new();
+    /// <summary>지도 보기(Browser › Map): 절점 · 관을 무엇으로 색칠하나.</summary>
+    public string NodeView { get; set; } = "No View";
+    public string LinkView { get; set; } = "No View";
+    /// <summary>범례 구간(경계 4개) — «N:Pressure» · «L:Flow» 같은 이름으로. 없으면 처음 값.</summary>
+    public Dictionary<string, double[]> Legends { get; set; } = new();
+
+    /// <summary>
+    /// 범례의 처음 구간 — EPANET 의 처음 값(DefIntervals). 관경 · 조도 · 길이만 미터계에 맞게 바꿨다(EPANET 의 6 / 12 / 24 / 36 은 인치).
+    /// </summary>
+    public static double[] DefaultLegend(bool node, string view) => (node, view) switch
+    {
+        (false, "Length") => new[] { 100.0, 500, 1000, 5000 },
+        (false, "Diameter") => new[] { 150.0, 300, 600, 900 },
+        (false, "Roughness") => new[] { 50.0, 75, 100, 125 },
+        (false, "Velocity") => new[] { 0.01, 0.1, 1.0, 2.0 },
+        (false, "Unit Headloss") => new[] { 0.025, 0.05, 0.075, 0.1 },
+        _ => new[] { 25.0, 50, 75, 100 },
+    };
+
+    public double[] LegendOf(bool node, string view)
+        => Legends.TryGetValue((node ? "N:" : "L:") + view, out var b) && b.Length == 4 ? b : DefaultLegend(node, view);
+
     /// <summary>저장된 자료(기존 관 · 계량기 · 도로 · 공급 점)만 — 신설 노선은 넣지 않는다. 자동 보정은 이것에만 한다.</summary>
     public RawNet ToRaw()
     {

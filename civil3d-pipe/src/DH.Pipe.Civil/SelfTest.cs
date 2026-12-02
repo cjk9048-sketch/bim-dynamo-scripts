@@ -1135,6 +1135,43 @@ public sealed class SelfTest
             Check("⑭ 모드를 끄면 관망 객체 0개 — 레이어가 잠겨 있어도", left == 0, $"남은 객체 {left} · 지우기 {tErase} ms");
         });
 
+        // EPANET 모드 1b: 켜기 → 관 · 배수지 → 값 넣기 → 실제 EPANET 엔진으로 해석 → 색칠 → INP → 끄면 0개
+        Step("⑮ EPANET 모드", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            EpaMode.On(doc);
+            var st = EpaMode.Of(doc)!;
+            st.P.Pipes.Clear(); st.P.Meters.Clear(); st.P.Sources.Clear(); st.P.Loose.Clear(); st.P.Edits = new(); st.P.IncludeRoutes = false;
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(1000, 1000), Q(1100, 1000) }, DiaMm = 200, Rough = 100 });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(1100, 1000), Q(1200, 1000) }, DiaMm = 150, Rough = 100 });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(1100, 1000), Q(1100, 1080) }, DiaMm = 100, Rough = 100 });
+            st.P.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(1000, 1000), Head = 50, Label = "Reservoir1" });
+            st.P.Loose.Add(Q(1300, 1040));                       // 먼저 찍어 둔 절점(관 없음)
+            EpaMode.Rebuild(doc, st);
+            string IdAt(double x, double y) => st.Built!.Net.Nodes.Single(n => Math.Abs(n.X - x) < 1e-6 && Math.Abs(n.Y - y) < 1e-6).Id;
+            string a = IdAt(1200, 1000), b = IdAt(1100, 1080);
+            st.P.Edits.Nodes[a] = new() { Demand = 5, Elev = 10 };
+            st.P.Edits.Nodes[b] = new() { Demand = 2, Elev = 12 };
+            string msg = EpaMode.Run(doc, st);
+            double pa = st.Res != null && st.Res.Nodes.TryGetValue(a, out var oa) ? oa.Pressure : double.NaN, pb = st.Res != null && st.Res.Nodes.TryGetValue(b, out var ob) ? ob.Pressure : double.NaN;
+            Check("⑮ 켜기 → 넣은 값(수요 · 표고)으로 EPANET 해석", st.Status == "Run was successful." && pa > 30 && pa < 40 && pb > 30 && pb < 38,
+                $"{st.Status} · 압력 {a} {pa:0.00} m · {b} {pb:0.00} m · {msg.Replace("\n", " / ")}");
+            // 넣은 값은 관을 더해도 제 절점에 남는다(이름이 안 흔들림)
+            st.P.Pipes.Insert(0, new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(1200, 1000), Q(1300, 1040) }, DiaMm = 100, Rough = 100 });
+            EpaMode.Rebuild(doc, st);
+            var na = st.Built!.Net.Node(a);
+            Check("⑮ 관을 더해도 넣은 값이 제 절점에", na != null && Math.Abs(na.X - 1200) < 1e-6 && Math.Abs(na.Demand - 5) < 1e-9 && Math.Abs(na.Elev - 10) < 1e-9 && st.LooseIds.Count == 0 && st.Lost.Count == 0,
+                $"{a} 자리 {(na == null ? "없음" : $"{na.X:0},{na.Y:0}")} · 수요 {na?.Demand} · 따로 선 절점 {st.LooseIds.Count} · 주인 잃은 값 {st.Lost.Count}");
+            st.P.NodeView = "Pressure"; st.P.LinkView = "Velocity";
+            EpaMode.Run(doc, st);
+            int objs = CountOnLayerPrefix(db, "DHP-EPA-");
+            string inp = EpaMode.Inp(doc, st);
+            Check("⑮ 모형에 관망도 · INP 생성", objs == 9 && inp.Contains("[PIPES]") && inp.Contains("[RESERVOIRS]") && inp.Contains("Units\tLPS"), $"객체 {objs}(관 4 + 절점 5) · INP {inp.Length}자");
+            EpaMode.Off(doc);
+            Check("⑮ 끄면 관망 객체 0개 · 자료는 도면에 남음", CountOnLayerPrefix(db, "DHP-EPA-") == 0 && EpaMode.Of(doc) == null && HydroOps.Load(db).Pipes.Count == 4 && HydroOps.Load(db).Edits.Nodes.Count == 2,
+                $"남은 객체 {CountOnLayerPrefix(db, "DHP-EPA-")} · 저장된 관 {HydroOps.Load(db).Pipes.Count} · 넣은 값 {HydroOps.Load(db).Edits.Nodes.Count}");
+        });
+
         Finish(dir);
     }
 

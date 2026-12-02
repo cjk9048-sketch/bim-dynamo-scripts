@@ -420,6 +420,22 @@ public static class NetRepair
         return true;
     }
 
+    /// <summary>그 점에서 가장 가까운 관(반경 안) — 없으면 Index −1. EPANET 모드에서 찍은 점을 관에 붙일 때 쓴다.</summary>
+    public static (int Index, P2 Q, double D) Nearest(RawNet net, P2 at, double radius)
+    {
+        int best = -1; double bd = radius; P2 bq = at;
+        for (int i = 0; i < net.Pipes.Count; i++)
+        {
+            if (net.Pipes[i].Pts.Count < 2) continue;
+            var pr = Project(net.Pipes[i], at);
+            if (pr.D <= bd) { bd = pr.D; best = i; bq = pr.Q; }
+        }
+        return (best, bq, bd);
+    }
+
+    /// <summary>관을 그 점에서 둘로 나눈다(끝 곁이면 안 나눔). 앞 토막이 원래 번호 · 뒤 토막이 새 번호.</summary>
+    public static bool SplitAt(RawNet net, int index, P2 at, double tol) => Split(net, index, at, tol);
+
     // ───────────────────────────────────────── 자동 보정
     /// <summary>고른 종류를 고친다. 돌려줌 = 종류마다 고친 수.</summary>
     public static Dictionary<NetCheck, int> Fix(RawNet net, RepairOptions o, IEnumerable<NetCheck>? kinds = null)
