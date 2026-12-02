@@ -509,10 +509,8 @@ internal sealed class PipePanel : UserControl
         HookDemo(_joint, "joint");
         if (!PipeStage.BendInPlan) b3b.Children.Add(Row(Lab("주철관 이음"), _joint));
         b3b.Children.Add(_pBendState);
-        b3b.Children.Add(Btns(
-            A("각 맞춤", "DHPIPEBENDFIX", "고른 곡관을 규격 각에 맞춤 — 수직곡관: PVI 높이를 조금 옮김 · 수평곡관: 굽은 점을 조금 옮김(시점 · 종점은 그대로)", () => SelBendArgs("M"), null, demo: "pvi"),
-            A("단관 넣어 둘로", "DHPIPEBENDFIX", "고른 수평곡관을 곡관 + 단관 + 곡관으로 나눔", () => SelBendArgs("S"), null, demo: "blabel")));
-        b3b.Children.Add(Btns(A("곡관 라벨 다시 그리기", "DHPIPEPROFMARKS", "종단뷰의 수평 · 수직곡관 지시선 라벨을 다시 그림 — 평소에는 PVI · 노선을 고치면 저절로 바뀜", null, null, demo: "blabel")));
+        // ★[JACK 1202 «목록의 줄을 누르면 그 아래에 [각 맞춤] · [단관 포함 분리]가 바로 나오게 · 아래의 단추 셋은 없앰»]
+        //   [곡관 라벨 다시 그리기]도 뺀다 — 라벨은 PVI · 노선을 고치면 저절로 다시 그려진다(명령 DHPIPEPROFMARKS 는 남아 있다)
         var bendCard3 = Card("② 곡관 — 수평 · 수직", b3b);
         HookDemo(bendCard3, "pvi", only: _pBends);
         Add(3, bendCard3);
@@ -761,9 +759,43 @@ internal sealed class PipePanel : UserControl
         box.MouseLeftButtonUp += (_, _) =>
         {
             _selBendSta = row.Sta; _selBendVertical = row.Vertical;
+            // 누른 그 자리에서 바로 다시 그린다(단추가 줄 아래에 바로 나온다) — 도면 이동은 그 뒤에
+            _pBends.Children.Clear();
+            foreach (var r in _bendRows) _pBends.Children.Add(ProfBendView(r));
             Send("DHPIPEBENDGO", D(("sta", row.Sta.ToString("0.###", CultureInfo.InvariantCulture)), ("v", row.Vertical ? "Y" : "N")));
         };
-        return box;
+        if (!sel) return box;
+        // 고른 줄 아래: [각 맞춤] · [단관 포함 분리](수평곡관이고 조정이 필요할 때만 눌림)
+        Button Act(string text, string tip, string mode, bool enabled)
+        {
+            var b = new Button
+            {
+                Content = text, Height = 28, Padding = new Thickness(12, 0, 12, 0), Margin = new Thickness(0, 0, 6, 0), FontSize = 12, IsEnabled = enabled,
+                ToolTip = tip, Opacity = enabled ? 1 : 0.45,
+            };
+            ToolTipService.SetShowOnDisabled(b, true);
+            b.Click += (_, _) => Send("DHPIPEBENDFIX", SelBendArgs(mode));
+            return b;
+        }
+        bool canSplit = !row.Vertical && !row.Ok;
+        var acts = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(26, 0, 4, 8) };
+        acts.Children.Add(Act("각 맞춤", row.Ok ? "이미 정상(이음 허용각 안) — 맞출 것이 없음"
+            : row.Vertical ? "이 수직곡관을 규격 각에 맞춤 — PVI 높이를 조금 옮김" : "이 수평곡관을 규격 각에 맞춤 — 굽은 점을 조금 옮김(시점 · 종점은 그대로)", "M", !row.Ok));
+        acts.Children.Add(Act("단관 포함 분리", canSplit ? "이 수평곡관을 곡관 + 단관 + 곡관으로 나눔" : row.Vertical ? "수직곡관은 해당 없음(수평곡관만 나눔)" : "이미 정상 — 나눌 필요 없음", "S", canSplit));
+        var wrap = new StackPanel();
+        wrap.Children.Add(box);
+        wrap.Children.Add(acts);
+        return wrap;
+    }
+
+    private List<ProfBendRow> _bendRows = new();
+
+    /// <summary>화면 밖 그리기 · 시험용 — 곡관 목록의 한 줄을 고른 모습으로.</summary>
+    internal void PickBend(double sta, bool vertical)
+    {
+        _selBendSta = sta; _selBendVertical = vertical;
+        _pBends.Children.Clear();
+        foreach (var r in _bendRows) _pBends.Children.Add(ProfBendView(r));
     }
 
     private Dictionary<string, string> SelBendArgs(string mode) => double.IsNaN(_selBendSta)
@@ -1508,9 +1540,10 @@ internal sealed class PipePanel : UserControl
             //   줄 = ● 초록(정상 — 남는 각이 이음 허용 안) / 주황(조정 필요) · 누르면 그 곡관으로 화면 이동 + 고름
             if (d.ProfBendRows.Count > 0)
             {
+                _bendRows = d.ProfBendRows;
                 foreach (var row in d.ProfBendRows) _pBends.Children.Add(ProfBendView(row));
                 int bad = d.ProfBendRows.Count(r => !r.Ok);
-                _pBendState.Text = bad == 0 ? "모두 정상(이음 허용각 안)" : $"조정 필요 {bad}곳 — 줄을 누른 뒤 [각 맞춤]";
+                _pBendState.Text = bad == 0 ? "모두 정상(이음 허용각 안)" : $"조정 필요 {bad}곳 — 줄을 누르면 단추가 나옴";
                 _pBendState.Foreground = bad == 0 ? Brushes.SeaGreen : Brushes.DarkOrange;
             }
             else foreach (string line in d.ProfBends)

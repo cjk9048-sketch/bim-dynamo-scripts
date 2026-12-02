@@ -80,6 +80,10 @@ internal static class Program
         profWin.Fill(d);
         profWin.DemoAt("blabel", 4.2);
         Shot(profWin, PipePanel.PanelWidth, null, Path.Combine(outDir, "win_prof.png"));
+        profWin.PickBend(70, false);        // 조정이 필요한 수평곡관을 고른 모습
+        Shot(profWin, PipePanel.PanelWidth, null, Path.Combine(outDir, "win_prof_pick.png"));
+        profWin.PickBend(50, true);         // 정상인 수직곡관을 고른 모습
+        Shot(profWin, PipePanel.PanelWidth, null, Path.Combine(outDir, "win_prof_pick2.png"));
         var groundWin = new PipePanel(0);
         groundWin.Fill(d);
         groundWin.DemoAt("ground", 3.4);
