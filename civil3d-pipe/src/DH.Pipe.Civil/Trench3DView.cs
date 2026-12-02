@@ -195,63 +195,133 @@ internal sealed class Trench3DView : Grid
         }
     }
 
-    // ---------------------------------------------------------------- 질감(그려서 만든다 — 딸린 그림 파일 없음)
-    private static ImageBrush? _soil, _sand, _steel;
+    // ---------------------------------------------------------------- 재질(에어로사이트의 셰이더 식을 그대로 옮겨 질감으로 굽는다)
+    //   에어로사이트(map3d.js TFS)는 터파기 벽 · 바닥 · 강재 · 나무를 그림 파일이 아니라 잡음 식으로 그린다.
+    //   WPF 3D 에는 사용자 셰이더가 없으므로, 같은 식을 3.2 m 짜리 이어 붙는 질감(512 점)으로 한 번 구워 쓴다.
+    private const double TexM = 3.2;
+    private const int TexPx = 512;
 
-    private static ImageBrush Tile(Action<DrawingContext, Random> paint, int seed)
+    private static double Hash(int x, int y, int z)
     {
-        const int S = 256;
-        var dv = new DrawingVisual();
-        using (var dc = dv.RenderOpen()) paint(dc, new Random(seed));
-        var bmp = new RenderTargetBitmap(S, S, 96, 96, PixelFormats.Pbgra32);
-        bmp.Render(dv);
-        bmp.Freeze();
-        var b = new ImageBrush(bmp) { TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, 1, 1), Stretch = Stretch.Fill };
-        b.Freeze();
-        return b;
+        unchecked
+        {
+            uint h = (uint)x * 374761393u + (uint)y * 668265263u + (uint)z * 2147483647u;
+            h = (h ^ (h >> 13)) * 1274126177u;
+            h ^= h >> 16;
+            return (h & 0xFFFFFF) / 16777215.0;
+        }
     }
 
-    /// <summary>흙벽: 갈색 바탕 + 비스듬한 결(파낸 자국) + 잔 알갱이.</summary>
-    private static ImageBrush Soil => _soil ??= Tile((dc, rnd) =>
+    /// <summary>값 잡음(가로 · 세로로 nx · nz 칸마다 되풀이 → 질감이 이어 붙는다).</summary>
+    private static double Vn(double x, double y, double z, int nx, int nz)
     {
-        dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0x8E, 0x5C, 0x34), Color.FromRgb(0x74, 0x47, 0x24), 90), null, new Rect(0, 0, 256, 256));
-        // 결은 성기고 옅게(촘촘하고 진하면 멀리서 물결 무늬가 진다)
-        var dark = new Pen(new SolidColorBrush(Color.FromArgb(0x4C, 0x4A, 0x2A, 0x12)), 3.0);
-        var lite = new Pen(new SolidColorBrush(Color.FromArgb(0x26, 0xC0, 0x8A, 0x55)), 1.6);
-        for (int k = -256; k < 512; k += 32)
-        {
-            dc.DrawLine(dark, new Point(k, 0), new Point(k + 256, 256));
-            dc.DrawLine(lite, new Point(k + 5, 0), new Point(k + 5 + 256, 256));
-        }
-        for (int i = 0; i < 420; i++)
-        {
-            double x = rnd.NextDouble() * 256, y = rnd.NextDouble() * 256, r = 0.6 + rnd.NextDouble() * 1.6;
-            byte a = (byte)(40 + rnd.Next(70));
-            dc.DrawEllipse(new SolidColorBrush(rnd.Next(2) == 0 ? Color.FromArgb(a, 0x3C, 0x22, 0x10) : Color.FromArgb(a, 0xC8, 0x98, 0x64)), null, new Point(x, y), r, r);
-        }
-    }, 11);
+        double fx = Math.Floor(x), fy = Math.Floor(y), fz = Math.Floor(z);
+        int ix = (int)fx, iy = (int)fy, iz = (int)fz;
+        double tx = x - fx, ty = y - fy, tz = z - fz;
+        tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty); tz = tz * tz * (3 - 2 * tz);
+        int W(int v, int n) => n <= 0 ? v : ((v % n) + n) % n;
+        double H(int a, int b, int c) => Hash(W(ix + a, nx), iy + b, W(iz + c, nz));
+        double a0 = H(0, 0, 0) + (H(1, 0, 0) - H(0, 0, 0)) * tx, b0 = H(0, 1, 0) + (H(1, 1, 0) - H(0, 1, 0)) * tx;
+        double c0 = H(0, 0, 1) + (H(1, 0, 1) - H(0, 0, 1)) * tx, d0 = H(0, 1, 1) + (H(1, 1, 1) - H(0, 1, 1)) * tx;
+        double lo = a0 + (b0 - a0) * ty, hi = c0 + (d0 - c0) * ty;
+        return lo + (hi - lo) * tz;
+    }
 
-    /// <summary>모래 바닥(관 기초).</summary>
-    private static ImageBrush Sand => _sand ??= Tile((dc, rnd) =>
+    /// <summary>눈 크기 l(m)의 잡음 — 질감 한 장(TexM)에 정수 칸이 들어가게 l 을 조금 맞춘다.</summary>
+    private static double Nz(double u, double z, double l, double s)
     {
-        dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0xCF, 0xAE, 0x74)), null, new Rect(0, 0, 256, 256));
-        for (int i = 0; i < 900; i++)
-        {
-            double x = rnd.NextDouble() * 256, y = rnd.NextDouble() * 256, r = 0.5 + rnd.NextDouble() * 1.1;
-            byte a = (byte)(50 + rnd.Next(80));
-            dc.DrawEllipse(new SolidColorBrush(rnd.Next(2) == 0 ? Color.FromArgb(a, 0x8A, 0x6A, 0x38) : Color.FromArgb(a, 0xF2, 0xDE, 0xB0)), null, new Point(x, y), r, r);
-        }
-    }, 23);
+        int n = Math.Max(1, (int)Math.Round(TexM / l));
+        double k = n / TexM;
+        return Vn(u * k + s, s, z * k + s, n, n);
+    }
 
-    /// <summary>강재 판(흙막이): 밝은 회색 + 세로 이음 + 옅은 가로 골.</summary>
-    private static ImageBrush Steel => _steel ??= Tile((dc, rnd) =>
+    private static double Nz3(double u, double z, double lu, double lz, double s)
     {
-        dc.DrawRectangle(new LinearGradientBrush(Color.FromRgb(0xB9, 0xC1, 0xC9), Color.FromRgb(0x9C, 0xA6, 0xB0), 0), null, new Rect(0, 0, 256, 256));
-        dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x6A, 0x74, 0x7E)), null, new Rect(0, 0, 5, 256));
-        dc.DrawRectangle(new SolidColorBrush(Color.FromArgb(0x90, 0xE4, 0xEA, 0xF0)), null, new Rect(5, 0, 3, 256));
-        var rib = new Pen(new SolidColorBrush(Color.FromArgb(0x38, 0x50, 0x5A, 0x64)), 1.5);
-        for (int y = 32; y < 256; y += 64) dc.DrawLine(rib, new Point(0, y), new Point(256, y));
-    }, 31);
+        int nu = Math.Max(1, (int)Math.Round(TexM / lu)), nzz = Math.Max(1, (int)Math.Round(TexM / lz));
+        return Vn(u * nu / TexM + s, s, z * nzz / TexM + s, nu, nzz);
+    }
+
+    private static double Smooth(double a, double b, double x) { double t = Math.Clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); }
+    private static (double, double, double) Mix((double, double, double) a, (double, double, double) b, double t) => (a.Item1 + (b.Item1 - a.Item1) * t, a.Item2 + (b.Item2 - a.Item2) * t, a.Item3 + (b.Item3 - a.Item3) * t);
+    private static (double, double, double) Mul((double, double, double) a, double k) => (a.Item1 * k, a.Item2 * k, a.Item3 * k);
+
+    // 바탕 색(map3d.js): TR_PAV · TR_SOIL · TR_FLOOR · SH_PANEL · SH_YEL · SH_HP · SH_SHEET · SH_WOOD
+    private static readonly (double, double, double) ColPav = (0.40, 0.40, 0.42), ColSoil = (0.47, 0.33, 0.21), ColFloor = (0.80, 0.72, 0.56),
+        ColPanel = (0.56, 0.60, 0.64), ColYel = (0.88, 0.66, 0.13), ColHp = (0.34, 0.34, 0.35), ColSheet = (0.36, 0.35, 0.33), ColWood = (0.52, 0.37, 0.22);
+
+    /// <summary>흙벽 — wall(): 덩어리 · 알갱이 잡음 + 버킷 이빨 자국(0.16 m 간격의 세로 홈) + 박힌 돌 + 어두운 점.</summary>
+    private static (double, double, double) FxWall(double u, double z)
+    {
+        var b = ColSoil;
+        double c1 = Nz(u, z, 0.22, 3.1), c2 = Nz(u, z, 0.07, 7.7), g1 = Nz(u, z, 0.022, 1.3), g2 = Nz(u, z, 0.008, 5.9);
+        double t = 1.0 + 0.6 * (c1 * 0.55 + c2 * 0.45 - 0.5) + 0.3 * (g1 - 0.5) + 0.22 * (g2 - 0.5);
+        int ps = (int)Math.Floor(u / 0.64), band = (int)Math.Floor(z / 0.8);
+        double off = Hash(ps % 5, band % 4, 17);
+        double q = u / 0.16 + off * 4.0 + 0.3 * Math.Sin(z * (2 * Math.PI / 1.6) + off * 6.283);
+        double gr = Math.Abs(q - Math.Floor(q) - 0.5) * 2.0;
+        double k = Smooth(0.3, 0.5, Vn((ps % 5) * 1.7 + off, 3.0, z * 2.5, 0, 8));
+        t *= 1.0 - k * (0.36 * (1.0 - Smooth(0.0, 0.3, gr)) - 0.1 * Smooth(0.55, 0.95, gr));
+        var c = Mix(Mul(b, t), Mul((0.5, 0.48, 0.45), 0.8 + 0.4 * g2), Smooth(0.8, 0.86, Nz(u, z, 0.05, 17.0)) * 0.6);
+        return Mul(c, 1.0 - 0.3 * (1.0 - Smooth(0.06, 0.1, Nz(u, z, 0.016, 23.0))));
+    }
+
+    /// <summary>포장 단면 — asph(): 잔 골재 + 밝은 골재 · 어두운 틈.</summary>
+    private static (double, double, double) FxAsph(double u, double z)
+    {
+        var b = ColPav;
+        var c = Mul(b, 1.15 + 0.34 * (Nz(u, z, 0.018, 1.7) - 0.5) + 0.26 * (Nz(u, z, 0.008, 3.9) - 0.5) + 0.1 * (Nz(u, z, 0.12, 2.9) - 0.5));
+        c = Mix(c, Mul(b, 1.55), Smooth(0.7, 0.76, Nz(u, z, 0.03, 5.3)) * 0.6);
+        return Mix(c, Mul(b, 0.6), Smooth(0.74, 0.8, Nz(u, z, 0.022, 7.1)) * 0.5);
+    }
+
+    /// <summary>바닥(모래) — flr().</summary>
+    private static (double, double, double) FxFloor(double u, double z)
+    {
+        double m1 = Nz(u, z, 0.4, 8.8), m2 = Nz(u, z, 0.012, 2.2), m3 = Nz(u, z, 0.005, 4.4);
+        var c = Mul(ColFloor, 1.0 + 0.1 * (m1 - 0.5) + 0.12 * (m2 - 0.5) + 0.1 * (m3 - 0.5));
+        return Mix(c, Mul((0.6, 0.57, 0.52), 0.85 + 0.3 * m3), Smooth(0.86, 0.9, Nz(u, z, 0.03, 13.0)) * 0.5);
+    }
+
+    /// <summary>강재 — steel(b, r): 옅은 얼룩 + 녹(r 이 클수록 많이) + 세로로 흐른 녹물.</summary>
+    private static Func<double, double, (double, double, double)> FxSteel((double, double, double) b, double r) => (u, z) =>
+    {
+        var c = Mul(b, 1.0 + 0.1 * (Nz(u, z, 0.05, 1.9) - 0.5) + 0.08 * (Nz3(u, z, 0.6, 0.03, 3.3) - 0.5));
+        double rs = Smooth(0.5, 0.72, Nz(u, z, 0.3, 6.1) * 0.6 + Nz(u, z, 0.06, 2.4) * 0.4) * r;
+        double st = Smooth(0.55, 0.8, Nz3(u, z, 0.05, 1.2, 9.4)) * r;
+        return Mix(c, Mul((0.4, 0.22, 0.11), 0.75 + 0.5 * Nz(u, z, 0.02, 8.3)), Math.Clamp(rs + 0.5 * st, 0.0, 0.85));
+    };
+
+    /// <summary>토류판(나무) — wood(): 0.2 m 널 · 널마다 다른 밝기 · 결 · 옹이 · 널 사이 틈.</summary>
+    private static (double, double, double) FxWood(double u, double z)
+    {
+        double f = z / 0.2 - Math.Floor(z / 0.2), tn = 0.84 + 0.3 * Hash((int)Math.Floor(z / 0.2) % 16, 7, 5);
+        var c = Mul(ColWood, tn * (0.86 + 0.28 * Nz3(u, z, 0.9, 0.02, 4.1)));
+        c = Mul(c, 1.0 - 0.35 * Smooth(0.86, 0.9, Nz(u, z, 0.05, 12.0)));
+        double gap = 1.0 - Smooth(0.0, 0.05, Math.Min(f, 1.0 - f));
+        return Mul(c, 1.0 - 0.6 * gap);
+    }
+
+    private static readonly Dictionary<string, ImageBrush> Baked = new();
+
+    private static ImageBrush Bake(string key, Func<double, double, (double, double, double)> fx, double gain = 1.0)
+    {
+        if (Baked.TryGetValue(key, out var hit)) return hit;
+        var px = new byte[TexPx * TexPx * 4];
+        System.Threading.Tasks.Parallel.For(0, TexPx, y =>
+        {
+            for (int x = 0; x < TexPx; x++)
+            {
+                var (r, g, b) = fx((x + 0.5) * TexM / TexPx, (y + 0.5) * TexM / TexPx);
+                int i = (y * TexPx + x) * 4;
+                px[i] = (byte)Math.Clamp(b * gain * 255, 0, 255); px[i + 1] = (byte)Math.Clamp(g * gain * 255, 0, 255); px[i + 2] = (byte)Math.Clamp(r * gain * 255, 0, 255); px[i + 3] = 255;
+            }
+        });
+        var bmp = BitmapSource.Create(TexPx, TexPx, 96, 96, PixelFormats.Bgr32, null, px, TexPx * 4);
+        bmp.Freeze();
+        var brush = new ImageBrush(bmp) { TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute, Viewport = new Rect(0, 0, 1, 1), Stretch = Stretch.Fill };
+        brush.Freeze();
+        return Baked[key] = brush;
+    }
 
     // ---------------------------------------------------------------- 그림 만들기
     private Point3D L(TrenchSlice s, double off, double z) => new(s.X + s.Rx * off - _ox, s.Y + s.Ry * off - _oy, z - _oz);
@@ -265,8 +335,8 @@ internal sealed class Trench3DView : Grid
         m.TriangleIndices.Add(i); m.TriangleIndices.Add(i + 2); m.TriangleIndices.Add(i + 3);
     }
 
-    /// <summary>둥근 관 한 토막(매끈하게 보이게 둘레 방향의 법선을 준다).</summary>
-    private static void Tube(MeshGeometry3D m, Point3D a, Point3D b, double r, int sides = 20, bool caps = false)
+    /// <summary>둥근 관 한 토막(끝 반지름이 달라도 됨 · 매끈하게 보이게 둘레 방향의 법선을 준다).</summary>
+    private static void Tube(MeshGeometry3D m, Point3D a, Point3D b, double ra, double rb, int sides = 24, bool caps = false)
     {
         var d = b - a;
         if (d.Length < 1e-6) return;
@@ -278,8 +348,8 @@ internal sealed class Trench3DView : Grid
         {
             double t = 2 * Math.PI * k / sides;
             var n = u * Math.Cos(t) + v * Math.Sin(t);
-            m.Positions.Add(a + n * r); m.Normals.Add(n);
-            m.Positions.Add(b + n * r); m.Normals.Add(n);
+            m.Positions.Add(a + n * ra); m.Normals.Add(n);
+            m.Positions.Add(b + n * rb); m.Normals.Add(n);
         }
         for (int k = 0; k < sides; k++)
         {
@@ -288,23 +358,13 @@ internal sealed class Trench3DView : Grid
             m.TriangleIndices.Add(p + 1); m.TriangleIndices.Add(p + 2); m.TriangleIndices.Add(p + 3);
         }
         if (!caps) return;
-        foreach (var (c, nrm) in new[] { (a, -d), (b, d) })
+        foreach (var (c, nrm, r) in new[] { (a, -d, ra), (b, d, rb) })
         {
             int ci = m.Positions.Count;
             m.Positions.Add(c); m.Normals.Add(nrm);
             for (int k = 0; k <= sides; k++) { double t = 2 * Math.PI * k / sides; m.Positions.Add(c + (u * Math.Cos(t) + v * Math.Sin(t)) * r); m.Normals.Add(nrm); }
             for (int k = 0; k < sides; k++) { m.TriangleIndices.Add(ci); m.TriangleIndices.Add(ci + 1 + k); m.TriangleIndices.Add(ci + 2 + k); }
         }
-    }
-
-    /// <summary>네모 막대(버팀대): a → b 를 축으로, 옆 반폭 hs(side 방향) · 위아래 반폭 hz.</summary>
-    private static void Bar(MeshGeometry3D m, Point3D a, Point3D b, Vector3D side, double hs, double hz)
-    {
-        side.Normalize();
-        var s = side * hs; var z = new Vector3D(0, 0, hz);
-        Point3D a0 = a - s - z, a1 = a + s - z, a2 = a + s + z, a3 = a - s + z, b0 = b - s - z, b1 = b + s - z, b2 = b + s + z, b3 = b - s + z;
-        Quad(m, a0, a1, b1, b0); Quad(m, a1, a2, b2, b1); Quad(m, a2, a3, b3, b2); Quad(m, a3, a0, b0, b3);
-        Quad(m, a0, a3, a2, a1); Quad(m, b0, b1, b2, b3);
     }
 
     private Point Uv(Point3D p)
@@ -318,16 +378,81 @@ internal sealed class Trench3DView : Grid
 
     private sealed class SpanMesh
     {
-        public MeshGeometry3D Soil = new(), Sand = new(), Steel = new(), Rim = new(), Strut = new();
+        public MeshGeometry3D Soil = new(), Asph = new(), Sand = new(), SandEdge = new(), Panel = new(), Hp = new(), Sheet = new(), Yel = new(), Wood = new(), Rim = new();
     }
 
-    private static Material Lit(Brush b, Color? glow = null, double shine = 0)
+    private static Material Lit(Brush b, Color? glow = null, double shine = 0, byte gloss = 0x66)
     {
         var g = new MaterialGroup();
         g.Children.Add(new DiffuseMaterial(b));
-        if (shine > 0) g.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromRgb(0x9A, 0xA4, 0xAE)), shine));
+        if (shine > 0) g.Children.Add(new SpecularMaterial(new SolidColorBrush(Color.FromRgb(gloss, gloss, gloss)), shine));
         if (glow.HasValue) g.Children.Add(new EmissiveMaterial(new SolidColorBrush(glow.Value)));
         return g;
+    }
+
+    /// <summary>두 장 사이의 한 구덩이 토막 — 측점 비율 f(0~1)로 자리 · 벽 · 땅 · 바닥을 내어 준다(에어로사이트의 fOf · lin).</summary>
+    private sealed class Pair
+    {
+        public TrenchSlice A = null!, B = null!;
+        public double XlA, XrA, XlB, XrB, GlA, GrA, GlB, GrB, LowA, LowB;
+        public double Len => B.Sta - A.Sta;
+        public double F(double sta) => (sta - A.Sta) / Len;
+        /// <summary>벽 자리(side = −1 왼쪽 · +1 오른쪽).</summary>
+        public double Wall(double f, int side) => side < 0 ? XlA + (XlB - XlA) * f : XrA + (XrB - XrA) * f;
+        public double G(double f, int side) => side < 0 ? GlA + (GlB - GlA) * f : GrA + (GrB - GrA) * f;
+        public double Gmin(double f) => Math.Min(G(f, -1), G(f, 1));
+        public double Zs(double f) => LowA + (LowB - LowA) * f;
+    }
+
+    private Point3D At(Pair p, double f, double off, double z)
+    {
+        double x = p.A.X + (p.B.X - p.A.X) * f, y = p.A.Y + (p.B.Y - p.A.Y) * f;
+        double rx = p.A.Rx + (p.B.Rx - p.A.Rx) * f, ry = p.A.Ry + (p.B.Ry - p.A.Ry) * f, rl = Math.Sqrt(rx * rx + ry * ry);
+        if (rl > 1e-9) { rx /= rl; ry /= rl; }
+        return new Point3D(x + rx * off - _ox, y + ry * off - _oy, z - _oz);
+    }
+
+    /// <summary>
+    /// 벽에 붙는 상자(에어로사이트 wbox): 측점 f0~f1 · 벽면에서 안쪽으로 d0~d1(음수 = 벽 뒤 흙 속) · 높이 z0(f)~z1(f).
+    /// 질감은 (측점, 높이)로 편다.
+    /// </summary>
+    private void WBox(MeshGeometry3D m, Pair p, double f0, double f1, int side, double d0, double d1, Func<double, double> z0, Func<double, double> z1)
+    {
+        if (f1 - f0 < 1e-9) return;
+        Point3D C(double f, double d, double z) => At(p, f, p.Wall(f, side) - side * d, z);
+        double s0 = p.A.Sta + p.Len * f0, s1 = p.A.Sta + p.Len * f1;
+        Point T(double s, double z, double d) => new((s + d) / TexM, -z / TexM);
+        Point3D a0 = C(f0, d0, z0(f0)), a1 = C(f1, d0, z0(f1)), a2 = C(f1, d1, z0(f1)), a3 = C(f0, d1, z0(f0));
+        Point3D b0 = C(f0, d0, z1(f0)), b1 = C(f1, d0, z1(f1)), b2 = C(f1, d1, z1(f1)), b3 = C(f0, d1, z1(f0));
+        Quad(m, a0, a1, b1, b0, T(s0, z0(f0), 0), T(s1, z0(f1), 0), T(s1, z1(f1), 0), T(s0, z1(f0), 0));           // 벽 쪽 면
+        Quad(m, a3, a2, b2, b3, T(s0, z0(f0), 0), T(s1, z0(f1), 0), T(s1, z1(f1), 0), T(s0, z1(f0), 0));           // 안쪽 면
+        Quad(m, b0, b1, b2, b3, T(s0, 0, d0), T(s1, 0, d0), T(s1, 0, d1), T(s0, 0, d1));                           // 윗면
+        Quad(m, a0, a1, a2, a3, T(s0, 0, d0), T(s1, 0, d0), T(s1, 0, d1), T(s0, 0, d1));                           // 밑면
+        Quad(m, a0, a3, b3, b0, T(s0, z0(f0), d0), T(s0, z0(f0), d1), T(s0, z1(f0), d1), T(s0, z1(f0), d0));       // 앞 마구리
+        Quad(m, a1, a2, b2, b1, T(s1, z0(f1), d0), T(s1, z0(f1), d1), T(s1, z1(f1), d1), T(s1, z1(f1), d0));       // 뒤 마구리
+    }
+
+    /// <summary>가로지르는 상자(에어로사이트 xbox): 측점 f0~f1 · 양쪽 벽에서 d 만큼 안쪽 사이 · 높이 z0~z1 (버팀대).</summary>
+    private void XBox(MeshGeometry3D m, Pair p, double f0, double f1, double d, double z0, double z1)
+    {
+        Point3D C(double f, int side, double z) => At(p, f, p.Wall(f, side) - side * d, z);
+        Point3D a0 = C(f0, 1, z0), a1 = C(f1, 1, z0), a2 = C(f1, -1, z0), a3 = C(f0, -1, z0), b0 = C(f0, 1, z1), b1 = C(f1, 1, z1), b2 = C(f1, -1, z1), b3 = C(f0, -1, z1);
+        Point T(double a, double b) => new(a / TexM, b / TexM);
+        double w = Math.Abs(p.Wall(f0, 1) - p.Wall(f0, -1));
+        Quad(m, a0, a1, a2, a3, T(0, 0), T(0.1, 0), T(0.1, w), T(0, w)); Quad(m, b0, b1, b2, b3, T(0, 0), T(0.1, 0), T(0.1, w), T(0, w));
+        Quad(m, a0, a3, b3, b0, T(0, 0), T(w, 0), T(w, 0.1), T(0, 0.1)); Quad(m, a1, a2, b2, b1, T(0, 0), T(w, 0), T(w, 0.1), T(0, 0.1));
+        Quad(m, a0, a1, b1, b0, T(0, 0), T(0.1, 0), T(0.1, 0.1), T(0, 0.1)); Quad(m, a3, a2, b2, b3, T(0, 0), T(0.1, 0), T(0.1, 0.1), T(0, 0.1));
+    }
+
+    /// <summary>버팀대의 높이들(에어로사이트 strutZ): 땅 아래 0.6 m · 깊으면(2.5 m 넘게) 바닥 위 0.9 m 에 한 단 더.</summary>
+    private static List<double> StrutZ(double g, double zs, double d)
+    {
+        var res = new List<double>();
+        double lo = zs + d + 0.25, z1 = Math.Max(g - 0.6, lo);
+        if (z1 > g - 0.15) return res;
+        res.Add(z1);
+        if (g - zs > 2.5) { double z2 = Math.Max(lo, zs + 0.9); if (z1 - z2 >= 0.8) res.Add(z2); }
+        return res;
     }
 
     private void Rebuild()
@@ -336,9 +461,9 @@ internal sealed class Trench3DView : Grid
         _tags.Clear();
         _labels.Children.Clear();
         var group = new Model3DGroup();
-        group.Children.Add(new AmbientLight(Color.FromRgb(0x8E, 0x8E, 0x8E)));
-        group.Children.Add(new DirectionalLight(Color.FromRgb(0xA8, 0xA4, 0x9C), new Vector3D(-0.35, -0.5, -0.8)));
-        group.Children.Add(new DirectionalLight(Color.FromRgb(0x3C, 0x44, 0x50), new Vector3D(0.6, 0.45, -0.35)));
+        // 빛 = 에어로사이트: 바탕 0.52 + 해(SUN = (−0.367, 0.448, 0.815) 쪽에서) 0.5
+        group.Children.Add(new AmbientLight(Color.FromRgb(0x85, 0x85, 0x85)));
+        group.Children.Add(new DirectionalLight(Color.FromRgb(0x80, 0x80, 0x80), new Vector3D(0.36682, -0.44833, -0.81514)));
         _scene.Content = group;
         _empty.Text = "";
         var use = _slices.Where(s => s.Ground.Count >= 2).ToList();
@@ -386,12 +511,12 @@ internal sealed class Trench3DView : Grid
         else landMat = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x7C, 0x86, 0x74)));
         group.Children.Add(new GeometryModel3D(land, landMat) { BackMaterial = new DiffuseMaterial(new SolidColorBrush(Color.FromRgb(0x3A, 0x33, 0x2B))) });
 
-        // ---- 터파기 · 흙막이 · 관
+        // ---- 터파기 · 가시설 · 관(에어로사이트 pitMesh · shore · pipeRun 의 치수 그대로)
         var spans = new Dictionary<int, SpanMesh>();
         var pipe = new MeshGeometry3D();
-        var collar = new MeshGeometry3D();
+        var bell = new MeshGeometry3D();
         const int M = 16;
-        const double PanelUp = 0.9, PanelT = 0.10, StrutEvery = 3.0, JointEvery = 6.0;
+        const double PipeLen = 6.0;
         for (int i = 0; i + 1 < use.Count; i++)
         {
             var s0 = use[i]; var s1 = use[i + 1];
@@ -404,81 +529,76 @@ internal sealed class Trench3DView : Grid
                 var b = same ? s1.Trench : Trench3D.Resample(s1.Trench, M);
                 double lowA = a.Min(q => q.Y), lowB = b.Min(q => q.Y), topA = a.Max(q => q.Y), topB = b.Max(q => q.Y);
                 bool shore = s0.Shore && s1.Shore;
+                double pav = Math.Min(s0.PaveT, s1.PaveT);
                 for (int k = 0; k + 1 < a.Count; k++)
                 {
                     bool floor = Math.Max(a[k].Y, a[k + 1].Y) - lowA < 0.03 && Math.Max(b[k].Y, b[k + 1].Y) - lowB < 0.03;
                     Point3D p0 = L(s0, a[k].X, a[k].Y), p1 = L(s0, a[k + 1].X, a[k + 1].Y), p2 = L(s1, b[k + 1].X, b[k + 1].Y), p3 = L(s1, b[k].X, b[k].Y);
                     if (floor)
-                        Quad(sm.Sand, p0, p1, p2, p3, new Point(s0.Sta / 1.5, a[k].X / 1.5), new Point(s0.Sta / 1.5, a[k + 1].X / 1.5), new Point(s1.Sta / 1.5, b[k + 1].X / 1.5), new Point(s1.Sta / 1.5, b[k].X / 1.5));
+                    {
+                        // 바닥: 벽 쪽 0.12 m 는 어둡게(에어로사이트의 구석 그늘 0.7 → 0.82)
+                        double wa = a[k + 1].X - a[k].X, wb = b[k + 1].X - b[k].X;
+                        double ea = Math.Min(0.12, 0.3 * Math.Abs(wa) / 2) * Math.Sign(wa), eb = Math.Min(0.12, 0.3 * Math.Abs(wb) / 2) * Math.Sign(wb);
+                        Point T(TrenchSlice s, double x) => new(s.Sta / TexM, x / TexM);
+                        Point3D q0 = L(s0, a[k].X + ea, a[k].Y), q1 = L(s0, a[k + 1].X - ea, a[k + 1].Y), q2 = L(s1, b[k + 1].X - eb, b[k + 1].Y), q3 = L(s1, b[k].X + eb, b[k].Y);
+                        Quad(sm.SandEdge, p0, q0, q3, p3, T(s0, a[k].X), T(s0, a[k].X + ea), T(s1, b[k].X + eb), T(s1, b[k].X));
+                        Quad(sm.Sand, q0, q1, q2, q3, T(s0, a[k].X + ea), T(s0, a[k + 1].X - ea), T(s1, b[k + 1].X - eb), T(s1, b[k].X + eb));
+                        Quad(sm.SandEdge, q1, p1, p2, q2, T(s0, a[k + 1].X - ea), T(s0, a[k + 1].X), T(s1, b[k + 1].X), T(s1, b[k + 1].X - eb));
+                    }
                     else
                     {
-                        // 벽: 흙(Open Cut) 또는 강재 판(흙막이) — 가로 = 측점 · 세로 = 깊이로 질감을 편다
-                        double t = shore ? 2.0 : 3.0;
-                        Quad(shore ? sm.Steel : sm.Soil, p0, p1, p2, p3,
-                            new Point(s0.Sta / t, (topA - a[k].Y) / t), new Point(s0.Sta / t, (topA - a[k + 1].Y) / t), new Point(s1.Sta / t, (topB - b[k + 1].Y) / t), new Point(s1.Sta / t, (topB - b[k].Y) / t));
+                        // 벽: 위쪽 포장 두께만큼은 포장 단면 · 그 아래는 흙 — 가로 = 측점 · 세로 = 깊이(m 그대로)
+                        bool inPave = pav > 0.01 && Math.Min(a[k].Y, a[k + 1].Y) >= topA - pav - 0.02 && Math.Min(b[k].Y, b[k + 1].Y) >= topB - pav - 0.02;
+                        Quad(inPave ? sm.Asph : sm.Soil, p0, p1, p2, p3,
+                            new Point(s0.Sta / TexM, (topA - a[k].Y) / TexM), new Point(s0.Sta / TexM, (topA - a[k + 1].Y) / TexM), new Point(s1.Sta / TexM, (topB - b[k + 1].Y) / TexM), new Point(s1.Sta / TexM, (topB - b[k].Y) / TexM));
                     }
                 }
+                var pr = new Pair
+                {
+                    A = s0, B = s1, LowA = lowA, LowB = lowB,
+                    XlA = a.First(q => q.Y - lowA < 0.03).X, XrA = a.Last(q => q.Y - lowA < 0.03).X, XlB = b.First(q => q.Y - lowB < 0.03).X, XrB = b.Last(q => q.Y - lowB < 0.03).X,
+                    GlA = s0.Trench[0].Y, GrA = s0.Trench[^1].Y, GlB = s1.Trench[0].Y, GrB = s1.Trench[^1].Y,
+                };
                 foreach (bool left in new[] { true, false })
                 {
+                    // 위 끝의 테 = 구간 색(멀리서도 어느 구간인지 보이게 — 에어로사이트에는 없는 우리 표시)
                     P2 e0 = left ? s0.Trench[0] : s0.Trench[^1], e1 = left ? s1.Trench[0] : s1.Trench[^1];
                     double d = left ? -1 : 1;
-                    // 위 끝의 테 = 구간 색(멀리서도 어느 구간인지 보이게)
-                    const double w = 0.14, up = 0.04;
-                    double off = shore ? PanelT + 0.02 : 0;
+                    const double w = 0.08, up = 0.04;
+                    double off = shore ? 0.05 : 0;
                     Quad(sm.Rim, L(s0, e0.X + d * off, Trench3D.ZAt(s0.Ground, e0.X) + up), L(s0, e0.X + d * (off + w), Trench3D.ZAt(s0.Ground, e0.X + d * (off + w)) + up),
                         L(s1, e1.X + d * (off + w), Trench3D.ZAt(s1.Ground, e1.X + d * (off + w)) + up), L(s1, e1.X + d * off, Trench3D.ZAt(s1.Ground, e1.X) + up));
-                    if (!shore) continue;
-                    // 흙막이 판: 땅 위로 올라온 부분(안쪽 면 · 바깥 면 · 윗면)
-                    double u0 = s0.Sta / 2.0, u1 = s1.Sta / 2.0, v0 = 0, v1 = PanelUp / 2.0;
-                    Point3D i0 = L(s0, e0.X, e0.Y), i1 = L(s1, e1.X, e1.Y), i0t = L(s0, e0.X, e0.Y + PanelUp), i1t = L(s1, e1.X, e1.Y + PanelUp);
-                    Point3D o0 = L(s0, e0.X + d * PanelT, e0.Y - 0.05), o1 = L(s1, e1.X + d * PanelT, e1.Y - 0.05), o0t = L(s0, e0.X + d * PanelT, e0.Y + PanelUp), o1t = L(s1, e1.X + d * PanelT, e1.Y + PanelUp);
-                    Quad(sm.Steel, i0, i0t, i1t, i1, new Point(u0, v1), new Point(u0, v0), new Point(u1, v0), new Point(u1, v1));
-                    Quad(sm.Steel, o0, o0t, o1t, o1, new Point(u0, v1), new Point(u0, v0), new Point(u1, v0), new Point(u1, v1));
-                    Quad(sm.Steel, i0t, o0t, o1t, i1t, new Point(u0, 0.02), new Point(u0, 0.06), new Point(u1, 0.06), new Point(u1, 0.02));
                 }
-                if (shore)
-                {
-                    // 버팀대: 3 m 마다 노란 막대(양 끝에 받침판)
-                    for (double st = Math.Ceiling((s0.Sta + 1e-6) / StrutEvery) * StrutEvery; st < s1.Sta - 1e-6; st += StrutEvery)
-                    {
-                        double t = (st - s0.Sta) / (s1.Sta - s0.Sta);
-                        double xl = s0.Trench[0].X + (s1.Trench[0].X - s0.Trench[0].X) * t, xr = s0.Trench[^1].X + (s1.Trench[^1].X - s0.Trench[^1].X) * t;
-                        double zt0 = Math.Min(s0.Trench[0].Y, s0.Trench[^1].Y), zt1 = Math.Min(s1.Trench[0].Y, s1.Trench[^1].Y);
-                        double zt = zt0 + (zt1 - zt0) * t, low = lowA + (lowB - lowA) * t, depth = zt - low;
-                        var mid = new TrenchSlice { X = s0.X + (s1.X - s0.X) * t, Y = s0.Y + (s1.Y - s0.Y) * t, Rx = s0.Rx, Ry = s0.Ry };
-                        var along = new Vector3D(-s0.Ry, s0.Rx, 0);
-                        foreach (double zz in depth > 2.6 ? new[] { zt - 0.45, zt - depth * 0.55 } : new[] { zt - 0.45 })
-                        {
-                            Bar(sm.Strut, L(mid, xl + 0.06, zz), L(mid, xr - 0.06, zz), along, 0.07, 0.07);
-                            Bar(sm.Strut, L(mid, xl, zz), L(mid, xl + 0.06, zz), along, 0.16, 0.16);
-                            Bar(sm.Strut, L(mid, xr - 0.06, zz), L(mid, xr, zz), along, 0.16, 0.16);
-                        }
-                    }
-                }
+                if (shore) Shore(sm, pr);
             }
             if (s0.PipeR > 0.01 && s1.PipeR > 0.01)
             {
                 Point3D c0 = L(s0, s0.PipeX, s0.PipeZ), c1 = L(s1, s1.PipeX, s1.PipeZ);
-                Tube(pipe, c0, c1, s0.PipeR);
-                // 이음(소켓): 6 m 마다 조금 굵은 고리
+                double r = s0.PipeR;
+                Tube(pipe, c0, c1, r, r);
+                // 이음(주철관 소켓 — joint(): 길이 Lb = 0.08 + 0.25 D · 반지름 1.18 r 의 통 + 0.4 Lb 로 좁아지는 목)
                 var dir = c1 - c0;
                 double len = dir.Length;
                 if (len > 0.5)
                 {
                     dir.Normalize();
-                    for (double st = Math.Ceiling((s0.Sta + 1e-6) / JointEvery) * JointEvery; st < s1.Sta - 1e-6; st += JointEvery)
+                    double lb = 0.08 + 0.25 * 2 * r, rb = 1.18 * r;
+                    for (double st = Math.Ceiling((s0.Sta + 1e-6) / PipeLen) * PipeLen; st < s1.Sta - 1e-6; st += PipeLen)
                     {
                         var c = c0 + dir * (len * (st - s0.Sta) / (s1.Sta - s0.Sta));
-                        Tube(collar, c - dir * 0.16, c + dir * 0.16, s0.PipeR * 1.2 + 0.012, 20, caps: true);
+                        Tube(bell, c, c + dir * lb, rb, rb, 24, caps: true);
+                        Tube(bell, c + dir * lb, c + dir * (lb * 1.4), rb, r * 1.002);
                     }
                 }
             }
         }
+        var soil = Bake("wall", FxWall); var asph = Bake("asph", FxAsph); var sand = Bake("floor", FxFloor); var sandEdge = Bake("floorEdge", FxFloor, 0.76);
+        var panel = Bake("panel", FxSteel(ColPanel, 0.12)); var hp = Bake("hp", FxSteel(ColHp, 0.45)); var sheet = Bake("sheet", FxSteel(ColSheet, 0.7)); var yel = Bake("yel", FxSteel(ColYel, 0.15));
+        var wood = Bake("wood", FxWood);
         foreach (var (span, sm) in spans)
         {
             var c = _colorOf(span);
             bool sel = span == _sel;
-            Color Glow(double k) => Color.FromRgb((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k));
             void Add(MeshGeometry3D mesh, Material mat)
             {
                 if (mesh.Positions.Count == 0) return;
@@ -486,15 +606,14 @@ internal sealed class Trench3DView : Grid
                 _spanOf[model] = span;
                 group.Children.Add(model);
             }
-            // 고른 구간은 테만 밝게 한다(벽 질감에 색을 섞으면 탁해진다)
-            Add(sm.Soil, Lit(Soil));
-            Add(sm.Sand, Lit(Sand));
-            Add(sm.Steel, Lit(Steel, null, 24));
-            Add(sm.Strut, Lit(new SolidColorBrush(Color.FromRgb(0xE8, 0xB0, 0x1E)), Color.FromRgb(0x30, 0x22, 0x00), 30));
-            Add(sm.Rim, Lit(new SolidColorBrush(c), sel ? Glow(0.3) : null));
+            Add(sm.Soil, Lit(soil)); Add(sm.Asph, Lit(asph)); Add(sm.Sand, Lit(sand)); Add(sm.SandEdge, Lit(sandEdge));
+            Add(sm.Panel, Lit(panel, null, 28, 0x33)); Add(sm.Hp, Lit(hp, null, 28, 0x33)); Add(sm.Sheet, Lit(sheet, null, 28, 0x1A)); Add(sm.Yel, Lit(yel, null, 28, 0x33));
+            Add(sm.Wood, Lit(wood));
+            Add(sm.Rim, Lit(new SolidColorBrush(c), sel ? Color.FromRgb((byte)(c.R * 0.3), (byte)(c.G * 0.3), (byte)(c.B * 0.3)) : null));
         }
-        if (pipe.Positions.Count > 0) group.Children.Add(new GeometryModel3D(pipe, Lit(new SolidColorBrush(Color.FromRgb(0x3E, 0x45, 0x4C)), null, 28)));
-        if (collar.Positions.Count > 0) group.Children.Add(new GeometryModel3D(collar, Lit(new SolidColorBrush(Color.FromRgb(0x2C, 0x31, 0x37)), null, 36)));
+        // 관 = 주철 (0.25, 0.25, 0.26) · 소켓은 1.3 배 밝게 · 반사(에어로사이트 PFS 의 0.32 × 36 제곱)
+        if (pipe.Positions.Count > 0) group.Children.Add(new GeometryModel3D(pipe, Lit(new SolidColorBrush(Color.FromRgb(0x4C, 0x4C, 0x4F)), null, 30, 0x70)));
+        if (bell.Positions.Count > 0) group.Children.Add(new GeometryModel3D(bell, Lit(new SolidColorBrush(Color.FromRgb(0x62, 0x62, 0x66)), null, 30, 0x70)));
 
         // ---- 이름표: 구간마다(이어진 토막마다) 가운데 위에 «D300 · 토피 1.2 m»
         for (int i = 0; i < use.Count;)
@@ -515,11 +634,116 @@ internal sealed class Trench3DView : Grid
                     CornerRadius = new CornerRadius(11), Padding = new Thickness(9, 3, 10, 4), Child = row, Visibility = Visibility.Collapsed,
                 };
                 _labels.Children.Add(chip);
-                _tags.Add((L(m, m.PipeX, Trench3D.ZAt(m.Ground, m.PipeX) + (m.Shore ? 1.2 : 0.5)), chip));
+                _tags.Add((L(m, m.PipeX, Trench3D.ZAt(m.Ground, m.PipeX) + 0.5), chip));
             }
             i = j + 1;
         }
         if (spans.Count == 0) _empty.Text = "터파기 없음 — 종단을 먼저 만들면 여기에 터파기가 보임";
         Aim();
+    }
+
+    /// <summary>
+    /// 가시설 한 토막(에어로사이트 pitMesh.shore 의 치수 그대로):
+    ///   조립식 · 조절식 = 2.5 m 판(두께 0.1 · 가로 보강 0.6 m 마다 · 이음 기둥) + 판마다 가운데 노란 버팀대(0.12 각 · 받침판)
+    ///   H파일 = 1.8 m 마다 H형강(플랜지 둘 + 웨브) + 사이의 나무 토류판 + 버팀대(0.2 각)
+    ///   시트파일 = 0.8 m 주기의 꺾인 강판 + 버팀대(0.2 각)
+    /// </summary>
+    private void Shore(SpanMesh sm, Pair p)
+    {
+        double sa = p.A.Sta, sb = p.B.Sta, d = Math.Max(2 * p.A.PipeR, 0.1), emb = Math.Max(p.A.Embed, p.B.Embed);
+        Func<double, double> zs = p.Zs;
+        double Du(double m) => m / p.Len;
+        void Strut(double sta, double w, MeshGeometry3D mesh, double din)
+        {
+            double f = p.F(sta);
+            foreach (double z in StrutZ(p.Gmin(f), p.Zs(f), d))
+            {
+                XBox(mesh, p, f - Du(w / 2), f + Du(w / 2), din, z - w / 2, z + w / 2);
+                foreach (int sg in new[] { 1, -1 }) WBox(mesh, p, f - Du(0.15), f + Du(0.15), sg, din, din + 0.025, _ => z - 0.15, _ => z + 0.15);
+            }
+        }
+        switch (p.A.Kind)
+        {
+            case DH.Pipe.Core.Model.MethodKind.HPile:
+            {
+                const double Pitch = 1.8;
+                for (double s = Math.Ceiling((sa - 1e-6) / Pitch) * Pitch; s < sb - 1e-6; s += Pitch)
+                {
+                    double f = p.F(s), fw = Du(0.15);
+                    double f0 = Math.Max(0, f - fw), f1 = Math.Min(1, f + fw);
+                    foreach (int sg in new[] { 1, -1 })
+                    {
+                        Func<double, double> z0 = q => p.Zs(q) - emb, z1 = q => p.G(q, sg) + 0.2;
+                        WBox(sm.Hp, p, f0, f1, sg, 0.01, 0.03, z0, z1);
+                        WBox(sm.Hp, p, f0, f1, sg, -0.27, -0.25, z0, z1);
+                        WBox(sm.Hp, p, Math.Max(0, f - Du(0.0075)), Math.Min(1, f + Du(0.0075)), sg, -0.25, 0.01, z0, z1);
+                    }
+                }
+                // 토류판: H형강 사이(양 끝 0.11 m 는 형강 자리)
+                foreach (int sg in new[] { 1, -1 }) WBox(sm.Wood, p, 0, 1, sg, -0.07, 0.01, zs, q => p.G(q, sg));
+                for (double s = Math.Ceiling((sa - 1e-6) / 3.6) * 3.6 + 0.9; s < sb - 1e-6; s += 3.6) Strut(s, 0.2, sm.Hp, 0.03);
+                break;
+            }
+            case DH.Pipe.Core.Model.MethodKind.SheetPile:
+            {
+                const double PT = 0.8, T2 = 0.006;
+                var prof = new[] { (0.0, 0.01), (0.25, 0.01), (0.4, 0.16), (0.65, 0.16), (0.8, 0.01) };
+                for (double m0 = Math.Floor(sa / PT) * PT; m0 < sb - 1e-6; m0 += PT)
+                    for (int i = 0; i + 1 < prof.Length; i++)
+                    {
+                        double u0 = m0 + prof[i].Item1, u1 = m0 + prof[i + 1].Item1, c0 = Math.Max(u0, sa), c1 = Math.Min(u1, sb);
+                        if (c1 - c0 < 1e-4) continue;
+                        double DAt(double u) => prof[i].Item2 + (prof[i + 1].Item2 - prof[i].Item2) * (u - u0) / (u1 - u0);
+                        double e0 = DAt(c0), e1 = DAt(c1), f0 = p.F(c0), f1 = p.F(c1);
+                        foreach (int sg in new[] { 1, -1 })
+                        {
+                            // 꺾인 판 한 조각(앞뒤로 기운 얇은 판) — 벽에서의 거리가 f0 에서 e0, f1 에서 e1
+                            Point3D C(double f, double dd, double z) => At(p, f, p.Wall(f, sg) - sg * dd, z);
+                            double z00 = p.Zs(f0) - emb, z01 = p.Zs(f1) - emb, z10 = p.G(f0, sg) + 0.3, z11 = p.G(f1, sg) + 0.3;
+                            Point T(double s, double z) => new(s / TexM, -z / TexM);
+                            Quad(sm.Sheet, C(f0, e0 + T2, z00), C(f1, e1 + T2, z01), C(f1, e1 + T2, z11), C(f0, e0 + T2, z10), T(c0, z00), T(c1, z01), T(c1, z11), T(c0, z10));
+                            Quad(sm.Sheet, C(f0, e0 - T2, z00), C(f1, e1 - T2, z01), C(f1, e1 - T2, z11), C(f0, e0 - T2, z10), T(c0, z00), T(c1, z01), T(c1, z11), T(c0, z10));
+                            Quad(sm.Sheet, C(f0, e0 - T2, z10), C(f1, e1 - T2, z11), C(f1, e1 + T2, z11), C(f0, e0 + T2, z10), T(c0, 0), T(c1, 0), T(c1, 0.02), T(c0, 0.02));
+                        }
+                    }
+                for (double s = Math.Ceiling((sa - 1e-6) / 3.2) * 3.2 + 1.6; s < sb - 1e-6; s += 3.2) Strut(s, 0.2, sm.Hp, 0.16);
+                break;
+            }
+            default:
+            {
+                // 조립식 간이 흙막이 · 조절식: 2.5 m 판
+                const double Mod = 2.5, TH = 0.1;
+                for (double m0 = Math.Floor(sa / Mod) * Mod; m0 < sb - 1e-6; m0 += Mod)
+                {
+                    double m1 = m0 + Mod, c0 = Math.Max(m0, sa), c1 = Math.Min(m1, sb);
+                    if (c1 - c0 < 1e-4) continue;
+                    bool j0 = Math.Abs(c0 - m0) < 1e-6, j1 = Math.Abs(c1 - m1) < 1e-6;
+                    double f0 = p.F(c0 + (j0 ? 0.012 : 0)), f1 = p.F(c1 - (j1 ? 0.012 : 0));
+                    foreach (int sg in new[] { 1, -1 })
+                    {
+                        Func<double, double> top = q => p.G(q, sg) + 0.1;
+                        double depth = Math.Max(p.G(f0, sg) - p.Zs(f0), p.G(f1, sg) - p.Zs(f1));
+                        if (depth > 2.7)
+                        {
+                            // 깊으면 두 단(아래 2.4 m + 위)
+                            WBox(sm.Panel, p, f0, f1, sg, 0, TH, zs, q => p.Zs(q) + 2.4);
+                            WBox(sm.Panel, p, f0, f1, sg, 0, TH, q => p.Zs(q) + 2.43, top);
+                        }
+                        else WBox(sm.Panel, p, f0, f1, sg, 0, TH, zs, top);
+                        double r0 = p.F(c0 + (j0 ? 0.09 : 0)), r1 = p.F(c1 - (j1 ? 0.09 : 0));
+                        for (double z = 0.45; z + 0.07 < Math.Min(p.G(f0, sg) - p.Zs(f0), p.G(f1, sg) - p.Zs(f1)); z += 0.6)
+                        {
+                            double zz = z;
+                            WBox(sm.Panel, p, r0, r1, sg, TH, TH + 0.035, q => p.Zs(q) + zz, q => p.Zs(q) + zz + 0.07);
+                        }
+                        if (j0) WBox(sm.Panel, p, f0, p.F(c0 + 0.07), sg, 0, TH + 0.045, zs, top);
+                        if (j1) WBox(sm.Panel, p, p.F(c1 - 0.07), f1, sg, 0, TH + 0.045, zs, top);
+                    }
+                    double sc = (m0 + m1) / 2;
+                    if (sc >= sa - 1e-6 && sc < sb - 1e-6) Strut(sc, 0.12, sm.Yel, TH);
+                }
+                break;
+            }
+        }
     }
 }

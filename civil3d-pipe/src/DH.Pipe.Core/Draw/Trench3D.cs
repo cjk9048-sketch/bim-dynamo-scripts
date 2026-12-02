@@ -26,6 +26,9 @@ public sealed class TrenchSlice
     /// <summary>호칭경(mm) · 토피(m · 관 위에서 땅까지) — 이름표에 적는다.</summary>
     public int Dn { get; set; }
     public double Cover { get; set; }
+    /// <summary>포장 층 두께의 합(m · 벽 윗부분을 포장 단면으로 그린다) · 흙막이 근입 깊이(m · 바닥 아래).</summary>
+    public double PaveT { get; set; }
+    public double Embed { get; set; }
     public MethodKind Kind { get; set; }
     /// <summary>구간 목록의 번호(전체 구간 기본 = −1).</summary>
     public int Span { get; set; } = -1;
@@ -95,6 +98,8 @@ public static class Trench3D
             var r = RouteEngine.SectionAt(c, sta, side);
             if (r.Ok)
             {
+                sl.PaveT = r.Layers.Count > 0 ? r.Layers.Sum(q => q.Thk) : r.A(Q.PavAsp) + r.A(Q.PavCon) + r.A(Q.PavBlk) > 1e-6 ? route.Std.Pavement(SurfaceKind.Asphalt).Bound : 0;
+                sl.Embed = Math.Max(0, r.Embed);
                 var t = r.Lines.FirstOrDefault(l => l.Key == "TRENCH");
                 if (t != null && t.Pts.Count >= 3) sl.Trench = t.Pts.Select(q => new P2(q.X, q.Y)).ToList();
                 var pipe = r.Circles.FirstOrDefault(q => q.Key == "PIPE");
