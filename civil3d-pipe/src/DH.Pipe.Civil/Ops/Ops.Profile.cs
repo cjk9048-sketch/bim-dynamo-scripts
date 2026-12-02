@@ -684,33 +684,31 @@ internal static partial class Ops
         for (int k = 1; k + 1 < p.Count; k++) if (Math.Abs(p[k].S - sta) < 0.05) i = k;
         if (i < 0) throw new InvalidOperationException("그 자리에 PVI 없음(시점 · 종점은 못 맞춤)");
         double d1 = p[i].S - p[i - 1].S, d2 = p[i + 1].S - p[i].S, z0 = p[i].Z;
-        double Ang(double z) => Math.Abs(Math.Atan((p[i + 1].Z - z) / d2) - Math.Atan((z - p[i - 1].Z) / d1)) * 180 / Math.PI;
+        double Ang(double z) => Math.Abs(Sgn(z));
+        // ★[JACK 1202 스샷 «수직 4.9° 는 [각 맞춤]을 눌러도 변함이 없어» · 기록 «2 m 안에서 규격 각이 안 나옴»]
+        //   꺾인 각을 부호 없이 재면 «곧게(0°)»를 지나는 곳에서 부호가 안 바뀌어 그 답을 못 찾았다 → 부호 있는 각으로 잰다(+ = 골 · − = 마루).
+        //   PVI 를 올리면 각이 줄고(마루 쪽으로) 내리면 는다(골 쪽으로) — 한 방향으로만 변하므로 목표 각마다 답이 하나다.
+        double Sgn(double z) => (Math.Atan((p[i + 1].Z - z) / d2) - Math.Atan((z - p[i - 1].Z) / d1)) * 180 / Math.PI;
         var pipe = route.PipeAt(p[i].S);
         double ground = b.Ground.At(p[i].S), cover = Math.Min(route.Std.CoverSmall, route.Std.CoverLarge);
-        double best = double.NaN, bestT = 0;
-        foreach (double t in DH.Pipe.Core.Fitting.BendLabel.Targets.Prepend(0.0))
-        {
-            foreach (int dir in new[] { -1, 1 })
+        double best = double.NaN, bestT = 0, loose = double.NaN, looseT = 0;
+        const double Reach = 5.0;                              // 위 · 아래로 찾는 범위(m)
+        foreach (double t0 in DH.Pipe.Core.Fitting.BendLabel.Targets.Prepend(0.0))
+            foreach (double t in t0 < 1e-9 ? new[] { 0.0 } : new[] { t0, -t0 })
             {
-                double prev = Ang(z0) - t;
-                for (double dz = 0.005; dz <= 2.0 + 1e-9; dz += 0.005)
-                {
-                    double cur = Ang(z0 + dir * dz) - t;
-                    if (Math.Abs(prev) < 1e-9 || prev * cur <= 0)
-                    {
-                        // 이 5 mm 안에 답이 있다 → 반으로 좁힌다
-                        double a = z0 + dir * (dz - 0.005), c = z0 + dir * dz;
-                        for (int it = 0; it < 40; it++) { double m = (a + c) / 2; if ((Ang(a) - t) * (Ang(m) - t) <= 0) c = m; else a = m; }
-                        double z = (a + c) / 2;
-                        bool coverOk = ground - (z + pipe.Od) >= cover - 1e-6 || z <= z0;      // 내리는 쪽은 늘 됨 · 올리는 쪽은 토피를 지킬 때만
-                        if (coverOk && (double.IsNaN(best) || Math.Abs(z - z0) < Math.Abs(best - z0))) { best = z; bestT = t; }
-                        break;
-                    }
-                    prev = cur;
-                }
+                double lo = z0 - Reach, hi = z0 + Reach;
+                double flo = Sgn(lo) - t, fhi = Sgn(hi) - t;
+                if (flo * fhi > 0) continue;                    // 이 범위에서는 그 각이 안 나온다
+                for (int it = 0; it < 60; it++) { double mid = (lo + hi) / 2, fm = Sgn(mid) - t; if (flo * fm <= 0) hi = mid; else { lo = mid; flo = fm; } }
+                double z = (lo + hi) / 2;
+                bool coverOk = ground - (z + pipe.Od) >= cover - 1e-6 || z <= z0;      // 내리는 쪽은 늘 됨 · 올리는 쪽은 토피를 지킬 때만
+                if (coverOk && (double.IsNaN(best) || Math.Abs(z - z0) < Math.Abs(best - z0))) { best = z; bestT = Math.Abs(t); }
+                if (double.IsNaN(loose) || Math.Abs(z - z0) < Math.Abs(loose - z0)) { loose = z; looseT = Math.Abs(t); }
             }
-        }
-        if (double.IsNaN(best)) throw new InvalidOperationException("못 맞춤 — 2 m 안에서 규격 각이 안 나옴(또는 토피 부족)");
+        // 토피를 지키는 답이 없으면 가장 가까운 답으로 맞추고 알린다(각 맞춤은 늘 실행 — JACK 1202)
+        bool thin = false;
+        if (double.IsNaN(best)) { best = loose; bestT = looseT; thin = !double.IsNaN(best); }
+        if (double.IsNaN(best)) throw new InvalidOperationException($"못 맞춤 — 위 · 아래 {Reach:0} m 안에서 규격 각이 안 나옴");
         ObjectId pid = CivilUtil.FromHandle(db, route.PipeProfileHandle);
         using (var tr = db.TransactionManager.StartTransaction())
         {
@@ -721,7 +719,8 @@ internal static partial class Ops
             if (!done) throw new InvalidOperationException("Civil 종단에서 그 PVI 를 못 찾음");
             tr.Commit();
         }
-        return $"PVI {(best - z0 >= 0 ? "+" : "")}{best - z0:0.000} m → 꺾인 각 {Ang(z0):0.0}° → {(bestT < 1e-9 ? "곧게(곡관 없음)" : DH.Pipe.Core.Fitting.BendLabel.Name(bestT) + "°")}";
+        return $"PVI {(best - z0 >= 0 ? "+" : "")}{best - z0:0.000} m → 꺾인 각 {Ang(z0):0.0}° → {(bestT < 1e-9 ? "곧게(곡관 없음)" : DH.Pipe.Core.Fitting.BendLabel.Name(bestT) + "°")}"
+            + (thin ? $" · ⚠ 토피 {ground - (best + pipe.Od):0.00} m(최소 {cover:0.00} m 보다 얕음)" : "");
     }
 
     /// <summary>종단뷰(모든 장)와 그 곡관 라벨 · 띠 표 · 가이드를 지운다(다시 만들 때 — 종단 · PVI 는 그대로).</summary>
