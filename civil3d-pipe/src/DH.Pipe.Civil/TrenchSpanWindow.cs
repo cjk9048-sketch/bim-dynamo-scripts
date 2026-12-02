@@ -48,8 +48,16 @@ internal sealed class TrenchSpanWindow : Window
             list.Add(new Choice(NameOf(k, ""), k, ""));
         }
         foreach (var t in route.TrenchTypes) list.Add(new Choice(NameOf(KindOf(t), t.Name), KindOf(t), t.Name));
-        return list;
+        // ★[JACK 1202 «드롭박스에서 같은 계열끼리 정렬»] 방식 차례로 묶고, 그 안에서는 «(기본)» 먼저 · 이름 차례(숫자는 숫자로: 2구간 < 10구간)
+        return list.OrderBy(c => Array.IndexOf(Kinds, c.Kind)).ThenBy(c => c.Type.Length == 0 || c.Type == BaseName ? 0 : 1).ThenBy(c => SortKey(c.Type), StringComparer.CurrentCulture).ToList();
     }
+
+    /// <summary>이름 속 숫자를 자릿수 맞춰 늘린 정렬 열쇠(«2구간»이 «10구간»보다 앞에 오게).</summary>
+    private static string SortKey(string name) => System.Text.RegularExpressions.Regex.Replace(name, "[0-9]+", m => m.Value.PadLeft(8, '0'));
+
+    /// <summary>횡단들을 드롭박스와 같은 차례로(방식끼리 · 이름 차례).</summary>
+    private static IEnumerable<TrenchType> Sorted(IEnumerable<TrenchType> types)
+        => types.OrderBy(t => Array.IndexOf(Kinds, KindOf(t))).ThenBy(t => t.Name == BaseName ? 0 : 1).ThenBy(t => SortKey(t.Name), StringComparer.CurrentCulture);
 
     private static void SetChoices(ComboBox box, List<Choice> list)
     {
@@ -395,7 +403,7 @@ internal sealed class TrenchSpanWindow : Window
         double mid = _pts.Count > 0 ? 0.5 * (_pts[0].S + _pts[^1].S) : 0;
         double od = 0.3, cover = 1.2;
         try { var pipe = route.PipeAt(mid); od = pipe.Od > 0.01 ? pipe.Od : od; cover = route.Std.MinCover(pipe); } catch { }
-        foreach (var t in route.TrenchTypes)
+        foreach (var t in Sorted(route.TrenchTypes))
         {
             var one = t;
             var txt = new StackPanel { Orientation = Orientation.Horizontal };
