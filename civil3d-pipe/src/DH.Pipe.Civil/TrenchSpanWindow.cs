@@ -517,6 +517,9 @@ internal sealed class TrenchSpanWindow : Window
     /// <summary>화면 밖 그리기 · 시험용.</summary>
     internal void Backdrop(PipeSat.Backdrop? pic) { _map.SetBackdrop(pic); _view3.SetBackdrop(pic); }
 
+    /// <summary>화면 밖 그리기 · 시험용 — 3D 노선도의 보는 자리.</summary>
+    internal void Look3D(double dist, double yawAdd, double pitch) => _view3.Look(dist, yawAdd, pitch);
+
     /// <summary>3D 노선도를 보일지 평면 노선도를 보일지 — 3D 자료(땅)가 없으면 평면.</summary>
     private void ShowMode()
     {

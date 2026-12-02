@@ -23,6 +23,9 @@ public sealed class TrenchSlice
     public double PipeX { get; set; }
     public double PipeZ { get; set; }
     public double PipeR { get; set; }
+    /// <summary>호칭경(mm) · 토피(m · 관 위에서 땅까지) — 이름표에 적는다.</summary>
+    public int Dn { get; set; }
+    public double Cover { get; set; }
     public MethodKind Kind { get; set; }
     /// <summary>구간 목록의 번호(전체 구간 기본 = −1).</summary>
     public int Span { get; set; } = -1;
@@ -95,7 +98,13 @@ public static class Trench3D
                 var t = r.Lines.FirstOrDefault(l => l.Key == "TRENCH");
                 if (t != null && t.Pts.Count >= 3) sl.Trench = t.Pts.Select(q => new P2(q.X, q.Y)).ToList();
                 var pipe = r.Circles.FirstOrDefault(q => q.Key == "PIPE");
-                if (pipe != null) { sl.PipeX = pipe.X; sl.PipeZ = pipe.Z; sl.PipeR = pipe.R; }
+                if (pipe != null)
+                {
+                    sl.PipeX = pipe.X; sl.PipeZ = pipe.Z; sl.PipeR = pipe.R;
+                    sl.Dn = route.PipeAt(sta + side * 1e-4).Dn;
+                    var gl = r.Lines.FirstOrDefault(l => l.Key == "GROUND");
+                    if (gl != null) sl.Cover = ZAt(gl.Pts, pipe.X) - (pipe.Z + pipe.R);
+                }
                 // 터파기 둘레의 땅은 단면이 읽은 것을 쓴다(터파기 위 끝과 딱 맞게)
                 var g = r.Lines.FirstOrDefault(l => l.Key == "GROUND");
                 if (g != null && g.Pts.Count >= 2)

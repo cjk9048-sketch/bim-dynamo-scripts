@@ -155,6 +155,12 @@ internal static class Program
             Console.WriteLine($"3D 장 {slices3.Count} · 터파기 {slices3.Count(q => q.Trench.Count >= 3)} · 땅 {slices3.Count(q => q.Ground.Count >= 2)}");
             var sw3 = TrenchSpanWindow.Make(r2, mapPts, -2, slices3);
             Shot((FrameworkElement)sw3.Content, 1320, 800, Path.Combine(outDir, "span_window_3d_all.png"), 1.5);
+            foreach (var (sel, name, dist, yaw, pitch) in new[] { (1, "shore", 15.0, 0.0, 30.0), (0, "open", 15.0, 0.0, 30.0) })
+            {
+                var swn = TrenchSpanWindow.Make(r2, mapPts, sel, slices3);
+                swn.Look3D(dist, yaw, pitch);
+                Shot((FrameworkElement)swn.Content, 1320, 800, Path.Combine(outDir, $"span_window_3d_{name}.png"), 1.5);
+            }
             var sw = TrenchSpanWindow.Make(r2, mapPts, 1, slices3);
             Shot((FrameworkElement)sw.Content, 1320, 800, Path.Combine(outDir, "span_window.png"), 1.5);
             // 위성 배경 시험: 시범 노선을 중부원점의 아무 자리(공개 지도 범위)로 옮겨 타일을 받아 깐다

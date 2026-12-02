@@ -24,7 +24,10 @@ internal static class PipeSat
     }
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(12) };
-    private const int MaxTiles = 30;
+    /// <summary>
+    /// 한 번에 받는 타일 수의 한도 — ★[JACK 1202 «위성사진은 최대한 픽셀 높은 것으로»] 30 → 200(가장 세밀한 19단계부터 · 한 변 32장까지 = 8192 점).
+    /// </summary>
+    private const int MaxTiles = 200;
 
     /// <summary>VWorld 열쇠(없으면 ""). 부지정지 애드인이 설치한 키 파일에서 읽는다.</summary>
     private static string Key()
@@ -71,12 +74,14 @@ internal static class PipeSat
                 if (west < 120 || east > 135 || south < 30 || north > 45) return ((Backdrop?)null, "노선이 우리나라 범위 밖(좌표계 확인)");
                 static double Tx(double lon, int z) => (lon + 180.0) / 360.0 * (1 << z);
                 static double Ty(double lat, int z) { double r = lat * Math.PI / 180; return (1 - Math.Asinh(Math.Tan(r)) / Math.PI) / 2 * (1 << z); }
-                int zoom = 18, x0 = 0, x1 = 0, y0 = 0, y1 = 0;
+                int top = 19;                       // 가장 세밀한 단계부터 — 그 단계의 사진이 없는 곳이면 한 단계씩 내려 다시 받는다
+            again:
+                int zoom = top, x0 = 0, x1 = 0, y0 = 0, y1 = 0;
                 for (; zoom >= 6; zoom--)
                 {
                     x0 = (int)Math.Floor(Tx(west, zoom)); x1 = (int)Math.Floor(Tx(east, zoom));
                     y0 = (int)Math.Floor(Ty(north, zoom)); y1 = (int)Math.Floor(Ty(south, zoom));
-                    if ((x1 - x0 + 1) * (y1 - y0 + 1) <= MaxTiles) break;
+                    if ((x1 - x0 + 1) * (y1 - y0 + 1) <= MaxTiles && x1 - x0 < 32 && y1 - y0 < 32) break;
                 }
                 int nx = x1 - x0 + 1, ny = y1 - y0 + 1;
                 const int T = 256;
@@ -116,6 +121,7 @@ internal static class PipeSat
                         }));
                     }
                 await Task.WhenAll(jobs).ConfigureAwait(false);
+                if (got * 2 < nx * ny && zoom == top && top > 17) { top--; goto again; }
                 if (got == 0) return ((Backdrop?)null, "위성지도 못 받음(인터넷 · 열쇠 확인)");
                 var img = BitmapSource.Create(nx * T, ny * T, 96, 96, PixelFormats.Bgr32, null, pixels, nx * T * 4);
                 img.Freeze();
