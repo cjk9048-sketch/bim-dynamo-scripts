@@ -19,6 +19,9 @@ internal sealed class NumBox : DockPanel
 {
     internal readonly TextBox Box = new() { Height = 28, TextAlignment = TextAlignment.Right, VerticalContentAlignment = VerticalAlignment.Center };
     private readonly double _step, _min, _max;
+    internal double Step => _step;
+    internal double Min => _min;
+    internal double Max => _max;
     private double _last;
     internal event Action? Changed;
 
@@ -127,6 +130,13 @@ internal sealed class TrenchTypeWindow : Window
     private readonly TextBlock _state = new() { Foreground = PipeUi.Warn, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 6) };
     /// <summary>칸에 올린 횡단의 목록 자리 · −1 = 새 횡단(저장 전).</summary>
     private int _cur = -1;
+    /// <summary>그림 위에 뜨는 숫자 칸의 자리(치수 상자를 누르면 그 자리에 뜬다).</summary>
+    private readonly Canvas _dimLayer = new();
+    private static readonly Dictionary<string, string> DimNames = new()
+    {
+        ["Clearance"] = "관 옆 여유", ["ZoneTop"] = "관 상단", ["Bedding"] = "관 하단", ["Embed"] = "근입 깊이", ["PaveCutExtra"] = "절단 여유",
+        ["SlopeSoil"] = "토사 구배 1 :", ["ProtectT"] = "보호공 두께", ["Od"] = "관 외경", ["Cover"] = "토피",
+    };
     private bool _loading;
 
     /// <summary>유형 = 터파기 방식(횡단을 그릴 수 있는 것 — 하천 횡단 · 추진은 구간에서 정한다).</summary>
@@ -283,6 +293,9 @@ internal sealed class TrenchTypeWindow : Window
         var view = new Grid();
         view.Children.Add(_canvas);
         view.Children.Add(condBox);
+        view.Children.Add(_dimLayer);
+        _canvas.KeyPicked += OpenDim;
+        _canvas.BlankDown += CloseDim;
 
         var root = new DockPanel();
         DockPanel.SetDock(scroll, Dock.Left);
@@ -313,6 +326,48 @@ internal sealed class TrenchTypeWindow : Window
         _cover.Changed += () => { if (!_loading) Preview(); };
         FillList();
         Load();
+    }
+
+    private void CloseDim() => _dimLayer.Children.Clear();
+
+    /// <summary>
+    /// ★[JACK 1202 «그림의 치수를 눌러서도 수정 · 쳐 넣기 + 위아래 화살표 · 왼쪽과 연동»]
+    /// 누른 치수 자리에 숫자 칸을 띄운다. 값은 왼쪽 칸과 하나다 — 여기서 바꾸면 왼쪽 칸이 바뀌고 그림이 다시 그려진다.
+    /// </summary>
+    private void OpenDim(string key, Rect at)
+    {
+        CloseDim();
+        NumBox? src = key == "Od" ? _od : key == "Cover" ? _cover : _num.TryGetValue(key, out var nb) ? nb : null;
+        int layer = key.StartsWith("Layer:") && int.TryParse(key[6..], out int li) && li >= 0 && li < _layers.Count ? li : -1;
+        if (src == null && layer < 0) return;
+        var box = src != null ? new NumBox(src.Step, src.Min, src.Max, 58) : new NumBox(0.01, 0.01, 2, 58);
+        box.Margin = new Thickness(0);
+        box.Value = src != null ? src.Value : _layers[layer].Thk;
+        box.Changed += () =>
+        {
+            if (_loading) return;
+            if (src != null) { if (Math.Abs(src.Value - box.Value) > 1e-9) src.Value = box.Value; return; }     // 왼쪽 칸이 바뀌면 그 칸이 그림을 다시 그린다
+            if (layer >= _layers.Count) return;
+            _layers[layer].Thk = box.Value;
+            FillLayers(); Preview();
+        };
+        box.Box.PreviewKeyDown += (_, e) => { if (e.Key is System.Windows.Input.Key.Enter or System.Windows.Input.Key.Escape) { CloseDim(); e.Handled = true; } };
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        row.Children.Add(new TextBlock { Text = layer >= 0 ? _layers[layer].Name + " T" : DimNames.TryGetValue(key, out string? nm) ? nm : key, Foreground = PipeUi.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) });
+        row.Children.Add(box);
+        var card = new Border
+        {
+            Background = PipeUi.Card, BorderBrush = PipeUi.Accent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(9, 5, 6, 5), Child = row,
+            Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 10, ShadowDepth = 2, Opacity = 0.35 },
+        };
+        card.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double w = card.DesiredSize.Width, h = card.DesiredSize.Height;
+        double x = Math.Clamp(at.X + at.Width / 2 - w / 2, 4, Math.Max(4, _canvas.ActualWidth - w - 4));
+        double y = Math.Clamp(at.Y + at.Height / 2 - h / 2, 4, Math.Max(4, _canvas.ActualHeight - h - 4));
+        Canvas.SetLeft(card, x); Canvas.SetTop(card, y);
+        _dimLayer.Children.Add(card);
+        box.Box.Focus();
+        box.Box.SelectAll();
     }
 
     /// <summary>한 상자 안의 작은 묶음(제목 + 내용).</summary>
@@ -493,6 +548,7 @@ internal sealed class TrenchTypeWindow : Window
         _loading = true;
         try
         {
+            CloseDim();
             var t = _cur >= 0 ? _list[_cur] : _draft;
             // 저장한 것이 하나도 없을 때의 첫 횡단은 «기본으로 저장»을 켜 둔다
             bool def = _cur >= 0 ? _cur == _defIx : _list.Count == 0;

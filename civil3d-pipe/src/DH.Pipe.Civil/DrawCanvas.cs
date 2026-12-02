@@ -146,6 +146,22 @@ internal sealed class DrawCanvas : FrameworkElement
     /// <summary>휠 = 확대 · 축소 · 끌기(왼쪽 · 휠 단추) = 옮기기 · 두 번 누르기 = 맞춤(JACK 1201 «예시 이미지 확대 축소»).</summary>
     /// <summary>그림 위쪽에 비워 두는 자리(화면 점) — 위에 얹은 칸(제목 · 조건)이 치수를 가리지 않게.</summary>
     internal double TopRoom { get; set; }
+    /// <summary>눌러 고칠 수 있는 치수 상자(화면 자리 · 열쇠) — 그릴 때마다 다시 채운다.</summary>
+    private readonly List<(Rect Box, string Key)> _hits = new();
+    /// <summary>치수 상자를 눌렀다(열쇠 · 상자의 화면 자리).</summary>
+    internal event Action<string, Rect>? KeyPicked;
+    /// <summary>치수 상자가 아닌 곳을 눌렀다(뜬 칸을 닫는 데 쓴다).</summary>
+    internal event Action? BlankDown;
+    private string HitAt(Point p)
+    {
+        for (int i = _hits.Count - 1; i >= 0; i--) if (_hits[i].Box.Contains(p)) return _hits[i].Key;
+        return "";
+    }
+    private static readonly Brush ChipFill = Frozen2(Color.FromArgb(0xF4, 0xFF, 0xFF, 0xFF));
+    private static readonly Pen ChipPen = FrozenPen(Color.FromRgb(0x1D, 0x56, 0x8C), 1.0);
+    private static Brush Frozen2(Color c) { var b = new SolidColorBrush(c); b.Freeze(); return b; }
+    private static Pen FrozenPen(Color c, double w) { var p = new Pen(new SolidColorBrush(c), w); p.Freeze(); return p; }
+
     private bool _interactive;
     internal bool Interactive
     {
@@ -164,12 +180,26 @@ internal sealed class DrawCanvas : FrameworkElement
             };
             MouseDown += (_, e) =>
             {
+                // ★[JACK 1202 «치수 상자를 누르면 쳐 넣는 칸과 화살표»] 치수 상자를 누른 것이면 옮기기를 시작하지 않고 알린다
+                if (e.ChangedButton == System.Windows.Input.MouseButton.Left)
+                {
+                    var hp = e.GetPosition(this);
+                    string key = HitAt(hp);
+                    if (key.Length > 0)
+                    {
+                        var box = _hits.Last(q => q.Key == key && q.Box.Contains(hp)).Box;
+                        KeyPicked?.Invoke(key, box);
+                        e.Handled = true;
+                        return;
+                    }
+                    BlankDown?.Invoke();
+                }
                 if (e.ChangedButton == System.Windows.Input.MouseButton.Left && e.ClickCount == 2) { _zoom = 1; _panX = _panY = 0; InvalidateVisual(); return; }
                 if (e.ChangedButton is System.Windows.Input.MouseButton.Left or System.Windows.Input.MouseButton.Middle) { _down = e.GetPosition(this); _drag = true; CaptureMouse(); }
             };
             MouseMove += (_, e) =>
             {
-                if (!_drag) return;
+                if (!_drag) { Cursor = HitAt(e.GetPosition(this)).Length > 0 ? System.Windows.Input.Cursors.Hand : null; return; }
                 var p = e.GetPosition(this);
                 _panX += p.X - _down.X; _panY += p.Y - _down.Y; _down = p;
                 InvalidateVisual();
@@ -252,6 +282,7 @@ internal sealed class DrawCanvas : FrameworkElement
             if (it.Closed && it.Pts.Count > 2) dc.DrawLine(pen, P(it.Pts[^1].X, it.Pts[^1].Y), P(it.Pts[0].X, it.Pts[0].Y));
         }
         var placed = new List<Rect>();
+        _hits.Clear();
         foreach (var it in list.Items)
         {
             if (it.Kind != DrawKind.Text || string.IsNullOrEmpty(it.Text)) continue;
@@ -273,6 +304,28 @@ internal sealed class DrawCanvas : FrameworkElement
             var p = P(it.Pts[0].X, it.Pts[0].Y);
             double dx = it.Align == 1 ? -ft.Width * 0.5 : it.Align == 2 ? -ft.Width : 0;
             double dy = it.VAlign == 1 ? -ft.Height * 0.5 : -ft.Baseline;
+            if (Interactive && it.Key.Length > 0)
+            {
+                // 눌러 고칠 수 있는 치수 = 둥근 상자(흰 바탕 · 청색 테) — 눌린 자리를 알 수 있게 화면 자리를 적어 둔다
+                var chip = new Rect(p.X + dx - 6, p.Y + dy - 2, ft.Width + 12, ft.Height + 4);
+                var ink = new FormattedText(it.Text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Face, size, ChipPen.Brush, dpi);
+                if (Math.Abs(it.Rot) > 0.01)
+                {
+                    var rt = new RotateTransform(-it.Rot, p.X, p.Y);
+                    dc.PushTransform(rt);
+                    dc.DrawRoundedRectangle(ChipFill, ChipPen, chip, 5, 5);
+                    dc.DrawText(ink, new Point(p.X + dx, p.Y + dy));
+                    dc.Pop();
+                    _hits.Add((rt.TransformBounds(chip), it.Key));
+                }
+                else
+                {
+                    dc.DrawRoundedRectangle(ChipFill, ChipPen, chip, 5, 5);
+                    dc.DrawText(ink, new Point(p.X + dx, p.Y + dy));
+                    _hits.Add((chip, it.Key));
+                }
+                continue;
+            }
             if (Math.Abs(it.Rot) > 0.01)
             {
                 dc.PushTransform(new RotateTransform(-it.Rot, p.X, p.Y));

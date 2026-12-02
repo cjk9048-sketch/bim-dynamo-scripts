@@ -26,6 +26,11 @@ public sealed class DrawItem
     public string Pattern { get; set; } = "";
     /// <summary>배경(하늘 · 끝없는 땅)이라 그림 범위를 잴 때 빼는 것.</summary>
     public bool Backdrop { get; set; }
+    /// <summary>
+    /// 이 글(치수)이 보여 주는 값의 열쇠 — 화면에서 눌러 고칠 수 있는 치수(JACK 1202 «치수를 클릭해서 수정»).
+    /// 예: Clearance · ZoneTop · Bedding · Embed · PaveCutExtra · SlopeSoil · ProtectT · Od · Cover · Layer:0
+    /// </summary>
+    public string Key { get; set; } = "";
     /// <summary>채움 안의 구멍(관) — 원 목록 (x, y, r).</summary>
     public List<(double X, double Y, double R)> Holes { get; set; } = new();
 }
@@ -117,7 +122,7 @@ public sealed class DrawList
             var it = new DrawItem
             {
                 Kind = o.Kind, Layer = o.Layer, Closed = o.Closed, R = o.R, Text = o.Text, H = o.H, Rot = o.Rot,
-                Align = o.Align, VAlign = o.VAlign, Pattern = o.Pattern, Backdrop = o.Backdrop,
+                Align = o.Align, VAlign = o.VAlign, Pattern = o.Pattern, Backdrop = o.Backdrop, Key = o.Key,
             };
             foreach (var p in o.Pts) it.Pts.Add(new P2(p.X + dx, p.Y + dy));
             foreach (var h in o.Holes) it.Holes.Add((h.X + dx, h.Y + dy, h.R));

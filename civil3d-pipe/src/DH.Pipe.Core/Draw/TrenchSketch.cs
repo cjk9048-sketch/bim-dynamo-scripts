@@ -219,15 +219,17 @@ public static class TrenchSketch
         // ★[JACK 1202 «지시선이 크로스되면 헷갈려»] 위 층의 글이 위에 오게 한다 — 층 순서와 글 순서가 같으면 지시선이 서로 안 엇갈린다
         int thinN = layers.Count(l => l.Thk < 1.25 * h);
         double leadY = 1.6 * h + Math.Max(0, thinN - 1) * 1.35 * h, leadX = xa - 1.0 * h;
+        int layerIx = -1;
         foreach (var l in layers)
         {
+            layerIx++;
             string lt = $"{l.Name} T={F(l.Thk)}" + (l.Vertical ? " · 수직" : "");
             double zm = -(l.Top + l.Thk / 2);
-            if (l.Thk >= 1.25 * h) { d.Text(Tag, 0, zm, 0.72 * h, lt, 1, 0, 1); continue; }
+            if (l.Thk >= 1.25 * h) { d.Text(Tag, 0, zm, 0.72 * h, lt, 1, 0, 1).Key = "Layer:" + layerIx; continue; }
             double sx = Math.Max(r.XLeft + 0.6 * h, -tw / 2 + 0.6 * h);
             d.Poly(Lay.Leader, new[] { new P2(sx, zm), new P2(leadX + 1.2 * h, leadY + 0.3 * h), new P2(leadX, leadY + 0.3 * h) });
             d.Circle(Lay.Leader, sx, zm, 0.12 * h);
-            d.Text(Lay.Leader, leadX - 0.3 * h, leadY, 0.78 * h, lt, 2);
+            d.Text(Lay.Leader, leadX - 0.3 * h, leadY, 0.78 * h, lt, 2).Key = "Layer:" + layerIx;
             leadY -= 1.35 * h;
         }
         double upTop = -layTotal, upH = upTop - zt;
@@ -244,18 +246,18 @@ public static class TrenchSketch
         if (r.Protect != ProtectKind.None)
         {
             double pz = r.Protect == ProtectKind.Slab ? zTopP + SectionBuilder.SlabGap + r.ProtectT / 2 : zLow - r.ProtectT / 2;
-            d.Text(Tag, 0, pz, Math.Min(0.75 * h, r.ProtectT * 0.6), $"{Protect.NameOf(r.Protect)} t={F(r.ProtectT)}", 1, 0, 1);
+            d.Text(Tag, 0, pz, Math.Min(0.75 * h, r.ProtectT * 0.6), $"{Protect.NameOf(r.Protect)} t={F(r.ProtectT)}", 1, 0, 1).Key = "ProtectT";
         }
 
         // ---- 치수: 아래(관 옆 여유 · 관 · 바닥폭) — 여유 값은 선 위 · 관경은 선 아래
         double y1 = zFloor - 1.6 * h, y2 = y1 - 3.2 * h;
         if (side > 0.02)
         {
-            DimH(d, xbL, -od / 2, y1, F(side), h);
-            DimH(d, od / 2, xbR, y1, F(side), h);
+            DimH(d, xbL, -od / 2, y1, F(side), h); d.Items[^1].Key = "Clearance";
+            DimH(d, od / 2, xbR, y1, F(side), h); d.Items[^1].Key = "Clearance";
         }
         DimH(d, -od / 2, od / 2, y1, "", h);
-        d.Text(Lay.Dim, 0, y1 - 1.35 * h, h, "D " + N(od), 1);
+        d.Text(Lay.Dim, 0, y1 - 1.35 * h, h, "D " + N(od), 1).Key = "Od";
         DimH(d, xbL, xbR, y2, "바닥폭 B = " + F(B), h);
         // ---- 치수: 위(윗폭 · 절단 여유) — 절단 여유 값은 바깥쪽에
         double yTop = 4.4 * h + Math.Max(0, layers.Count(l => l.Thk < 1.25 * h) - 2) * 1.35 * h;
@@ -265,26 +267,26 @@ public static class TrenchSketch
         {
             DimH(d, r.XLeft, -tw / 2, yTop, "", h);
             DimH(d, tw / 2, r.XRight, yTop, "", h);
-            d.Text(Lay.Dim, r.XRight + 0.6 * h, yTop - 0.4 * h, h, "절단 여유 " + F(cutE));
+            d.Text(Lay.Dim, r.XRight + 0.6 * h, yTop - 0.4 * h, h, "절단 여유 " + F(cutE)).Key = "PaveCutExtra";
         }
         // ---- 치수: 오른쪽(토피 · 깊이) — 긴 치수라 글을 세워 적는다
         double cA = xb + 1.6 * h, cB = cA + 3.0 * h;
-        DimV(d, cA, zTopP, 0, "토피 " + F(-zTopP), h);
+        DimV(d, cA, zTopP, 0, "토피 " + F(-zTopP), h); d.Items[^1].Key = "Cover";
         DimV(d, cB, zBot, 0, "터파기 깊이 H = " + F(-zBot), h);
         // ---- 치수: 왼쪽(관주위 위 · 관 기초 · 근입) — 짧은 치수라 글을 눕혀 선 왼쪽에, 서로 안 겹치게 민다
         double cL = xa - 1.6 * h, lastY = double.MaxValue;
-        var shorts = new List<(double Z0, double Z1, string Text)>();
-        if (zt - zTopP > 0.005) shorts.Add((zTopP, zt, "관 상단 " + F(zt - zTopP)));
-        if (zLow - zBot > 0.005) shorts.Add((zBot, zLow, "관 하단 " + F(zLow - zBot)));
-        if (shore && emb > 0.05) shorts.Add((zBot - emb, zBot, "근입 " + F(emb)));
-        foreach (var (z0, z1, text) in shorts.OrderByDescending(q => q.Z1))
+        var shorts = new List<(double Z0, double Z1, string Text, string Key)>();
+        if (zt - zTopP > 0.005) shorts.Add((zTopP, zt, "관 상단 " + F(zt - zTopP), "ZoneTop"));
+        if (zLow - zBot > 0.005) shorts.Add((zBot, zLow, "관 하단 " + F(zLow - zBot), r.Protect is ProtectKind.None or ProtectKind.Slab ? "Bedding" : ""));
+        if (shore && emb > 0.05) shorts.Add((zBot - emb, zBot, "근입 " + F(emb), "Embed"));
+        foreach (var (z0, z1, text, key) in shorts.OrderByDescending(q => q.Z1))
         {
             d.Line(Lay.Dim, cL, z0, cL, z1);
             d.Line(Lay.Dim, cL - 0.5 * h, z0, cL + 0.5 * h, z0);
             d.Line(Lay.Dim, cL - 0.5 * h, z1, cL + 0.5 * h, z1);
             double ty = Math.Min((z0 + z1) / 2 - 0.4 * h, lastY - 1.6 * h);
             lastY = ty;
-            d.Text(Lay.Dim, cL - 0.9 * h, ty, h, text, 2);
+            d.Text(Lay.Dim, cL - 0.9 * h, ty, h, text, 2).Key = key;
         }
 
         // ---- 구배(왼쪽 벽 가운데 · 작은 삼각 표시)
@@ -300,7 +302,7 @@ public static class TrenchSketch
                 if (nn < 0.005) { d.Text(Tag, mx + 0.6 * h, my, 0.8 * h, "수직", 1, 90, 1); continue; }
                 double tx = mx + 0.5 * h, tri = 1.2 * h;
                 d.Poly(Lay.Dim, new[] { new P2(tx, my + tri / 2), new P2(tx, my - tri / 2), new P2(tx + nn * tri, my - tri / 2), new P2(tx, my + tri / 2) });
-                d.Text(Tag, tx + Math.Max(nn * tri, 0.2 * h) + 0.4 * h, my, 0.85 * h, "1 : " + N(nn), 0, 0, 1);
+                d.Text(Tag, tx + Math.Max(nn * tri, 0.2 * h) + 0.4 * h, my, 0.85 * h, "1 : " + N(nn), 0, 0, 1).Key = c.SoilThk <= 0 && c.WrThk <= 0 ? "SlopeSoil" : "";
             }
         }
 
