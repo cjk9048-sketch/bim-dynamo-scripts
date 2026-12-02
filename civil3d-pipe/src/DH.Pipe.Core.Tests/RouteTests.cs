@@ -160,7 +160,7 @@ public class RouteTests
         var sum = Summary.Build(c, rows, Pl.Const(0, 100, 10));
         var j = sum.Spans.Single(s => s.Span.Kind == MethodKind.Jacking);
         Assert.Equal(2, j.Shafts.Count);
-        Assert.Equal("발진 수직구", j.Shafts[0].Name);
+        Assert.Equal("추진기지", j.Shafts[0].Name);
         Assert.Equal(40 - (6.0 + 3.0) / 2, j.JackLength, 6);
         // 케이싱 0.5 · 관 중심 6.15 → 케이싱 밑 5.9 · 수직구 바닥 5.4 · 깊이 4.6
         Assert.Equal(4.6, j.Shafts[0].Depth, 6);
@@ -191,5 +191,47 @@ public class RouteTests
         Assert.Equal(100, sum.Pipes[0].SlopeLen, 2);
         Assert.Equal(17, sum.Pipes[0].Count);                           // 100 / 6 올림
         Assert.Equal(100, sum.TapeLen, 2);
+    }
+
+    [Fact]
+    public void 횡단공_형상_수직구_케이싱_가물막이()
+    {
+        var c = Ctx(new[] { new P2(0, 0), new P2(200, 0) }, invert: 6.0);
+        c.Route.Methods.Add(new MethodSpan { StaFrom = 30, StaTo = 70, Kind = MethodKind.Jacking, ArriveW = 4, ArriveL = 5 });
+        c.Route.Methods.Add(new MethodSpan { StaFrom = 120, StaTo = 160, Kind = MethodKind.RiverOpen, Dam = DamKind.Sheet });
+        var ground = Pl.Const(0, 200, 10);
+        var x = Crossings.Build(c, ground);
+        Assert.Equal(2, x.Shafts.Count);
+        var launch = x.Shafts.Single(q => q.Launch); var arrive = x.Shafts.Single(q => !q.Launch);
+        Assert.Equal(30, launch.Sta, 6);
+        Assert.Equal((3.0, 6.0), (launch.W, launch.L));
+        Assert.Equal((4.0, 5.0), (arrive.W, arrive.L));                       // 구간에 적은 크기가 기준값보다 먼저
+        Assert.Equal(4.6, launch.Depth, 6);                                    // 수량 쪽과 같은 깊이
+        var o = launch.Outline();
+        Assert.Equal(4, o.Count);
+        Assert.Equal(6.0, o.Max(q => q.X) - o.Min(q => q.X), 6);               // 길이 = 노선 방향
+        Assert.Equal(3.0, o.Max(q => q.Y) - o.Min(q => q.Y), 6);
+        var j = x.Jacks.Single();
+        Assert.Equal(33, j.StaFrom, 6);                                         // 수직구 안쪽 면 사이
+        Assert.Equal(67.5, j.StaTo, 6);
+        Assert.Equal(0.5, j.CasingOd, 6);
+        // 수량 쪽의 수직구도 같은 크기를 쓴다
+        var sum = Summary.Build(c, RouteEngine.BuildRows(c, 0, 200), ground);
+        var js = sum.Spans.Single(s => s.Span.Kind == MethodKind.Jacking);
+        Assert.Equal(34.5, js.JackLength, 6);
+        Assert.Equal(4.0, js.Shafts.Single(q => q.Name == "도달기지").W, 6);
+        // 가물막이: 두 단계 · 단계마다 ㄷ 꼴(나란한 둑 20 m 둘 + 가로 둑 10 m) = 수량의 가물막이 길이
+        Assert.Equal(2, x.Dams.Count);
+        Assert.All(x.Dams, d => Assert.Equal(50, d.Length, 3));
+        Assert.Equal(sum.Spans.Single(s => s.Span.Kind == MethodKind.RiverOpen).DamLength, x.Dams.Sum(d => d.Length), 2);
+        var rv = x.Rivers.Single();
+        Assert.True(rv.Cover > 1.9, "하상 아래 토피 " + rv.Cover);
+        // 3D: 수직구 안의 단면은 네모 구덩이(폭 = 수직구 폭 · 바닥 = 수직구 바닥) · 가물막이는 따로 실린다
+        var slices = DH.Pipe.Core.Draw.Trench3D.Build(c);
+        var pit = slices.Where(q => q.Sta > 27.5 && q.Sta < 32.5 && q.Trench.Count == 4).ToList();
+        Assert.NotEmpty(pit);
+        Assert.All(pit, q => { Assert.Equal(3.0, q.Trench[^1].X - q.Trench[0].X, 6); Assert.Equal(launch.BottomZ, q.Trench[1].Y, 6); Assert.True(q.Shore); });
+        Assert.Equal(2, ((DH.Pipe.Core.Draw.SliceList)slices).Dams.Count);
+        Assert.Contains(slices, q => q.CasingR > 0.2);
     }
 }

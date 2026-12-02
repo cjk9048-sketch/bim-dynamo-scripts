@@ -161,6 +161,14 @@ public sealed class MethodSpan
     public bool Reverse { get; set; }
     /// <summary>추진: 케이싱 바깥지름(m). null = 관 + 여유.</summary>
     public double? CasingOd { get; set; }
+    /// <summary>
+    /// ★[JACK 1202 «수직구 크기 = 기본값 + 구간마다 고칠 수 있게»] 추진기지 · 도달기지의 크기(m). null = 기준값.
+    /// 사각 = 폭(노선에 직각) × 길이(노선 방향) · 원형 = 지름(W 만 쓴다).
+    /// </summary>
+    public double? LaunchW { get; set; }
+    public double? LaunchL { get; set; }
+    public double? ArriveW { get; set; }
+    public double? ArriveL { get; set; }
 
     public string Note { get; set; } = "";
 

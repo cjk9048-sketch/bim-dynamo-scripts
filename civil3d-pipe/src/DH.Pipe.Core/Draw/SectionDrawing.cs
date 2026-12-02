@@ -168,6 +168,13 @@ public static class SectionDrawing
             }
         }
         foreach (var c in r.Circles) d.Circle(c.Key == "CASING" ? Lay.Shore : Lay.Pipe, c.X, c.Z, c.R);
+        foreach (var c in r.Circles)
+            if (c.Key == "CASING")
+            {
+                d.Line(Lay.Leader, c.X + c.R * 0.7, c.Z + c.R * 0.7, c.X + c.R + 6 * f, c.Z + c.R + 6 * f);
+                d.Line(Lay.Leader, c.X + c.R + 6 * f, c.Z + c.R + 6 * f, c.X + c.R + 30 * f, c.Z + c.R + 6 * f);
+                d.Text(Lay.Text, c.X + c.R + 7 * f, c.Z + c.R + 7 * f, 2.5 * f, $"추진 케이싱 Ø{c.R * 2000:0}");
+            }
 
         // ---- 현황 시설(표준 모양) + 이름표 — 걸림 = 빨강 · 근접 = 노랑 · 존치 = 회색
         //   이름표는 시설 위로 지시선을 올려 적고, 이웃한 이름표는 높이를 달리해 안 겹치게 한다

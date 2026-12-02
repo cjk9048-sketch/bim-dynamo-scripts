@@ -429,6 +429,55 @@ internal static class ProfileMarks
                 }
             }
 
+            // ── 횡단공 — ★[JACK 1202 «추진 · 하천 횡단을 도면화에 반영»] 종단: 추진 = 수직구(땅에서 바닥까지의 네모) + 케이싱 두 줄 · 하천 = 하상 아래 토피 치수
+            try
+            {
+                var cross = DH.Pipe.Core.Quantity.Crossings.Build(b.Ctx, b.Ground);
+                bool XY(double sta, double z, out Point3d p)
+                {
+                    double x = 0, y = 0;
+                    bool ok = pv.FindXYAtStationAndElevation(b.StaBase + sta, Math.Clamp(z, pv.ElevationMin, pv.ElevationMax), ref x, ref y);
+                    p = new Point3d(x, y, 0);
+                    return ok;
+                }
+                foreach (var sh in cross.Shafts)
+                {
+                    double sa = Math.Max(va, sh.Sta - sh.L / 2), sb = Math.Min(vb, sh.Sta + sh.L / 2);
+                    if (sb - sa < 0.05) continue;
+                    if (!XY(sa, sh.GroundZ, out var p0) || !XY(sa, sh.BottomZ, out var p1) || !XY(sb, sh.BottomZ, out var p2) || !XY(sb, sh.GroundZ, out var p3)) continue;
+                    var shaftPl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                    int vk = 0;
+                    foreach (var q in new[] { p0, p1, p2, p3 }) shaftPl.AddVertexAt(vk++, new Point2d(q.X, q.Y), 0, 0, 0);
+                    Put(shaftPl, lineLay, 6);
+                    // 벽 표시: 양쪽 벽 안쪽에 얇은 선(가시설)
+                    double wt = Math.Min(1.2 * f, (p3.X - p0.X) * 0.2);
+                    Put(new Line(new Point3d(p0.X + wt, p0.Y, 0), new Point3d(p1.X + wt, p1.Y, 0)), lineLay, 6);
+                    Put(new Line(new Point3d(p3.X - wt, p3.Y, 0), new Point3d(p2.X - wt, p2.Y, 0)), lineLay, 6);
+                    Text(new Point3d((p0.X + p3.X) / 2, Math.Max(p0.Y, p3.Y) + 6.0 * f, 0), sh.Name, 0, TextHorizontalMode.TextCenter, 6, 2.5);
+                    Text(new Point3d((p0.X + p3.X) / 2, Math.Max(p0.Y, p3.Y) + 2.6 * f, 0), $"{sh.SizeText} H={sh.Depth:0.00}", 0, TextHorizontalMode.TextCenter, 6, 2.2);
+                }
+                foreach (var j in cross.Jacks)
+                {
+                    double sa = Math.Max(va, j.StaFrom), sb = Math.Min(vb, j.StaTo);
+                    if (sb - sa < 0.05) continue;
+                    foreach (double dz in new[] { j.CasingOd / 2, -j.CasingOd / 2 })
+                        if (XY(sa, j.CenterZ + dz, out var q0) && XY(sb, j.CenterZ + dz, out var q1)) Put(new Line(q0, q1), lineLay, 6);
+                    if (XY((sa + sb) / 2, j.CenterZ - j.CasingOd / 2, out var qm))
+                        Text(new Point3d(qm.X, qm.Y - 3.0 * f, 0), $"추진 케이싱 Ø{j.CasingOd * 1000:0} L={j.Length:0.00}M", 0, TextHorizontalMode.TextCenter, 6, 2.5);
+                }
+                foreach (var rv in cross.Rivers)
+                {
+                    if (rv.BedSta < va - 1e-6 || rv.BedSta > vb + 1e-6 || rv.Cover <= 0.01) continue;
+                    if (!XY(rv.BedSta, rv.BedZ, out var t0) || !XY(rv.BedSta, rv.CrownZ, out var t1)) continue;
+                    // 하상에서 관 위까지의 치수선(양 끝 눈금) + 글
+                    Put(new Line(t0, t1), lineLay, 5);
+                    foreach (var q in new[] { t0, t1 }) Put(new Line(new Point3d(q.X - 1.2 * f, q.Y, 0), new Point3d(q.X + 1.2 * f, q.Y, 0)), lineLay, 5);
+                    Text(new Point3d(t0.X + 2.0 * f, (t0.Y + t1.Y) / 2, 0), $"하상 아래 토피 {rv.Cover:0.00}", 0, TextHorizontalMode.TextLeft, 5, 2.5);
+                    Text(new Point3d(t0.X, t0.Y + 3.0 * f, 0), $"하상 EL.{rv.BedZ:0.00}", 0, TextHorizontalMode.TextCenter, 5, 2.2);
+                }
+            }
+            catch (System.Exception ex) { PipeLog.Line("[종단 횡단공] " + ex.Message); }
+
             // ── 밸브 · 소화전 — ★[JACK 1130 «밸브 자리 제안을 눌러도 아무것도 안 돼»] 종단에도 그린다: 관 위에 기호(종류 색 고리 + 약호) · 지반 위로 짧은 선 + 이름
             foreach (var ap in route.Appts)
             {

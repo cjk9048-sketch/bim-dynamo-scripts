@@ -67,6 +67,17 @@ public sealed partial class PipeCommands
                     if (w == null) return;
                     m.Wall = w == "S" ? ShaftWall.Sheet : ShaftWall.HPile;
                 }
+                // 수직구 크기(창에서만 · «폭x길이» 또는 «지름») — 비었거나 못 읽으면 기준값
+                static (double?, double?) Size(string? t)
+                {
+                    if (string.IsNullOrWhiteSpace(t)) return (null, null);
+                    var p = t.Replace('×', 'x').Replace('X', 'x').Replace('*', 'x').Split('x', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+                    double? a = p.Length > 0 && double.TryParse(p[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v0) && v0 >= 1 && v0 <= 30 ? v0 : null;
+                    double? b2 = p.Length > 1 && double.TryParse(p[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v1) && v1 >= 1 && v1 <= 30 ? v1 : null;
+                    return (a, b2 ?? a);
+                }
+                (m.LaunchW, m.LaunchL) = Size(Arg("launch"));
+                (m.ArriveW, m.ArriveL) = Size(Arg("arrive"));
                 break;
             }
             default:

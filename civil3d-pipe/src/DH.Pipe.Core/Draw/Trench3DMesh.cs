@@ -286,6 +286,32 @@ public static class Trench3DMesh
             }
         }
 
+        // ---- 가물막이(하천 횡단): 둑을 따라 낮은 벽 — 톤마대 = 넓은 모래색 둑 · 시트파일 = 얇은 강판
+        if (slices is SliceList sl0)
+            foreach (var dam in sl0.Dams)
+            {
+                bool bag = dam.Kind == DamKind.Bag;
+                double hw = bag ? 0.55 : 0.1, hh = dam.Height;
+                var colD = bag ? (0.74, 0.68, 0.54) : ColSheet;
+                int matD = bag ? Plain : Sheet;
+                for (int k = 0; k + 1 < dam.Pts.Count; k++)
+                {
+                    var p0 = dam.Pts[k]; var p1 = dam.Pts[k + 1];
+                    double dx = p1.X - p0.X, dy = p1.Y - p0.Y, dl = Math.Sqrt(dx * dx + dy * dy);
+                    if (dl < 0.05) continue;
+                    double nx = -dy / dl * hw, ny = dx / dl * hw;
+                    double z0 = dam.Z[k] - 0.2, z1 = dam.Z[k + 1] - 0.2;
+                    V3 P(P2 q, double sx, double z) => new(q.X + nx * sx - s.Ox, q.Y + ny * sx - s.Oy, z - s.Oz);
+                    V3 a0 = P(p0, -1, z0), a1 = P(p1, -1, z1), a2 = P(p1, 1, z1), a3 = P(p0, 1, z0);
+                    V3 t0 = P(p0, -1, dam.Z[k] + hh), t1 = P(p1, -1, dam.Z[k + 1] + hh), t2 = P(p1, 1, dam.Z[k + 1] + hh), t3 = P(p0, 1, dam.Z[k] + hh);
+                    b.Face(new[] { t0, t1, t2, t3 }, colD, matD, NoSpan);
+                    b.Face(new[] { a0, a1, t1, t0 }, colD, matD, NoSpan);
+                    b.Face(new[] { a3, a2, t2, t3 }, colD, matD, NoSpan);
+                    if (k == 0) b.Face(new[] { a0, a3, t3, t0 }, colD, matD, NoSpan);
+                    if (k + 2 == dam.Pts.Count) b.Face(new[] { a1, a2, t2, t1 }, colD, matD, NoSpan);
+                }
+            }
+
         // ---- 구간이 바뀌는 곳의 마구리 벽: 같은 측점의 앞 · 뒤 두 장은 단면이 다르다(예: 넓은 Open Cut ↔ 좁은 흙막이).
         //   한쪽만 파인 자리(넓은 쪽의 어깨 · 더 깊은 쪽의 아래)를 흙벽으로 막는다 → 각지게 끊긴다(평면의 터파기 테두리와 같은 꼴)
         for (int i = 0; i + 1 < use.Count; i++)
@@ -407,6 +433,9 @@ public static class Trench3DMesh
             double len = (e - a).Len;
             if (len < 1e-4) continue;
             b.Tube(a, e, r, r, ColPipe);
+            // 추진 구간: 관 바깥에 케이싱(강관)을 한 겹 — 수직구 안에서 관을 감싼 모습으로 보인다
+            double cr = Math.Min(src[i].CasingR, src[i + 1].CasingR);
+            if (cr > r + 0.01) b.Tube(a, e, cr, cr, ColPanel, 24, caps: true);
             for (double st = pipeLen - run; st < len - 0.3; st += pipeLen) Bell(a + d * st, d);
             run = (run + len) % pipeLen;
         }

@@ -20,6 +20,8 @@ internal static class TrenchPlan
 
     /// <summary>마지막으로 그린 결과(시험 · 로그용): 테두리 수 · 단면 수 · 가장 좁은 폭 · 가장 넓은 폭.</summary>
     internal static (int Rings, int Sections, double MinW, double MaxW) Last;
+    /// <summary>횡단공(추진 수직구 · 케이싱 · 가물막이)의 평면 표시 레이어.</summary>
+    internal const string CrossLayer = "DHP-횡단공";
 
     /// <summary>터파기 테두리를 다시 그린다. 종단이 없으면 지우기만 한다. 돌려주는 값 = 테두리 수.</summary>
     internal static int Draw(Document doc, RouteData route)
@@ -30,6 +32,10 @@ internal static class TrenchPlan
         try { b = RouteBuilder.Build(db, route, needProfile: true); } catch (System.Exception ex) { PipeLog.Line("[터파기 평면] 노선 읽기 — " + ex.Message); }
         var runs = new List<(List<Point2d> L, List<Point2d> R)>();
         int nSec = 0; double minW = double.MaxValue, maxW = 0;
+        // 횡단공(추진 수직구 · 케이싱 · 가물막이)의 평면 자리 — 종단이 있어야 높이가 정해진다
+        DH.Pipe.Core.Quantity.Crossings.Set? cross = null;
+        if (b != null && !b.Ctx.Profile.IsEmpty)
+            try { cross = DH.Pipe.Core.Quantity.Crossings.Build(b.Ctx, b.Ground); } catch (System.Exception ex) { PipeLog.Line("[횡단공 평면] " + ex.Message); }
         if (b != null && !b.Ctx.Profile.IsEmpty && b.S1 - b.S0 > 0.5)
         {
             var c = b.Ctx; var plan = c.Plan;
@@ -70,7 +76,7 @@ internal static class TrenchPlan
         using var tr = db.TransactionManager.StartTransaction();
         string g = Group(route);
         CivilUtil.EraseGroup(db, tr, g);
-        if (runs.Count > 0)
+        if (runs.Count > 0 || cross is { Any: true })
         {
             double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
             ObjectId lay = CivilUtil.EnsureLayer(db, tr, Layer, 30);
@@ -89,6 +95,67 @@ internal static class TrenchPlan
                 pl.Closed = true; pl.Plinegen = true;
                 pl.LayerId = lay; pl.ColorIndex = 256; pl.LinetypeId = lt; pl.LinetypeScale = lts; pl.LineWeight = LineWeight.LineWeight030;
                 ids.Add(ms.AppendEntity(pl)); tr.AddNewlyCreatedDBObject(pl, true);
+            }
+            // ★[JACK 1202 «추진 · 하천 횡단을 도면화에 반영»] 평면: 추진 = 수직구 테두리 + 케이싱 구간(굵은 파선 · «추진 L=…») · 하천 = 가물막이 둑(단계마다 ㄷ 꼴)
+            if (cross is { Any: true } && b != null)
+            {
+                ObjectId xl = CivilUtil.EnsureLayer(db, tr, CrossLayer, 6);
+                ObjectId style = CivilUtil.EnsureTextStyle(db, tr);
+                var plan = b.Ctx.Plan;
+                void PutE(Entity e, short color, LineWeight lw = LineWeight.LineWeight030) { e.LayerId = xl; e.ColorIndex = color; e.LineWeight = lw; ids.Add(ms.AppendEntity(e)); tr.AddNewlyCreatedDBObject(e, true); }
+                void Label(double x, double y, double ang, string text, short color)
+                {
+                    // 글이 뒤집히지 않게(읽는 방향 = 왼쪽 → 오른쪽 · 아래 → 위)
+                    if (ang > Math.PI / 2 + 1e-6 || ang < -Math.PI / 2 - 1e-6) ang += Math.PI;
+                    var t = new DBText { TextString = text, Height = 2.5 * f, TextStyleId = style, Rotation = ang, Position = new Point3d(x, y, 0), HorizontalMode = TextHorizontalMode.TextCenter, VerticalMode = TextVerticalMode.TextBottom, AlignmentPoint = new Point3d(x, y, 0) };
+                    PutE(t, color, LineWeight.ByLayer);
+                    try { t.AdjustAlignment(db); } catch { }
+                }
+                Autodesk.AutoCAD.DatabaseServices.Polyline Poly(IEnumerable<DH.Pipe.Core.Geom.P2> pts, bool closed)
+                {
+                    var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                    int n = 0;
+                    foreach (var q in pts) pl.AddVertexAt(n++, new Point2d(q.X, q.Y), 0, 0, 0);
+                    pl.Closed = closed; pl.Plinegen = true;
+                    return pl;
+                }
+                foreach (var sh in cross.Shafts)
+                {
+                    PutE(Poly(sh.Outline(), true), 6, LineWeight.LineWeight040);
+                    double ang = Math.Atan2(sh.Dir.Y, sh.Dir.X);
+                    double nx = sh.Dir.Y, ny = -sh.Dir.X, off = sh.W / 2 + 1.5 * f;
+                    Label(sh.Center.X - nx * off, sh.Center.Y - ny * off, ang, $"{sh.Name} {sh.SizeText} · H={sh.Depth:0.00}", 6);
+                }
+                foreach (var j in cross.Jacks)
+                {
+                    if (j.Length < 0.1) continue;
+                    var pts = new List<DH.Pipe.Core.Geom.P2>();
+                    int nseg = Math.Max(1, (int)Math.Ceiling(j.Length / 2.0));
+                    for (int k = 0; k <= nseg; k++) pts.Add(plan.PointAt(j.StaFrom + j.Length * k / nseg));
+                    var pl = Poly(pts, false);
+                    pl.LinetypeId = lt; pl.LinetypeScale = lts * 1.6;
+                    pl.ConstantWidth = Math.Max(j.CasingOd, 0.6 * f);
+                    PutE(pl, 6, LineWeight.ByLayer);
+                    double sm = 0.5 * (j.StaFrom + j.StaTo);
+                    var pm = plan.PointAt(sm); var rm = plan.RightAt(sm);
+                    double off = j.CasingOd / 2 + 1.5 * f;
+                    Label(pm.X - rm.X * off, pm.Y - rm.Y * off, Math.Atan2(rm.X, -rm.Y), $"추진 D{j.Dn} · 케이싱 Ø{j.CasingOd * 1000:0} · L={j.Length:0.00}m", 6);
+                }
+                foreach (var d in cross.Dams)
+                {
+                    if (d.Pts.Count < 2) continue;
+                    var pl = Poly(d.Pts, false);
+                    pl.ConstantWidth = d.Kind == DH.Pipe.Core.Model.DamKind.Bag ? Math.Max(route.Std.BagW, 0.5 * f) : 0.3 * f;
+                    PutE(pl, 5, LineWeight.ByLayer);
+                    // 이름은 가로 둑(가운데)의 바깥쪽에
+                    var q0 = d.Pts[0]; var q1 = d.Pts[d.Pts.Count / 2 - 1 < 0 ? 0 : d.Pts.Count / 2 - 1];
+                    double ang = Math.Atan2(q1.Y - q0.Y, q1.X - q0.X);
+                    double mx = 0.5 * (q0.X + q1.X), my = 0.5 * (q0.Y + q1.Y);
+                    double ox = -(q1.Y - q0.Y), oy = q1.X - q0.X, ol = Math.Sqrt(ox * ox + oy * oy);
+                    if (ol > 1e-6) { ox /= ol; oy /= ol; }
+                    Label(mx + ox * (route.Std.BagW / 2 + 1.5 * f), my + oy * (route.Std.BagW / 2 + 1.5 * f), ang, $"{d.Name} L={d.Length:0.0}m", 5);
+                }
+                PipeLog.Line($"[횡단공 평면] «{route.Name}» 수직구 {cross.Shafts.Count} · 추진 {cross.Jacks.Count} · 가물막이 {cross.Dams.Count}");
             }
             if (ids.Count > 0) CivilUtil.MakeGroup(db, tr, g, ids, route.Name + " 터파기 영역");
             Last = (ids.Count, nSec, minW == double.MaxValue ? 0 : minW, maxW);

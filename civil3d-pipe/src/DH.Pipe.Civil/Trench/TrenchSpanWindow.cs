@@ -86,6 +86,7 @@ internal sealed class TrenchSpanWindow : Window
     private readonly TextBox _oWidth = Opt("", "바닥폭(m) — 비우면 규칙대로"), _oCoverR = Opt("", "하상 아래 토피(m)"), _oCoverJ = Opt("", "하상(가장 낮은 땅) 아래 토피(m · 케이싱 윗면)");
     private readonly CheckBox _oEncase = new() { Content = "보호공", IsChecked = true, Foreground = PipeUi.Ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6), ToolTip = "콘크리트 보호공" };
     private readonly ComboBox _oDam = Combo(86), _oShaft = Combo(70), _oWall = Combo(110);
+    private readonly TextBox _oLaunch = Opt("", "추진기지 크기(m) — 사각 «폭x길이»(폭 = 노선에 직각) · 원형 «지름» · 비우면 기준값"), _oArrive = Opt("", "도달기지 크기(m) — 사각 «폭x길이» · 원형 «지름» · 비우면 기준값");
     private readonly WrapPanel _optShore = new(), _optRiver = new(), _optJack = new();
     private static TextBox Opt(string text, string tip) => new() { Text = text, Width = 52, Height = 26, TextAlignment = TextAlignment.Right, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6), ToolTip = tip };
     private readonly StackPanel _rows = new();
@@ -161,6 +162,9 @@ internal sealed class TrenchSpanWindow : Window
         _optShore.Children.Add(PipeUi.Lab("바닥폭")); _optShore.Children.Add(_oWidth); _optShore.Children.Add(PipeUi.Lab("m · 빈칸 = 규칙"));
         _optRiver.Children.Add(PipeUi.Lab("하상 아래 토피")); _optRiver.Children.Add(_oCoverR); _optRiver.Children.Add(_oEncase); _optRiver.Children.Add(PipeUi.Lab("가물막이")); _optRiver.Children.Add(_oDam);
         _optJack.Children.Add(PipeUi.Lab("하상 아래 토피")); _optJack.Children.Add(_oCoverJ); _optJack.Children.Add(PipeUi.Lab("수직구")); _optJack.Children.Add(_oShaft); _optJack.Children.Add(_oWall);
+        // ★[JACK 1202 «수직구 크기 = 기본값 + 구간마다 고칠 수 있게»] 추진기지 · 도달기지의 크기 — 사각 «폭x길이» · 원형 «지름». 비우면 기준값
+        _oLaunch.Width = _oArrive.Width = 70;
+        _optJack.Children.Add(PipeUi.Lab("추진기지")); _optJack.Children.Add(_oLaunch); _optJack.Children.Add(PipeUi.Lab("도달기지")); _optJack.Children.Add(_oArrive);
         var add = PipeUi.Btn("구간 설정", "도면(평면 또는 종단뷰)에서 구간의 시작 · 끝 두 점을 찍기 — 측점 가까이 찍으면 그 측점에 맞춤", AddSpan, primary: true);
         add.Height = 34; add.MinWidth = 120; add.FontSize = 13;
         var cNew = new StackPanel();
@@ -469,6 +473,8 @@ internal sealed class TrenchSpanWindow : Window
             _default.SelectedIndex = IndexOf(_default, route.DefaultKind, route.DefaultTrenchType);
             if (_oCoverR.Text.Length == 0) _oCoverR.Text = route.Std.RiverCover.ToString("0.##", CultureInfo.InvariantCulture);
             if (_oCoverJ.Text.Length == 0) _oCoverJ.Text = route.Std.JackCover.ToString("0.##", CultureInfo.InvariantCulture);
+            if (_oLaunch.Text.Length == 0) _oLaunch.Text = $"{route.Std.LaunchW:0.#}x{route.Std.LaunchL:0.#}";
+            if (_oArrive.Text.Length == 0) _oArrive.Text = $"{route.Std.ArriveW:0.#}x{route.Std.ArriveL:0.#}";
             OptShape();
 
             FillTypes(route);
@@ -814,7 +820,7 @@ internal sealed class TrenchSpanWindow : Window
         {
             if (ix >= 1 && ix <= 4 && _oWidth.Text.Trim().Length > 0) args["width"] = _oWidth.Text.Trim();
             if (ix == 5) { args["cover"] = _oCoverR.Text.Trim(); args["encase"] = _oEncase.IsChecked == true ? "Y" : "N"; args["dam"] = _oDam.SelectedIndex == 1 ? "S" : "B"; }
-            if (ix == 6) { args["cover"] = _oCoverJ.Text.Trim(); args["shaft"] = _oShaft.SelectedIndex == 1 ? "C" : "R"; args["wall"] = _oWall.SelectedIndex == 1 ? "S" : "H"; }
+            if (ix == 6) { args["cover"] = _oCoverJ.Text.Trim(); args["shaft"] = _oShaft.SelectedIndex == 1 ? "C" : "R"; args["wall"] = _oWall.SelectedIndex == 1 ? "S" : "H"; args["launch"] = _oLaunch.Text.Trim(); args["arrive"] = _oArrive.Text.Trim(); }
         }
         _state.Text = "도면에서 구간의 시작 · 끝 두 점 찍기";
         Send("DHPIPEMETHOD", args);

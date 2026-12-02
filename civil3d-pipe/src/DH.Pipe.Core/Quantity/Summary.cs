@@ -253,13 +253,12 @@ public sealed class Summary
                     double sta = atEnd ? b : a;
                     var sh = new ShaftQty
                     {
-                        Name = launch ? "발진 수직구" : "도달 수직구", Sta = sta, Shape = m.Shaft, Wall = m.Wall,
+                        Name = launch ? "추진기지" : "도달기지", Sta = sta, Shape = m.Shaft, Wall = m.Wall,
                         GroundZ = ground.At(sta), BottomZ = bottom,
                     };
                     if (m.Shaft == ShaftShape.Rect)
                     {
-                        sh.W = launch ? std.LaunchW : std.ArriveW;
-                        sh.L = launch ? std.LaunchL : std.ArriveL;
+                        (sh.W, sh.L) = Crossings.ShaftSize(std, m, launch);
                         double per = 2 * (sh.W + sh.L);
                         sh.ExcVol = Math.Round(sh.W * sh.L * sh.Depth, 2);
                         if (m.Wall == ShaftWall.HPile)
@@ -276,8 +275,7 @@ public sealed class Summary
                     }
                     else
                     {
-                        sh.W = launch ? std.LaunchDia : std.ArriveDia;
-                        sh.L = sh.W;
+                        (sh.W, sh.L) = Crossings.ShaftSize(std, m, launch);
                         sh.ExcVol = Math.Round(Math.PI * sh.W * sh.W * 0.25 * sh.Depth, 2);
                         sh.LinerLen = Math.Round(sh.Depth, 2);
                     }

@@ -38,6 +38,8 @@ public sealed class TrenchSlice
     /// ★[JACK 1202 «관의 이음은 애드인의 치수로 — 곡관 위치에 곡관 · 직관은 6 m 단위»] 이 측점에 놓이는 곡관(곡관 목록과 같은 것).
     /// 조각 수(0 = 곡관 없음) · 규격표의 곡률 반지름(m · 주철관) · 중심에서 끝까지의 길이(m).
     /// </summary>
+    /// <summary>추진 케이싱의 반지름(m · 0 = 없음) — 관 바깥에 강관을 한 겹 더 그린다.</summary>
+    public double CasingR { get; set; }
     public int BendPieces { get; set; }
     public double BendR { get; set; }
     public double BendLeg { get; set; }
@@ -47,6 +49,12 @@ public sealed class TrenchSlice
 /// ★[JACK 1202 «노선도에 터파기 예상 구역을 · 에어로사이트처럼 3D로»] 3D 노선도의 자료를 만든다(그리기는 화면 쪽).
 /// 측점마다(촘촘히 · 구간 경계는 앞뒤 따로) 단면 엔진을 돌려 터파기 선을 얻고, 땅은 원지반에서 넓게 읽는다.
 /// </summary>
+/// <summary>3D 노선도의 단면 묶음 + 횡단공(가물막이 — 단면이 아니라 따로 그리는 것).</summary>
+public sealed class SliceList : List<TrenchSlice>
+{
+    public List<DH.Pipe.Core.Quantity.CrossDam> Dams { get; } = new();
+}
+
 public static class Trench3D
 {
     /// <param name="step">장 사이 간격의 한도(m).</param>
@@ -54,7 +62,7 @@ public static class Trench3D
     /// <param name="cols">땅을 읽는 칸 수(한쪽).</param>
     public static List<TrenchSlice> Build(RouteContext c, double step = 10, double half = 30, int cols = 10)
     {
-        var res = new List<TrenchSlice>();
+        var res = new SliceList();
         var route = c.Route;
         double len = c.Plan.Length;
         if (len < 0.5) return res;
@@ -68,6 +76,31 @@ public static class Trench3D
         foreach (var m in route.Methods)
             foreach (double s in new[] { m.StaFrom, m.StaTo })
                 if (s > 0.01 && s < len - 0.01) { stas.Add(s); cuts.Add(s); }
+        // ★[JACK 1202 «추진 · 하천 횡단 — 3D 에도»] 횡단공: 추진 수직구는 그 자리의 단면을 «네모 구덩이»로 바꿔 넣는다
+        //   (땅이 뚫리고 벽 · 마구리 벽이 흙막이 꼴로 저절로 생긴다). 수직구의 앞 · 뒤 끝은 구간 경계처럼 두 장씩 세워 각지게 끊는다.
+        DH.Pipe.Core.Quantity.Crossings.Set? cross = null;
+        try
+        {
+            var gp = new List<(double X, double Y)>();
+            int gn = Math.Max(2, (int)Math.Ceiling(len / 2.0));
+            for (int k = 0; k <= gn; k++) { double sg = len * k / gn; var pg = c.Plan.PointAt(sg); if (c.Tin.TryElevation(pg.X, pg.Y, out double zg)) gp.Add((sg, zg)); }
+            if (gp.Count >= 2) cross = DH.Pipe.Core.Quantity.Crossings.Build(c, Pl.From(gp));
+        }
+        catch { }
+        var pits = new List<(double A, double B, DH.Pipe.Core.Quantity.CrossShaft Shaft)>();
+        if (cross != null)
+        {
+            foreach (var sh in cross.Shafts)
+            {
+                double pa = Math.Max(0, sh.Sta - sh.L / 2), pb = Math.Min(len, sh.Sta + sh.L / 2);
+                if (pb - pa < 0.2) continue;
+                pits.Add((pa, pb, sh));
+                foreach (double s in new[] { pa, pb })
+                    if (s > 0.01 && s < len - 0.01 && !cuts.Any(q => Math.Abs(q - s) < 0.01)) { stas.Add(s); cuts.Add(s); }
+                stas.Add(Math.Round((pa + pb) / 2, 3));
+            }
+            res.Dams.AddRange(cross.Dams);
+        }
         // 간격 측점 · 굽은 점 — 경계 바로 곁(1 cm 안)의 것은 뺀다(경계의 두 장과 겹친다)
         foreach (double s in RouteEngine.Stations(c, 0, len))
             if (!cuts.Any(q => Math.Abs(q - s) < 0.01)) stas.Add(Math.Round(s, 3));
@@ -86,8 +119,26 @@ public static class Trench3D
 
         foreach (double s in stas)
         {
-            if (cuts.Contains(s)) { res.Add(At(c, s, -1, half, cols)); res.Add(At(c, s, +1, half, cols)); }
-            else res.Add(At(c, s, 0, half, cols));
+            if (cuts.Contains(s)) { res.Add(Pit(At(c, s, -1, half, cols), -1)); res.Add(Pit(At(c, s, +1, half, cols), +1)); }
+            else res.Add(Pit(At(c, s, 0, half, cols), 0));
+        }
+        // 수직구 안의 단면은 네모 구덩이로(폭 = 수직구 폭 · 바닥 = 수직구 바닥 · 벽 = 수직구의 가시설)
+        TrenchSlice Pit(TrenchSlice sl, int side)
+        {
+            double at = sl.Sta + side * 1e-4;
+            foreach (var (pa, pb, sh) in pits)
+            {
+                if (at <= pa + 1e-6 || at >= pb - 1e-6 || sl.Ground.Count < 2) continue;
+                double hw = sh.W / 2;
+                sl.Trench = new List<P2> { new(-hw, ZAt(sl.Ground, -hw)), new(-hw, sh.BottomZ), new(hw, sh.BottomZ), new(hw, ZAt(sl.Ground, hw)) };
+                sl.Shore = true;
+                sl.Kind = sh.Wall == ShaftWall.Sheet && sh.Shape == ShaftShape.Rect ? MethodKind.SheetPile : MethodKind.HPile;
+                sl.Span = sh.Span;
+                sl.PaveT = 0;
+                sl.Embed = c.Route.Std.ShaftHpEmbed;
+                break;
+            }
+            return sl;
         }
         foreach (var m in bends)
         {
@@ -138,6 +189,8 @@ public static class Trench3D
                 sl.Embed = Math.Max(0, r.Embed);
                 var t = r.Lines.FirstOrDefault(l => l.Key == "TRENCH");
                 if (t != null && t.Pts.Count >= 3) sl.Trench = t.Pts.Select(q => new P2(q.X, q.Y)).ToList();
+                var casing = r.Circles.FirstOrDefault(q => q.Key == "CASING");
+                if (casing != null) sl.CasingR = casing.R;
                 var pipe = r.Circles.FirstOrDefault(q => q.Key == "PIPE");
                 if (pipe != null)
                 {
