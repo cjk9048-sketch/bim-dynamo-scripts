@@ -164,7 +164,6 @@ internal sealed class TrenchSpanWindow : Window
         var left = new DockPanel();
         var cardNew = PipeUi.CardOf("새 구간", cNew);
         DockPanel.SetDock(cardNew, Dock.Top);
-        left.Children.Add(cardNew);
 
         // ════ 구간 목록 아래: 바(전체 구간 기본 · 노선도 열고 닫기 · 횡단 작성기) + 작성기에서 만든 횡단 목록
         //   ★[JACK 1202 «위쪽 바는 구간 목록 아래로 · 노선도 쪽은 체크로 닫고 열기 · 작성기 아래로는 만든 횡단 목록(올리면 미리보기)»]
@@ -184,12 +183,15 @@ internal sealed class TrenchSpanWindow : Window
         var defRow = new WrapPanel();
         defRow.Children.Add(PipeUi.Lab("전체 구간 기본")); defRow.Children.Add(_default);
         bar.Children.Add(defRow);
-        var typesCard = PipeUi.CardOf("횡단 목록 — 올리거나 누르면 미리보기", new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = 96, Content = _types }, new Thickness(0));
-        DockPanel.SetDock(typesCard, Dock.Bottom);
-        left.Children.Add(typesCard);
-        var barCard = new Border { Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 9, 8, 3), Margin = new Thickness(0, 10, 0, 10), Child = bar };
-        DockPanel.SetDock(barCard, Dock.Bottom);
+        var typesCard = PipeUi.CardOf("횡단 목록 — 올리거나 누르면 미리보기", new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = 96, Content = _types });
+        DockPanel.SetDock(typesCard, Dock.Top);
+        var barCard = new Border { Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(12), Padding = new Thickness(14, 9, 8, 3), Margin = new Thickness(0, 0, 0, 10), Child = bar };
+        DockPanel.SetDock(barCard, Dock.Top);
+        // ★[JACK 1202 «전체 구간 기본 · 노선도 · 횡단 작성기 줄을 맨 위로 — 횡단을 먼저 만들고 구간을 정하는 순서»]
+        //   위에서 아래로: ① 바(전체 구간 기본 · 횡단 작성기) → ② 만든 횡단 목록 → ③ 새 구간 → ④ 구간 목록
         left.Children.Add(barCard);
+        left.Children.Add(typesCard);
+        left.Children.Add(cardNew);
         left.Children.Add(PipeUi.CardFill("구간 목록 — 줄을 누르면 도면이 그 구간으로", listBody, new Thickness(0)));
 
         // ════ 오른쪽: 노선도(위성지도 배경) + 범례
