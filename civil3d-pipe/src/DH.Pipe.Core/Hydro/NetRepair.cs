@@ -76,8 +76,12 @@ public sealed class NodeBook
     private Dictionary<(long, long), List<Mark>>? _cells;
     private const double Cell = 1.0;
 
-    /// <summary>그 자리의 절점 번호 — 책에 있으면 그 번호, 없으면 새 번호를 적는다.</summary>
-    public int At(P2 p, double tol)
+    /// <summary>
+    /// 그 자리의 절점 번호 — 책에 있으면 그 번호, 없으면 새 번호를 적는다.
+    /// taken = 이번에 만드는 관망에서 이미 준 번호. 서로 다른 두 절점이 같은 번호를 받으면 안 된다
+    /// (JACK 1202 실자료: 1 ~ 2 cm 떨어진 두 절점이 같은 번호를 받아 «절점 이름 겹침 · 양 끝이 같은 절점»으로 해석이 거절됐다) → 이미 준 번호는 건너뛴다.
+    /// </summary>
+    public int At(P2 p, double tol, HashSet<int>? taken = null)
     {
         if (_cells == null)
         {
@@ -93,11 +97,12 @@ public sealed class NodeBook
                     foreach (var m in l)
                     {
                         double d = Math.Sqrt((m.X - p.X) * (m.X - p.X) + (m.Y - p.Y) * (m.Y - p.Y));
-                        if (d <= bd) { bd = d; best = m; }
+                        if (d <= bd && (taken == null || !taken.Contains(m.N))) { bd = d; best = m; }
                     }
-        if (best != null) return best.N;
+        if (best != null) { taken?.Add(best.N); return best.N; }
         var nm = new Mark { X = p.X, Y = p.Y, N = Next++ };
         Marks.Add(nm); Put(nm);
+        taken?.Add(nm.N);
         return nm.N;
     }
 
@@ -828,9 +833,10 @@ public static class NetRepair
         }
         int noElev = 0;
         var nid = new string[nodes.Count];
+        var taken = new HashSet<int>();
         for (int i = 0; i < nodes.Count; i++)
         {
-            nid[i] = "N" + (book != null ? book.At(nodes[i], o.Tol) : i + 1);
+            nid[i] = "N" + (book != null ? book.At(nodes[i], o.Tol, taken) : i + 1);
             double elev;
             if (zN[i] > 0) elev = zSum[i] / zN[i];
             else

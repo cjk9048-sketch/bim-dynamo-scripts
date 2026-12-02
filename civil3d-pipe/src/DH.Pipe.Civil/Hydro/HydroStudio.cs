@@ -76,6 +76,18 @@ internal sealed class HydroStudio : Window
 
     /// <summary>창을 닫은 뒤 보낼 명령(원지반 가져오기) — 없으면 "".</summary>
     internal string After { get; private set; } = "";
+    /// <summary>그 명령에 넘길 값.</summary>
+    internal Dictionary<string, string> AfterArgs { get; private set; } = new();
+
+    /// <summary>관망(관 · 계량기)의 범위에 여유 200 m 를 둔 네모 «x0,y0,x1,y1» — 원지반을 받을 구역.</summary>
+    private string NetBox()
+    {
+        double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+        foreach (var p in _raw.Pipes) foreach (var q in p.Pts) { x0 = Math.Min(x0, q.X); y0 = Math.Min(y0, q.Y); x1 = Math.Max(x1, q.X); y1 = Math.Max(y1, q.Y); }
+        foreach (var m in _raw.Meters) { x0 = Math.Min(x0, m.At.X); y0 = Math.Min(y0, m.At.Y); x1 = Math.Max(x1, m.At.X); y1 = Math.Max(y1, m.At.Y); }
+        if (x1 < x0) return "";
+        return string.Join(",", new[] { x0 - 200, y0 - 200, x1 + 200, y1 + 200 }.Select(v => v.ToString("0.###", CultureInfo.InvariantCulture)));
+    }
 
     internal static HydroStudio ShowIt(Document doc)
     {
@@ -427,7 +439,7 @@ internal sealed class HydroStudio : Window
                 p.Children.Add(Row(PipeUi.Lab("쓸 지표면"), _surf));
                 _surf.SelectionChanged -= SurfChanged; _surf.SelectionChanged += SurfChanged;
                 p.Children.Add(Row(PipeUi.Lab("관 중심 깊이(m)"), _depth));
-                p.Children.Add(Row(B("원지반 가져오기", "이 창을 닫고 원지반 가져오기 창을 엶 — 끝난 뒤 관망해석을 다시 열면 이어서(자료는 저장됨)", () => { After = "DHPIPEGRADING"; Close(); }, RouteBuilder.Surfaces(_doc.Database).Count == 0)));
+                p.Children.Add(Row(B("원지반 가져오기", "이 창을 닫고 «서버에서 가져오기» 지도를 엶 — 관망 범위가 구역으로 미리 그려져 있음(자료는 저장됨)", () => { After = "DHPIPEGRADING"; string box = NetBox(); AfterArgs = box.Length > 0 ? new() { ["g"] = "M", ["box"] = box } : new() { ["g"] = "G" }; Close(); }, RouteBuilder.Surfaces(_doc.Database).Count == 0)));
                 break;
             case 3:
                 _stepTitle.Text = "④ 자료조인 — 수요";
@@ -443,7 +455,7 @@ internal sealed class HydroStudio : Window
                 p.Children.Add(_sumInp);
                 p.Children.Add(Row(PipeUi.Lab("공식"), _headloss, PipeUi.Lab("수요 배수"), _mult, PipeUi.Lab("조도 일괄"), _rough));
                 p.Children.Add(Row(PipeUi.Lab("반복"), _trials, PipeUi.Lab("정확도"), _acc));
-                p.Children.Add(Row(B("관망 만들기", "지금 자료로 절점 · 관을 만들어 값을 봄(표고 · 수요 · 길이 · 관경 · 조도)", () => { Build(); ShowNodeValues(); }, true),
+                p.Children.Add(Row(B("관망 만들기", "지금 자료로 절점 · 관을 만들어 모형 탭에 그림 — 이 창을 닫고 EPANET 모드로(값은 브라우저에서)", () => { Build(); After = "DHEPANET"; AfterArgs = new() { ["on"] = "1" }; Close(); }, true),
                     B("절점 값", "절점마다 표고 · 수요", () => { Need(); ShowNodeValues(); }), B("관 값", "관마다 길이 · 관경 · 조도", () => { Need(); ShowPipeValues(); }), B("INP 저장", "EPANET 입력 파일(.inp)로 저장 — EPANET 프로그램에서도 열림", SaveInp)));
                 break;
             default:

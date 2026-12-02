@@ -89,9 +89,25 @@ public sealed partial class PipeCommands
     public void CallGrading() => Run("부지정지 부르기", doc =>
     {
         if (!GradingLoaded()) throw new InvalidOperationException("부지정지 애드인 없음 → 설치 · 이미 있는 지표면은 [지표면 고르기]");
-        string? k = Keyword(doc, "g", "원지반", "G", ("G", "원지반창"), ("N", "수치지도"), ("C", "자르기"), ("S", "지층"), ("V", "로드뷰"));
+        string? k = Keyword(doc, "g", "원지반", "G", ("G", "원지반창"), ("M", "서버지도"), ("N", "수치지도"), ("C", "자르기"), ("S", "지층"), ("V", "로드뷰"));
         if (k == null) return;
-        string cmd = k switch { "N" => "DHNGII", "C" => "DHCROP", "S" => "DHSTRATA", "V" => "DHROADVIEW", _ => "DHGROUNDPANEL" };
+        string cmd = k switch { "N" => "DHNGII", "C" => "DHCROP", "S" => "DHSTRATA", "V" => "DHROADVIEW", "M" => "DHCONTOUR", _ => "DHGROUNDPANEL" };
+        // ★[JACK 1202 «원지반 가져오기를 하면 서버에서 가져오기 창이 뜨고 관망 위치에 맞게 구역이 지정된 상태여야»]
+        //   서버 지도를 바로 열고, 받은 범위(box = x0,y0,x1,y1 · 도면 좌표)를 지도에 미리 그려 두게 부지정지에 넘긴다
+        if (k == "M" && Arg("box") is string box)
+        {
+            var v = box.Split(',').Select(t => double.TryParse(t, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d) ? d : double.NaN).ToArray();
+            bool sent = false;
+            if (v.Length == 4 && v.All(double.IsFinite))
+                try
+                {
+                    var asm = AppDomain.CurrentDomain.GetAssemblies().FirstOrDefault(a => a.GetName().Name == "DH.Grading.Civil");
+                    var m = asm?.GetTypes().FirstOrDefault(t => t.Name == "MapPalette")?.GetMethod("Preset", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static);
+                    if (m != null) { m.Invoke(null, new object[] { v[0], v[1], v[2], v[3] }); sent = true; }
+                }
+                catch (System.Exception ex) { PipeLog.Line("[원지반] 범위 넘기기 — " + ex.Message); }
+            Say(sent ? $"서버 지도에 관망 범위({v[2] - v[0]:N0} × {v[3] - v[1]:N0} m)를 그려 둠 → 지도에서 [가져오기]" : "부지정지 애드인이 옛 판 → 지도에서 범위를 직접 찍기(부지정지를 새로 설치하면 범위가 미리 그려짐)");
+        }
         doc.SendStringToExecute(cmd + " ", true, false, true);
     });
 

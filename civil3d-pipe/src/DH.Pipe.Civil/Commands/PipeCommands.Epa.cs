@@ -90,9 +90,10 @@ public sealed partial class PipeCommands
         var w = HydroStudio.ShowIt(doc);
         s.P = HydroOps.Load(doc.Database);
         EpaAgain(doc, s);
-        if (w.After.Length > 0)
+        // [원지반 가져오기]로 닫았으면 서버 지도를 연다([관망 만들기]로 닫았으면 위에서 이미 모형에 다시 그렸다)
+        if (w.After.Length > 0 && w.After != "DHEPANET")
         {
-            PipeArgs.Set(new System.Collections.Generic.Dictionary<string, string> { ["g"] = "G" });
+            PipeArgs.Set(w.AfterArgs);
             doc.SendStringToExecute(w.After + " ", true, false, true);
         }
     });

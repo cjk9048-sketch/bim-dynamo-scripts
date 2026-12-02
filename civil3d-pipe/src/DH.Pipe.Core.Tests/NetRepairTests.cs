@@ -232,4 +232,24 @@ public class NetRepairTests
         Assert.Equal(28.5, b.Net.Nodes.Single(n => Math.Abs(n.X - 200) < 1e-6).Elev, 6);                                // 종단 없는 절점 = 지표면 − 깊이
         Assert.Equal(80.4, b.Net.Pipes.Where(p => p.Id.StartsWith("PR1")).Sum(p => p.Length), 6);                       // 종단을 따라 잰 길이를 나눠 가짐
     }
+
+    [Fact]
+    public void 가까운_두_절점도_서로_다른_이름을_받는다()
+    {
+        // 오차범위(1 cm)보다 조금 더 떨어진 두 끝(1.5 cm) — 서로 다른 절점이다. 이름 책이 둘에 같은 번호를 주면 안 된다(다시 만들어도 그대로)
+        var net = new RawNet();
+        net.Pipes.Add(P(100, (0, 0), (50, 0)));
+        net.Pipes.Add(P(100, (50.015, 0), (100, 0)));
+        net.Pipes.Add(P(100, (50, 0), (50.015, 0)));
+        net.Sources.Add(new RawSource { At = new P2(0, 0), Head = 50 });
+        net.EnsureUids();
+        var book = new NodeBook();
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var b = NetRepair.Build(net, new RepairOptions(), null, 1.5, book);
+            Assert.Equal(4, b.Net.Nodes.Select(n => n.Id).Distinct().Count());
+            Assert.DoesNotContain(b.Net.Validate(), i => i.Fatal && (i.Text.Contains("겹침") || i.Text.Contains("같은 절점")));
+        }
+        Assert.Equal(4, book.Marks.Count);
+    }
 }

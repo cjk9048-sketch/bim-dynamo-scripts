@@ -91,7 +91,8 @@ public sealed class HydroEdits
     public List<string> Apply(HydroNet net)
     {
         var lost = new List<string>();
-        var nodes = net.Nodes.ToDictionary(n => n.Id);
+        var nodes = new Dictionary<string, HydroNode>();
+        foreach (var n0 in net.Nodes) nodes[n0.Id] = n0;      // 이름이 겹쳐도(자료 오류) 여기서 죽지 않는다 — 겹침은 Validate 가 알린다
         foreach (var (id, e) in Nodes)
         {
             if (!nodes.TryGetValue(id, out var n)) { if (!e.IsEmpty) lost.Add(id); continue; }
