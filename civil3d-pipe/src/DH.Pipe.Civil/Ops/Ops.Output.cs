@@ -33,6 +33,8 @@ internal static partial class Ops
         var ids = DrawWriter.Write(db, tr, set.Draw, "횡단", at, route.Std.XsecScale);
         CivilUtil.MakeGroup(db, tr, g, ids, route.Name + " 횡단면도");
         tr.Commit();
+        route.XsecAt = new[] { at.X, at.Y };
+        PipeStore.Save(db, route);
         int bad = secs.Count(s => !s.Ok);
         string msg = $"횡단도 {set.Sheets}장 · 단면 {set.Cells}개" + (bad > 0 ? $" · 못 만든 단면 {bad}" : "") + (set.Notes.Count > 0 ? " · " + string.Join(" · ", set.Notes) : "")
             + (c.Notes.Count > 0 ? " · " + string.Join(" · ", c.Notes) : "");

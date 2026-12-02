@@ -673,6 +673,11 @@ public sealed class RouteData
     public List<double[]> ProfileViewSpans { get; set; } = new();
     /// <summary>종단도를 놓은 자리(첫 장 주황 가이드의 왼쪽 아래 — X · Y). 없으면 null.</summary>
     public double[]? ProfileSheetAt { get; set; }
+    /// <summary>
+    /// ★[JACK 1202 «횡단면도가 그려진 뒤에 토적표를 바꾸면 업데이트 — 표 크기를 고려해 다시 작성»]
+    /// 횡단면도를 놓은 자리(첫 장 왼쪽 아래) — 토적표 · 축척을 바꾼 뒤 같은 자리에 다시 그린다.
+    /// </summary>
+    public double[]? XsecAt { get; set; }
     /// <summary>종단도를 만든 축척(가로 · 세로). 지금 축척과 다르면 종평면도를 만들 때 종단도를 다시 놓는다.</summary>
     public double[]? ProfileSheetScale { get; set; }
     /// <summary>지난번 종단을 만들 때 세로 축척이 어떻게 정해졌는지(패널의 결과 줄) — «세로 1:100 그대로 · 3곳 끊어 이음» 같은 한 줄.</summary>

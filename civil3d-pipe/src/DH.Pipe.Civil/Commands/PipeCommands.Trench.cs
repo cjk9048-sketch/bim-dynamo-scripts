@@ -125,6 +125,13 @@ public sealed partial class PipeCommands
         double? sc = Number(doc, "sc", "축척 1:", route.Std.XsecScale, false);
         if (sc == null) return;
         route.Std.XsecScale = sc.Value;
+        // redo=Y: 이미 그린 횡단면도를 같은 자리에 다시(토적표를 바꾼 뒤 — 표 크기에 맞춰 칸 · 장을 다시 나눈다). 그린 적이 없으면 아무것도 안 한다
+        if (Arg("redo") == "Y")
+        {
+            if (CivilUtil.GroupCount(doc.Database, CivilUtil.GroupName("XSEC", route.AlignHandle)) == 0 || route.XsecAt is not { Length: 2 } xa) return;
+            Say("횡단면도 다시 — " + Ops.DrawXsec(doc, route, new Point3d(xa[0], xa[1], 0)));
+            return;
+        }
         var ppr = doc.Editor.GetPoint("\n횡단도 놓을 자리(첫 장 왼쪽 아래): ");
         if (ppr.Status != PromptStatus.OK) return;
         PipeStore.Save(doc.Database, route);

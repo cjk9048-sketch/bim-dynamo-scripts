@@ -73,7 +73,10 @@ internal sealed partial class PipePanel : UserControl
                 PipeStore.Save(doc.Database, route);
             }
             _routeData.XsecTable = w.Result;
-            _tableText.Text = (w.Result == null ? "토적표: 샘플 꼴" : $"토적표: {(w.Result.Name.Length > 0 ? w.Result.Name + " · " : "")}{w.Result.Rows.Count}줄 {w.Result.Cols}열") + " → [횡단면도 그리기]를 다시";
+            // 횡단면도를 이미 그렸으면 같은 자리에 다시 그린다(표 크기가 바뀌면 칸 배치 · 장 수도 다시)
+            bool drawn = now.XsecAt is { Length: 2 };
+            if (drawn) Send("DHPIPEXSEC", D(("redo", "Y"), ("sc", _sc.Text)));
+            _tableText.Text = (w.Result == null ? "토적표: 샘플 꼴" : $"토적표: {(w.Result.Name.Length > 0 ? w.Result.Name + " · " : "")}{w.Result.Rows.Count}줄 {w.Result.Cols}열") + (drawn ? " → 횡단면도 다시 그림" : "");
             PipeLog.Line("[토적표] 모양 저장 — " + (w.Result == null ? "저절로" : $"{w.Result.Rows.Count}줄 {w.Result.Cols}열"));
         }
         catch (System.Exception ex)

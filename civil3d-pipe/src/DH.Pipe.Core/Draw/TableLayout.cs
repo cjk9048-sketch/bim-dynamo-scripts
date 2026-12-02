@@ -75,7 +75,7 @@ public sealed class TableDef
     /// </summary>
     public static TableDef Sample(IReadOnlyList<string> extraKeys, double depthLimit)
     {
-        var t = new TableDef { Name = "샘플 꼴", ColW = new List<double> { 11, 11, 13, 11, 11, 13 }, RowH = 4.4 };
+        var t = new TableDef { Name = "기본(샘플)", ColW = new List<double> { 11, 11, 13, 11, 11, 13 }, RowH = 4.4 };
         static TableCellDef T(string text, int rs = 1, int cs = 1) => new() { Text = text, RowSpan = rs, ColSpan = cs };
         static TableCellDef V(string key, string unit, string zero) => new() { Key = key, Unit = unit, Zero = zero, Digits = 2 };
         static TableCellDef F(string formula, string unit) => new() { Formula = formula, Unit = unit, Zero = "0.00", Digits = 2 };
@@ -145,12 +145,12 @@ public sealed class TableDef
     /// </summary>
     public static readonly (string Name, string Tip, string[] Keys)[] Presets =
     {
-        ("실무 기본", "터파기 · 모래부설 · 관주위 · 관상단 · 잔토처리 · 포장 파취 · 복구 — 참고 과업에 가장 흔한 꼴",
+        ("기본", "터파기 · 모래부설 · 관주위 · 관상단 · 잔토처리 · 포장 파취 · 복구 — 참고 과업에 가장 흔한 꼴",
             new[] { TableItems.Sta, TableItems.Gh, TableItems.Il, Q.Cover, TableItems.SumExc, Q.Bed, Q.Zone, Q.Upper, TableItems.Surplus, TableItems.SumPav, Q.Subbase, TableItems.SumCut }),
-        ("지층 · 수중 구분", "터파기를 토사 · 풍화암 · 연암과 육상 · 수중으로 나눔",
+        ("지층 · 수중", "터파기를 토사 · 풍화암 · 연암과 육상 · 수중으로 나눔",
             new[] { TableItems.Sta, TableItems.Rw(0, false), TableItems.Rw(0, true), TableItems.Rw(1, false), TableItems.Rw(1, true), TableItems.Rw(2, false), TableItems.Rw(2, true),
                     TableItems.SumRockAll, Q.Bed, Q.Zone, Q.Upper, TableItems.Surplus }),
-        ("가시설 구간", "공법 · 터파기고 · 바닥폭 · 흙막이 높이",
+        ("가시설", "공법 · 터파기고 · 바닥폭 · 흙막이 높이",
             new[] { TableItems.Sta, TableItems.Method, Q.Depth, Q.BotWidth, Q.TopWidth, Q.WallL, Q.WallR, TableItems.SumWall, TableItems.SumExc, TableItems.SumBf, TableItems.Surplus }),
         ("포장 · 부대공", "지표 구분 · 포장 파취 · 보조기층 · 복구 폭 · 절단 · 연석 · 측구",
             new[] { TableItems.Sta, TableItems.Surface, Q.PavAsp, Q.PavCon, Q.PavBlk, Q.Subbase, Q.CutAsp, Q.CutCon, Q.CutBlk, Q.CutLines, Q.Curb,
@@ -166,15 +166,15 @@ public sealed class TableDef
     {
         var res = new List<(string, string, Func<TableDef>)>
         {
-            ("샘플 꼴", "참고 과업 A 의 표 — 중분류를 묶은 두 칸짜리(70 × 44 mm)", () => Sample(autoKeys, depthLimit)),
+            ("기본(샘플)", "참고 과업 A 의 표 — 육상 · 수중 × 토사 · 풍화암 · 연암(70 × 44 mm)", () => { var t = Sample(autoKeys, depthLimit); t.Name = "기본(샘플)"; return t; }),
         };
         foreach (var (name, tip, make) in TableBook.All(depthLimit)) res.Add((name, tip, make));
         for (int i = 0; i < Presets.Length; i++)
         {
             int k = i;
-            res.Add(("한 줄씩 — " + Presets[k].Name, Presets[k].Tip, () => { var t = Preset(k, depthLimit); t.Name = "한 줄씩 — " + Presets[k].Name; return t; }));
+            res.Add(("목록 · " + Presets[k].Name, Presets[k].Tip, () => { var t = Preset(k, depthLimit); t.Name = "목록 · " + Presets[k].Name; return t; }));
         }
-        res.Add(("한 줄씩 — 값 있는 항목", "이 노선에 값이 있는 항목만 한 줄씩", () => { var t = Auto(autoKeys, depthLimit); t.Name = "한 줄씩 — 값 있는 항목"; return t; }));
+        res.Add(("목록 · 값 있는 것", "이 노선에 값이 있는 항목만 한 줄씩", () => { var t = Auto(autoKeys, depthLimit); t.Name = "목록 · 값 있는 것"; return t; }));
         return res;
     }
 
