@@ -285,13 +285,20 @@ internal sealed class TrenchTypeWindow : Window
 
         // ════ 뷰: 그림(휠 = 확대 · 끌기 = 옮기기) + 그 안의 조건(관 외경 · 토피) + m당 수량
         var cond = new StackPanel { Orientation = Orientation.Horizontal };
+        // ★[JACK 1202 스샷 «관 외경 · 토피도 지정해야 하는 줄 오해할 수 있음 → 예시 화면이라는 이름표»]
+        cond.Children.Add(new Border
+        {
+            Background = PipeUi.Tint, BorderBrush = PipeUi.Accent, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 1, 8, 2),
+            Margin = new Thickness(0, 0, 10, 6), VerticalAlignment = VerticalAlignment.Center,
+            Child = new TextBlock { Text = "예시 화면", Foreground = PipeUi.Accent, FontSize = 11, FontWeight = FontWeights.SemiBold },
+        });
         cond.Children.Add(Lab("관 외경(m)")); cond.Children.Add(_od);
         cond.Children.Add(Lab("토피(m)")); cond.Children.Add(_cover);
         var condBox = new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(0xF0, 0x22, 0x24, 0x27)), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 7, 4, 1), Margin = new Thickness(10), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Child = cond,       // 오른쪽 위(하늘 자리) — 아래에 두면 바닥폭 치수를 가린다(JACK 1202)
-            ToolTip = "예시 그림의 조건 — 횡단에 저장되지 않음(그림만 바뀜) · 그림: 휠 = 확대 · 축소 · 끌기 = 옮기기 · 두 번 누르기 = 맞춤",
+            ToolTip = "예시 화면의 조건 — 이 그림을 그려 보는 데만 쓰임 · 횡단에 저장되지 않음(실제 관경 · 토피는 노선 · 종단에서 옴) · 그림: 휠 = 확대 · 축소 · 끌기 = 옮기기 · 두 번 누르기 = 맞춤",
         };
         var view = new Grid();
         view.Children.Add(_canvas);
