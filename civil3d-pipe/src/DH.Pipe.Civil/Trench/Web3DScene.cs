@@ -30,6 +30,12 @@ internal static class Web3DScene
         if (!File.Exists(path) || new FileInfo(path).Length != data.Length || !File.ReadAllBytes(path).AsSpan().SequenceEqual(data)) File.WriteAllBytes(path, data);
     }
 
+    /// <summary>
+    /// ★[JACK 1202 «이름표만 두지 말고 측점 · 터파기 형식 · 연장으로 나눠 체크한 것끼리 조합»] 라벨에 적을 것(측점 · 터파기 형식 · 연장).
+    /// 창을 닫았다 열어도 그대로(이 Civil 을 켜 둔 동안).
+    /// </summary>
+    internal static readonly bool[] Show = { true, true, true };
+
     /// <summary>장면을 폴더에 쓴다. 터파기가 하나라도 있으면 true.</summary>
     /// <param name="labelOf">이름표의 글(구간 번호 · 시작 측점 · 끝 측점 → 글) — 없으면 «D300 · 토피 1.2 m».</param>
     internal static bool Write(string dir, List<TrenchSlice> slices, Func<int, Color> colorOf, int sel, bool fit, bool fly, PipeSat.Backdrop? pic, Func<int, double, double, string>? labelOf = null)
@@ -48,6 +54,7 @@ internal static class Web3DScene
         sb.Append("\"sel\":").Append(sel).Append(",\"fit\":").Append(fit ? "true" : "false").Append(",\"fly\":").Append(fly ? "true" : "false").Append(',');
         string note = use.Count < 2 ? (slices.Count == 0 ? "노선 없음" : "원지반 없음 → [원지반 가져오기]") : scene.HasTrench ? "" : "터파기 없음 — 종단을 먼저 만들면 여기에 터파기가 보임";
         sb.Append("\"note\":").Append(JsonSerializer.Serialize(note)).Append(',');
+        sb.Append("\"show\":[").Append(string.Join(",", Show.Select(q => q ? "true" : "false"))).Append("],");
         sb.Append("\"labels\":[");
         for (int i = 0; i < scene.Labels.Count; i++)
         {

@@ -263,25 +263,26 @@ public static class Trench3DMesh
                 }
                 if (shore) Shore(b, pr, span);
             }
-            if (s0.PipeR > 0.01 && s1.PipeR > 0.01)
+        }
+
+        // ---- 관: 곡관 자리에는 곡관(규격표의 곡률 반지름 · 양 끝 소켓), 그 사이 직관은 6 m 마다 이음(남는 길이는 절단관)
+        //   ★[JACK 1202 «관의 이음은 애드인의 치수로 — 곡관 위치에 곡관 · 직관은 6 m 단위로 끊고»]
+        {
+            int i0 = 0;
+            while (i0 < use.Count)
             {
-                V3 c0 = L(s0, s0.PipeX, s0.PipeZ), c1 = L(s1, s1.PipeX, s1.PipeZ);
-                double r = s0.PipeR;
-                b.Tube(c0, c1, r, r, ColPipe);
-                // 이음(주철관 소켓): 길이 Lb = 0.08 + 0.25 D · 반지름 1.18 r 의 통 + 0.4 Lb 로 좁아지는 목
-                var dir = c1 - c0;
-                double len = dir.Len;
-                if (len > 0.5)
+                if (use[i0].PipeR <= 0.01) { i0++; continue; }
+                int i1 = i0;
+                while (i1 + 1 < use.Count && use[i1 + 1].PipeR > 0.01) i1++;
+                var pts = new List<V3>(); var src = new List<TrenchSlice>();
+                for (int k = i0; k <= i1; k++)
                 {
-                    dir = dir.Unit();
-                    double lb = 0.08 + 0.25 * 2 * r, rb = 1.18 * r;
-                    for (double st = Math.Ceiling((s0.Sta + 1e-6) / PipeLen) * PipeLen; st < s1.Sta - 1e-6; st += PipeLen)
-                    {
-                        var c = c0 + dir * (len * (st - s0.Sta) / (s1.Sta - s0.Sta));
-                        b.Tube(c, c + dir * lb, rb, rb, ColBell, 24, caps: true);
-                        b.Tube(c + dir * lb, c + dir * (lb * 1.4), rb, r * 1.002, ColBell);
-                    }
+                    var p = L(use[k], use[k].PipeX, use[k].PipeZ);
+                    if (pts.Count > 0 && (p - pts[^1]).Len < 0.02) { if (use[k].BendPieces > src[^1].BendPieces) src[^1] = use[k]; continue; }   // 구간 경계의 두 장
+                    pts.Add(p); src.Add(use[k]);
                 }
+                if (pts.Count >= 2) PipeRun(b, pts, src, PipeLen);
+                i0 = i1 + 1;
             }
         }
 
@@ -344,6 +345,71 @@ public static class Trench3DMesh
         b.Face(new[] { a0, a1, a2, a3 }, col, mat, span, new[] { sa0, sa1, sa1, sa0 });
         b.Face(new[] { a0, a3, b3, b0 }, col, mat, span, new[] { sa0, sa0, sb0, sb0 });
         b.Face(new[] { a1, a2, b2, b1 }, col, mat, span, new[] { sa1, sa1, sb1, sb1 });
+    }
+
+    /// <summary>
+    /// 관 한 줄기(이어진 점들)를 부품으로 그린다:
+    ///   · 곡관이 놓인 점 = 앞뒤 직선에 닿는 호(곡률 반지름 = 규격표 R · 없으면 끝 길이로 정함) + 양 끝 소켓(조각이 둘이면 가운데에도)
+    ///   · 곡관과 곡관 사이 = 직관 — 앞 부품의 끝에서 6 m 마다 소켓(남는 길이는 절단관)
+    /// 소켓(주철관): 길이 Lb = 0.08 + 0.25 D · 반지름 1.18 r 의 통 + 0.4 Lb 로 좁아지는 목.
+    /// </summary>
+    private static void PipeRun(B b, List<V3> pts, List<TrenchSlice> src, double pipeLen)
+    {
+        int n = pts.Count;
+        double r = Math.Max(src[0].PipeR, 0.005);
+        double lb = 0.08 + 0.25 * 2 * r, rb = 1.18 * r;
+        void Bell(V3 at, V3 dir)
+        {
+            b.Tube(at, at + dir * lb, rb, rb, ColBell, 24, caps: true);
+            b.Tube(at + dir * lb, at + dir * (lb * 1.4), rb, r * 1.002, ColBell);
+        }
+        // 점마다: 곡관이면 앞 · 뒤로 물러나는 길이 t(곡관의 끝) — 이웃 길이의 45 % 를 넘지 않게
+        var cut = new double[n];
+        for (int i = 1; i + 1 < n; i++)
+        {
+            if (src[i].BendPieces <= 0) continue;
+            V3 d0 = (pts[i] - pts[i - 1]).Unit(), d1 = (pts[i + 1] - pts[i]).Unit();
+            double cs = Math.Clamp(d0.X * d1.X + d0.Y * d1.Y + d0.Z * d1.Z, -1, 1), th = Math.Acos(cs);
+            if (th < 0.5 * Math.PI / 180) continue;
+            double t = src[i].BendR > 0.01 ? src[i].BendR * Math.Tan(th / 2) : src[i].BendLeg > 0.01 ? src[i].BendLeg : 3 * r;
+            t = Math.Max(t, 1.5 * r);
+            cut[i] = Math.Min(t, 0.45 * Math.Min((pts[i] - pts[i - 1]).Len, (pts[i + 1] - pts[i]).Len));
+        }
+        // 곡관
+        for (int i = 1; i + 1 < n; i++)
+        {
+            if (cut[i] <= 0) continue;
+            V3 d0 = (pts[i] - pts[i - 1]).Unit(), d1 = (pts[i + 1] - pts[i]).Unit();
+            V3 a = pts[i] - d0 * cut[i], e = pts[i] + d1 * cut[i];
+            double cs = Math.Clamp(d0.X * d1.X + d0.Y * d1.Y + d0.Z * d1.Z, -1, 1), th = Math.Acos(cs);
+            double rad = cut[i] / Math.Tan(th / 2);
+            V3 o = pts[i] + (d1 - d0).Unit() * (rad / Math.Cos(th / 2));
+            V3 u = (a - o).Unit(), w = (e - o).Unit();
+            int seg = Math.Max(4, (int)Math.Ceiling(th * 180 / Math.PI / 6));
+            V3 On(double f)
+            {
+                double s0 = Math.Sin((1 - f) * th) / Math.Sin(th), s1 = Math.Sin(f * th) / Math.Sin(th);
+                return o + (u * s0 + w * s1) * rad;
+            }
+            var prev = a;
+            for (int k = 1; k <= seg; k++) { var p = On(k / (double)seg); b.Tube(prev, p, r * 1.05, r * 1.05, ColBell, 24, caps: k == 1 || k == seg); prev = p; }
+            Bell(a, d0 * -1);                       // 들어오는 쪽 소켓(직관을 받는다)
+            Bell(e, d1);                            // 나가는 쪽 소켓
+            if (src[i].BendPieces >= 2) { var m = On(0.5); var md = (On(0.52) - On(0.48)).Unit(); b.Tube(m - md * (lb * 0.5), m + md * (lb * 0.5), rb, rb, ColBell, 24, caps: true); }
+        }
+        // 직관: 부품 끝에서 다음 부품 시작까지 — 6 m 마다 소켓
+        double run = 0;
+        for (int i = 0; i + 1 < n; i++)
+        {
+            V3 d = (pts[i + 1] - pts[i]).Unit();
+            V3 a = pts[i] + d * cut[i], e = pts[i + 1] - d * cut[i + 1];
+            if (cut[i] > 0) run = 0;                // 곡관 끝에서 새 관이 시작한다
+            double len = (e - a).Len;
+            if (len < 1e-4) continue;
+            b.Tube(a, e, r, r, ColPipe);
+            for (double st = pipeLen - run; st < len - 0.3; st += pipeLen) Bell(a + d * st, d);
+            run = (run + len) % pipeLen;
+        }
     }
 
     /// <summary>가로지르는 상자(에어로사이트 xbox): 측점 f0~f1 · 양쪽 벽에서 d 만큼 안쪽 사이 · 높이 z0~z1 (버팀대).</summary>

@@ -73,7 +73,7 @@ internal sealed partial class PipePanel : UserControl
                 PipeStore.Save(doc.Database, route);
             }
             _routeData.XsecTable = w.Result;
-            _tableText.Text = (w.Result == null ? "토적표: 저절로" : $"토적표: {w.Result.Rows.Count}줄 {w.Result.Cols}열") + " → [횡단면도 그리기]를 다시";
+            _tableText.Text = (w.Result == null ? "토적표: 샘플 꼴" : $"토적표: {w.Result.Rows.Count}줄 {w.Result.Cols}열") + " → [횡단면도 그리기]를 다시";
             PipeLog.Line("[토적표] 모양 저장 — " + (w.Result == null ? "저절로" : $"{w.Result.Rows.Count}줄 {w.Result.Cols}열"));
         }
         catch (System.Exception ex)

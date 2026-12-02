@@ -100,6 +100,9 @@ internal sealed class TrenchSpanWindow : Window
     private readonly Web3DView _web3 = new();
     private bool _webFailed;
     private FrameworkElement? _frameMap, _frameView3, _frameWeb3;
+    private StackPanel? _tools;
+    private FrameworkElement? _partGroup;
+    private readonly CheckBox?[] _partBoxes = new CheckBox?[3];
     private List<DH.Pipe.Core.Draw.TrenchSlice> _slices = new();
     private string _slicesFor = "";
     private bool _flat;
@@ -220,24 +223,41 @@ internal sealed class TrenchSpanWindow : Window
         var legendCard = PipeUi.CardOf("범례", _legend, new Thickness(0, 8, 0, 0));
         DockPanel.SetDock(legendCard, Dock.Bottom);
         right.Children.Add(legendCard);
+        // ★[JACK 1202 «이름표 · 평면 · 전체 보기 단추를 뷰 안 맨 위 왼쪽에 · 뷰를 그만큼 위까지 · 라벨 = 측점 / 터파기 형식 / 연장 체크 셋을 상자로»]
+        //   웹 3D 는 따로 뜨는 창이라 그 위에 얹은 WPF 단추는 가려진다 → 웹 3D 의 도구는 웹 화면 안에 그린다(index.html 의 #tools).
+        //   평면 노선도 · 예비 3D(WPF) 위에는 같은 꼴의 도구를 여기서 얹는다.
         var fit = PipeUi.Btn("전체 보기", "노선도를 창에 맞춤", () => { _map.Fit(); _view3.Fit(); _web3.Fit(); });
         _modeBtn = PipeUi.Btn("평면", "3D 노선도 ↔ 평면 노선도", () => { _flat = !_flat; ShowMode(); });
-        // 단추는 노선도 위의 띠에 둔다 — 웹 보기는 따로 뜨는 창이라 그 위에 얹은 단추는 가려진다
-        var tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 2) };
-        // ★[JACK 1202 «이름표를 껐다 켰다 하는 단추»]
-        var tagBox = new CheckBox { Content = "이름표", IsChecked = true, Foreground = PipeUi.Ink, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 6), ToolTip = "3D 노선도의 구간 이름표(측점 · 터파기 · 길이)를 켜고 끔" };
-        tagBox.Click += (_, _) => { bool on = tagBox.IsChecked == true; _web3.ShowLabels(on); _view3.ShowLabels(on); };
-        tools.Children.Add(tagBox);
-        tools.Children.Add(_modeBtn);
-        tools.Children.Add(fit);
-        DockPanel.SetDock(tools, Dock.Top);
-        right.Children.Add(tools);
+        fit.Margin = new Thickness(6, 0, 0, 0); _modeBtn.Margin = new Thickness(8, 0, 0, 0);
+        fit.VerticalAlignment = _modeBtn.VerticalAlignment = VerticalAlignment.Bottom;
+        var partRow = new StackPanel { Orientation = Orientation.Horizontal };
+        string[] partNames = { "측점", "터파기 형식", "연장" };
+        for (int pi = 0; pi < 3; pi++)
+        {
+            int k = pi;
+            var cb = new CheckBox { Content = partNames[k], IsChecked = Web3DScene.Show[k], Foreground = PipeUi.Ink, FontSize = 12, Margin = new Thickness(0, 0, k < 2 ? 10 : 0, 0), VerticalContentAlignment = VerticalAlignment.Center };
+            cb.Click += (_, _) => { Web3DScene.Show[k] = cb.IsChecked == true; _view3.ShowLabels(Web3DScene.Show.Any(q => q)); };
+            _partBoxes[k] = cb;
+            partRow.Children.Add(cb);
+        }
+        // 상자 + 위에 걸친 작은 제목 «라벨»(웹 화면 안의 것과 같은 꼴)
+        var partFrame = new Grid();
+        partFrame.Children.Add(new Border { BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(Color.FromArgb(0xDC, 0x16, 0x1A, 0x1F)), Padding = new Thickness(9, 8, 10, 6), Margin = new Thickness(0, 7, 0, 0), Child = partRow });
+        partFrame.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(0x16, 0x1A, 0x1F)), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10, 0, 0, 0), Padding = new Thickness(5, 0, 5, 0), Child = new TextBlock { Text = "라벨", Foreground = PipeUi.Sub, FontSize = 11 } });
+        _partGroup = partFrame;
+        _tools = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(11, 10, 0, 0) };
+        _tools.Children.Add(_partGroup);
+        _tools.Children.Add(_modeBtn);
+        _tools.Children.Add(fit);
+        _web3.FlatAsked += () => { _flat = true; ShowMode(); };
+        _web3.PartsChanged += () => { for (int k = 0; k < 3; k++) if (_partBoxes[k] != null) _partBoxes[k]!.IsChecked = Web3DScene.Show[k]; };
         var mapBox = new Grid();
         // 세 화면을 겹쳐 두고 하나만 보인다 — 틀(테두리 상자)째로 감춰야 한다(안의 것만 감추면 빈 틀이 평면 노선도를 덮어 까맣게 보인다)
         _frameMap = PipeUi.Frame(_map); _frameView3 = PipeUi.Frame(_view3); _frameWeb3 = PipeUi.Frame(_web3);
         mapBox.Children.Add(_frameMap);
         mapBox.Children.Add(_frameView3);
         mapBox.Children.Add(_frameWeb3);
+        mapBox.Children.Add(_tools);
         right.Children.Add(mapBox);
         _web3.Picked += i => Select(i, zoom: false);
         _web3.Failed += why =>
@@ -638,7 +658,8 @@ internal sealed class TrenchSpanWindow : Window
         string LabelText(int span, double a, double b)
         {
             string what = route == null ? "" : span >= 0 && span < route.Methods.Count ? LabelOf(route.Methods[span]) : LabelOf(route.DefaultMethod);
-            return $"{Sta(a)} ~ {Sta(b)} · {what} · {(b - a).ToString("0.0", CultureInfo.InvariantCulture)} m";
+            // 탭으로 나눠 보낸다 — 웹 화면이 체크한 것(측점 · 터파기 형식 · 연장)끼리 이어 적는다
+            return $"{Sta(a)} ~ {Sta(b)}\t{what}\tL={(b - a).ToString("0.0", CultureInfo.InvariantCulture)} m";
         }
         if (_webFailed) _view3.Set(_slices, ColorOf, keepView);
         else if (_slices.Count(s => s.Ground.Count >= 2) >= 2) _web3.Set(_slices, ColorOf, keepView, LabelText);
@@ -657,6 +678,9 @@ internal sealed class TrenchSpanWindow : Window
         if (_frameView3 != null) _frameView3.Visibility = show3 && _webFailed ? Visibility.Visible : Visibility.Collapsed;
         if (_frameMap != null) _frameMap.Visibility = show3 ? Visibility.Collapsed : Visibility.Visible;
         if (_modeBtn != null) { _modeBtn.Content = show3 ? "평면" : "3D"; _modeBtn.IsEnabled = can3; }
+        // 웹 3D 가 보일 때는 웹 화면 안의 도구를 쓴다(WPF 로 얹은 것은 가려진다) · 라벨 상자는 3D 일 때만
+        if (_tools != null) _tools.Visibility = show3 && !_webFailed ? Visibility.Collapsed : Visibility.Visible;
+        if (_partGroup != null) _partGroup.Visibility = show3 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     /// <summary>노선 범위의 위성 사진을 받아 노선도 배경에 깐다(받는 동안 창은 그대로 쓸 수 있다).</summary>

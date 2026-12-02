@@ -576,10 +576,10 @@ internal sealed partial class PipePanel : UserControl
         b5.Children.Add(Row(Lab("축척 1:"), _sc));
         b5.Children.Add(Btns(
             A("횡단면도 그리기", "DHPIPEXSEC", "측점마다 단면 + 토적표 · A1 장 나눔 — 놓을 자리는 평면에서 찍기", () => D(("sc", _sc.Text)), "자리 찍기", primary: true)));
-        var tableBtn = new Button { Content = "토적표 만들기", Height = 28, Padding = new Thickness(14, 0, 14, 0), Margin = new Thickness(0, 4, 0, 6), HorizontalAlignment = HorizontalAlignment.Left,
-            ToolTip = "횡단면도 옆 토적표의 모양(열 · 줄 · 용어 · 값 항목)을 잡는 창" };
+        // ★[JACK 1202 «토적표 만들기 기능은 어디로 갔지? 횡단면도 수량 쪽에»] 작은 단추라 눈에 안 띄었다 → 다른 단추와 같은 큰 단추로 · 토적표 엑셀도 여기에
+        var tableBtn = A("토적표 만들기", "DHPIPEXSECTABLE", "횡단면도 옆 토적표의 모양(열 · 줄 · 용어 · 값 항목)을 잡는 창 — 안 잡으면 샘플 꼴 표", send: false);
         tableBtn.Click += (_, _) => EditTable();
-        b5.Children.Add(tableBtn);
+        b5.Children.Add(Btns(tableBtn, A("토적표 엑셀", "DHPIPEQTY", "토적표 · 집계 · 공법 구간 · 관 · 부속 · 지장물을 엑셀로")));
         b5.Children.Add(_tableText);
         b5.Children.Add(_qty);
         Add(4, Card("횡단면도 · 수량", b5));

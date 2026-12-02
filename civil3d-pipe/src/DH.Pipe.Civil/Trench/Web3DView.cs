@@ -38,6 +38,9 @@ internal sealed class Web3DView : Grid
 
     /// <summary>터파기를 눌렀다(구간 번호 · 전체 구간 기본 = −1).</summary>
     internal event Action<int>? Picked;
+    /// <summary>뷰 안의 [평면] 단추 · 라벨 체크가 눌렸다.</summary>
+    internal event Action? FlatAsked;
+    internal event Action? PartsChanged;
     /// <summary>화면이 장면을 다 읽었다(세모 번호 수).</summary>
     internal event Action<int>? Ready;
     /// <summary>화면 밖 시험용 — 지금 웹 보기에 그려진 것을 PNG 로 찍는다.</summary>
@@ -151,6 +154,12 @@ internal sealed class Web3DView : Grid
             if (root.TryGetProperty("pick", out var p)) Picked?.Invoke((int)Math.Round(p.GetDouble()));
             else if (root.TryGetProperty("ready", out var r)) { if (!_labelsOn) ShowLabels(false); Ready?.Invoke((int)Math.Round(r.GetDouble())); }
             else if (root.TryGetProperty("fail", out var f)) Fail("화면 — " + f.GetString());
+            else if (root.TryGetProperty("parts", out var ps) && ps.ValueKind == JsonValueKind.Array && ps.GetArrayLength() == 3)
+            {
+                for (int i = 0; i < 3; i++) Web3DScene.Show[i] = ps[i].GetBoolean();
+                PartsChanged?.Invoke();
+            }
+            else if (root.TryGetProperty("mode", out _)) FlatAsked?.Invoke();
         }
         catch (Exception ex) { PipeLog.Line("[웹 3D] 받은 말 — " + ex.Message); }
     }

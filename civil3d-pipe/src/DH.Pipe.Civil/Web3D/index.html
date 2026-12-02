@@ -12,6 +12,14 @@
   .tag i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
   .tag.sel { border-color: var(--c); }
   #note { position: absolute; left: 12px; bottom: 10px; color: #b4bec6; font-size: 11.5px; pointer-events: none; }
+  /* 뷰 안 왼쪽 위의 도구: 라벨 상자(측점 · 터파기 형식 · 연장) + [평면] · [전체 보기] */
+  #tools { position: absolute; left: 10px; top: 10px; display: flex; gap: 8px; align-items: stretch; color: #dfe6ea; font-size: 12px; }
+  #tools fieldset { margin: 0; padding: 2px 10px 6px 8px; border: 1px solid rgba(120, 132, 142, .55); border-radius: 9px; background: rgba(22, 26, 31, .86); display: flex; gap: 10px; align-items: center; }
+  #tools legend { padding: 0 5px; font-size: 11px; color: #9fb0ba; }
+  #tools label { display: flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+  #tools input { accent-color: #27c8e6; margin: 0; cursor: pointer; }
+  #tools button { align-self: flex-end; height: 30px; padding: 0 12px; border-radius: 8px; border: 1px solid rgba(120, 132, 142, .55); background: rgba(22, 26, 31, .86); color: #e6ecef; font: inherit; cursor: pointer; }
+  #tools button:hover { border-color: #27c8e6; }
   #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #c8d2d8; font-size: 13px; pointer-events: none; }
 </style>
 </head>
@@ -19,6 +27,15 @@
 <canvas id="c"></canvas>
 <div id="labels"></div>
 <div id="msg"></div>
+<div id="tools">
+  <fieldset><legend>라벨</legend>
+    <label><input type="checkbox" id="p0" checked>측점</label>
+    <label><input type="checkbox" id="p1" checked>터파기 형식</label>
+    <label><input type="checkbox" id="p2" checked>연장</label>
+  </fieldset>
+  <button id="bFlat" title="평면 노선도로">평면</button>
+  <button id="bFit" title="노선도를 창에 맞춤">전체 보기</button>
+</div>
 <div id="note">왼쪽 끌기 = 돌리기 &nbsp; 휠 단추 · 오른쪽 끌기 = 옮기기 &nbsp; 휠 = 확대 · 축소 &nbsp; 두 번 누르기 = 전체</div>
 <script>
 'use strict';
@@ -199,15 +216,20 @@ function ask() { if (!dirty) { dirty = true; requestAnimationFrame(draw); } }
 
 // ---- 이름표: 3D 자리를 화면에 비춰 놓는다(화면 밖 · 뒤 · 겹치는 것은 감춘다)
 let tags = [];
+// 라벨에 적을 것: [측점, 터파기 형식, 연장] — 체크한 것끼리 이어 적는다(글은 탭으로 나뉘어 온다)
+let show = [true, true, true];
+function tagText(l) { const p = String(l.text).split('\t'); return p.length < 3 ? (show.some(Boolean) ? l.text : '') : p.filter((_, i) => show[i]).join(' · '); }
 function buildTags() {
   box.innerHTML = ''; tags = [];
   if (!meta) return;
   for (const l of meta.labels || []) {
+    const text = tagText(l);
+    if (!text) continue;
     const d = document.createElement('div');
     d.className = 'tag' + (l.span === sel ? ' sel' : '');
     d.style.setProperty('--c', l.color);
     d.innerHTML = '<i style="background:' + l.color + '"></i>';
-    d.appendChild(document.createTextNode(l.text));
+    d.appendChild(document.createTextNode(text));
     box.appendChild(d);
     tags.push({ el: d, p: [l.x, l.y, l.z], span: l.span });
   }
@@ -330,6 +352,7 @@ async function load() {
     nIdx = Ix.length;
     const satWas = meta && meta.sat ? meta.sat.url : '';
     meta = m; sel = m.sel;
+    if (Array.isArray(m.show) && m.show.length === 3) { show = m.show.map(Boolean); for (let i = 0; i < 3; i++) document.getElementById('p' + i).checked = show[i]; }
     msg.textContent = m.note || '';
     buildTags();
     if (!m.sat) hasSat = false;
@@ -364,6 +387,12 @@ function loadSat(url) {
   im.src = url;
 }
 
+// ---- 뷰 안의 도구
+for (let i = 0; i < 3; i++) document.getElementById('p' + i).addEventListener('change', (e) => { show[i] = e.target.checked; buildTags(); ask(); post({ parts: show }); });
+document.getElementById('bFit').addEventListener('click', () => fit());
+document.getElementById('bFlat').addEventListener('click', () => post({ mode: 'flat' }));
+for (const ev of ['mousedown', 'wheel', 'dblclick']) document.getElementById('tools').addEventListener(ev, (e) => e.stopPropagation());
+
 // ---- 애드인에서 오는 말: {cmd:'load'} · {cmd:'sel', i, fly} · {cmd:'fit'}
 try {
   window.chrome.webview.addEventListener('message', (e) => {
@@ -376,7 +405,7 @@ try {
 if (gl) {
   try { init(); load(); } catch (e) { msg.textContent = '3D 를 그릴 수 없음'; post({ fail: String(e && e.message || e) }); }
   // 화면 밖 시험: 주소 끝에 #보는거리,돌림,기울기 를 주면 그 자리에서 본다
-  window.addEventListener('load', () => { const q = location.hash.slice(1).split(',').map(Number); if (q.length === 3 && q.every(Number.isFinite)) setTimeout(() => { cam.dist = q[0]; cam.yaw += q[1]; cam.pitch = q[2]; ask(); }, 600); });
+  window.addEventListener('load', () => { const q = location.hash.slice(1).split(',').map(Number); if (q.length >= 3 && q.every(Number.isFinite)) setTimeout(() => { cam.dist = q[0]; cam.yaw += q[1]; cam.pitch = q[2]; if (q.length >= 5) { cam.tx += q[3]; cam.ty += q[4]; } ask(); }, 600); });
 }
 </script>
 </body>

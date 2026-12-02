@@ -34,6 +34,13 @@ public sealed class TrenchSlice
     public int Span { get; set; } = -1;
     /// <summary>흙막이(수직 벽)인가 — 벽을 판으로 덧그린다.</summary>
     public bool Shore { get; set; }
+    /// <summary>
+    /// ★[JACK 1202 «관의 이음은 애드인의 치수로 — 곡관 위치에 곡관 · 직관은 6 m 단위»] 이 측점에 놓이는 곡관(곡관 목록과 같은 것).
+    /// 조각 수(0 = 곡관 없음) · 규격표의 곡률 반지름(m · 주철관) · 중심에서 끝까지의 길이(m).
+    /// </summary>
+    public int BendPieces { get; set; }
+    public double BendR { get; set; }
+    public double BendLeg { get; set; }
 }
 
 /// <summary>
@@ -64,6 +71,11 @@ public static class Trench3D
         // 간격 측점 · 굽은 점 — 경계 바로 곁(1 cm 안)의 것은 뺀다(경계의 두 장과 겹친다)
         foreach (double s in RouteEngine.Stations(c, 0, len))
             if (!cuts.Any(q => Math.Abs(q - s) < 0.01)) stas.Add(Math.Round(s, 3));
+        // 곡관 자리(수평 = 굽은 점 · 수직 = PVI) — 곡관 목록과 같은 규칙. 그 측점에 장을 꼭 세운다
+        var bends = new List<DH.Pipe.Core.Fitting.BendMark>();
+        try { bends = DH.Pipe.Core.Fitting.BendLabel.List(route, c.Plan, c.Profile); } catch { }
+        foreach (var m in bends)
+            if (m.Sta > 0.01 && m.Sta < len - 0.01 && !stas.Any(q => Math.Abs(q - m.Sta) < 0.01)) stas.Add(Math.Round(m.Sta, 3));
         var list = stas.ToList();
         for (int i = 0; i + 1 < list.Count; i++)
         {
@@ -76,6 +88,16 @@ public static class Trench3D
         {
             if (cuts.Contains(s)) { res.Add(At(c, s, -1, half, cols)); res.Add(At(c, s, +1, half, cols)); }
             else res.Add(At(c, s, 0, half, cols));
+        }
+        foreach (var m in bends)
+        {
+            var pipe = route.PipeAt(m.Sta);
+            var prod = DH.Pipe.Core.Fitting.FittingCatalog.Bends(pipe.Material, m.Dn).FirstOrDefault(p => Math.Abs(p.Deg - m.Pieces.Max()) < 1e-6);
+            foreach (var sl in res.Where(q => Math.Abs(q.Sta - m.Sta) < 0.01))
+            {
+                sl.BendPieces += m.Pieces.Length;
+                if (prod != null) { sl.BendR = Math.Max(sl.BendR, prod.Radius); sl.BendLeg = Math.Max(sl.BendLeg, prod.LegA); }
+            }
         }
         return res;
     }
