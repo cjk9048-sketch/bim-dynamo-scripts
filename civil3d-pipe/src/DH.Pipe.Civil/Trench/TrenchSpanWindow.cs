@@ -334,12 +334,8 @@ internal sealed class TrenchSpanWindow : Window
                         try { b3 = RouteBuilder.Build(doc.Database, route, needProfile: true); }
                         catch { b3 = RouteBuilder.Build(doc.Database, route, needProfile: false); }
                         var plan = b3.Ctx.Plan;
-                        var hash = new HashCode();
-                        hash.Add(System.Text.Json.JsonSerializer.Serialize(route));
-                        for (int i = 0; i < plan.Pts.Count; i++) { hash.Add(Math.Round(plan.Pts[i].X, 3)); hash.Add(Math.Round(plan.Pts[i].Y, 3)); }
-                        if (!b3.Ctx.Profile.IsEmpty)
-                            for (int k = 0; k <= 40; k++) { double z = b3.Ctx.Profile.At(plan.Length * k / 40.0); hash.Add(double.IsNaN(z) ? 0 : Math.Round(z, 3)); }
-                        string sig = key + "|" + hash.ToHashCode();
+                        _ctx = b3.Ctx;
+                        string sig = SigOf(key, route, b3.Ctx);
                         if (sig != _slicesFor)
                         {
                             _pts = new List<(double, double, double)>();
@@ -380,7 +376,46 @@ internal sealed class TrenchSpanWindow : Window
             if (_route == null) _state.Text = "명령 중 → 끝난 뒤 다시 읽음";
             return;
         }
+        // 방금 «먼저 반영»으로 이미 채운 것과 같으면 다시 안 채운다(3D 가 두 번 깜박이지 않게)
+        if (route != null && _route != null && _slicesFor.Length > 0 && _slicesFor == _filledFor) return;
         Fill(route);
+        _filledFor = route != null ? _slicesFor : "";
+    }
+
+    /// <summary>지난번에 읽은 노선의 계산 바탕(평면 · 원지반 · 종단) — 값을 고쳤을 때 도면 명령을 기다리지 않고 3D 를 먼저 다시 만드는 데 쓴다.</summary>
+    private RouteContext? _ctx;
+    private string _filledFor = "";
+
+    /// <summary>노선의 «지문»: 노선 자료 + 평면 점 + 관 높이 — 이것이 같으면 3D 를 다시 만들 필요가 없다.</summary>
+    private static string SigOf(string key, RouteData route, RouteContext c)
+    {
+        var plan = c.Plan;
+        var hash = new HashCode();
+        hash.Add(System.Text.Json.JsonSerializer.Serialize(route));
+        for (int i = 0; i < plan.Pts.Count; i++) { hash.Add(Math.Round(plan.Pts[i].X, 3)); hash.Add(Math.Round(plan.Pts[i].Y, 3)); }
+        if (!c.Profile.IsEmpty)
+            for (int k = 0; k <= 40; k++) { double z = c.Profile.At(plan.Length * k / 40.0); hash.Add(double.IsNaN(z) ? 0 : Math.Round(z, 3)); }
+        return key + "|" + hash.ToHashCode();
+    }
+
+    /// <summary>
+    /// ★[JACK 1202 «설정 변경에 따른 즉각적인 뷰 업데이트» · 웹 3D 2단계] 고친 노선 자료로 3D · 목록 · 범례를 그 자리에서 다시 만든다.
+    /// 도면의 표시(평면 테두리 · 종단 글)는 그 뒤에 명령이 돌면서 따라온다 — 전에는 그 명령이 끝나고 창이 다시 읽은 뒤에야 3D 가 바뀌었다.
+    /// </summary>
+    private void ShowNow(RouteData route, string docName)
+    {
+        if (_ctx == null) return;
+        try
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            _ctx.Route = route;
+            _slices = DH.Pipe.Core.Draw.Trench3D.Build(_ctx);
+            _slicesFor = SigOf(route.AlignHandle + "|" + docName, route, _ctx);
+            Fill(route);
+            _filledFor = _slicesFor;
+            PipeLog.Line($"[터파기 구간 설정] 먼저 반영 {sw.ElapsedMilliseconds} ms · 장 {_slices.Count}");
+        }
+        catch (System.Exception ex) { PipeLog.Line("[터파기 구간 설정] 먼저 반영 실패(명령 뒤에 반영됨) — " + ex.Message); }
     }
 
     /// <summary>화면 밖 그리기 · 시험용(Civil 없이) — 노선 자료와 평면 꼭짓점을 직접 준다.</summary>
@@ -695,14 +730,17 @@ internal sealed class TrenchSpanWindow : Window
         if (doc == null || _route == null) return;
         try
         {
+            RouteData saved;
             using (doc.LockDocument())
             {
                 var route = PipeStore.Load(doc.Database, _route.AlignHandle) ?? throw new InvalidOperationException("노선 없음");
                 change(route);
                 route.ApplyTrenchTypes();
                 PipeStore.Save(doc.Database, route);
+                saved = route;
             }
             PipeLog.Line("[터파기 구간 설정] " + say);
+            ShowNow(saved, doc.Name);          // 3D · 목록 · 범례를 먼저 — 도면의 표시는 아래 명령이 그린다
             _state.Text = say;
             Send("DHPIPEMARKS", null);
         }

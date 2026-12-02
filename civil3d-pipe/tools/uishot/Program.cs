@@ -155,7 +155,11 @@ internal static class Program
             var mapPts = new List<(double S, double X, double Y)>();
             for (int i = 0; i < c.Plan.Pts.Count; i++) mapPts.Add((c.Plan.Cum[i], c.Plan.Pts[i].X, c.Plan.Pts[i].Y));
             var c3 = new DH.Pipe.Core.Quantity.RouteContext { Route = r2, Plan = c.Plan, Tin = c.Tin, Profile = c.Profile, Zones = c.Zones, Curbs = c.Curbs, Features = c.Features, Strata = c.Strata };
+            var swT = System.Diagnostics.Stopwatch.StartNew();
             var slices3 = DH.Pipe.Core.Draw.Trench3D.Build(c3);
+            long tBuild = swT.ElapsedMilliseconds; swT.Restart();
+            var sceneT = DH.Pipe.Core.Draw.Trench3DMesh.Build(slices3, _ => (0.5, 0.5, 0.5));
+            Console.WriteLine($"3D 다시 만들기 시간: 단면 {tBuild} ms · 그물 {swT.ElapsedMilliseconds} ms(꼭짓점 {sceneT.V.Count / 14})");
             Console.WriteLine($"3D 장 {slices3.Count} · 터파기 {slices3.Count(q => q.Trench.Count >= 3)} · 땅 {slices3.Count(q => q.Ground.Count >= 2)}");
             // 웹 3D 화면이 읽는 폴더(브라우저로 따로 찍어 본다)
             {
