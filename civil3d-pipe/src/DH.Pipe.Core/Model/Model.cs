@@ -661,6 +661,11 @@ public sealed class RouteData
     /// 비어 있으면 뷰 하나 = 한 장.
     /// </summary>
     public List<int> ProfileViewSheets { get; set; } = new();
+    /// <summary>
+    /// 종단뷰마다(ProfileViewHandles 와 같은 차례) 그릴 때의 값: [시작 측점, 끝 측점, 표고 아래, 표고 위, 장 번호, 그 장의 시작 측점].
+    /// 그 뒤 설계가 바뀌어 라벨 · 관이 종단 자리를 넘는지 견주는 데 쓴다(넘어도 저절로 다시 그리지 않고 «축척 재계산 필요»만 알린다).
+    /// </summary>
+    public List<double[]> ProfileViewSpans { get; set; } = new();
     /// <summary>종단도를 놓은 자리(첫 장 주황 가이드의 왼쪽 아래 — X · Y). 없으면 null.</summary>
     public double[]? ProfileSheetAt { get; set; }
     /// <summary>종단도를 만든 축척(가로 · 세로). 지금 축척과 다르면 종평면도를 만들 때 종단도를 다시 놓는다.</summary>

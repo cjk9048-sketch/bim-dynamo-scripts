@@ -438,6 +438,84 @@ internal static class Ops
         return res;
     }
 
+    /// <summary>자가 시험용 — 라벨 높이를 빼고 표고 차만으로 끊는 경우를 본다(시험 지형은 라벨 높이와 표고 차가 같은 축척에서 걸려 끊기는 경우가 따로 안 나온다).</summary>
+    internal static bool LabelsOffForTest;
+
+    /// <summary>라벨 지시선들(측점 · 선반 수 · 긴 선반 · 측점 글 길이) — 그리는 쪽(ProfileMarks)과 같은 묶음 규칙(0.5 m 안 = 한 지시선).</summary>
+    internal static List<(double Sta, int Count, bool Long, int StaLen)> LabelStems(RouteData route, Built b, ProfileLine line)
+    {
+        var res = new List<(double, int, bool, int)>();
+        try
+        {
+            var marks = new List<(double Sta, bool Long)>();
+            foreach (var m in DH.Pipe.Core.Fitting.BendLabel.List(route, b.Ctx.Plan, line)) marks.Add((m.Sta, m.Pieces.Length > 1));
+            foreach (var a in route.Appts) marks.Add((a.Sta, false));
+            marks.Sort((p, q) => p.Sta.CompareTo(q.Sta));
+            double iv = route.Std.StationInterval > 0 ? route.Std.StationInterval : 20;
+            int i = 0;
+            while (i < marks.Count)
+            {
+                int j = i;
+                while (j + 1 < marks.Count && Math.Abs(marks[j + 1].Sta - marks[i].Sta) < 0.5) j++;
+                bool lng = false;
+                for (int k = i; k <= j; k++) lng |= marks[k].Long;
+                res.Add((marks[i].Sta, j - i + 1, lng, ("No." + StationPlan.Name(marks[i].Sta, iv)).Length));
+                i = j + 1;
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[종단] 라벨 높이 셈 — " + ex.Message); }
+        return res;
+    }
+
+    /// <summary>
+    /// 그 조각들 · 그 축척으로 라벨을 세웠을 때의 맨 위(그래프 바닥에서 종이 mm) — 라벨이 없으면 0.
+    /// 조각들은 한 장 안에 가로로 이어져 있다(시작 측점 sheetA 에서부터 가로 축척대로).
+    /// </summary>
+    internal static double LabelTopMm(List<(double Sta, int Count, bool Long, int StaLen)> stems, Built b, List<(double A, double B, double Lo, double Hi)> parts, double sheetA, double hs, double vs)
+    {
+        var list = new List<DH.Pipe.Core.Profile.LabelStack.Stem>();
+        foreach (var st in stems)
+        {
+            double sv = Math.Clamp(st.Sta, b.S0, b.S1);
+            int pi = parts.FindIndex(p => sv >= p.A - 1e-6 && sv <= p.B + 1e-6);
+            if (pi < 0) continue;
+            double g = b.Ground.At(sv);
+            if (double.IsNaN(g)) continue;
+            list.Add(new((sv - sheetA) * 1000.0 / hs, (g - parts[pi].Lo) * 1000.0 / vs, st.Count, st.StaLen, st.Long));
+        }
+        if (list.Count == 0) return 0;
+        return DH.Pipe.Core.Profile.LabelStack.Tops(list).Max();
+    }
+
+    /// <summary>
+    /// ★[JACK 1202 «그 뒤 뭔가 추가되면 그냥 넘어가게 두고 · 넘어가는 것은 프로그램이 인식해 축척 적용 단추가 바뀌고 깜박»]
+    /// 지금 설계(라벨 · 관 · 지반)가 지난번에 그린 종단 자리를 얼마나 넘는가(종이 mm · 0 = 안 넘음). 도면은 건드리지 않는다.
+    /// </summary>
+    internal static double ScaleOverMm(RouteData route, Built b, ProfileLine line)
+    {
+        try
+        {
+            if (route.ProfileViewSpans.Count == 0 || route.ProfileSheetScale is not { Length: 2 } sc) return 0;
+            double hs = Math.Max(1, sc[0]), vs = Math.Max(1, sc[1]);
+            double spaceMm = SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 - ProfileMarks.BaseMm;
+            var stems = LabelStems(route, b, line);
+            double over = 0;
+            foreach (var grp in route.ProfileViewSpans.Where(q => q.Length >= 6).GroupBy(q => (int)q[4]))
+            {
+                var parts = grp.Select(q => (A: q[0], B: q[1], Lo: q[2], Hi: q[3])).ToList();
+                over = Math.Max(over, LabelTopMm(stems, b, parts, grp.First()[5], hs, vs) - spaceMm);
+                // 관 · 지반이 그 뷰의 표고 범위를 벗어났는가
+                foreach (var p in parts)
+                {
+                    var (lo, hi) = SheetElev(b, route, line, p.A, p.B, SpanRowsMm * vs / 1000.0);
+                    over = Math.Max(over, Math.Max(p.Lo - lo, hi - p.Hi) * 1000.0 / vs);
+                }
+            }
+            return Math.Max(0, over);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[종단] 넘침 셈 — " + ex.Message); return 0; }
+    }
+
     /// <summary>종단 그래프 바닥에서 관경 · 공법 구간 표기 두 줄이 차지하는 높이(종이 mm).</summary>
     internal const double SpanRowsMm = 18;
 
@@ -465,42 +543,43 @@ internal static class Ops
             if (route.Std.ScaleAuto) maxBreaks = Math.Min(maxBreaks, 2);
             double hs1 = Math.Max(1, route.Std.ProfileHScale);
             double spaceMm = SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 - ProfileMarks.BaseMm;
-            // ★[JACK 1201 스샷 «라벨이 평면 칸을 침범»] 라벨이 설 자리는 고정 값이 아니라 장마다 잰다:
-            //   곡관 · 밸브 라벨은 가까이 모이면 한 단씩 높이 쌓인다 → 종이 60 mm 안에 모인 라벨 수가 가장 많은 곳의 단 수만큼 자리를 남긴다
-            var labelStas = new List<double>();
-            try { labelStas.AddRange(DH.Pipe.Core.Fitting.BendLabel.List(route, b.Ctx.Plan, line).Select(m => m.Sta)); } catch (System.Exception ex) { PipeLog.Line("[종단] 라벨 자리 셈 — " + ex.Message); }
-            labelStas.AddRange(route.Appts.Select(a => a.Sta));
-            labelStas.Sort();
-            double LabelRoom(double ra, double rb)
-            {
-                double win = 0.06 * hs1;
-                int most = 0;
-                for (int i = 0; i < labelStas.Count; i++)
-                {
-                    if (labelStas[i] < ra - 1e-6 || labelStas[i] > rb + 1e-6) continue;
-                    int n = 0;
-                    for (int j = i; j < labelStas.Count && labelStas[j] <= labelStas[i] + win; j++) n++;
-                    most = Math.Max(most, n);
-                }
-                return Math.Clamp(42 + 10.5 * most, LabelRoomMm, spaceMm * 0.6);
-            }
-            double availMm = spaceMm - LabelRoomMm;
+            // ★[JACK 1202 «라벨 자리는 프로그램이 미리 정하지 말고 만들 때 · 축척 적용할 때 기준으로 계산»]
+            //   전에는 «종이 60 mm 안에 모인 라벨 수 × 10.5 + 42 mm»를 미리 비워 뒀다 — 라벨은 부채꼴로 옆으로 퍼져 그만큼 높이 안 쌓이므로
+            //   빈 띠가 남고 그래프가 낮아져 필요 없이 여러 번 끊겼다. 이제는 그 축척 · 그 조각으로 라벨을 실제로 세워 본 높이만큼만 비운다.
+            var stems0 = LabelsOffForTest ? new List<(double Sta, int Count, bool Long, int StaLen)>() : LabelStems(route, b, line);
+            double availMm = spaceMm;
             bool Plan(double v, int breaks)
             {
                 segs.Clear();
                 double room = SpanRowsMm * v / 1000.0;
                 for (int k = 0; k < ranges.Count; k++)
                 {
-                    double heightM = (spaceMm - LabelRoom(ranges[k].A, ranges[k].B)) * v / 1000.0;
-                    var (lo, hi) = SheetElev(b, route, line, ranges[k].A, ranges[k].B, room);
-                    if (hi - lo <= heightM + 1e-6) { segs.Add((ranges[k].A, ranges[k].B, lo, hi, k, ranges[k].A)); continue; }
-                    if (breaks <= 0) return false;
-                    // 넣은 축척을 지키고 필요한 만큼 끊는다 — 측점 한 간격(종이 20 mm 이상)조차 안 들어갈 때만 못 나눈다
-                    var parts = SplitByRelief(b, route, line, ranges[k].A, ranges[k].B, heightM, room, Math.Max(route.Std.StationInterval > 0 ? route.Std.StationInterval : 20, 0.02 * hs1), breaks + 1);
-                    if (parts == null) return false;
+                    // 조각 하나가 가질 수 있는 표고 범위(heightM)를 종단 자리 전부에서 시작해, 세워 본 라벨이 넘는 만큼씩만 줄여 간다.
+                    //   줄일 때는 «지금 조각들 가운데 가장 높은 것»에서 뺀다 — 그래프는 들어가는데 라벨만 넘칠 때도 조각이 실제로 낮아지게(끊기게)
+                    double heightM = spaceMm * v / 1000.0;
+                    List<(double A, double B, double Lo, double Hi)>? got = null;
+                    for (int tries = 0; tries < 60; tries++)
+                    {
+                        if (heightM <= 0.5) return false;
+                        List<(double A, double B, double Lo, double Hi)>? parts;
+                        var (lo, hi) = SheetElev(b, route, line, ranges[k].A, ranges[k].B, room);
+                        if (hi - lo <= heightM + 1e-6) parts = new() { (ranges[k].A, ranges[k].B, lo, hi) };
+                        else
+                        {
+                            if (breaks <= 0) return false;
+                            // 넣은 축척을 지키고 필요한 만큼 끊는다 — 측점 한 간격(종이 20 mm 이상)조차 안 들어갈 때만 못 나눈다
+                            parts = SplitByRelief(b, route, line, ranges[k].A, ranges[k].B, heightM, room, Math.Max(route.Std.StationInterval > 0 ? route.Std.StationInterval : 20, 0.02 * hs1), breaks + 1);
+                            if (parts == null) return false;
+                        }
+                        double over = LabelTopMm(stems0, b, parts, ranges[k].A, hs1, v) - spaceMm;
+                        if (over <= 0.5) { got = parts; break; }
+                        // 표고 범위는 1 m 단위다 → 가장 높은 조각이 1 m 라도 낮아지게 한 칸씩 조인다(넘친 만큼 한꺼번에 줄이면 필요 이상으로 줄어 못 끊는 수가 있다)
+                        heightM = Math.Min(heightM, parts.Max(p => p.Hi - p.Lo)) - 0.5;
+                    }
+                    if (got == null) return false;
                     // 한 장의 조각들은 같은 높이의 그래프로(위 끝이 나란하게)
-                    double hc = parts.Max(p => p.Hi - p.Lo);
-                    foreach (var p in parts) segs.Add((p.A, p.B, p.Lo, p.Lo + hc, k, ranges[k].A));
+                    double hc = got.Max(p => p.Hi - p.Lo);
+                    foreach (var p in got) segs.Add((p.A, p.B, p.Lo, got.Count > 1 ? p.Lo + hc : p.Hi, k, ranges[k].A));
                 }
                 return true;
             }
@@ -580,12 +659,13 @@ internal static class Ops
                 catch (System.Exception ex) { PipeLog.Line($"[종단] {k + 1}장 표고 범위 — {ex.Message}"); }
                 tr.Commit();
                 // 가이드보다 높으면 알린다(띠 표 위 ~ 그림 자리 위 · 곡관 라벨이 설 90 mm 쯤은 남겨야 한다)
-                double needMm = ProfileMarks.BaseMm + (zHi - zLo) * ev / f + 45;
+                double needMm = ProfileMarks.BaseMm + (zHi - zLo) * ev / f;      // 라벨 몫은 축척을 정할 때 실제 높이로 이미 따졌다
                 if (needMm > SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 + 1e-6) log.AppendLine($"종단 {k + 1}장: 종단 자리보다 높음 → 세로 축척 1:{vs:0} 을 키울 것");
             }
             route.ProfileViewHandles = made.Select(CivilUtil.Handle).ToList();
             route.ProfileViewHandle = route.ProfileViewHandles[0];
             route.ProfileViewSheets = segs.Take(made.Count).Select(s => s.Sheet).ToList();
+            route.ProfileViewSpans = segs.Take(made.Count).Select(s => new[] { s.A, s.B, s.Lo, s.Hi, (double)s.Sheet, s.SheetA }).ToList();
             route.ProfileSheetAt = new[] { at.X, at.Y };
             route.ProfileSheetScale = new[] { hs, vs };
             PipeStore.Save(db, route);

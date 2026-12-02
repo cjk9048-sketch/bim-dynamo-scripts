@@ -352,15 +352,23 @@ public sealed class SelfTest
                 {
                     int sheetsS = 0, viewsS = 0;
                     double usedV = 0;
-                    string logS = "";
-                    foreach (double v in new[] { 150.0, 125, 100, 80, 60, 50 })
+                    string logS = "", trailS = "";
+                    // 라벨 자리를 실제 높이로 재면서 그래프가 커졌다 — 이 시험 지형은 보통 높이에서는 끊을 일이 없다.
+                    // 평면 자리를 키워(종단 자리를 좁혀) 끊기는 경우를 만든다. 시험 뒤 되돌린다.
+                    double band0 = route.Std.PlanBandMm;
+                    bool foundS = false;
+                    Ops.LabelsOffForTest = true;                 // 표고 차만으로 끊기는 것을 본다(라벨 높이는 아래 «③ 라벨 자리» 시험에서 따로)
+                    foreach (double bandS in new[] { band0 })
+                    foreach (double v in new[] { 150.0, 125, 110, 100, 95, 90, 85, 80, 75, 70, 65, 60, 55, 50 })      // 라벨 자리를 실제 높이로 재면서 그래프가 커졌다 → 끊기는 축척을 촘촘히 찾는다
                     {
+                        if (foundS) break;
+                        route.Std.PlanBandMm = bandS;
                         route.Std.ScaleAuto = false; route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = v;
                         Ops.EraseProfileView(db, route);
                         var lg = new StringBuilder();
                         sheetsS = Ops.MakeViews(db, route, b, b.Ctx.Profile, at2, lg);
                         viewsS = Ops.ProfileViews(db, route).Count; usedV = v; logS = lg.ToString().Trim();
-                        if (viewsS > sheetsS) break;
+                        trailS = $"평면 {bandS:0} mm · 1:{v:0}"; if (viewsS > sheetsS && Math.Abs(route.Std.ProfileVScale - v) < 1e-6) foundS = true;      // 넣은 축척 그대로 끊긴 것만
                     }
                     int drawnS = ProfileMarks.Draw(doc, route);
                     bool keptV = Math.Abs(route.Std.ProfileVScale - usedV) < 1e-6;
@@ -394,7 +402,27 @@ public sealed class SelfTest
                     }
                     Check("③ 종단 단차 — 표고 차가 종단 자리보다 크면 중간에 축을 다시 세움(세로 축척 그대로 · 조각은 가로로 이어짐 · 장 수 그대로) · 관경 · 공법 두 줄",
                         viewsS > sheetsS && groupsS == sheetsS && guidesS == sheetsS && keptV && joined && drawnS == pm.Count && spanTexts >= 2 * viewsS,
-                        $"1:{usedV:0} · {sheetsS}장 · 뷰 {viewsS} · 장 제목 {guidesS} · {datums}라벨 {drawnS}/{pm.Count} · 관경 · 공법 글 {spanTexts} · {logS}");
+                        $"1:{usedV:0} · {sheetsS}장 · 뷰 {viewsS} · 장 제목 {guidesS} · {datums}라벨 {drawnS}/{pm.Count} · 관경 · 공법 글 {spanTexts} · {logS} · {trailS}");
+                    route.Std.PlanBandMm = band0;
+                    Ops.LabelsOffForTest = false;
+                    // ★[JACK 1202 «라벨 자리는 만들 때 기준으로 계산 · 그 뒤 넘치면 축척 재계산 필요만 알림»]
+                    //   만든 직후에는 넘침 0 · 밸브를 한 자리에 여럿 더하면(라벨이 높이 쌓임) 넘침 > 0 — 도면은 그대로
+                    {
+                        route.Std.ProfileVScale = 100; route.Std.ProfileVAsked = 100;
+                        Ops.EraseProfileView(db, route);
+                        Ops.MakeViews(db, route, b, b.Ctx.Profile, at2, new StringBuilder());
+                        double over0 = Ops.ScaleOverMm(route, b, b.Ctx.Profile);
+                        int views0 = Ops.ProfileViews(db, route).Count;
+                        var keepAppts = route.Appts.ToList();
+                        double sMid = (b.S0 + b.S1) / 2;
+                        for (int q = 0; q < 14; q++) route.Appts.Add(new Appurtenance { Sta = sMid + q * 1.2, Kind = ApptKind.GateValve });
+                        double over1 = Ops.ScaleOverMm(route, b, b.Ctx.Profile);
+                        int views1 = Ops.ProfileViews(db, route).Count;
+                        route.Appts.Clear(); route.Appts.AddRange(keepAppts);
+                        route.Std.ProfileVAsked = 0;
+                        Check("③ 라벨 자리 = 만들 때의 실제 높이 · 그 뒤 넘치면 알리기만(도면 그대로)", over0 <= 0.5 && over1 > 0.5 && views0 == views1,
+                            $"만든 직후 넘침 {over0:0.0} mm · 밸브 14개를 한 자리에 더한 뒤 {over1:0.0} mm · 뷰 {views0} → {views1}");
+                    }
                 }
                 // ★[JACK 1130 «평면 높이에 따라 종단 세로가 줄어들어야 · 축척 자동 모드»] 세로 축척이 종단 자리를 넘으면 들어가는 축척까지 줄인다 · 자동은 가로도 정한다
                 route.Std.ProfileHScale = hs0; route.Std.ProfileVScale = 20;

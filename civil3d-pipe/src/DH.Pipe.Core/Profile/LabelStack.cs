@@ -1,0 +1,58 @@
+namespace DH.Pipe.Core.Profile;
+
+/// <summary>
+/// ★[JACK 1202 «라벨 자리는 프로그램이 미리 정하지 말고, 종단을 만들거나 축척을 적용할 때 그 기준으로 계산»]
+/// 종단의 곡관 · 밸브 라벨이 실제로 얼마나 높이 서는지를 잰다(종이 mm).
+/// 그리는 쪽(ProfileMarks 의 부채꼴 배치)과 같은 규칙이다 — 그쪽을 바꾸면 여기도 같이 바꿀 것:
+///   · 측점 글은 지시선 아래쪽(지반 위 2.5 mm 부터 세로로 · 글자마다 2.5 mm)
+///   · 42 mm 안에 이어 선 지시선은 한 무리 — 오른쪽으로 뻗는 선반은 왼쪽 지시선일수록 높게
+///   · 무리가 5개부터이고 앞 무리와 90 mm 넘게 떨어졌으면 왼쪽 절반은 선반을 왼쪽 위로
+///   · 한 지시선의 선반 사이 10.5 mm · 선반은 30° 로 33 mm(조각이 둘 이상이면 44 mm) 뻗는다
+/// </summary>
+public static class LabelStack
+{
+    /// <summary>지시선 하나: 가로 자리(mm) · 지반의 높이(그래프 바닥에서 mm) · 선반 수 · 측점 글의 글자 수 · 긴 선반(44 mm)이 있는가.</summary>
+    public readonly record struct Stem(double X, double Ground, int Count, int StaLen, bool Long);
+
+    private const double Step = 10.5, TextHalf = 5.2;
+    private static readonly double C30 = Math.Cos(Math.PI / 6), S30 = Math.Sin(Math.PI / 6);
+
+    /// <summary>지시선마다 라벨의 맨 위(그래프 바닥에서 mm). 지시선은 가로 자리 차례여야 한다.</summary>
+    public static double[] Tops(IReadOnlyList<Stem> stems)
+    {
+        int n = stems.Count;
+        var tops = new double[n];
+        if (n == 0) return tops;
+        var textHi = new double[n];
+        for (int k = 0; k < n; k++) textHi[k] = stems[k].Ground + 2.5 + stems[k].StaLen * 2.5;
+        var lows = new double[n];
+        static double Drop(double dx) => Math.Max(0, Math.Max(TextHalf + 1.0 - S30 / C30 * dx, (2 * TextHalf - S30 * dx) / C30));
+        int c0 = 0;
+        double prevRight = double.MinValue;
+        while (c0 < n)
+        {
+            int c1 = c0;
+            while (c1 + 1 < n && stems[c1 + 1].X - stems[c1].X < 42) c1++;
+            int cnt = c1 - c0 + 1;
+            int nLeft = cnt >= 5 && stems[c0].X - prevRight > 90 ? cnt / 2 : 0;
+            for (int k = c1; k >= c0 + nLeft; k--)
+            {
+                double need = textHi[k] + 3;
+                if (k < c1) need = Math.Max(need, lows[k + 1] + Step * (stems[k + 1].Count - 1) + Drop(stems[k + 1].X - stems[k].X));
+                lows[k] = need;
+            }
+            for (int k = c0; k < c0 + nLeft; k++)
+            {
+                double need = textHi[k] + 3;
+                if (k > c0) need = Math.Max(need, lows[k - 1] + Step * (stems[k - 1].Count - 1) + Drop(stems[k].X - stems[k - 1].X));
+                lows[k] = need;
+            }
+            prevRight = stems[c1].X + (nLeft < cnt ? 40 : 0);
+            c0 = c1 + 1;
+        }
+        // 맨 위 = 가장 높은 선반의 끝(30° 로 올라간 만큼) + 선반 위의 글
+        for (int k = 0; k < n; k++)
+            tops[k] = lows[k] + Step * (stems[k].Count - 1) + (stems[k].Long ? 44 : 33) * S30 + TextHalf / C30 + 1.0;
+        return tops;
+    }
+}
