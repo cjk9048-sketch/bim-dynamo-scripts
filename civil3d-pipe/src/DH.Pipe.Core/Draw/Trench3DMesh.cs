@@ -136,9 +136,21 @@ public static class Trench3DMesh
         public V3 At(double f, double off, double z)
         {
             double x = A.X + (Bs.X - A.X) * f, y = A.Y + (Bs.Y - A.Y) * f;
-            double rx = A.Rx + (Bs.Rx - A.Rx) * f, ry = A.Ry + (Bs.Ry - A.Ry) * f, rl = Math.Sqrt(rx * rx + ry * ry);
-            if (rl > 1e-9) { rx /= rl; ry /= rl; }
+            // 방향 벡터는 길이를 고치지 않고 그대로 잇는다 — 굽은 점의 단면은 1 / cos(반각) 만큼 긴 벡터라, 이렇게 이어야 벽이 곧고 폭이 일정하다
+            double rx = A.Rx + (Bs.Rx - A.Rx) * f, ry = A.Ry + (Bs.Ry - A.Ry) * f;
             return new V3(x + rx * off - Ox, y + ry * off - Oy, z - Oz);
+        }
+        /// <summary>
+        /// 노선에 직각으로 가로지르는 것(버팀대)의 자리 — 중심에서 f 인 곳을 지나 노선에 직각인 선이 가로 off 의 벽과 만나는 곳의 f.
+        /// 굽은 점 곁에서는 단면 방향이 기울어 있어(반각) 같은 f 를 쓰면 버팀대가 비스듬해진다.
+        /// </summary>
+        public double Fp(double f, double off)
+        {
+            double tx = Bs.X - A.X, ty = Bs.Y - A.Y, tl = Math.Sqrt(tx * tx + ty * ty);
+            if (tl < 1e-6) return f;
+            tx /= tl; ty /= tl;
+            double aA = A.Rx * tx + A.Ry * ty, aB = Bs.Rx * tx + Bs.Ry * ty, den = tl + off * (aB - aA);
+            return Math.Abs(den) < 1e-6 ? f : Math.Clamp((f * tl - off * aA) / den, 0, 1);
         }
         /// <summary>가시설의 그늘(땅 위 = 1 · 땅 아래로 갈수록 0.68 까지).</summary>
         public double Sh(double f, int side, double z)
@@ -337,7 +349,7 @@ public static class Trench3DMesh
     /// <summary>가로지르는 상자(에어로사이트 xbox): 측점 f0~f1 · 양쪽 벽에서 d 만큼 안쪽 사이 · 높이 z0~z1 (버팀대).</summary>
     private static void XBox(B b, Pair p, double f0, double f1, double d, double z0, double z1, (double, double, double) col, int mat, int span)
     {
-        V3 C(double f, int side, double z) => p.At(f, p.Wall(f, side) - side * d, z);
+        V3 C(double f, int side, double z) { double off = p.Wall(f, side) - side * d; return p.At(p.Fp(f, off), off, z); }
         V3 a0 = C(f0, 1, z0), a1 = C(f1, 1, z0), a2 = C(f1, -1, z0), a3 = C(f0, -1, z0), b0 = C(f0, 1, z1), b1 = C(f1, 1, z1), b2 = C(f1, -1, z1), b3 = C(f0, -1, z1);
         double fm = (f0 + f1) / 2, sl = p.Sh(fm, 1, z0), sh = p.Sh(fm, 1, z1);
         b.Face(new[] { a0, a1, a2, a3 }, col, mat, span, new[] { sl, sl, sl, sl });
@@ -375,7 +387,7 @@ public static class Trench3DMesh
             foreach (double z in StrutZ(p.Gmin(f), p.Zs(f), d))
             {
                 XBox(b, p, f - Du(w / 2), f + Du(w / 2), din, z - w / 2, z + w / 2, col, mat, span);
-                foreach (int sg in new[] { 1, -1 }) WBox(b, p, f - Du(0.15), f + Du(0.15), sg, din, din + 0.025, _ => z - 0.15, _ => z + 0.15, col, mat, span);
+                foreach (int sg in new[] { 1, -1 }) { double fc = p.Fp(f, p.Wall(f, sg) - sg * din); WBox(b, p, fc - Du(0.15), fc + Du(0.15), sg, din, din + 0.025, _ => z - 0.15, _ => z + 0.15, col, mat, span); }   // 받침판 = 버팀대 끝 자리
             }
         }
         switch (p.A.Kind)

@@ -84,7 +84,16 @@ public static class Trench3D
     {
         var route = c.Route;
         var p = c.Plan.PointAt(sta);
-        var right = c.Plan.RightAt(sta);
+        // ★[JACK 1202 스샷 «버팀대가 직각이 아니고 폭도 일정하지 않고 벌어져»]
+        //   굽은 점의 단면은 앞뒤 직각 방향의 가운데(반각)로 선다. 그 방향으로 폭을 그대로 재면 벽이 굽은 점에서 좁아지므로(× cos 반각)
+        //   방향 벡터를 1 / cos(반각) 만큼 늘린다(모서리 맞춤) → 굽은 점 앞뒤의 벽이 노선과 나란하고 폭이 일정하다.
+        //   (측점을 0.001 로 반올림해 두었으므로 굽은 점 찾기의 허용 오차도 그만큼)
+        var right = c.Plan.RightAt(sta, 1e-3);
+        {
+            var near = c.Plan.RightAt(sta > 0.05 ? sta - 0.05 : sta + 0.05, 1e-6);
+            double cs = right.X * near.X + right.Y * near.Y;
+            if (cs < 1 - 1e-9) { double k = 1 / Math.Max(cs, 0.35); right = new P2(right.X * k, right.Y * k); }
+        }
         var m = route.MethodAt(sta, side);
         var sl = new TrenchSlice
         {
