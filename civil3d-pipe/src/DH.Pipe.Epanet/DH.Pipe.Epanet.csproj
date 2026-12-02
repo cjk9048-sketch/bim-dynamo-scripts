@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- EPANET 2.2 툴킷(32비트 epanet2.dll)을 돌리는 도우미 — 64비트인 Civil 3D 밖에서 따로 뜬다.
+       .NET Framework 4.8(윈도우에 들어 있음) · x86. epanet2.dll 은 저장소에 두지 않는다(참고자료 폴더에서 가져온다 · MIT 라이선스). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <PlatformTarget>x86</PlatformTarget>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>DH.Pipe.Epanet</AssemblyName>
+    <EpanetDll Condition="'$(EpanetDll)' == ''">$(MSBuildThisFileDirectory)..\..\..\참고자료\epanet2.2_toolkit\epanet2.dll</EpanetDll>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(EpanetDll)')">
+    <None Include="$(EpanetDll)" Link="epanet2.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="WarnNoEpanet" BeforeTargets="Build" Condition="!Exists('$(EpanetDll)')">
+    <Warning Text="epanet2.dll 없음 — $(EpanetDll) (관망해석이 안 돈다)" />
+  </Target>
+</Project>

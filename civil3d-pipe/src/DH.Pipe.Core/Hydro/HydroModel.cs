@@ -1,0 +1,229 @@
+using System.Globalization;
+
+namespace DH.Pipe.Core.Hydro;
+
+public enum HydroNodeKind { Junction, Reservoir }
+
+/// <summary>관망 절점 — 접합점(수요) 또는 배수지 · 수원(수두 고정).</summary>
+public sealed class HydroNode
+{
+    /// <summary>해석용 이름(EPANET ID · 영문 숫자 31자 안).</summary>
+    public string Id { get; set; } = "";
+    public HydroNodeKind Kind { get; set; }
+    public double X { get; set; }
+    public double Y { get; set; }
+    /// <summary>절점 표고(m) — 압력을 재는 기준. 관 중심고를 쓴다(지반고가 아니다).</summary>
+    public double Elev { get; set; }
+    /// <summary>수요량(L/s) — 접합점만.</summary>
+    public double Demand { get; set; }
+    /// <summary>수두(m) — 배수지 · 수원만(수위 표고).</summary>
+    public double Head { get; set; }
+    /// <summary>화면에 보일 이름(«배수지» · «No.3+12.0» …).</summary>
+    public string Label { get; set; } = "";
+}
+
+/// <summary>관망의 관 한 토막(절점에서 절점까지).</summary>
+public sealed class HydroPipe
+{
+    public string Id { get; set; } = "";
+    public string From { get; set; } = "";
+    public string To { get; set; } = "";
+    /// <summary>길이(m) — 종단을 따라 잰 실제 길이.</summary>
+    public double Length { get; set; }
+    /// <summary>안지름(mm).</summary>
+    public double DiaMm { get; set; }
+    /// <summary>조도(Hazen-Williams C).</summary>
+    public double Rough { get; set; } = 110;
+    /// <summary>원본(도면 객체 핸들 · 노선 이름) · 그 원본 안의 측점 범위 — 결과를 도면으로 되돌릴 때 쓴다.</summary>
+    public string Source { get; set; } = "";
+    public double StaFrom { get; set; }
+    public double StaTo { get; set; }
+    /// <summary>기존 관인가(신설이 아닌).</summary>
+    public bool Existing { get; set; }
+    public string Label { get; set; } = "";
+}
+
+/// <summary>검사에서 나온 것 하나.</summary>
+public sealed record HydroIssue(bool Fatal, string Where, string Text);
+
+/// <summary>
+/// ★[JACK 1202 «관망해석을 Civil 3D 안에서 — 기존관은 부적절한 관로를, 신설은 해석이 OK 인 노선을 실시설계»]
+/// 표준 관망 자료 — Civil 의 객체(노선 · 기존 관 선)와 EPANET 사이에 두는 것. 여기서 연결을 검사하고 INP 를 쓴다.
+/// 단위: 길이 m · 지름 mm · 유량 L/s · 수두 · 압력 m(수주).
+/// </summary>
+public sealed class HydroNet
+{
+    public string Title { get; set; } = "";
+    public List<HydroNode> Nodes { get; } = new();
+    public List<HydroPipe> Pipes { get; } = new();
+
+    public HydroNode? Node(string id) => Nodes.FirstOrDefault(n => n.Id == id);
+
+    /// <summary>해석 전에 걸러야 할 것들 — Fatal 이 하나라도 있으면 해석하지 않는다.</summary>
+    public List<HydroIssue> Validate()
+    {
+        var res = new List<HydroIssue>();
+        var ids = new HashSet<string>();
+        foreach (var n in Nodes)
+        {
+            if (!ValidId(n.Id)) res.Add(new(true, n.Id, "절점 이름을 EPANET 이 못 읽음(영문 · 숫자 31자 안)"));
+            if (!ids.Add(n.Id)) res.Add(new(true, n.Id, "절점 이름 겹침"));
+        }
+        var lids = new HashSet<string>();
+        var adj = new Dictionary<string, List<string>>();
+        foreach (var p in Pipes)
+        {
+            if (!ValidId(p.Id)) res.Add(new(true, p.Id, "관 이름을 EPANET 이 못 읽음"));
+            if (!lids.Add(p.Id)) res.Add(new(true, p.Id, "관 이름 겹침"));
+            if (!ids.Contains(p.From) || !ids.Contains(p.To)) { res.Add(new(true, p.Id, "끝 절점 없음")); continue; }
+            if (p.From == p.To) res.Add(new(true, p.Id, "양 끝이 같은 절점"));
+            if (p.Length < 0.01) res.Add(new(true, p.Id, "길이 0"));
+            if (p.DiaMm < 1) res.Add(new(true, p.Id, "관경 없음"));
+            if (p.Rough <= 0) res.Add(new(true, p.Id, "조도 없음"));
+            (adj.TryGetValue(p.From, out var a) ? a : adj[p.From] = new()).Add(p.To);
+            (adj.TryGetValue(p.To, out var b) ? b : adj[p.To] = new()).Add(p.From);
+        }
+        var sources = Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir).ToList();
+        if (sources.Count == 0) res.Add(new(true, "", "배수지 · 수원 없음 → 공급 점을 하나 이상"));
+        // 수원에서 닿지 않는 절점(끊긴 관망) — EPANET 은 이런 관망을 풀지 못한다
+        var seen = new HashSet<string>();
+        var todo = new Stack<string>(sources.Select(n => n.Id));
+        while (todo.Count > 0)
+        {
+            string id = todo.Pop();
+            if (!seen.Add(id)) continue;
+            if (adj.TryGetValue(id, out var nb)) foreach (string q in nb) todo.Push(q);
+        }
+        foreach (var n in Nodes) if (!seen.Contains(n.Id) && sources.Count > 0) res.Add(new(true, n.Id, "수원과 이어지지 않음(끊긴 관망)"));
+        if (Nodes.All(n => n.Kind != HydroNodeKind.Junction || n.Demand <= 0)) res.Add(new(false, "", "수요량이 모두 0 — 물이 흐르지 않음"));
+        return res;
+    }
+
+    private static bool ValidId(string id) => id.Length is > 0 and <= 31 && id.All(c => c < 128 && (char.IsLetterOrDigit(c) || c is '_' or '-'));
+
+    /// <summary>EPANET 입력 글(INP) — 정상 상태 한 번(Duration 0) · L/s · Hazen-Williams.</summary>
+    public string ToInp()
+    {
+        string F(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("[TITLE]").AppendLine("DH Pipe").AppendLine();
+        sb.AppendLine("[JUNCTIONS]");
+        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Junction)) sb.AppendLine($"{n.Id}\t{F(n.Elev)}\t{F(n.Demand)}");
+        sb.AppendLine().AppendLine("[RESERVOIRS]");
+        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir)) sb.AppendLine($"{n.Id}\t{F(n.Head)}");
+        sb.AppendLine().AppendLine("[PIPES]");
+        foreach (var p in Pipes) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(p.Rough)}\t0\tOpen");
+        sb.AppendLine().AppendLine("[COORDINATES]");
+        foreach (var n in Nodes) sb.AppendLine($"{n.Id}\t{F(n.X)}\t{F(n.Y)}");
+        sb.AppendLine().AppendLine("[OPTIONS]").AppendLine("Units\tLPS").AppendLine("Headloss\tH-W").AppendLine("Trials\t100").AppendLine("Accuracy\t0.0001");
+        sb.AppendLine().AppendLine("[TIMES]").AppendLine("Duration\t0");
+        sb.AppendLine().AppendLine("[END]");
+        return sb.ToString();
+    }
+}
+
+/// <summary>해석 결과 — 절점(수두 · 압력) · 관(유량 · 유속 · 손실 수두).</summary>
+public sealed class HydroResult
+{
+    public sealed record NodeOut(double Head, double Pressure, double Demand);
+    /// <param name="Flow">L/s(From → To 가 +).</param>
+    /// <param name="Headloss">그 관 전체의 손실 수두(m).</param>
+    public sealed record PipeOut(double Flow, double Velocity, double Headloss);
+
+    public bool Ok { get; set; }
+    public string Error { get; set; } = "";
+    public List<string> Warnings { get; } = new();
+    public Dictionary<string, NodeOut> Nodes { get; } = new();
+    public Dictionary<string, PipeOut> Pipes { get; } = new();
+
+    /// <summary>도우미 프로그램이 쓴 결과 글을 읽는다(줄마다 «N|L|E|W 탭 값들»).</summary>
+    public static HydroResult Parse(string text)
+    {
+        var r = new HydroResult();
+        var inv = CultureInfo.InvariantCulture;
+        foreach (string line in text.Split('\n'))
+        {
+            var p = line.TrimEnd('\r').Split('\t');
+            if (p.Length < 2) continue;
+            try
+            {
+                switch (p[0])
+                {
+                    case "N": r.Nodes[p[1]] = new NodeOut(double.Parse(p[2], inv), double.Parse(p[3], inv), double.Parse(p[4], inv)); break;
+                    case "L": r.Pipes[p[1]] = new PipeOut(double.Parse(p[2], inv), double.Parse(p[3], inv), double.Parse(p[4], inv)); break;
+                    case "E": r.Error = p[1]; break;
+                    case "W": r.Warnings.Add(p[1]); break;
+                    case "OK": r.Ok = true; break;
+                }
+            }
+            catch (FormatException) { r.Warnings.Add("결과 줄을 못 읽음: " + line.Trim()); }
+        }
+        if (!r.Ok && r.Error.Length == 0) r.Error = "해석 결과 없음";
+        return r;
+    }
+}
+
+/// <summary>
+/// 설계 검토 기준 — 해석 결과(계산)와 적합 판정을 나눈다. 값은 과업마다 정한다(여기 처음 값은 출발점일 뿐 — 기준 출처를 확인해 고칠 것).
+/// </summary>
+public sealed class HydroCriteria
+{
+    /// <summary>최소 · 최대 압력(m 수주).</summary>
+    public double MinPressure { get; set; } = 15;
+    public double MaxPressure { get; set; } = 70;
+    /// <summary>최소 · 최대 유속(m/s). 최소는 0 이면 안 본다.</summary>
+    public double MinVelocity { get; set; }
+    public double MaxVelocity { get; set; } = 3.0;
+    /// <summary>허용 동수경사(m/km). 0 이면 안 본다.</summary>
+    public double MaxGradient { get; set; }
+
+    public sealed record Verdict(string Id, bool IsPipe, bool Ok, string Why);
+
+    public List<Verdict> Judge(HydroNet net, HydroResult res)
+    {
+        var list = new List<Verdict>();
+        foreach (var n in net.Nodes.Where(n => n.Kind == HydroNodeKind.Junction))
+        {
+            if (!res.Nodes.TryGetValue(n.Id, out var o)) { list.Add(new(n.Id, false, false, "결과 없음")); continue; }
+            string why = o.Pressure < MinPressure - 1e-9 ? $"압력 {o.Pressure:0.0} m < 최소 {MinPressure:0.#}" : o.Pressure > MaxPressure + 1e-9 ? $"압력 {o.Pressure:0.0} m > 최대 {MaxPressure:0.#}" : "";
+            list.Add(new(n.Id, false, why.Length == 0, why));
+        }
+        foreach (var p in net.Pipes)
+        {
+            if (!res.Pipes.TryGetValue(p.Id, out var o)) { list.Add(new(p.Id, true, false, "결과 없음")); continue; }
+            double v = Math.Abs(o.Velocity), grad = p.Length > 0 ? Math.Abs(o.Headloss) / p.Length * 1000 : 0;
+            string why = v > MaxVelocity + 1e-9 ? $"유속 {v:0.00} m/s > 최대 {MaxVelocity:0.##}"
+                : MinVelocity > 0 && v < MinVelocity - 1e-9 ? $"유속 {v:0.00} m/s < 최소 {MinVelocity:0.##}"
+                : MaxGradient > 0 && grad > MaxGradient + 1e-9 ? $"동수경사 {grad:0.0} m/km > 허용 {MaxGradient:0.#}" : "";
+            list.Add(new(p.Id, true, why.Length == 0, why));
+        }
+        return list;
+    }
+}
+
+/// <summary>
+/// 해석 실행 — EPANET 툴킷(32비트 DLL)은 64비트인 Civil 안에서 못 부른다 → 도우미 프로그램(DH.Pipe.Epanet.exe · 32비트)을 따로 띄워 돌린다.
+/// 도우미가 죽어도 Civil 은 멀쩡하다(개발방향 글이 권한 «독립 해석 프로세스»).
+/// </summary>
+public static class HydroRunner
+{
+    public static HydroResult Run(HydroNet net, string exePath, string workDir, int timeoutMs = 60000)
+    {
+        var issues = net.Validate();
+        if (issues.Any(i => i.Fatal)) return new HydroResult { Error = "입력 오류 — " + string.Join(" · ", issues.Where(i => i.Fatal).Take(3).Select(i => (i.Where.Length > 0 ? i.Where + " " : "") + i.Text)) };
+        if (!File.Exists(exePath)) return new HydroResult { Error = "해석 도우미 없음 — " + exePath };
+        Directory.CreateDirectory(workDir);
+        string inp = Path.Combine(workDir, "net.inp"), outp = Path.Combine(workDir, "net.out.txt");
+        File.WriteAllText(inp, net.ToInp(), new System.Text.UTF8Encoding(false));
+        if (File.Exists(outp)) File.Delete(outp);
+        var psi = new System.Diagnostics.ProcessStartInfo(exePath) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exePath)! };
+        psi.ArgumentList.Add(inp); psi.ArgumentList.Add(outp);
+        using var proc = System.Diagnostics.Process.Start(psi);
+        if (proc == null) return new HydroResult { Error = "해석 도우미를 못 띄움" };
+        if (!proc.WaitForExit(timeoutMs)) { try { proc.Kill(); } catch { } return new HydroResult { Error = $"해석이 {timeoutMs / 1000}초 안에 안 끝남" }; }
+        if (!File.Exists(outp)) return new HydroResult { Error = $"해석 도우미가 결과를 안 씀(끝 값 {proc.ExitCode})" };
+        var res = HydroResult.Parse(File.ReadAllText(outp));
+        foreach (var i in issues.Where(i => !i.Fatal)) res.Warnings.Add(i.Text);
+        return res;
+    }
+}
