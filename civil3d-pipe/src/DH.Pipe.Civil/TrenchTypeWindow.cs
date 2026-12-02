@@ -107,6 +107,8 @@ internal sealed class TrenchTypeWindow : Window
     /// <summary>아직 목록에 없는 새 횡단(«새 횡단 등록» 뒤 · 저장 전).</summary>
     private TrenchType _draft;
     private readonly StackPanel _listRows = new();
+    /// <summary>«기본으로 저장»을 켜기 전의 이름 — 끄면 되돌린다.</summary>
+    private string _ownName = "";
     private readonly ComboBox _kind = Combo(150);
     private readonly CheckBox _isDefault = new() { Content = "기본으로 저장", Foreground = PipeUi.Ink, Margin = new Thickness(2, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center, ToolTip = "구간을 따로 안 정한 곳에 쓰는 횡단 — 하나만 지정됨" };
     private readonly TextBox _name = new() { Width = 190, Height = 28, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6) };
@@ -198,10 +200,18 @@ internal sealed class TrenchTypeWindow : Window
         var form = new StackPanel();
         form.Children.Add(Row(PipeUi.Btn("새 횡단 등록", "빈 새 횡단 — 값을 넣고 [저장]을 누르면 목록에 오름", NewType)));
         _name.ToolTip = "횡단 이름 — 구간에 지정할 때 이 이름으로 고름";
-        form.Children.Add(Row(Lab("횡단 이름"), _name, _isDefault));
+        // ★[JACK 1202 «유형을 위로 · 그 아래 횡단 이름 · 기본으로 저장을 켜면 이름은 저절로 "기본" · 못 고치게»]
         foreach (var k in Kinds) _kind.Items.Add(MethodSpan.NameOf(k));
         _kind.ToolTip = "터파기 방식 — 고른 방식에 따라 아래 «터파기 횡단 설정»의 항목이 바뀜";
         form.Children.Add(Row(Lab("유형"), _kind));
+        form.Children.Add(Row(Lab("횡단 이름"), _name, _isDefault));
+        _isDefault.Click += (_, _) =>
+        {
+            bool on = _isDefault.IsChecked == true;
+            if (on) { if ((_name.Text ?? "").Trim() != BaseName) _ownName = (_name.Text ?? "").Trim(); _name.Text = BaseName; }
+            else _name.Text = _ownName.Length > 0 && _ownName != BaseName ? _ownName : FreeName();
+            _name.IsEnabled = !on;
+        };
         var colA = new StackPanel { Width = 316, Margin = new Thickness(0, 0, 10, 0) };
 
         // 유형에 따라 보이는 칸이 바뀐다: Open Cut = 구배 셋 · 흙막이 = 근입 깊이
@@ -464,8 +474,11 @@ internal sealed class TrenchTypeWindow : Window
         {
             var t = _cur >= 0 ? _list[_cur] : _draft;
             // 저장한 것이 하나도 없을 때의 첫 횡단은 «기본으로 저장»을 켜 둔다
-            _isDefault.IsChecked = _cur >= 0 ? _cur == _defIx : _list.Count == 0;
-            _name.Text = t.Name;
+            bool def = _cur >= 0 ? _cur == _defIx : _list.Count == 0;
+            _isDefault.IsChecked = def;
+            _ownName = t.Name == BaseName ? "" : t.Name;
+            _name.Text = def ? BaseName : t.Name;
+            _name.IsEnabled = !def;
             _kind.SelectedIndex = Math.Max(0, Array.IndexOf(Kinds, t.IsShore ? t.Shore : MethodKind.Open));
             _num["Clearance"].Value = t.Clearance;
             // 흙막이였던 횡단은 구배가 0 으로 저장돼 있다 → 칸에는 처음 구배를 넣어 둔다(Open Cut 으로 바꿀 때 쓰인다)
@@ -518,14 +531,21 @@ internal sealed class TrenchTypeWindow : Window
     {
         var t = Read();
         if (t.Name.Length == 0) { Say("횡단 이름 없음 → 이름 넣기", true); return; }
-        // «기본» = 구간 창에서 «횡단을 안 정함»을 뜻하는 말 → 횡단 이름으로는 못 쓴다(전부터 그 이름이던 것은 둔다)
-        if (t.Name == BaseName && !(_cur >= 0 && _orig[_cur] == BaseName)) { Say("«기본»은 이름으로 못 씀 → 다른 이름", true); return; }
+        bool def = _isDefault.IsChecked == true;
+        // «기본» = 기본으로 저장한 횡단의 이름(하나뿐)
+        if (def) t.Name = BaseName;
+        else if (t.Name == BaseName) { Say("«기본»은 기본으로 저장한 횡단의 이름 → 다른 이름", true); return; }
+        if (def)
+        {
+            // 앞서 기본이던 횡단은 제 이름을 얻는다
+            for (int i = 0; i < _list.Count; i++) if (i != _cur && _list[i].Name == BaseName) _list[i].Name = FreeName();
+        }
         for (int i = 0; i < _list.Count; i++)
             if (i != _cur && string.Equals(_list[i].Name, t.Name, StringComparison.OrdinalIgnoreCase)) { Say($"이름 겹침 «{t.Name}» → 다른 이름", true); return; }
         bool isNew = _cur < 0;
         if (isNew) { _list.Add(t); _orig.Add(""); _cur = _list.Count - 1; }
         else _list[_cur] = t;
-        if (_isDefault.IsChecked == true) _defIx = _cur;
+        if (def) _defIx = _cur;
         else if (_defIx == _cur) _defIx = -1;
         Ok = true;
         FillList();
