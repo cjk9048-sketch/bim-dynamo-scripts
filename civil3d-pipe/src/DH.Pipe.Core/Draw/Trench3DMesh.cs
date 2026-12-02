@@ -270,6 +270,33 @@ public static class Trench3DMesh
             }
         }
 
+        // ---- 구간이 바뀌는 곳의 마구리 벽: 같은 측점의 앞 · 뒤 두 장은 단면이 다르다(예: 넓은 Open Cut ↔ 좁은 흙막이).
+        //   한쪽만 파인 자리(넓은 쪽의 어깨 · 더 깊은 쪽의 아래)를 흙벽으로 막는다 → 각지게 끊긴다(평면의 터파기 테두리와 같은 꼴)
+        for (int i = 0; i + 1 < use.Count; i++)
+        {
+            var p = use[i]; var q = use[i + 1];
+            if (q.Sta - p.Sta >= 1e-6 || (p.Trench.Count < 3 && q.Trench.Count < 3)) continue;
+            var xs = new SortedSet<double>();
+            foreach (var t in p.Trench) xs.Add(t.X);
+            foreach (var t in q.Trench) xs.Add(t.X);
+            var xl = xs.ToList();
+            // 그 가로 자리에서 파인 바닥(안 파인 곳은 땅 높이)
+            double Low(TrenchSlice sl, double x) => sl.Trench.Count >= 3 && x > sl.Trench[0].X && x < sl.Trench[^1].X ? Math.Min(Trench3D.ZAt(sl.Trench, x), Trench3D.ZAt(sl.Ground, x)) : Trench3D.ZAt(sl.Ground, x);
+            for (int k = 0; k + 1 < xl.Count; k++)
+            {
+                double xa = xl[k] + 1e-4, xb = xl[k + 1] - 1e-4;
+                if (xb - xa < 1e-3) continue;
+                double pa = Low(p, xa), pb = Low(p, xb), qa = Low(q, xa), qb = Low(q, xb);
+                double la = Math.Min(pa, qa), lb = Math.Min(pb, qb), ha = Math.Max(pa, qa), hb = Math.Max(pb, qb);
+                if (ha - la < 0.01 && hb - lb < 0.01) continue;
+                // 더 깊이 판 쪽의 구간에 딸린 벽(누르면 그 구간이 골라진다)
+                var owner = pa + pb < qa + qb ? p : q;
+                double top = Math.Max(Trench3D.ZAt(owner.Ground, xa), Trench3D.ZAt(owner.Ground, xb)), low = Math.Min(la, lb);
+                double Dk(double z) => 1 - 0.35 * Math.Clamp((top - z) / Math.Max(top - low, 1e-3), 0, 1);
+                b.Face(new[] { L(p, xa, la), L(p, xb, lb), L(p, xb, hb), L(p, xa, ha) }, ColSoil, Wall, owner.Span, new[] { Dk(la), Dk(lb), Dk(hb), Dk(ha) });
+            }
+        }
+
         // ---- 이름표: 구간마다(이어진 토막마다) 가운데 위에 «D300 · 토피 1.2 m»
         for (int i = 0; i < use.Count;)
         {

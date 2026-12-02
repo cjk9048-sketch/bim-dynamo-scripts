@@ -53,18 +53,23 @@ public static class Trench3D
         if (len < 0.5) return res;
 
         // 장을 세울 측점: 간격 측점 + 굽은 점 + 촘촘한 채움 + 구간 경계(앞 · 뒤 두 장)
+        // ★[JACK 1202 스샷 «구간이 바뀌는 곳이 어디는 사선으로 이어짐 — 각지게 가는 것이 맞다»]
+        //   구간 경계의 측점은 반올림하지 않고 그대로 쓴다. 반올림하면(0.0005 m 안쪽으로도) 경계의 앞 · 뒤 두 장이 같은 구간으로 읽혀
+        //   경계가 다음 장(10 m 앞)까지 비스듬히 벌어져 이어졌다.
         var stas = new SortedSet<double>();
-        foreach (double s in RouteEngine.Stations(c, 0, len)) stas.Add(Math.Round(s, 3));
         var cuts = new HashSet<double>();
         foreach (var m in route.Methods)
             foreach (double s in new[] { m.StaFrom, m.StaTo })
-                if (s > 0.01 && s < len - 0.01) { stas.Add(Math.Round(s, 3)); cuts.Add(Math.Round(s, 3)); }
+                if (s > 0.01 && s < len - 0.01) { stas.Add(s); cuts.Add(s); }
+        // 간격 측점 · 굽은 점 — 경계 바로 곁(1 cm 안)의 것은 뺀다(경계의 두 장과 겹친다)
+        foreach (double s in RouteEngine.Stations(c, 0, len))
+            if (!cuts.Any(q => Math.Abs(q - s) < 0.01)) stas.Add(Math.Round(s, 3));
         var list = stas.ToList();
         for (int i = 0; i + 1 < list.Count; i++)
         {
             double a = list[i], b = list[i + 1];
             int n = (int)Math.Ceiling((b - a) / Math.Max(1, step));
-            for (int k = 1; k < n; k++) stas.Add(Math.Round(a + (b - a) * k / n, 3));
+            for (int k = 1; k < n; k++) stas.Add(a + (b - a) * k / n);
         }
 
         foreach (double s in stas)

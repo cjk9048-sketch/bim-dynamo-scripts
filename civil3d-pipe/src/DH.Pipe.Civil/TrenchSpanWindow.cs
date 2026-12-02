@@ -99,6 +99,7 @@ internal sealed class TrenchSpanWindow : Window
     /// </summary>
     private readonly Web3DView _web3 = new();
     private bool _webFailed;
+    private FrameworkElement? _frameMap, _frameView3, _frameWeb3;
     private List<DH.Pipe.Core.Draw.TrenchSlice> _slices = new();
     private string _slicesFor = "";
     private bool _flat;
@@ -228,9 +229,11 @@ internal sealed class TrenchSpanWindow : Window
         DockPanel.SetDock(tools, Dock.Top);
         right.Children.Add(tools);
         var mapBox = new Grid();
-        mapBox.Children.Add(PipeUi.Frame(_map));
-        mapBox.Children.Add(PipeUi.Frame(_view3));
-        mapBox.Children.Add(PipeUi.Frame(_web3));
+        // 세 화면을 겹쳐 두고 하나만 보인다 — 틀(테두리 상자)째로 감춰야 한다(안의 것만 감추면 빈 틀이 평면 노선도를 덮어 까맣게 보인다)
+        _frameMap = PipeUi.Frame(_map); _frameView3 = PipeUi.Frame(_view3); _frameWeb3 = PipeUi.Frame(_web3);
+        mapBox.Children.Add(_frameMap);
+        mapBox.Children.Add(_frameView3);
+        mapBox.Children.Add(_frameWeb3);
         right.Children.Add(mapBox);
         _web3.Picked += i => Select(i, zoom: false);
         _web3.Failed += why =>
@@ -288,7 +291,7 @@ internal sealed class TrenchSpanWindow : Window
         var close = PipeUi.Btn("닫기", "창 닫기 — 구간은 이미 저장돼 있음", Close);
         PipeUi.Shell(this, "터파기 구간 설정", "구간마다 터파기 방식 또는 횡단을 정함", root, _state, close);
 
-        Closed += (_, _) => { _open = null; try { _web3.Close(); } catch { } try { if (_peek != null) _peek.IsOpen = false; PipePreview.ClearSpan(); } catch { } };
+        Closed += (_, _) => { _open = null; Unwatch(); try { _web3.Close(); } catch { } try { if (_peek != null) _peek.IsOpen = false; PipePreview.ClearSpan(); } catch { } };
         Deactivated += (_, _) => { if (_peek != null) _peek.IsOpen = false; };
         Loaded += (_, _) => { if (_route == null) Reload(); };
     }
@@ -314,39 +317,55 @@ internal sealed class TrenchSpanWindow : Window
             if (doc != null)
             {
                 route = PipeStore.Current(doc.Database);
-                if (route != null && _mapFor != route.AlignHandle + "|" + doc.Name)
+                if (route != null)
                 {
-                    using (doc.LockDocument())
-                    {
-                        var b = RouteBuilder.Build(doc.Database, route, needProfile: false);
-                        var plan = b.Ctx.Plan;
-                        _pts = new List<(double, double, double)>();
-                        for (int i = 0; i < plan.Pts.Count; i++) _pts.Add((plan.Cum[i], plan.Pts[i].X, plan.Pts[i].Y));
-                        try { _csCode = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(doc.Database).Settings.DrawingSettings.UnitZoneSettings.CoordinateSystemCode ?? ""; }
-                        catch { _csCode = ""; }
-                    }
-                    _map.SetBackdrop(null);
-                    _pic3 = null;
-                    if (_webFailed) _view3.SetBackdrop(null); else _web3.SetBackdrop(null);
-                    LoadBackdrop(route.AlignHandle + "|" + doc.Name);
-                    _mapFor = route.AlignHandle + "|" + doc.Name;
-                    _sel = -2;
-                }
-            }
-            // 3D 노선도의 자료: 노선 자료가 바뀌었을 때만 다시 만든다(측점마다 단면을 돌리므로)
-            if (doc != null && route != null)
-            {
-                string sig = route.AlignHandle + "|" + doc.Name + "|" + System.Text.Json.JsonSerializer.Serialize(route).GetHashCode();
-                if (sig != _slicesFor)
-                {
+                    // ★[JACK 1202 «평면에서 노선을 바꾸거나 할 때도 즉각 적용»] 다시 읽을 때마다 노선의 모양 · 관 높이까지 견준다.
+                    //   전에는 노선 자료(구간 · 횡단)만 견줘서, 평면에서 굽은 점을 옮기거나 종단을 고쳐도 노선도가 그대로였다.
+                    //   (원지반은 한 번 읽은 것을 간직하므로 다시 읽기가 가볍다)
+                    string key = route.AlignHandle + "|" + doc.Name;
+                    bool newRoute = _mapFor != key;
                     using (doc.LockDocument())
                     {
                         Built b3;
                         try { b3 = RouteBuilder.Build(doc.Database, route, needProfile: true); }
                         catch { b3 = RouteBuilder.Build(doc.Database, route, needProfile: false); }
-                        _slices = DH.Pipe.Core.Draw.Trench3D.Build(b3.Ctx);
+                        var plan = b3.Ctx.Plan;
+                        var hash = new HashCode();
+                        hash.Add(System.Text.Json.JsonSerializer.Serialize(route));
+                        for (int i = 0; i < plan.Pts.Count; i++) { hash.Add(Math.Round(plan.Pts[i].X, 3)); hash.Add(Math.Round(plan.Pts[i].Y, 3)); }
+                        if (!b3.Ctx.Profile.IsEmpty)
+                            for (int k = 0; k <= 40; k++) { double z = b3.Ctx.Profile.At(plan.Length * k / 40.0); hash.Add(double.IsNaN(z) ? 0 : Math.Round(z, 3)); }
+                        string sig = key + "|" + hash.ToHashCode();
+                        if (sig != _slicesFor)
+                        {
+                            _pts = new List<(double, double, double)>();
+                            for (int i = 0; i < plan.Pts.Count; i++) _pts.Add((plan.Cum[i], plan.Pts[i].X, plan.Pts[i].Y));
+                            _slices = DH.Pipe.Core.Draw.Trench3D.Build(b3.Ctx);
+                            _slicesFor = sig;
+                        }
+                        if (newRoute)
+                        {
+                            try { _csCode = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(doc.Database).Settings.DrawingSettings.UnitZoneSettings.CoordinateSystemCode ?? ""; }
+                            catch { _csCode = ""; }
+                        }
                     }
-                    _slicesFor = sig;
+                    Watch(doc.Database, route);
+                    // 위성사진: 노선이 바뀌었거나, 노선이 받아 둔 사진 범위 밖으로 30 m 넘게 나갔을 때 다시 받는다
+                    double bx0 = _pts.Min(p => p.X), bx1 = _pts.Max(p => p.X), by0 = _pts.Min(p => p.Y), by1 = _pts.Max(p => p.Y);
+                    bool moved = _satBox == null || bx0 < _satBox[0] - 30 || by0 < _satBox[1] - 30 || bx1 > _satBox[2] + 30 || by1 > _satBox[3] + 30;
+                    if (newRoute || moved)
+                    {
+                        if (newRoute)
+                        {
+                            _map.SetBackdrop(null);
+                            _pic3 = null;
+                            if (_webFailed) _view3.SetBackdrop(null); else _web3.SetBackdrop(null);
+                            _sel = -2;
+                        }
+                        _satBox = new[] { bx0, by0, bx1, by1 };
+                        _mapFor = key;
+                        LoadBackdrop(key);
+                    }
                 }
             }
         }
@@ -538,6 +557,36 @@ internal sealed class TrenchSpanWindow : Window
     internal void Backdrop(PipeSat.Backdrop? pic) { _map.SetBackdrop(pic); _pic3 = pic; if (_webFailed) _view3.SetBackdrop(pic); else _web3.SetBackdrop(pic); }
 
     private PipeSat.Backdrop? _pic3;
+    private double[]? _satBox;
+
+    // ---- 도면에서 노선(선형) · 관 종단이 바뀌면 창을 다시 읽는다(굽은 점을 끌어 옮기는 것처럼 우리 명령이 아닌 고침도 따라간다)
+    private Autodesk.AutoCAD.DatabaseServices.Database? _watchDb;
+    private string _watchAlign = "", _watchProf = "";
+
+    private void Watch(Autodesk.AutoCAD.DatabaseServices.Database db, RouteData route)
+    {
+        _watchAlign = route.AlignHandle ?? ""; _watchProf = route.PipeProfileHandle ?? "";
+        if (ReferenceEquals(_watchDb, db)) return;
+        Unwatch();
+        _watchDb = db;
+        try { db.ObjectModified += OnDbModified; } catch { _watchDb = null; }
+    }
+
+    private void Unwatch()
+    {
+        try { if (_watchDb != null) _watchDb.ObjectModified -= OnDbModified; } catch { }
+        _watchDb = null;
+    }
+
+    private void OnDbModified(object? sender, Autodesk.AutoCAD.DatabaseServices.ObjectEventArgs e)
+    {
+        try
+        {
+            string h = e.DBObject.Handle.ToString();
+            if (string.Equals(h, _watchAlign, StringComparison.OrdinalIgnoreCase) || string.Equals(h, _watchProf, StringComparison.OrdinalIgnoreCase)) RefreshSoon();
+        }
+        catch { }
+    }
 
     /// <summary>3D 노선도에 자료를 넣는다 — 웹 3D(기본) 또는 못 띄웠을 때의 WPF 3D 한쪽에만(둘 다 만들면 느리다).</summary>
     private void Feed3D(bool keepView)
@@ -556,9 +605,10 @@ internal sealed class TrenchSpanWindow : Window
     {
         bool can3 = _slices.Count(s => s.Ground.Count >= 2) >= 2;
         bool show3 = can3 && !_flat;
-        _web3.Visibility = show3 && !_webFailed ? Visibility.Visible : Visibility.Collapsed;
-        _view3.Visibility = show3 && _webFailed ? Visibility.Visible : Visibility.Collapsed;
-        _map.Visibility = show3 ? Visibility.Collapsed : Visibility.Visible;
+        // ★[JACK 1202 스샷 «평면 누르면 까만 화면»] 틀째로 보이고 감춘다
+        if (_frameWeb3 != null) _frameWeb3.Visibility = show3 && !_webFailed ? Visibility.Visible : Visibility.Collapsed;
+        if (_frameView3 != null) _frameView3.Visibility = show3 && _webFailed ? Visibility.Visible : Visibility.Collapsed;
+        if (_frameMap != null) _frameMap.Visibility = show3 ? Visibility.Collapsed : Visibility.Visible;
         if (_modeBtn != null) { _modeBtn.Content = show3 ? "평면" : "3D"; _modeBtn.IsEnabled = can3; }
     }
 
