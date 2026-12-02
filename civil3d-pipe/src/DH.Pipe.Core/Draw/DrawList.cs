@@ -62,6 +62,11 @@ public static class Lay
     public const string Exist = "현황";
     public const string ExistNear = "현황근접";
     public const string ExistHit = "현황걸림";
+    /// <summary>횡단면도(샘플 꼴): 치수선(흰색) · 폴대의 표고 글(초록) · 토적표 안쪽 줄(빨강) · 토적표 글(초록).</summary>
+    public const string DimLine = "치수선";
+    public const string PoleText = "폴대문자";
+    public const string TableLine = "토적표선";
+    public const string TableText = "토적표문자";
 
     /// <summary>(열쇠, 색 번호, 선종류).</summary>
     public static readonly (string Key, short Aci, string Linetype)[] Table0 =
@@ -72,7 +77,14 @@ public static class Lay
         (Frame, 7, "Continuous"), (Title, 7, "Continuous"), (Leader, 1, "Continuous"), (Band, 7, "Continuous"),
         (BandText, 2, "Continuous"), (Obst, 6, "Continuous"), (Appt, 2, "Continuous"), (Dim, 1, "Continuous"),
         (Warn, 1, "Continuous"), (Exist, 8, "Continuous"), (ExistNear, 2, "Continuous"), (ExistHit, 1, "Continuous"),
+        (DimLine, 7, "Continuous"), (PoleText, 3, "Continuous"), (TableLine, 1, "Continuous"), (TableText, 3, "Continuous"),
     };
+
+    /// <summary>
+    /// ★[JACK 1202 «횡단면도 스타일을 샘플 참고해서»] 묶음마다 다른 색 — 샘플 횡단면도는 터파기 선이 청록(4) · 관이 노랑(2)이다(종단은 관이 청록).
+    /// </summary>
+    public static short Aci(string group, string key, short aci)
+        => group == "횡단" ? key switch { Trench => (short)4, Pipe => (short)2, _ => aci } : aci;
 
     /// <summary>도면 레이어 이름. group = «횡단» · «종단».</summary>
     public static string Name(string group, string key) => $"DHP-{group}-{key}";

@@ -11,6 +11,9 @@ public sealed class XsecCell
     public DrawList Draw { get; } = new();
     public double W { get; set; }
     public double H { get; set; }
+    /// <summary>칸 안에서 «관 중심 · 중심의 지반고»가 놓인 자리 — 장에 놓을 때 칸들을 이 점으로 줄 맞춘다.</summary>
+    public double Ax { get; set; }
+    public double Ay { get; set; }
 }
 
 /// <summary>횡단도 여러 장.</summary>
@@ -40,7 +43,12 @@ public sealed class SheetSet
 }
 
 /// <summary>
-/// 횡단도 그리기 — 현장 샘플 A 토공 횡단면도 꼴: 왼쪽 폴대 · 측점 글 · 단면 · 오른쪽 토적표.
+/// 횡단도 그리기 — ★[JACK 1202 «횡단면도 스타일을 바꿔 · 샘플들 참고»] 참고 과업 A 관로 횡단면도 꼴(샘플에서 잰 값 · 종이 mm):
+///   · 관 중심에 폴대(빨강 · 1 m 마다 왼쪽 눈금 4) — 표고 글은 맨 위 · 맨 아래에만(초록 2.5 · 소수 한 자리)
+///   · 터파기 위에 «B=1.50m» · 왼쪽에 «H=2.39m» 치수(흰 선 · 양 끝 점 · 글 2.5)
+///   · 오른쪽에 표(70 × 44 · 줄 4.4 · 글 2.2 · 테두리 초록 · 안쪽 줄 빨강) — 표의 윗변 = 중심 지반고
+///   · 포장 층 이름표 «표층(T=50)»는 층 구성이 바뀌는 칸과 장의 첫 칸에만
+///   · 장에는 칸을 격자로(아래 → 위 · 왼 → 오) · 중심선과 지반고로 줄 맞춤
 /// 미리보기 창과 도면이 이 그림 목록을 함께 쓴다.
 /// </summary>
 public static class SectionDrawing
@@ -59,7 +67,7 @@ public static class SectionDrawing
     }
 
     /// <summary>단면 한 칸. scale = 축척 분모(100 → 1:100) · 글자 크기는 종이 mm 로 정해 축척을 곱한다.</summary>
-    public static XsecCell Cell(SectionResult r, IReadOnlyList<string> tableKeys, double depthLimit, double scale, bool table = true, TableDef? layout = null)
+    public static XsecCell Cell(SectionResult r, IReadOnlyList<string> tableKeys, double depthLimit, double scale, bool table = true, TableDef? layout = null, bool legend = true)
     {
         double f = scale / 1000.0;                  // 종이 1 mm = 도면 f m
         var d = new DrawList();
@@ -98,9 +106,7 @@ public static class SectionDrawing
         foreach (var l in r.Lines) if (l.Key is "TRENCH" or "SHORE") foreach (var p in l.Pts) { zmin = Math.Min(zmin, p.Y); zmax = Math.Max(zmax, p.Y); }
         if (zmin == double.MaxValue) { zmin = 0; zmax = 1; }
         zmin -= 0.5; zmax += 0.5;
-        double span = zmax - zmin;
-        double step = span <= 6 ? 1 : span <= 14 ? 2 : 5;
-        double poleB = Math.Floor(zmin / step) * step, poleT = Math.Ceiling(zmax / step) * step;
+        double gmax = gpl?.MaxY() ?? r.GroundCl;
 
         // ---- 채움(보호공은 되메우기 위에 덮이게 맨 뒤에)
         // 횡단(유형)이 층을 정한 단면은 층마다 제 재료 무늬로(걸친 측점은 좌우 무늬가 다르다) — 묶음 채움(깨기 · 보조기층)은 겹치므로 뺀다
@@ -141,7 +147,13 @@ public static class SectionDrawing
                 case "SHORE": case "SHORE2": case "STRUT": d.Poly(Lay.Shore, l.Pts); break;
                 case "WATER":
                     d.Poly(Lay.Water, l.Pts);
-                    d.Text(Lay.Water, l.Pts[^1].X, l.Pts[^1].Y + 0.8 * f, 2.0 * f, "지하수위", 2);
+                    {
+                        // 수위 기호(샘플의 블록 꼴): 뒤집은 세모 + 아래로 짧아지는 줄 — 글은 장의 첫 칸에만
+                        double wx = l.Pts[0].X + 8 * f, wz = l.Pts[0].Y;
+                        d.Poly(Lay.Water, new[] { new P2(wx - 0.9 * f, wz + 1.5 * f), new P2(wx + 0.9 * f, wz + 1.5 * f), new P2(wx, wz) }, true);
+                        for (int q = 0; q < 3; q++) d.Line(Lay.Water, wx - (1.6 - 0.55 * q) * f, wz - (0.6 + 0.6 * q) * f, wx + (1.6 - 0.55 * q) * f, wz - (0.6 + 0.6 * q) * f);
+                        if (legend) d.Text(Lay.Text, l.Pts[0].X, wz - 5.5 * f, 2.5 * f, "지하수위추정선");
+                    }
                     break;
                 case "DEPTH":
                     d.Poly(Lay.Depth, l.Pts);
@@ -151,7 +163,7 @@ public static class SectionDrawing
                 case "STRATA2":
                 case "LAYER":
                     d.Poly(Lay.Strata, l.Pts);
-                    d.Text(Lay.Strata, l.Pts[0].X - 1 * f, l.Pts[0].Y - 3 * f, 2.0 * f, l.Label.Length > 0 ? l.Label : l.Key == "STRATA2" ? "연암" : "풍화암", 2);
+                    d.Text(Lay.Strata, l.Pts[^1].X + 1 * f, l.Pts[^1].Y - 1 * f, 2.0 * f, l.Label.Length > 0 ? l.Label : l.Key == "STRATA2" ? "연암" : "풍화암");   // 오른쪽 끝(왼쪽은 H 치수 자리)
                     break;
             }
         }
@@ -171,51 +183,183 @@ public static class SectionDrawing
             d.Text(lay, cx, ly + 0.8 * f, 2.0 * f, q.Label, 1);
         }
 
-        // ---- 중심 표시 · 공법 · 바닥폭
+        // ---- 중심 폴대(샘플 꼴): 관 중심에 세운 빨간 선 · 1 m 마다 왼쪽 눈금 · 표고 글은 맨 위 · 맨 아래에만
         double gcl = gpl?.At(0) ?? r.GroundCl;
-        d.Line(Lay.Dim, 0, gcl + 1 * f, 0, gcl + 7 * f);
-        d.Text(Lay.Dim, 0, gcl + 8 * f, 2.2 * f, "C/L", 1);
+        bool hasTrench = !double.IsNaN(r.XLeft) && !double.IsNaN(r.XRight) && r.Method != MethodKind.Jacking;
+        double low = Math.Min(zmin + 0.5, hasTrench ? r.Bottom : zmin + 0.5);
+        double pB = Math.Floor(low - 1 + 1e-9), pT = Math.Max(pB + 4, Math.Ceiling(gmax + 0.5 - 1e-9));
+        d.Line(Lay.Pole, 0, pB, 0, pT);
+        for (double z = pB; z <= pT + 1e-9; z += 1) d.Line(Lay.Pole, -4 * f, z, 0, z);
+        d.Text(Lay.PoleText, -5.5 * f, pT - 1.2 * f, 2.5 * f, pT.ToString("0.0", CultureInfo.InvariantCulture), 2);
+        d.Text(Lay.PoleText, -5.5 * f, pB - 1.2 * f, 2.5 * f, pB.ToString("0.0", CultureInfo.InvariantCulture), 2);
 
-        if (r.L(Q.BotWidth) > 0 && r.Method != MethodKind.Jacking)
-            d.Text(Lay.Dim, 0, r.Bottom - 4 * f, 2.0 * f, "B=" + F2(r.L(Q.BotWidth)), 1);
-        double wy = zmax + (feats.Count > 0 ? 20 : 12) * f;
+        // ---- 치수: 위 = 터파기 폭 «B=» · 왼쪽 = 터파기 깊이 «H=»(흰 선 · 양 끝 점)
+        void Dot(double x, double y) => d.Circle(Lay.DimLine, x, y, 0.4 * f);
+        double dimY = Math.Max(gmax + 19 * f, pT + 6 * f);
+        double topY = dimY + 4 * f;
+        if (hasTrench)
+        {
+            d.Line(Lay.DimLine, r.XLeft, dimY - 4 * f, r.XLeft, dimY);
+            d.Line(Lay.DimLine, r.XRight, dimY - 4 * f, r.XRight, dimY);
+            d.Line(Lay.DimLine, r.XLeft, dimY, r.XRight, dimY);
+            Dot(r.XLeft, dimY); Dot(r.XRight, dimY);
+            d.Text(Lay.Text, 0.5 * (r.XLeft + r.XRight), dimY + 1.2 * f, 2.5 * f, "B=" + F2(r.XRight - r.XLeft) + "m", 1);
+            double hx = r.XLeft - 16 * f;
+            d.Line(Lay.DimLine, hx, gcl, hx + 6 * f, gcl);
+            d.Line(Lay.DimLine, hx, r.Bottom, hx + 6 * f, r.Bottom);
+            d.Line(Lay.DimLine, hx, r.Bottom, hx, gcl);
+            Dot(hx, gcl); Dot(hx, r.Bottom);
+            var ht = d.Text(Lay.Text, hx - 1.2 * f, 0.5 * (gcl + r.Bottom), 2.5 * f, "H=" + F2(gcl - r.Bottom) + "m", 1);
+            ht.Rot = 90;
+            // 경사 터파기는 바닥폭이 윗폭과 다르다 → 바닥 아래에 따로 적는다
+            if (r.L(Q.BotWidth) > 0 && Math.Abs(r.L(Q.BotWidth) - (r.XRight - r.XLeft)) > 0.01)
+                d.Text(Lay.Text, 6 * f + DrawList.TextWidth("b=0.00m", 2.2 * f) * 0.5, r.Bottom - 4 * f, 2.2 * f, "b=" + F2(r.L(Q.BotWidth)) + "m", 1);
+        }
+
+        // ---- 포장 층 이름표(샘플 «표 층(T=50)») — 층 구성이 바뀌는 칸 · 장의 첫 칸에만. 터파기 오른쪽 위에 위 층부터 아래로 적는다
+        if (legend && hasTrench && r.Layers.Count > 0)
+        {
+            var ls = r.Layers.GroupBy(q => q.Name).Select(g => g.First()).OrderBy(q => q.Top).ToList();
+            double lx = r.XRight + 6 * f, ly0 = gmax + 6 * f, tx0 = lx + 3 * f;
+            double mid = gcl - 0.5 * ls.Sum(q => q.Thk);
+            d.Line(Lay.Leader, r.XRight - 4 * f, mid, lx, ly0);
+            d.Circle(Lay.Leader, r.XRight - 4 * f, mid, 0.35 * f);
+            d.Line(Lay.Leader, lx, ly0, lx, ly0 + 3.75 * f * (ls.Count - 1) + 1.0 * f);
+            for (int i = 0; i < ls.Count; i++)
+            {
+                double y = ly0 + 3.75 * f * (ls.Count - 1 - i) + 1.0 * f;
+                d.Line(Lay.Leader, lx, y, tx0 - 0.6 * f, y);
+                d.Text(Lay.PoleText, tx0, y - 1.0 * f, 2.5 * f, $"{ls[i].Name}(T={ls[i].Thk * 1000:0})");
+            }
+            topY = Math.Max(topY, ly0 + 3.75 * f * ls.Count + 2 * f);
+        }
+
+        // ---- 알림(단면이 안 맞는 곳)
+        double wy = Math.Max(topY, zmax) + (feats.Count > 0 ? 16 : 4) * f;
         foreach (string msg in r.Messages)
         {
             d.Text(Lay.Warn, xa, wy, 2.5 * f, "※ " + msg);
             wy += 4 * f;
         }
-        // 포장 부대공(깨기 및 복구 폭) — 단면마다 글로
-        foreach (var (ck, nm) in new[] { (Q.CutAsp, "아스콘 포장"), (Q.CutCon, "콘크리트 포장"), (Q.CutBlk, "보도블록") })
-        {
-            if (r.L(ck) <= 0.004) continue;
-            d.Text(Lay.Text, xa, wy, 2.2 * f, $"{nm} 깨기 및 복구 B={F2(r.L(ck))}");
-            wy += 3.6 * f;
-        }
 
-        // ---- 폴대
-        double xp = xa - 8 * f;
-        d.Line(Lay.Pole, xp, poleB, xp, poleT);
-        for (double z = poleB; z <= poleT + 1e-9; z += step)
+        // ---- 토적표(미리보기 창은 표 없이 단면만 크게 — 그때는 측점 · 높이를 왼쪽에 적는다)
+        if (table)
         {
-            d.Line(Lay.Pole, xp - 1.5 * f, z, xp, z);
-            d.Text(Lay.Pole, xp - 2.5 * f, z - 1.0 * f, 2.2 * f, F2(z), 2);
+            if (layout != null) Table(d, layout, r, xb + 10 * f, gcl, f);
+            else SampleTable(d, r, tableKeys, depthLimit, xb + 10 * f, gcl, f);
         }
-        double tx = xp - 14 * f, ty = poleB - 6 * f;
-        d.Text(Lay.Text, tx, poleT + 3 * f, 2.5 * f, MethodSpan.NameOf(r.Method));     // 공법 이름 = 폴대 위(C/L 표시와 안 겹치게)
-        d.Text(Lay.Text, tx, ty, 3.0 * f, "NO. " + r.Label);
-        d.Text(Lay.Text, tx, ty - 4.5 * f, 2.5 * f, "GH " + F2(r.GroundCl));
-        d.Text(Lay.Text, tx, ty - 8.5 * f, 2.5 * f, "IL " + F2(r.Invert));
-        if (r.Len.ContainsKey(Q.Cover)) d.Text(Lay.Text, tx, ty - 12.5 * f, 2.5 * f, "토피 " + F2(r.L(Q.Cover)));
-
-        // ---- 토적표(미리보기 창은 표 없이 단면만 크게)
-        if (table) Table(d, layout ?? TableDef.Auto(tableKeys, depthLimit), r, xb + 8 * f, poleT, f);
+        else
+        {
+            double tx = xa - 2 * f, ty = Math.Min(pB, zmin) - 5 * f;
+            d.Text(Lay.Text, tx, ty, 3.0 * f, "NO. " + r.Label + "   " + MethodSpan.NameOf(r.Method));
+            d.Text(Lay.Text, tx, ty - 4.5 * f, 2.5 * f, "GH " + F2(r.GroundCl) + "   IL " + F2(r.Invert) + (r.Len.ContainsKey(Q.Cover) ? "   토피 " + F2(r.L(Q.Cover)) : ""));
+        }
 
         // ---- 칸 크기에 맞춰 옮김
         var (bx0, by0, bx1, by1) = d.Bounds();
         double m = 4 * f;
-        var cell = new XsecCell { W = bx1 - bx0 + 2 * m, H = by1 - by0 + 2 * m };
+        var cell = new XsecCell { W = bx1 - bx0 + 2 * m, H = by1 - by0 + 2 * m, Ax = -bx0 + m, Ay = gcl - by0 + m };
         cell.Draw.Add(d, -bx0 + m, -by0 + m);
         return cell;
+    }
+
+    /// <summary>포장 층 구성의 지문(이름 · 두께) — 앞 칸과 다르면 층 이름표를 다시 적는다.</summary>
+    private static string LayerSig(SectionResult r)
+        => string.Join("|", r.Layers.GroupBy(q => q.Name).Select(g => g.First()).OrderBy(q => q.Top).Select(q => $"{q.Name}:{q.Thk:0.###}"));
+
+    /// <summary>샘플 표가 이미 담는 항목 — 이 밖의 값(보호공 · 추진 · 흙막이 · 부대공 · 포장 파취 넓이)은 표 아래에 줄을 더해 적는다.</summary>
+    private static bool InSample(string k) => k.StartsWith("EXC.") || k is Q.Upper or Q.Zone or Q.Bed or Q.Subbase or Q.CutAsp or Q.CutCon or Q.CutBlk;
+
+    /// <summary>
+    /// 샘플 꼴 토적표(참고 과업 A 의 표 블록에서 잰 값 · 종이 mm): 70 × 44 · 줄 4.4 · 글 2.2.
+    ///   왼쪽 = 지반고 · 관저고 · 계획고 · 터파기(육상) 토사 · 풍화암 · 연암 · 터파기(수중) 토사 · 풍화암 · 연암
+    ///   오른쪽 = 되메우기 관상부 · 관주위 · 파취 및 복구 A.S.P · CON'C · 덧씌우기 · 보도블럭 · 모래부설 · 보조기층 · 동상방지층
+    /// 넓이는 0 이어도 «0.00» · 폭(m)은 없으면 빈칸(샘플 그대로). 보통암 · 경암은 연암 줄에 합친다.
+    /// 이 노선에 값이 있는 그 밖의 항목은 표 아래에 두 칸씩 줄을 더한다.
+    /// </summary>
+    public static void SampleTable(DrawList d, SectionResult r, IReadOnlyList<string> tableKeys, double depthLimit, double x0, double top, double f)
+    {
+        const double RH = 4.4, TH = 2.2;
+        var extra = tableKeys.Where(k => !InSample(k)).ToList();
+        int more = (extra.Count + 1) / 2;
+        double hgt = 44 + more * RH;
+        double X(double mm) => x0 + mm * f;
+        double Y(double mm) => top - mm * f;
+        void HL(double a, double b, double y) => d.Line(Lay.TableLine, X(a), Y(y), X(b), Y(y));
+        void VL(double x, double a, double b) => d.Line(Lay.TableLine, X(x), Y(a), X(x), Y(b));
+        // 글: 칸 [a, b] 의 가운데 · 줄 번호 row(0 = 제목 줄) 의 가운데(rows 줄에 걸치면 그 가운데)
+        void Name(double a, double b, double row, string t) => d.Text(Lay.TableText, X(0.5 * (a + b)), Y(row * RH + 0.5 * RH + 0.5 * TH), TH * f, t, 1);
+        void Val(double right, int row, string v, string unit)
+        {
+            if (v.Length > 0) d.Text(Lay.TableText, X(right - 4.6), Y(row * RH + 0.5 * RH + 0.5 * TH), TH * f, v, 2);
+            d.Text(Lay.TableText, X(right - 4.0), Y(row * RH + 0.5 * RH + 0.5 * TH), TH * f, unit);
+        }
+        string Ar(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
+        string Ln(double v) => v > 0.004 ? v.ToString("0.00", CultureInfo.InvariantCulture) : "";
+
+        d.Rect(Lay.Table, X(0), Y(hgt), X(70), Y(0));
+        HL(0, 70, 4.4); HL(0, 35, 8.8); HL(46, 70, 8.8); HL(0, 70, 13.2); HL(0, 35, 17.6); HL(46, 70, 17.6);
+        HL(11, 35, 22); HL(46, 70, 22); HL(11, 35, 26.4); HL(46, 70, 26.4); HL(0, 70, 30.8); HL(11, 70, 35.2); HL(11, 70, 39.6);
+        VL(22, 4.4, 44); VL(35, 4.4, 44); VL(57, 4.4, 44); VL(46, 4.4, 30.8); VL(11, 17.6, 44);
+
+        // 제목 줄: 측점(왼쪽) · 공법(오른쪽)
+        d.Text(Lay.TableText, X(4.4), Y(0.5 * RH + 0.5 * TH), TH * f, "측 점 : No.   " + r.Label);
+        d.Text(Lay.TableText, X(68.5), Y(0.5 * RH + 0.5 * TH), TH * f, MethodSpan.NameOf(r.Method), 2);
+
+        Name(0, 22, 1, "지   반   고"); Val(35, 1, Ar(r.GroundCl), "m");
+        Name(0, 22, 2, "관   저   고"); Val(35, 2, Ar(r.Invert), "m");
+        Name(0, 22, 3, "계   획   고"); Val(35, 3, "", "m");
+        string[] rock = { "토사", "풍화암", "연암" };
+        for (int w = 0; w < 2; w++)
+        {
+            int r0 = 4 + 3 * w;
+            Name(0, 11, r0 + 0.5, "터 파 기");
+            Name(0, 11, r0 + 1.5, w == 0 ? "(육상)" : "(수중)");
+            for (int k = 0; k < 3; k++)
+            {
+                double v = 0;
+                for (int q = k; q < (k == 2 ? Q.RockCount : k + 1); q++) v += TableItems.Number(r, TableItems.Rw(q, w == 1));
+                Name(11, 22, r0 + k, rock[k]); Val(35, r0 + k, Ar(v), "㎡");
+            }
+        }
+        Name(35, 46, 1.5, "되메우기");
+        Name(46, 57, 1, "관상부"); Val(70, 1, Ar(r.A(Q.Upper)), "㎡");
+        Name(46, 57, 2, "관주위"); Val(70, 2, Ar(r.A(Q.Zone)), "㎡");
+        Name(35, 46, 3.5, "파 취"); Name(35, 46, 4.5, "및"); Name(35, 46, 5.5, "복 구");
+        Name(46, 57, 3, "A.S.P"); Val(70, 3, Ln(r.L(Q.CutAsp)), "m");
+        Name(46, 57, 4, "CON'C"); Val(70, 4, Ln(r.L(Q.CutCon)), "m");
+        Name(46, 57, 5, "덧씌우기"); Val(70, 5, "", "m");
+        Name(46, 57, 6, "보도블럭"); Val(70, 6, Ln(r.L(Q.CutBlk)), "m");
+        Name(35, 57, 7, "모  래  부  설"); Val(70, 7, Ar(r.A(Q.Bed)), "㎡");
+        Name(35, 57, 8, "보  조  기  층"); Val(70, 8, Ar(r.A(Q.Subbase)), "㎡");
+        double frost = 0;
+        foreach (var fl in r.Fills)
+            if (fl.Key.StartsWith("LAY.") && TrenchSketch.LayerTex(fl.Key[4..]) == "FROST")
+                foreach (var poly in fl.Polys)
+                {
+                    double a2 = 0;
+                    for (int i = 0; i < poly.Count; i++) { var p = poly[i]; var q = poly[(i + 1) % poly.Count]; a2 += p.X * q.Y - q.X * p.Y; }
+                    frost += Math.Abs(a2) * 0.5;
+                }
+        Name(35, 57, 9, "동 상 방 지 층"); Val(70, 9, Ar(frost), "㎡");
+
+        // 그 밖의 항목(이 노선에 값이 있는 것): 두 칸씩
+        var names = TableItems.All(depthLimit).ToDictionary(i => i.Key);
+        for (int i = 0; i < extra.Count; i++)
+        {
+            int row = 10 + i / 2;
+            double a = i % 2 == 0 ? 0 : 35;
+            string unit = names.TryGetValue(extra[i], out var it) ? it.Unit : "";
+            string nm = (it?.Name ?? Q.NameOf(extra[i], depthLimit)).Replace("흙막이 높이", "흙막이").Replace(" 포장 파취", " 파취");
+            double v = TableItems.Number(r, extra[i]);
+            Name(a, a + 22, row, nm);
+            Val(a + 35, row, unit == "㎡" ? Ar(v) : Ln(v), unit);
+        }
+        for (int k = 0; k < more; k++)
+        {
+            HL(0, 70, 44 + k * RH);
+            VL(22, 44 + k * RH, 44 + (k + 1) * RH); VL(35, 44 + k * RH, 44 + (k + 1) * RH); VL(57, 44 + k * RH, 44 + (k + 1) * RH);
+        }
     }
 
     /// <summary>
@@ -247,35 +391,29 @@ public static class SectionDrawing
         }
     }
 
-    /// <summary>횡단도 여러 장. A1(841 × 594 mm) 테두리 안에 칸을 위 → 아래 · 왼 → 오로 채운다.</summary>
+    /// <summary>
+    /// 횡단도 여러 장. A1(841 × 594 mm) 그림 자리에 칸을 격자로 놓는다 — 샘플처럼 아래 → 위 · 왼 → 오 차례,
+    /// 모든 칸을 관 중심(가로) · 중심 지반고(세로)로 줄 맞춘다(칸 크기 = 가장 큰 단면 기준).
+    /// </summary>
     public static SheetSet Sheets(IReadOnlyList<SectionResult> secs, IReadOnlyList<string> tableKeys, double depthLimit, double scale, string title, TableDef? layout = null)
     {
         double f = scale / 1000.0;
         var set = new SheetSet { SheetW = SheetGeom.PaperW * f, SheetH = SheetGeom.PaperH * f, Scale = scale };
+        // 칸 크기는 이름표가 다 붙은 꼴로 잰다(실제로는 일부 칸에만 붙는다 — 더 작아질 뿐)
         var cells = secs.Select(s => Cell(s, tableKeys, depthLimit, scale, true, layout)).ToList();
         set.Cells = cells.Count;
         if (cells.Count == 0) return set;
         double gap = 6 * f;
-        // 그림 자리 = 도곽의 그림 자리에서 제목 띠를 뺀 곳(배치탭 뷰포트가 보는 곳과 같다)
-        double left = SheetGeom.DrawL * f, topM = (SheetGeom.PaperH - SheetGeom.ContentT) * f;
+        double left = SheetGeom.DrawL * f, bottom = SheetGeom.DrawB * f;
         double uw = SheetGeom.ContentW * f, uh = SheetGeom.ContentH * f;
-        if (cells.Any(c => c.W + gap > uw || c.H + gap > uh)) set.Notes.Add($"단면이 용지보다 큼 → 축척 1:{scale:0} 을 키울 것");
-
-        // 칸을 측점 순서대로 채운다: 한 줄(열)에 위 → 아래로 쌓고, 높이가 차면 오른쪽 열, 폭이 차면 다음 장
-        var place = new List<(int Sheet, double X, double YTop)>();
-        int sheet = 0;
-        double colX = 0, colW = 0, y = 0;
-        foreach (var c in cells)
-        {
-            double w = c.W + gap, h = c.H + gap;
-            if (y > 0 && y + h > uh + 1e-9) { colX += colW; colW = 0; y = 0; }            // 다음 열
-            if (colX > 0 && colX + w > uw + 1e-9) { sheet++; colX = 0; colW = 0; y = 0; }  // 다음 장
-            place.Add((sheet, colX, y));
-            y += h;
-            colW = Math.Max(colW, w);
-        }
-        set.Sheets = sheet + 1;
-        set.PerSheet = (int)Math.Ceiling(cells.Count / (double)set.Sheets);
+        double mL = cells.Max(c => c.Ax), mR = cells.Max(c => c.W - c.Ax), mD = cells.Max(c => c.Ay), mU = cells.Max(c => c.H - c.Ay);
+        double cw = mL + mR + gap, ch = mD + mU + gap;
+        if (cw > uw + 1e-9 || ch > uh + 1e-9) set.Notes.Add($"단면이 용지보다 큼 → 축척 1:{scale:0} 을 키울 것");
+        int cols = Math.Max(1, (int)Math.Floor((uw + 1e-9) / cw)), rows = Math.Max(1, (int)Math.Floor((uh + 1e-9) / ch));
+        double px = Math.Max(cw, uw / cols), py = Math.Max(ch, uh / rows);       // 남는 자리는 칸 사이에 고르게
+        int per = cols * rows;
+        set.Sheets = (cells.Count + per - 1) / per;
+        set.PerSheet = per;
         for (int k = 0; k < set.Sheets; k++)
         {
             double ox = SheetGeom.OriginX(k, f);
@@ -284,9 +422,13 @@ public static class SectionDrawing
         }
         for (int i = 0; i < cells.Count; i++)
         {
-            var (sh, px, py) = place[i];
-            double ox = SheetGeom.OriginX(sh, f);
-            set.Draw.Add(cells[i].Draw, ox + left + px + gap * 0.5, set.SheetH - topM - py - cells[i].H - gap * 0.5);
+            int sh = i / per, n = i % per, col = n / rows, row = n % rows;
+            // 층 이름표 · 수위 글: 장의 첫 칸과 층 구성이 앞 칸과 달라진 칸에만
+            bool legend = n == 0 || LayerSig(secs[i]) != LayerSig(secs[i - 1]);
+            var c = legend ? cells[i] : Cell(secs[i], tableKeys, depthLimit, scale, true, layout, false);
+            double ax = SheetGeom.OriginX(sh, f) + left + col * px + 0.5 * (px - (mL + mR)) + mL;
+            double ay = bottom + row * py + 0.5 * (py - (mD + mU)) + mD;
+            set.Draw.Add(c.Draw, ax - c.Ax, ay - c.Ay);
         }
         return set;
     }

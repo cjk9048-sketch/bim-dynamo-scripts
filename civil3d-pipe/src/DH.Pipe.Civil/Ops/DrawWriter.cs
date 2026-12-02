@@ -17,7 +17,7 @@ internal static class DrawWriter
         var ids = new ObjectIdCollection();
         var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
         var layers = new Dictionary<string, ObjectId>();
-        foreach (var (key, aci, lt) in Lay.Table0) layers[key] = CivilUtil.EnsureLayer(db, tr, Lay.Name(group, key), aci, lt);
+        foreach (var (key, aci, lt) in Lay.Table0) layers[key] = CivilUtil.EnsureLayer(db, tr, Lay.Name(group, key), Lay.Aci(group, key, aci), lt);
         ObjectId style = CivilUtil.EnsureTextStyle(db, tr);
         ObjectId LayerOf(string key) => layers.TryGetValue(key, out var id) ? id : layers[Lay.Text];
         double ox = origin.X, oy = origin.Y;

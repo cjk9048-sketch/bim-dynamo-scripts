@@ -32,6 +32,8 @@ internal sealed class DrawCanvas : FrameworkElement
         [Lay.Text] = (PipeUi.LightInk, false),
         [Lay.Leader] = (PipeUi.LightInk, false),
         [Lay.Table] = (Color.FromRgb(0x00, 0x8A, 0x3A), false),
+        [Lay.TableText] = (Color.FromRgb(0x00, 0x7A, 0x34), false), [Lay.PoleText] = (Color.FromRgb(0x00, 0x7A, 0x34), false),
+        [Lay.TableLine] = (Color.FromRgb(0xA8, 0x5A, 0x52), false),
         [Lay.Hatch] = (Color.FromRgb(0xB4, 0xB4, 0xB4), false),
         [Lay.Pave] = (Color.FromRgb(0x80, 0x80, 0x80), false),
         [Lay.Dim] = (Color.FromRgb(0x1D, 0x56, 0x8C), false),          // 치수 = 짙은 청색(JACK 1201 «치수에 붉은 계열은 쓰지 마»)
