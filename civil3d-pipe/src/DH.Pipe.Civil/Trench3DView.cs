@@ -75,7 +75,11 @@ internal sealed class Trench3DView : Grid
                 double yr = _yaw * Math.PI / 180, k = _dist * 0.0016;
                 var rightV = new Vector3D(-Math.Sin(yr), Math.Cos(yr), 0);
                 var fwd = new Vector3D(-Math.Cos(yr), -Math.Sin(yr), 0);
-                _target += rightV * (dx * k) + fwd * (dy * k);
+                // ★[JACK 1202 «휠 단추 이동 방향이 일반적이지 않아»] 잡은 땅이 마우스를 따라온다:
+                //   오른쪽으로 끌면 그림이 오른쪽으로(= 보는 점은 왼쪽으로) · 아래로 끌면 그림이 아래로(= 보는 점은 앞쪽으로)
+                //   비스듬히 볼수록 앞뒤는 화면에서 짧게 보이므로 그만큼 더 민다
+                double tilt = Math.Max(0.3, Math.Sin(_pitch * Math.PI / 180));
+                _target += rightV * (-dx * k) + fwd * (dy * k / tilt);
             }
             Aim();
         };
