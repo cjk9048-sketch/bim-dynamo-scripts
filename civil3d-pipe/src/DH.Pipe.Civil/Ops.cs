@@ -438,6 +438,9 @@ internal static class Ops
         return res;
     }
 
+    /// <summary>종단 자리의 높이(종이 mm) — 띠 표 위에서 평면 자리 아래까지. 그래프와 라벨이 이 안에 들어가야 한다.</summary>
+    internal static double ProfileSpaceMm(RouteData route) => SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 - ProfileMarks.BaseMm;
+
     /// <summary>자가 시험용 — 라벨 높이를 빼고 표고 차만으로 끊는 경우를 본다(시험 지형은 라벨 높이와 표고 차가 같은 축척에서 걸려 끊기는 경우가 따로 안 나온다).</summary>
     internal static bool LabelsOffForTest;
 
@@ -497,7 +500,7 @@ internal static class Ops
         {
             if (route.ProfileViewSpans.Count == 0 || route.ProfileSheetScale is not { Length: 2 } sc) return 0;
             double hs = Math.Max(1, sc[0]), vs = Math.Max(1, sc[1]);
-            double spaceMm = SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 - ProfileMarks.BaseMm;
+            double spaceMm = ProfileSpaceMm(route);
             var stems = LabelStems(route, b, line);
             double over = 0;
             foreach (var grp in route.ProfileViewSpans.Where(q => q.Length >= 6).GroupBy(q => (int)q[4]))
@@ -542,7 +545,7 @@ internal static class Ops
             int maxBreaks = Math.Clamp(route.Std.ProfileBreaks, 0, Standards.BreaksFree);
             if (route.Std.ScaleAuto) maxBreaks = Math.Min(maxBreaks, 2);
             double hs1 = Math.Max(1, route.Std.ProfileHScale);
-            double spaceMm = SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 - ProfileMarks.BaseMm;
+            double spaceMm = ProfileSpaceMm(route);
             // ★[JACK 1202 «라벨 자리는 프로그램이 미리 정하지 말고 만들 때 · 축척 적용할 때 기준으로 계산»]
             //   전에는 «종이 60 mm 안에 모인 라벨 수 × 10.5 + 42 mm»를 미리 비워 뒀다 — 라벨은 부채꼴로 옆으로 퍼져 그만큼 높이 안 쌓이므로
             //   빈 띠가 남고 그래프가 낮아져 필요 없이 여러 번 끊겼다. 이제는 그 축척 · 그 조각으로 라벨을 실제로 세워 본 높이만큼만 비운다.
@@ -660,7 +663,7 @@ internal static class Ops
                 tr.Commit();
                 // 가이드보다 높으면 알린다(띠 표 위 ~ 그림 자리 위 · 곡관 라벨이 설 90 mm 쯤은 남겨야 한다)
                 double needMm = ProfileMarks.BaseMm + (zHi - zLo) * ev / f;      // 라벨 몫은 축척을 정할 때 실제 높이로 이미 따졌다
-                if (needMm > SheetGeom.ContentT - SheetGeom.Pad - PlanBandMm(route) - SheetGeom.PlanGap / 2 + 1e-6) log.AppendLine($"종단 {k + 1}장: 종단 자리보다 높음 → 세로 축척 1:{vs:0} 을 키울 것");
+                if (needMm > ProfileSpaceMm(route) + ProfileMarks.BaseMm + 1e-6) log.AppendLine($"종단 {k + 1}장: 종단 자리보다 높음 → 세로 축척 1:{vs:0} 을 키울 것");
             }
             route.ProfileViewHandles = made.Select(CivilUtil.Handle).ToList();
             route.ProfileViewHandle = route.ProfileViewHandles[0];

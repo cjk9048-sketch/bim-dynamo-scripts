@@ -431,8 +431,8 @@ internal static class ProfileMarks
             //     → 선반이 뒤 지시선의 꼭대기 위를 지나가므로 선과 글이 서로 안 걸린다
             //   · 무리가 크면(5개부터) 왼쪽 절반은 선반을 왼쪽 위로 뻗는다(샘플의 좌우 부채)
             int n = 0;
-            const double Step = 10.5;                // 한 지시선에서 갈라지는 선반 사이
-            const double TextHalf = 5.2;             // 선반에서 글 바깥까지(위 · 아래)
+            const double Step = DH.Pipe.Core.Profile.LabelStack.ShelfStep;          // 한 지시선에서 갈라지는 선반 사이
+            const double TextHalf = DH.Pipe.Core.Profile.LabelStack.ShelfTextHalf;  // 선반에서 글 바깥까지(위 · 아래)
             var stems = new List<(double X, double Y, double S, List<BendMark> Marks, string Sta)>();
             foreach (var grp in groups)
             {
@@ -441,49 +441,14 @@ internal static class ProfileMarks
                 if (!pv.FindXYAtStationAndElevation(b.StaBase + st, b.Ground.At(st), ref x, ref y)) continue;
                 stems.Add((x, y, st, grp, "No." + DH.Pipe.Core.Quantity.StationPlan.Name(grp[0].Sta, iv)));
             }
-            // 측점 글 자리: 옆 지시선과 4.2 보다 가까우면 앞 글의 위로 올린다
-            // ★[JACK 1130 스샷 «측점이 너무 떡질 경우 2D 처럼 생략 — 지금은 앞 선까지 겹쳐 그려짐»]
-            //   측점 글은 지시선 왼쪽에 세로로 쓴다 → 앞 지시선과의 사이가 글 한 줄(4.2)보다 좁으면 그 측점 글은 안 쓴다(띠 표에 측점이 있다)
-            var textLo = new double[stems.Count];
-            var textHi = new double[stems.Count];
-            var skipSta = new bool[stems.Count];
-            for (int k = 0; k < stems.Count; k++)
-            {
-                double lo = stems[k].Y + 2.5 * f, lenT = stems[k].Sta.Length * 2.5 * f;
-                skipSta[k] = k > 0 && stems[k].X - stems[k - 1].X < 4.2 * f;
-                textLo[k] = lo; textHi[k] = lo + lenT;
-            }
-            // 무리 짓기: 선반(가로로 40 쯤)이 다음 지시선에 닿는 거리 안이면 한 무리
-            var lows = new double[stems.Count];         // 그 지시선의 가장 낮은 선반 높이
-            var left = new bool[stems.Count];           // 선반을 왼쪽으로 뻗는가
-            double Drop(double dx) => Math.Max(0, Math.Max(TextHalf * f + 1.0 * f - s30 / c30 * dx, (2 * TextHalf * f - s30 * dx) / c30));
-            int c0 = 0;
-            double prevClusterRight = double.MinValue;
-            while (c0 < stems.Count)
-            {
-                int c1 = c0;
-                while (c1 + 1 < stems.Count && stems[c1 + 1].X - stems[c1].X < 42 * f) c1++;
-                int cnt = c1 - c0 + 1;
-                // 왼쪽으로 뻗을 것: 무리가 크고, 앞 무리의 선반과 안 닿을 만큼 떨어져 있을 때만
-                int nLeft = cnt >= 5 && stems[c0].X - prevClusterRight > 90 * f ? cnt / 2 : 0;
-                for (int k = c0; k < c0 + nLeft; k++) left[k] = true;
-                // 오른쪽 부채: 오른쪽 끝에서부터 — 뒤 지시선의 맨 위 선반보다 필요한 만큼 높게
-                for (int k = c1; k >= c0 + nLeft; k--)
-                {
-                    double need = textHi[k] + 3 * f;
-                    if (k < c1) need = Math.Max(need, lows[k + 1] + Step * f * (stems[k + 1].Marks.Count - 1) + Drop(stems[k + 1].X - stems[k].X));
-                    lows[k] = need;
-                }
-                // 왼쪽 부채: 왼쪽 끝에서부터 — 거울 꼴
-                for (int k = c0; k < c0 + nLeft; k++)
-                {
-                    double need = textHi[k] + 3 * f;
-                    if (k > c0) need = Math.Max(need, lows[k - 1] + Step * f * (stems[k - 1].Marks.Count - 1) + Drop(stems[k].X - stems[k - 1].X));
-                    lows[k] = need;
-                }
-                prevClusterRight = stems[c1].X + (nLeft < cnt ? 40 * f : 0);
-                c0 = c1 + 1;
-            }
+            // 배치(측점 글 자리 · 선반 높이 · 왼쪽/오른쪽 부채)는 LabelStack.Layout 한 곳에서 정한다 — 축척을 정할 때 라벨 높이를 재는 것과 같은 함수
+            //   ★[JACK 1130 스샷 «측점이 너무 떡질 경우 2D 처럼 생략»] 앞 지시선과 글 한 줄(4.2)보다 가까우면 그 측점 글은 안 쓴다(띠 표에 측점이 있다)
+            var lay = DH.Pipe.Core.Profile.LabelStack.Layout(stems.Select(q => new DH.Pipe.Core.Profile.LabelStack.Stem(q.X / f, q.Y / f, q.Marks.Count, q.Sta.Length, q.Marks.Any(m => m.Pieces.Length > 1))).ToList());
+            var textLo = lay.Select(q => q.TextLo * f).ToArray();
+            var textHi = lay.Select(q => q.TextHi * f).ToArray();
+            var skipSta = lay.Select(q => q.SkipSta).ToArray();
+            var lows = lay.Select(q => q.Low * f).ToArray();         // 그 지시선의 가장 낮은 선반 높이
+            var left = lay.Select(q => q.Left).ToArray();            // 선반을 왼쪽으로 뻗는가
             // 선반의 글 띠(선반 ± 글 높이)를 모아 둔다 — 다른 지시선이 그 띠를 지나가야 하면 그 구간은 선을 긋지 않는다
             //   ★[JACK 1130 스샷 «어쩔 수 없을 땐 기존 지시선이 가린 듯한 모습으로»] 샘플처럼 글이 선을 가린 꼴
             var bandsOf = new List<(double X, double Y, double Ax, double Ay, double Len, int Stem)>();
