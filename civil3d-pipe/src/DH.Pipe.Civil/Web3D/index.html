@@ -7,10 +7,11 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: linear-gradient(#2a3b4c, #0e1319); font-family: "Pretendard", "Malgun Gothic", sans-serif; user-select: none; }
   #c { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   #labels { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
-  .tag { position: absolute; transform: translate(-50%, -100%); white-space: nowrap; padding: 3px 10px 4px 9px; border-radius: 11px;
+  .tag { position: absolute; transform: translate(-50%, -100%); white-space: nowrap; pointer-events: auto; cursor: pointer; padding: 3px 10px 4px 9px; border-radius: 11px;
          background: rgba(22, 26, 31, .93); border: 1px solid rgba(90, 100, 110, .5); color: #fff; font-size: 11.5px; font-weight: 600; }
   .tag i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
-  .tag.sel { border-color: var(--c); }
+  .tag:hover { border-color: var(--c); }
+  .tag.sel { border-color: var(--c); box-shadow: 0 0 0 1px var(--c); }
   #note { position: absolute; left: 12px; bottom: 10px; color: #b4bec6; font-size: 11.5px; pointer-events: none; }
   /* 뷰 안 왼쪽 위의 도구: 라벨 상자(측점 · 터파기 형식 · 연장) + [평면] · [전체 보기] */
   #tools { position: absolute; left: 10px; top: 10px; display: flex; gap: 8px; align-items: stretch; color: #dfe6ea; font-size: 12px; }
@@ -230,6 +231,11 @@ function buildTags() {
     d.style.setProperty('--c', l.color);
     d.innerHTML = '<i style="background:' + l.color + '"></i>';
     d.appendChild(document.createTextNode(text));
+    // 이름표를 누르면 그 구간을 고른다(구간 목록에도 표시된다 — 목록에서 고르면 여기 이름표에 테가 생긴다)
+    d.addEventListener('mousedown', (e) => e.stopPropagation());
+    d.addEventListener('dblclick', (e) => e.stopPropagation());
+    d.addEventListener('wheel', (e) => { e.preventDefault(); cam.dist = Math.min(50000, Math.max(2, cam.dist * (e.deltaY < 0 ? 0.85 : 1.18))); ask(); }, { passive: false });   // 이름표 위에서도 휠 확대
+    d.addEventListener('click', (e) => { e.stopPropagation(); setSel(l.span, false); post({ pick: l.span }); });
     box.appendChild(d);
     tags.push({ el: d, p: [l.x, l.y, l.z], span: l.span });
   }

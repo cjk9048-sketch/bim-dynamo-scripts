@@ -710,7 +710,12 @@ internal sealed class TrenchSpanWindow : Window
     private void Mark()
     {
         foreach (var c in _rows.Children)
-            if (c is Border b && b.Tag is int i) b.Background = i == _sel ? PipeUi.Tint : Brushes.Transparent;
+            if (c is Border b && b.Tag is int i)
+            {
+                b.Background = i == _sel ? PipeUi.Tint : Brushes.Transparent;
+                // 3D 의 이름표 · 터파기를 눌러 골랐을 때도 그 줄이 보이게 목록을 옮긴다
+                if (i == _sel) try { b.BringIntoView(); } catch { }
+            }
         _map.Select(_sel);
         if (_webFailed) _view3.Select(_sel); else _web3.Select(_sel);
     }
