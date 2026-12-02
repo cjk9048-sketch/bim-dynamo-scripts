@@ -329,8 +329,9 @@ internal static class CivilUtil
                 if (id.IsNull || id.IsErased) return;
                 var ent = tr.GetObject(id, OpenMode.ForRead, false, true);
                 if (!Ours(ent)) return;
-                ent.UpgradeOpen();
-                ent.Erase();
+                // 잠긴 레이어 위의 객체는 UpgradeOpen 이 거절한다 → 잠금을 무시하고 쓰기로 다시 연다(자가 시험 ⑭: 잠그면 8,193개가 그대로 남았다)
+                var w = tr.GetObject(id, OpenMode.ForWrite, false, true);
+                w.Erase();
                 n++;
             }
             catch { }

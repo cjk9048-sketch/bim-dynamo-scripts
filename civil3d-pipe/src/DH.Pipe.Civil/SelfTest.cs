@@ -1092,7 +1092,65 @@ public sealed class SelfTest
                 $"선형 {(CivilUtil.FromHandle(db, h).IsNull ? "없음" : "남음")} · 표시 {CivilUtil.GroupCount(db, CivilUtil.GroupName("MARK", h))} · 자료 {(PipeStore.Load(db, h) == null ? "없음" : "남음")}");
         });
 
+        // ★[EPANET 모드 계획 0단계] 모형에 관망을 실제 객체로 그리는 방식이 버티는가 — 실자료 크기(관 4천 · 계량기 3천)로 그리기 · 지우기 시간과 «끄면 0개»
+        Step("⑭ EPANET 모드 기술 확인", () =>
+        {
+            var net = new DH.Pipe.Core.Hydro.RawNet();
+            for (int ix = 0; ix < 45; ix++)
+                for (int iy = 0; iy < 45; iy++)
+                {
+                    double x = 300000 + ix * 60, y = 500000 + iy * 60;
+                    net.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { new DH.Pipe.Core.Geom.P2(x, y), new DH.Pipe.Core.Geom.P2(x + 60, y) }, DiaMm = 150 });
+                    net.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { new DH.Pipe.Core.Geom.P2(x, y), new DH.Pipe.Core.Geom.P2(x, y + 60) }, DiaMm = 100 });
+                    if ((ix + iy) % 2 == 0) net.Meters.Add(new DH.Pipe.Core.Hydro.RawMeter { At = new DH.Pipe.Core.Geom.P2(x + 20, y + 8), Demand = 0.01 });
+                }
+            net.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = new DH.Pipe.Core.Geom.P2(300000, 500000), Head = 60 });
+            net.EnsureUids();
+            var o = new DH.Pipe.Core.Hydro.RepairOptions();
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var built = DH.Pipe.Core.Hydro.NetRepair.Build(net, o, null, 1.5, new DH.Pipe.Core.Hydro.NodeBook());
+            long tBuild = sw.ElapsedMilliseconds; sw.Restart();
+            int drawn = HydroOps.Draw(doc, net, built, null, null, null, 1000);
+            long tDraw = sw.ElapsedMilliseconds; sw.Restart();
+            int again = HydroOps.Draw(doc, net, built, null, null, null, 1000);          // 다시 그리기 = 지우고 그리기
+            long tRedraw = sw.ElapsedMilliseconds;
+            Check("⑭ 관 4천 · 계량기 1천으로 관망 만들기 · 모형에 그리기", built.Net.Pipes.Count == 4050 && drawn > 6000 && again == drawn && CivilUtil.GroupCount(db, HydroOps.Group) == drawn,
+                $"절점 {built.Net.Nodes.Count} · 관 {built.Net.Pipes.Count} · 객체 {drawn} · 만들기 {tBuild} ms · 그리기 {tDraw} ms · 다시 그리기 {tRedraw} ms");
+            // 사용자가 관망 레이어를 잠가 둔 채 모드를 꺼도 남는 객체가 없어야 한다
+            using (var trL = db.TransactionManager.StartTransaction())
+            {
+                var lt = (LayerTable)trL.GetObject(db.LayerTableId, OpenMode.ForRead);
+                foreach (ObjectId lid in lt)
+                {
+                    var l = (LayerTableRecord)trL.GetObject(lid, OpenMode.ForRead);
+                    if (l.Name.StartsWith("DHP-관망-", StringComparison.Ordinal)) { l.UpgradeOpen(); l.IsLocked = true; }
+                }
+                trL.Commit();
+            }
+            sw.Restart();
+            int left;
+            using (var trE = db.TransactionManager.StartTransaction()) { CivilUtil.EraseGroup(db, trE, HydroOps.Group); trE.Commit(); }
+            long tErase = sw.ElapsedMilliseconds;
+            left = CountOnLayerPrefix(db, "DHP-관망-");
+            Check("⑭ 모드를 끄면 관망 객체 0개 — 레이어가 잠겨 있어도", left == 0, $"남은 객체 {left} · 지우기 {tErase} ms");
+        });
+
         Finish(dir);
+    }
+
+    /// <summary>이름이 그 말로 시작하는 레이어 위의 모형 객체 수.</summary>
+    private static int CountOnLayerPrefix(Database db, string prefix)
+    {
+        int n = 0;
+        using var tr = db.TransactionManager.StartTransaction();
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+        foreach (ObjectId id in ms)
+        {
+            if (id.IsErased) continue;
+            if (tr.GetObject(id, OpenMode.ForRead) is Entity e && e.Layer.StartsWith(prefix, StringComparison.Ordinal)) n++;
+        }
+        tr.Commit();
+        return n;
     }
 
     /// <summary>시험용 선 SHP(+ DBF: 관경 · 심도 두 칸)를 쓴다.</summary>
