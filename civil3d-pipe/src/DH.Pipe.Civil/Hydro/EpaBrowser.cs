@@ -25,12 +25,43 @@ internal sealed class EpaBrowser : UserControl
     private readonly TextBlock _status = new() { Margin = new Thickness(6, 2, 6, 6), Foreground = Sub, TextWrapping = TextWrapping.Wrap, FontSize = 11.5 };
     private readonly ComboBox _nodeView = new() { Margin = new Thickness(6, 2, 6, 6), Height = 24 }, _linkView = new() { Margin = new Thickness(6, 2, 6, 6), Height = 24 };
     private readonly StackPanel _nodeLegend = new() { Margin = new Thickness(6, 0, 6, 8) }, _linkLegend = new() { Margin = new Thickness(6, 0, 6, 8) };
+    private readonly ComboBox _time = new() { Margin = new Thickness(6, 2, 6, 4), Height = 24 };
+    private readonly Slider _timeBar = new() { Margin = new Thickness(6, 0, 6, 8), Minimum = 0, Maximum = 0, TickFrequency = 1, IsSnapToTickEnabled = true };
     private bool _busy;
+
+    private void Step(int by)
+    {
+        var o = EpaMode.Current?.Res?.Out;
+        if (o == null || o.Periods < 2) return;
+        int now = EpaMode.Current!.Res!.Period;
+        EpaMode.SetPeriod(by == int.MinValue ? 0 : by == int.MaxValue ? o.Periods - 1 : Math.Clamp(now + by, 0, o.Periods - 1));
+    }
+
+    /// <summary>시간 목록 · 막대를 지금 결과에 맞춘다(정상 상태 한 번이면 흐리게).</summary>
+    internal void FillTime()
+    {
+        var res = EpaMode.Current?.Res;
+        var o = res != null && res.Ok ? res.Out : null;
+        _busy = true;
+        try
+        {
+            int n = o?.Periods ?? 0;
+            if (_time.Items.Count != n)
+            {
+                _time.Items.Clear();
+                for (int i = 0; i < n; i++) _time.Items.Add(DH.Pipe.Core.Hydro.EpaOutFile.Clock(o!.TimeOf(i)) + " Hrs");
+            }
+            _time.IsEnabled = _timeBar.IsEnabled = n > 1;
+            _timeBar.Maximum = Math.Max(0, n - 1);
+            if (n > 0) { _time.SelectedIndex = Math.Clamp(res!.Period, 0, n - 1); _timeBar.Value = _time.SelectedIndex; }
+        }
+        finally { _busy = false; }
+    }
     private string _sel = "";      // 고른 객체의 표식(«N:12» · «L:P3» · «O:Hydraulics»)
 
-    private static readonly string[] Kinds = { "Junctions", "Reservoirs", "Tanks", "Pipes", "Pumps", "Valves", "Curves", "Options" };
-    internal static readonly string[] NodeViews = { "No View", "Elevation", "Base Demand", "Demand", "Head", "Pressure" };
-    internal static readonly string[] LinkViews = { "No View", "Length", "Diameter", "Roughness", "Flow", "Velocity", "Unit Headloss" };
+    private static readonly string[] Kinds = { "Junctions", "Reservoirs", "Tanks", "Pipes", "Pumps", "Valves", "Patterns", "Curves", "Controls", "Options" };
+    internal static readonly string[] NodeViews = { "No View", "Elevation", "Base Demand", "Initial Quality", "Demand", "Head", "Pressure", "Quality" };
+    internal static readonly string[] LinkViews = { "No View", "Length", "Diameter", "Roughness", "Bulk Coeff.", "Wall Coeff.", "Flow", "Velocity", "Unit Headloss", "Friction Factor", "Reaction Rate", "Quality" };
 
     public EpaBrowser()
     {
@@ -45,7 +76,7 @@ internal sealed class EpaBrowser : UserControl
             if (_busy || _list.SelectedItem is not ListBoxItem it) return;
             _sel = (string)it.Tag;
             EpaProps.Update(_sel);
-            if (!_sel.StartsWith("O:", StringComparison.Ordinal) && !_sel.StartsWith("C:", StringComparison.Ordinal)) EpaMode.GoTo(_sel);
+            if (_sel.StartsWith("N:", StringComparison.Ordinal) || _sel.StartsWith("L:", StringComparison.Ordinal)) EpaMode.GoTo(_sel);
         };
 
         Button Tool(string text, string tip, Action run)
@@ -58,6 +89,12 @@ internal sealed class EpaBrowser : UserControl
         tools.Children.Add(Tool("Add", "새 객체를 넣음(모형에서 자리를 찍음)", Add));
         tools.Children.Add(Tool("Delete", "고른 객체를 지움", () =>
         {
+            if (_sel.StartsWith("A:", StringComparison.Ordinal))
+            {
+                if (EpaMode.Current is { } ps) { ps.P.Patterns.RemoveAll(p => "A:" + p.Id == _sel); ps.SaveDirty = true; _sel = ""; Reload(); }
+                return;
+            }
+            if (_sel.StartsWith("K:", StringComparison.Ordinal)) return;
             if (_sel.StartsWith("C:", StringComparison.Ordinal))
             {
                 if (EpaMode.Current is { } cs) { cs.P.Curves.RemoveAll(c => "C:" + c.Id == _sel); cs.SaveDirty = true; _sel = ""; Reload(); }
@@ -79,6 +116,19 @@ internal sealed class EpaBrowser : UserControl
         map.Children.Add(_nodeView); map.Children.Add(_nodeLegend);
         map.Children.Add(new TextBlock { Text = "Links", Margin = new Thickness(6, 4, 6, 0), Foreground = Ink });
         map.Children.Add(_linkView); map.Children.Add(_linkLegend);
+        // ★[EPANET 의 Browser › Map › Time] 시간 모의의 보고 시각 고르기 — 목록 · 앞 / 뒤 · 끌기
+        map.Children.Add(new TextBlock { Text = "Time", Margin = new Thickness(6, 4, 6, 0), Foreground = Ink });
+        map.Children.Add(_time);
+        var vcr = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 6, 2) };
+        Button V(string t, string tip, Action run) { var b = new Button { Content = t, Width = 34, Height = 22, Margin = new Thickness(0, 0, 3, 0), ToolTip = tip }; b.Click += (_, _) => run(); return b; }
+        vcr.Children.Add(V("|◀", "처음 시각", () => Step(int.MinValue)));
+        vcr.Children.Add(V("◀", "앞 시각", () => Step(-1)));
+        vcr.Children.Add(V("▶", "다음 시각", () => Step(1)));
+        vcr.Children.Add(V("▶|", "끝 시각", () => Step(int.MaxValue)));
+        map.Children.Add(vcr);
+        map.Children.Add(_timeBar);
+        _time.SelectionChanged += (_, _) => { if (!_busy && _time.SelectedIndex >= 0) EpaMode.SetPeriod(_time.SelectedIndex); };
+        _timeBar.ValueChanged += (_, _) => { if (!_busy) EpaMode.SetPeriod((int)Math.Round(_timeBar.Value)); };
         foreach (string v in NodeViews) _nodeView.Items.Add(v);
         foreach (string v in LinkViews) _linkView.Items.Add(v);
         _nodeView.SelectionChanged += (_, _) => { if (_busy || EpaMode.Current is not { } s) return; s.P.NodeView = _nodeView.SelectedItem as string ?? "No View"; s.SaveDirty = true; s.DrawDirty = true; FillLegends(); };
@@ -104,6 +154,7 @@ internal sealed class EpaBrowser : UserControl
         finally { _busy = false; }
         FillList();
         FillLegends();
+        FillTime();
         _status.Text = s == null ? "" : s.Status.Length > 0 ? s.Status : "해석 결과 없음 — Run";
     }
 
@@ -140,6 +191,12 @@ internal sealed class EpaBrowser : UserControl
                 case "Valves":
                     foreach (var p in s.Built.Net.Pipes.Where(p => p.Kind == "Valve").OrderBy(p => Order(p.Id))) Item(p.Id, "L:" + p.Id);
                     break;
+                case "Patterns":
+                    foreach (var pt in s.P.Patterns) Item(pt.Id, "A:" + pt.Id);
+                    break;
+                case "Controls":
+                    Item("Simple", "K:Simple"); Item("Rule-Based", "K:Rules");
+                    break;
                 case "Curves":
                     foreach (var c in s.P.Curves) Item(c.Id, "C:" + c.Id);
                     break;
@@ -172,6 +229,8 @@ internal sealed class EpaBrowser : UserControl
         if (s?.Built == null || tag.StartsWith("X:", StringComparison.Ordinal)) return;
         string kind = s.Built.Net.Pipes.FirstOrDefault(q => "L:" + q.Id == tag)?.Kind switch { "Pump" => "Pumps", "Valve" => "Valves", _ => "Pipes" };
         if (tag.StartsWith("C:", StringComparison.Ordinal)) kind = "Curves";
+        if (tag.StartsWith("A:", StringComparison.Ordinal)) kind = "Patterns";
+        if (tag.StartsWith("K:", StringComparison.Ordinal)) kind = "Controls";
         if (tag.StartsWith("O:", StringComparison.Ordinal)) kind = "Options";
         else if (tag.StartsWith("N:", StringComparison.Ordinal)) {
             var nd = s.Built.Net.Node(tag[2..]);
@@ -237,6 +296,16 @@ internal sealed class EpaBrowser : UserControl
     private void Open()
     {
         if (_sel.StartsWith("C:", StringComparison.Ordinal)) { if (EpaCurveWindow.Edit(_sel[2..])) Reload(); return; }
+        if (_sel.StartsWith("A:", StringComparison.Ordinal)) { if (EpaPatternWindow.Edit(_sel[2..])) Reload(); return; }
+        if (_sel.StartsWith("K:", StringComparison.Ordinal) && EpaMode.Current is { } ks)
+        {
+            bool rules = _sel == "K:Rules";
+            string? t = rules
+                ? EpaTextWindow.Edit("Rule-Based Controls Editor", ks.P.Rules, "RULE 이름 / IF 조건 / AND · OR 조건 / THEN 동작 / ELSE 동작 / PRIORITY 값 — 예: RULE 1 · IF TANK 1 LEVEL ABOVE 19.1 · THEN PUMP 335 STATUS IS CLOSED")
+                : EpaTextWindow.Edit("Simple Controls Editor", ks.P.Controls, "줄마다 하나 — LINK 이름 상태 IF NODE 이름 ABOVE / BELOW 값 · LINK 이름 상태 AT TIME 시각 · LINK 이름 상태 AT CLOCKTIME 시각 AM/PM");
+            if (t != null) { if (rules) ks.P.Rules = t; else ks.P.Controls = t; ks.SaveDirty = true; EpaMode.Touch(false); }
+            return;
+        }
         EpaProps.Show(_sel);
     }
 
@@ -244,6 +313,8 @@ internal sealed class EpaBrowser : UserControl
     {
         string kind = _kind.SelectedItem as string ?? "";
         if (kind == "Curves") { EpaCurveWindow.Edit(null); Reload(); return; }
+        if (kind == "Patterns") { EpaPatternWindow.Edit(null); Reload(); return; }
+        if (kind == "Controls") { Open(); return; }
         string k = kind switch { "Junctions" => "J", "Reservoirs" => "R", "Tanks" => "T", "Pipes" => "P", "Pumps" => "U", "Valves" => "V", _ => "" };
         if (k.Length > 0) EpaMode.Send("DHEPAADD", new() { ["kind"] = k });
     }

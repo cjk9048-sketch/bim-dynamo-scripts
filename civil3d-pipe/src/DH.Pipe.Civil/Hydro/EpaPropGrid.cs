@@ -150,7 +150,7 @@ internal sealed class EpaPropGrid
             Kept("Reaction Coeff.", Get(tp, "Kbulk"), () => tp, "Kbulk");
             Kept("Initial Quality", Get(tp, "InitQual"), () => tp, "InitQual");
             Kept("Source Quality", Get(tp, "SrcQual"), () => tp, "SrcQual");
-            Ro("Net Inflow", o == null ? "#N/A" : F(-o.Demand, "0.00")); Ro("Elevation", Fo(o?.Head)); Ro("Pressure", o == null ? "#N/A" : F(o.Pressure, "0.00")); Ro("Quality", "#N/A");
+            Ro("Net Inflow", o == null ? "#N/A" : F(-o.Demand, "0.00")); Ro("Elevation", Fo(o?.Head)); Ro("Pressure", o == null ? "#N/A" : F(o.Pressure, "0.00")); Ro("Quality", Qual(s, o?.Quality));
             return;
         }
         if (res)
@@ -160,7 +160,7 @@ internal sealed class EpaPropGrid
             Kept("Head Pattern", Get(ed?.Extra, "Pattern"), () => Ed().Extra, "Pattern");
             Kept("Initial Quality", Get(ed?.Extra, "InitQual"), () => Ed().Extra, "InitQual");
             Kept("Source Quality", Get(ed?.Extra, "SrcQual"), () => Ed().Extra, "SrcQual");
-            Ro("Net Inflow", o == null ? "#N/A" : F(-o.Demand, "0.00")); Ro("Elevation", Fo(o?.Head)); Ro("Pressure", o == null ? "#N/A" : "0.00"); Ro("Quality", "#N/A");
+            Ro("Net Inflow", o == null ? "#N/A" : F(-o.Demand, "0.00")); Ro("Elevation", Fo(o?.Head)); Ro("Pressure", o == null ? "#N/A" : "0.00"); Ro("Quality", Qual(s, o?.Quality));
             return;
         }
         Common("Junction");
@@ -173,7 +173,7 @@ internal sealed class EpaPropGrid
         Kept("Emitter Coeff.", Get(ed?.Extra, "Emitter"), () => Ed().Extra, "Emitter", "방출 계수 — 압력 1 m 일 때의 유량(누수 · 소화전 · 스프링클러)", rerun: true);
         Kept("Initial Quality", Get(ed?.Extra, "InitQual"), () => Ed().Extra, "InitQual");
         Kept("Source Quality", Get(ed?.Extra, "SrcQual"), () => Ed().Extra, "SrcQual");
-        Ro("Actual Demand", Fo(o?.Demand)); Ro("Total Head", Fo(o?.Head)); Ro("Pressure", Fo(o?.Pressure)); Ro("Quality", "#N/A");
+        Ro("Actual Demand", Fo(o?.Demand)); Ro("Total Head", Fo(o?.Head)); Ro("Pressure", Fo(o?.Pressure)); Ro("Quality", Qual(s, o?.Quality));
     }
 
     private void LinkProps(EpaMode.State s, string id)
@@ -207,7 +207,7 @@ internal sealed class EpaPropGrid
                 Text("Loss Coeff.", F(p.Loss), v => { p.Loss = Num(v) ?? 0; Pe().Loss = Num(v); Touch(false); }, "부손실 계수(완전히 열렸을 때)");
                 Choice("Fixed Status", p.Prop("Status").Length > 0 ? p.Prop("Status") : "None", new[] { "None", "Open", "Closed" }, v => Set("Status", v));
                 Ro("Flow", flow); Ro("Velocity", po == null ? "#N/A" : F(Math.Abs(po.Velocity), "0.00")); Ro("Headloss", po == null ? "#N/A" : F(Math.Abs(po.Headloss), "0.00"));
-                Ro("Quality", "#N/A"); Ro("Status", po == null ? "#N/A" : p.Prop("Status") == "Closed" ? "Closed" : "Active");
+                Ro("Quality", Qual(s, po?.Quality)); Ro("Status", po == null ? "#N/A" : HydroResult.StatusText(po.Status));
             }
             else
             {
@@ -221,7 +221,7 @@ internal sealed class EpaPropGrid
                 Kept("Energy Price", p.Prop("EnergyPrice"), () => p.Props, "EnergyPrice");
                 Kept("Price Pattern", p.Prop("PricePattern"), () => p.Props, "PricePattern");
                 Ro("Flow", flow); Ro("Headloss", po == null ? "#N/A" : F(po.Headloss, "0.00"));
-                Ro("Quality", "#N/A"); Ro("Status", po == null ? "#N/A" : p.Prop("Status") == "Closed" ? "Closed" : "Open");
+                Ro("Quality", Qual(s, po?.Quality)); Ro("Status", po == null ? "#N/A" : HydroResult.StatusText(po.Status));
             }
             return;
         }
@@ -237,11 +237,14 @@ internal sealed class EpaPropGrid
         double vel = po == null ? 0 : Math.Abs(po.Velocity);
         Ro("Flow", flow); Ro("Velocity", po == null ? "#N/A" : F(vel, "0.00"));
         Ro("Unit Headloss", po == null ? "#N/A" : F(p.Length > 0 ? Math.Abs(po.Headloss) / p.Length * 1000 : 0, "0.00"));
-        // 마찰 계수(Darcy f) = 손실 수두 · 지름 · 2g / (길이 · 유속²) — 어느 손실 공식이든 결과에서 되셈한다(EPANET 과 같다)
-        Ro("Friction Factor", po == null ? "#N/A" : F(vel > 1e-6 && p.Length > 0 ? Math.Abs(po.Headloss) * (p.DiaMm / 1000) * 2 * 9.80665 / (p.Length * vel * vel) : 0, "0.000"));
-        Ro("Reaction Rate", "#N/A"); Ro("Quality", "#N/A");
-        Ro("Status", po == null ? "#N/A" : p.Status == "Closed" ? "Closed" : "Open");
+        // 마찰 계수 · 반응률 · 상태는 엔진이 낸 값 그대로
+        Ro("Friction Factor", po == null ? "#N/A" : F(po.Friction, "0.000"));
+        Ro("Reaction Rate", po == null ? "#N/A" : F(po.Reaction, "0.00")); Ro("Quality", Qual(s, po?.Quality));
+        Ro("Status", po == null ? "#N/A" : HydroResult.StatusText(po.Status));
     }
+
+    /// <summary>수질 값 — 수질을 안 풀면(Quality 옵션의 Parameter 가 None) #N/A.</summary>
+    private static string Qual(EpaMode.State s, double? v) => v is double d && s.Res?.Out is { QualityKind: > 0 } ? F(d, "0.00") : "#N/A";
 
     internal static readonly string[] OptionPages = { "Hydraulics", "Quality", "Reactions", "Times", "Energy" };
 

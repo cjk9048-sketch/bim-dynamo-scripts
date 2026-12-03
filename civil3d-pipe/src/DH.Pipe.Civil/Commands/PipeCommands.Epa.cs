@@ -111,7 +111,8 @@ public sealed partial class PipeCommands
             });
         }
         Say(title + " — " + text.Replace("\n", " / "));
-        if (!PipeLog.Headless) System.Windows.MessageBox.Show(text, title);
+        if (PipeLog.Headless) return;
+        if (what == "status") EpaTextWindow.View(title, text); else System.Windows.MessageBox.Show(text, title);
     });
 
     /// <summary>Find — 이름으로 절점 · 관을 찾아 그 자리로 가고 브라우저에서 고른다.</summary>

@@ -315,9 +315,11 @@ internal static class EpaMode
         {
             "Elevation" => n.Elev,
             "Base Demand" => n.Kind == HydroNodeKind.Junction ? n.Demand * HydroOptions.PerLps(s.P.Hydro.FlowUnits) : 0,
+            "Initial Quality" => n.Props.TryGetValue("InitQual", out var iq) && double.TryParse(iq, NumberStyles.Float, CultureInfo.InvariantCulture, out double iqv) ? iqv : 0,
             "Demand" => o?.Demand,
             "Head" => o?.Head,
             "Pressure" => o?.Pressure,
+            "Quality" => o?.Quality,
             _ => null,
         };
     }
@@ -334,6 +336,11 @@ internal static class EpaMode
             "Flow" => o == null ? null : Math.Abs(o.Flow),
             "Velocity" => o == null ? null : Math.Abs(o.Velocity),
             "Unit Headloss" => o == null ? null : (p.Length > 0 ? Math.Abs(o.Headloss) / p.Length * 1000 : 0),
+            "Bulk Coeff." => double.TryParse(p.Prop("Kbulk"), NumberStyles.Float, CultureInfo.InvariantCulture, out double kb) ? kb : 0,
+            "Wall Coeff." => double.TryParse(p.Prop("Kwall"), NumberStyles.Float, CultureInfo.InvariantCulture, out double kw) ? kw : 0,
+            "Friction Factor" => o?.Friction,
+            "Reaction Rate" => o?.Reaction,
+            "Quality" => o?.Quality,
             _ => null,
         };
     }
@@ -722,7 +729,8 @@ internal static class EpaMode
             else if (s.Res.Warnings.Count > 0) { report.AddRange(s.Res.Warnings.Take(12)); s.Status = "Warning messages were generated. See Status Report for details."; }
             else s.Status = "Run was successful.";
         }
-        s.Report = s.Status + (report.Count > 0 ? "\n\n" + string.Join("\n", report) : "");
+        // Status Report = 우리 알림 + 엔진이 쓴 보고서 글(EPANET 의 Report › Status 와 같은 글)
+        s.Report = s.Status + (report.Count > 0 ? "\n\n" + string.Join("\n", report) : "") + (s.Res != null && s.Res.Report.Trim().Length > 0 ? "\n\n" + s.Res.Report.TrimEnd() : "");
         Draw(doc, s);
         PipeLog.Line("[EPANET] " + s.Status + (report.Count > 0 ? " — " + string.Join(" / ", report) : ""));
         return s.Status + (report.Count > 0 ? "\n\n" + string.Join("\n", report) : "");
@@ -1170,6 +1178,16 @@ internal static class EpaMode
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체로 가기 — " + ex.Message); }
+    }
+
+    /// <summary>시간 모의의 보고 시각을 옮긴다 — 그 시각의 값으로 색 · 값 글 · 속성 창을 다시.</summary>
+    internal static void SetPeriod(int period)
+    {
+        var s = Current;
+        if (s?.Res?.Out == null || !s.Res.Ok || period == s.Res.Period) return;
+        s.Res.Show(period);
+        s.DrawDirty = true;
+        if (!PipeLog.Headless) { _browser?.FillTime(); EpaProps.Refresh(); }
     }
 
     /// <summary>모형에서 그 객체 하나만 고른다(화면은 안 옮김) — 겹친 객체 사이에서 캐드의 «선택» 목록이 뜨지 않게 우리가 골라 준다.</summary>
