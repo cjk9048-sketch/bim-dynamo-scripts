@@ -1625,6 +1625,37 @@ public sealed class SelfTest
             using (var tr = db.TransactionManager.StartTransaction()) { foreach (ObjectId id in made) tr.GetObject(id, OpenMode.ForWrite).Erase(); tr.Commit(); }
         });
 
+        // 도면에서 가져온 관: 도면의 객체를 고치면 다음에 읽을 때 따라온다
+        Step("㉗ 도면 객체를 고치면 관망에 반영", () =>
+        {
+            string keep = PipeStore.GetText(db, "HYDRO");
+            ObjectId a, b;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var l1 = new Line(new Point3d(710000, 710000, 0), new Point3d(710100, 710000, 0)); a = ms.AppendEntity(l1); tr.AddNewlyCreatedDBObject(l1, true);
+                var l2 = new Line(new Point3d(710100, 710000, 0), new Point3d(710100, 710080, 0)); b = ms.AppendEntity(l2); tr.AddNewlyCreatedDBObject(l2, true);
+                tr.Commit();
+            }
+            var p = new HydroProject();
+            p.Pipes.AddRange(HydroOps.FromEntities(db, new[] { a, b }, 0));
+            p.Pipes[0].DiaMm = 200;
+            HydroOps.Save(db, p);
+            var same = HydroOps.Load(db);
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                ((Line)tr.GetObject(a, OpenMode.ForWrite)).EndPoint = new Point3d(710150, 710000, 0);
+                tr.GetObject(b, OpenMode.ForWrite).Erase();
+                tr.Commit();
+            }
+            var neo = HydroOps.Load(db);
+            Check("㉗ 안 고쳤으면 그대로 · 늘인 선은 늘어나고(구경 지킴) · 지운 선은 빠짐",
+                same.Pipes.Count == 2 && neo.Pipes.Count == 1 && Math.Abs(neo.Pipes[0].Length - 150) < 1e-6 && Math.Abs(neo.Pipes[0].DiaMm - 200) < 1e-9,
+                $"고치기 전 {same.Pipes.Count}개 · 뒤 {neo.Pipes.Count}개 · 길이 {(neo.Pipes.Count > 0 ? neo.Pipes[0].Length : 0):0.#}(150) · 구경 {(neo.Pipes.Count > 0 ? neo.Pipes[0].DiaMm : 0):0}(200)");
+            using (var tr = db.TransactionManager.StartTransaction()) { tr.GetObject(a, OpenMode.ForWrite).Erase(); tr.Commit(); }
+            PipeStore.SetText(db, "HYDRO", keep);
+        });
+
         Finish(dir);
     }
 

@@ -164,10 +164,81 @@ internal static class HydroOps
         try
         {
             string json = PipeStore.GetText(db, Key);
-            if (json.Length > 0) return JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject();
+            if (json.Length > 0)
+            {
+                var p = JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject();
+                try { int n = SyncFromDrawing(db, p); if (n > 0) Save(db, p); } catch (System.Exception ex) { PipeLog.Line("[관망] 도면 객체 다시 읽기 — " + ex.Message); }
+                return p;
+            }
         }
         catch (System.Exception ex) { PipeLog.Line("[관망] 저장된 자료 못 읽음 — " + ex.Message); }
         return new HydroProject();
+    }
+
+    internal const string SigKey = "SRC:sig";
+
+    /// <summary>도면 객체의 꼭짓점(평면) — 선 · 폴리선.</summary>
+    private static List<P2> EntityPts(Transaction tr, Entity ent)
+    {
+        var pts = new List<P2>();
+        switch (ent)
+        {
+            case Autodesk.AutoCAD.DatabaseServices.Polyline pl:
+                for (int i = 0; i < pl.NumberOfVertices; i++) { var q = pl.GetPoint2dAt(i); pts.Add(new P2(q.X, q.Y)); }
+                if (pl.Closed && pts.Count > 2) pts.Add(pts[0]);
+                break;
+            case Line ln: pts.Add(new P2(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new P2(ln.EndPoint.X, ln.EndPoint.Y)); break;
+            case Polyline3d p3: foreach (ObjectId vid in p3) if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v) pts.Add(new P2(v.Position.X, v.Position.Y)); break;
+            case Polyline2d p2: foreach (ObjectId vid in p2) if (tr.GetObject(vid, OpenMode.ForRead) is Vertex2d v) pts.Add(new P2(v.Position.X, v.Position.Y)); break;
+        }
+        return pts;
+    }
+
+    /// <summary>꼭짓점 모양의 지문(mm 까지) — 도면 객체가 바뀌었는지 견준다.</summary>
+    internal static string SigOf(List<P2> pts)
+    {
+        ulong h = 1469598103934665603UL;
+        void Mix(long v) { for (int i = 0; i < 8; i++) { h ^= (byte)(v >> (i * 8)); h *= 1099511628211UL; } }
+        foreach (var q in pts) { Mix((long)Math.Round(q.X * 1000)); Mix((long)Math.Round(q.Y * 1000)); }
+        return pts.Count.ToString(CultureInfo.InvariantCulture) + ":" + h.ToString("x", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// ★[JACK 1203 «관망해석 모드에서 나가서 도면에서 가져왔던 객체를 수정하고 다시 관망해석을 눌러도 변경된 게 반영이 안 됨»]
+    /// 도면에서 가져온 관(Source «DWG:핸들»)을 도면의 지금 모양과 견준다 — 가져올 때 적어 둔 지문과 다르면 그 객체의 관(보정으로 나뉜 조각 포함)을
+    /// 지금 모양의 관 하나로 바꾸고(구경 · 속성은 지킴), 객체가 지워졌으면 관도 뺀다. 안 바뀐 객체의 관(보정한 것 포함)은 그대로.
+    /// 돌려주는 값 = 바뀐 객체 수.
+    /// </summary>
+    internal static int SyncFromDrawing(Database db, HydroProject p)
+    {
+        var groups = p.Pipes.Where(q => q.Kind.Length == 0 && q.Source.StartsWith("DWG:", StringComparison.Ordinal)).GroupBy(q => q.Source).ToList();
+        if (groups.Count == 0) return 0;
+        int changed = 0, gone = 0;
+        using var tr = db.TransactionManager.StartOpenCloseTransaction();
+        foreach (var g in groups)
+        {
+            var list = g.ToList();
+            ObjectId id = ObjectId.Null;
+            try { id = CivilUtil.FromHandle(db, g.Key[4..]); } catch { }
+            Entity? ent = null;
+            try { if (!id.IsNull && !id.IsErased) ent = tr.GetObject(id, OpenMode.ForRead) as Entity; } catch { }
+            if (ent == null) { foreach (var q in list) p.Pipes.Remove(q); gone++; continue; }
+            var pts = EntityPts(tr, ent);
+            if (pts.Count < 2) continue;
+            string sig = SigOf(pts);
+            string old = list[0].Props.TryGetValue(SigKey, out string? sv) ? sv : "";
+            // 지문이 없던 것(전 판에서 가져온 것): 조각이 하나이고 모양이 그대로면 지문만 적는다 · 아니면(보정으로 달라졌을 수 있음) 지금 모양을 기준으로 적어 둔다
+            if (old.Length == 0) { foreach (var q in list) q.Props[SigKey] = sig; if (list.Count != 1 || SigOf(list[0].Pts) == sig) continue; old = "?"; }
+            if (old == sig) continue;
+            var keep = list[0];
+            int at = p.Pipes.IndexOf(keep);
+            foreach (var q in list.Skip(1)) p.Pipes.Remove(q);
+            keep.Pts = pts; keep.Props[SigKey] = sig; keep.Label = ent.Layer;
+            changed++;
+        }
+        tr.Commit();
+        if (changed + gone > 0) PipeLog.Line($"[관망] 도면 객체 다시 읽음 — 바뀐 것 {changed} · 지워진 것 {gone}");
+        return changed + gone;
     }
 
     internal static void Save(Database db, HydroProject p)
@@ -525,6 +596,7 @@ internal static class HydroOps
             }
             catch { }
             props["DBF:관재질"] = mat;
+            props[SigKey] = SigOf(pts);
             double dia = attr != null && attr.Dn >= 1 ? attr.Dn : odDia >= 1 ? odDia : m.Success ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : defaultDia;
             res.Add(new RawPipe { Pts = pts, DiaMm = dia, Source = "DWG:" + id.Handle, Label = layer, Props = props });
         }
