@@ -260,6 +260,42 @@ internal static class HydroOps
         return EpsgOf(cs);
     }
 
+    /// <summary>옛 원점(GRS80 · 북쪽 가산 500,000) → 같은 띠의 새 원점(600,000). 좌표가 북쪽으로 100 km 만 다르다. 없으면 0.</summary>
+    internal static int NewOriginOf(int epsg) => epsg switch { 5180 => 5185, 5181 => 5186, 5183 => 5187, 5184 => 5188, _ => 0 };
+
+    /// <summary>도면 좌표계의 이름(한국 Civil 3D 사전) — 새 원점 넷만 있다(옛 원점은 도면 좌표계로 적을 길이 없다).</summary>
+    internal static string CsCodeOf(int epsg) => epsg switch { 5185 => "KOREA_GRS80_125TM", 5186 => "KOREA_GRS80_127TM", 5187 => "KOREA_GRS80_129TM", 5188 => "KOREA_GRS80_131TM", _ => "" };
+
+    internal static string ReadCs(Database db)
+    {
+        try { return Autodesk.Gis.Map.CoordinateSystem.AcMapCoordsysCore.GetCoordinateSystem(db) ?? ""; } catch { return ""; }
+    }
+
+    /// <summary>
+    /// ★[JACK 1203 «도면에도 좌표계도 지정이 되어 있지 않아»] 도면에 좌표계가 없으면 관망의 원점으로 지정한다(새 원점일 때만 — 옛 원점은 이름이 없다).
+    /// 이미 다른 좌표계가 적혀 있으면 건드리지 않는다. 반환 = 알림 글.
+    /// </summary>
+    internal static string AssignCsIfMissing(Database db, int epsg)
+    {
+        string code = CsCodeOf(epsg);
+        string cur = ReadCs(db);
+        if (cur.Trim('.', ' ').Length > 0) return cur == code ? "" : $"도면 좌표계는 «{cur}» 그대로(관망의 원점 EPSG {epsg} 와 다를 수 있음)";
+        if (code.Length == 0) return $"도면 좌표계 못 적음 — 옛 원점(EPSG {epsg})은 도면 좌표계 이름이 없음 → [새 원점으로 옮기기]";
+        try { Autodesk.Gis.Map.CoordinateSystem.AcMapCoordsysCore.SetCoordinateSystem(code, db); return "도면 좌표계 지정 — " + code; }
+        catch (System.Exception ex) { return "도면 좌표계 지정 실패 — " + ex.Message; }
+    }
+
+    /// <summary>관망 자료 전체를 옮긴다(관 · 공급 점 · 먼저 찍은 절점 · 계량기 · 도로 · 이름표). 도면의 다른 객체는 안 옮긴다.</summary>
+    internal static void ShiftAll(HydroProject p, double dx, double dy)
+    {
+        foreach (var q in p.Pipes) for (int i = 0; i < q.Pts.Count; i++) q.Pts[i] = new P2(q.Pts[i].X + dx, q.Pts[i].Y + dy);
+        foreach (var q in p.Sources) q.At = new P2(q.At.X + dx, q.At.Y + dy);
+        for (int i = 0; i < p.Loose.Count; i++) p.Loose[i] = new P2(p.Loose[i].X + dx, p.Loose[i].Y + dy);
+        foreach (var q in p.Meters) q.At = new P2(q.At.X + dx, q.At.Y + dy);
+        foreach (var q in p.Roads) for (int i = 0; i < q.Pts.Count; i++) q.Pts[i] = new P2(q.Pts[i].X + dx, q.Pts[i].Y + dy);
+        p.Book.ShiftAll(dx, dy);
+    }
+
     /// <summary>원점을 바꾼다 — 받아 둔 등고선은 그 원점의 것이라 버린다.</summary>
     internal static void SetEpsg(Database db, HydroProject p, int epsg)
     {

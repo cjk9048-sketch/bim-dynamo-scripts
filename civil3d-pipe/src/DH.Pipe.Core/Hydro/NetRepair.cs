@@ -109,6 +109,13 @@ public sealed class NodeBook
         return true;
     }
 
+    /// <summary>모든 이름표를 한꺼번에 옮긴다(관망 전체를 옮길 때 — 이름이 따라간다).</summary>
+    public void ShiftAll(double dx, double dy)
+    {
+        foreach (var m in Marks) { m.X += dx; m.Y += dy; }
+        _cells = null;
+    }
+
     public int At(P2 p, double tol, HashSet<int>? taken = null)
     {
         if (_cells == null)

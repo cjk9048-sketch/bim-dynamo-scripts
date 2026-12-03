@@ -607,9 +607,26 @@ public sealed partial class PipeCommands
         if (Arg("epsg") is string code && int.TryParse(code, out int forced)) { changed = s.P.Epsg != forced; HydroOps.SetEpsg(doc.Database, s.P, forced); }
         else changed = EpaGlWindow.ShowIt(doc.Database, s.P, known);
         if (!changed) return;
+        string moved = "";
+        if (EpaGlWindow.ShiftAsked || Arg("shift") == "1")
+        {
+            // 옛 원점 → 같은 띠의 새 원점: 좌표가 북쪽으로 100 km 만 다르다
+            EpaGlWindow.ShiftAsked = false;
+            int to = HydroOps.NewOriginOf(s.P.Epsg);
+            if (to != 0)
+            {
+                HydroOps.ShiftAll(s.P, 0, 100000);
+                HydroOps.SetEpsg(doc.Database, s.P, to);
+                moved = " · 관망을 북쪽으로 100 km 옮김(새 원점 좌표)";
+                if (!PipeLog.Headless) try { doc.SendStringToExecute("'_.ZOOM _E ", true, false, true); } catch { }
+            }
+        }
+        // 도면에 좌표계가 없으면 관망의 원점으로 적어 둔다(새 원점일 때만 이름이 있다)
+        string csNote = HydroOps.AssignCsIfMissing(doc.Database, HydroOps.EpsgFor(doc.Database, s.P, out _));
         HydroOps.Save(doc.Database, s.P);
         EpaAgain(doc, s);
         int now = HydroOps.EpsgFor(doc.Database, s.P, out string note);
+        note += moved + (csNote.Length > 0 ? " · " + csNote : "");
         Say($"지반고 — 원점 EPSG {now}({note}) · GL 다시 읽음(표고를 직접 넣은 절점은 그대로)" + (s.Built!.Notes.Count > 0 ? " · " + string.Join(" · ", s.Built.Notes) : ""));
     });
 

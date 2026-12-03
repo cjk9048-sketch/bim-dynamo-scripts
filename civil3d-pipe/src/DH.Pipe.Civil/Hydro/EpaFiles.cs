@@ -115,6 +115,12 @@ internal static class EpaFiles
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[지반고] 원점 맞추기 — " + ex.Message); }
+        // 도면에 좌표계가 없으면 관망의 원점으로 적어 둔다(새 원점일 때만 이름이 있다 — 옛 원점이면 «GL 설정 › 새 원점으로 옮기기»를 알림)
+        if (!PipeLog.Headless)
+        {
+            string csNote = HydroOps.AssignCsIfMissing(doc.Database, HydroOps.EpsgFor(doc.Database, s.P, out _));
+            if (csNote.Length > 0) im.Notes.Add(csNote);
+        }
         HydroOps.Save(doc.Database, s.P);
         EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);
         return im.Notes;

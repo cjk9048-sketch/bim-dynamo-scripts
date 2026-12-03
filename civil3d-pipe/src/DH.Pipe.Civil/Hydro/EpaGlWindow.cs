@@ -19,14 +19,18 @@ internal sealed class EpaGlWindow : Window
     {
         if (PipeLog.Headless) return false;
         int before = p.Epsg;
+        ShiftAsked = false;
         var w = new EpaGlWindow(db, p, known);
-        if (AcadApp.ShowModalWindow(w) != true) return false;
+        if (AcadApp.ShowModalWindow(w) != true) { ShiftAsked = false; return false; }
+        if (ShiftAsked) { HydroOps.SetEpsg(db, p, w._pick); return true; }
         if (w._pick == before) return false;
         HydroOps.SetEpsg(db, p, w._pick);
         return true;
     }
 
     private int _pick;
+    /// <summary>[새 원점으로 옮기기]를 눌렀다 — 명령이 관망을 북쪽으로 100 km 옮기고 원점을 새 원점으로 바꾼다.</summary>
+    internal static bool ShiftAsked;
 
     private EpaGlWindow(Database db, HydroProject p, IReadOnlyList<(P2 At, double Z)> known)
     {
@@ -65,11 +69,30 @@ internal sealed class EpaGlWindow : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
         buttons.Children.Add(B("OK", () => DialogResult = true, def: true));
         buttons.Children.Add(B("Cancel", () => DialogResult = false, cancel: true));
+        // ★[JACK 1203 «위성지도랑 안 맞아 · 도면에도 좌표계가 지정이 안 돼 있어»] 옛 원점(북쪽 가산 500,000)은 도면 좌표계로 적을 이름이 없다
+        //   → 관망을 북쪽으로 100 km 옮겨 새 원점 좌표로 바꾸면 도면 좌표계를 적을 수 있고, 위성지도 · 서버 지형이 다 같은 자리를 본다.
+        string csNow = HydroOps.ReadCs(db);
+        var csLine = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = ink, Margin = new Thickness(0, 10, 0, 4),
+            Text = "도면 좌표계: " + (csNow.Trim('.', ' ').Length > 0 ? csNow : "없음") };
+        var shift = new Button { Content = "새 원점으로 옮기기", Width = 140, Height = 24, HorizontalAlignment = HorizontalAlignment.Left,
+            ToolTip = "관망 전체를 북쪽으로 100 km 옮겨 새 원점 좌표로 바꾸고, 도면 좌표계를 지정함 — 위성지도 · 서버 지형과 같은 자리를 보게 됨. 도면의 다른 객체는 안 옮김" };
+        void ShiftState() => shift.IsEnabled = HydroOps.NewOriginOf(_pick > 0 ? _pick : auto) != 0;
+        combo.SelectionChanged += (_, _) => ShiftState();
+        ShiftState();
+        shift.Click += (_, _) =>
+        {
+            if (System.Windows.MessageBox.Show("관망 전체(관 · 절점 · 배수지 · 계량기)를 북쪽으로 100 km 옮겨 새 원점 좌표로 바꿈.\n도면의 다른 객체(배경 그림 · 지형)는 안 옮김.\n계속?", "새 원점으로 옮기기", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+            if (_pick == 0) _pick = auto;
+            ShiftAsked = true;
+            DialogResult = true;
+        };
         var root = new StackPanel { Margin = new Thickness(12) };
         root.Children.Add(new TextBlock { Text = "도면 좌표의 원점", Foreground = ink });
         root.Children.Add(combo);
         root.Children.Add(state);
         root.Children.Add(guess);
+        root.Children.Add(csLine);
+        root.Children.Add(shift);
         root.Children.Add(buttons);
         Content = root;
     }

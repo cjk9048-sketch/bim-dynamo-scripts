@@ -41,6 +41,8 @@
     <Reference Include="AeccDbMgd"><HintPath>$(CivilDir)AeccDbMgd.dll</HintPath><Private>false</Private></Reference>
     <!-- Map 3D 객체 자료(Object Data) 읽기 — 기존 관망도 DWG 의 관경 · 재질 -->
     <Reference Include="ManagedMapApi"><HintPath>$(AcadDir)Map/ManagedMapApi.dll</HintPath><Private>false</Private></Reference>
+    <!-- 도면 좌표계 읽기 · 지정(MAPCSASSIGN 상당) — 관망의 좌표 원점을 맞춘 뒤 도면에도 적어 둔다 -->
+    <Reference Include="AcMapCoordsysCoreMgd"><HintPath>$(AcadDir)Map/AcMapCoordsysCoreMgd.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>
 
   <ItemGroup>
