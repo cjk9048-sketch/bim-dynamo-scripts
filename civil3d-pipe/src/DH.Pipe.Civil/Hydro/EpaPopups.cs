@@ -246,8 +246,8 @@ internal static class EpaInput
         bool link = tag.StartsWith("L:", StringComparison.Ordinal);
         EpaMenu.Show(new (string?, Action?)[]
         {
-            ("Copy", Soon("Copy — 속성 복사 · 붙여넣기는 3단계")),
-            ("Paste", Soon("Paste — 속성 복사 · 붙여넣기는 3단계")),
+            ("Copy", () => EpaExtras.Copy(tag)),
+            ("Paste", EpaExtras.CanPaste(s, tag) ? () => EpaExtras.Paste(tag) : null),
             ("Delete", () => EpaMode.Send("DHEPADEL", new() { ["tag"] = tag })),
             ("Reverse", link ? () => EpaMode.Send("DHEPAREVERSE", new() { ["tag"] = tag }) : null),
             (null, null),

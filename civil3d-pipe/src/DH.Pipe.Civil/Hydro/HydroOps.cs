@@ -55,6 +55,8 @@ internal sealed class HydroProject
     public HydroNames Names { get; set; } = new();
     /// <summary>EPANET 의 Defaults(새 객체의 처음 값) · Project Summary 의 제목 · 메모.</summary>
     public EpaDefaults Defaults { get; set; } = new();
+    /// <summary>측정값 파일(값 종류 → 파일 자리) — EPANET 의 Calibration Data.</summary>
+    public Dictionary<string, string> Calib { get; set; } = new();
     public string Title { get; set; } = "";
     public string Notes { get; set; } = "";
     /// <summary>보이는 이름(ID)의 관 → 저장된 관(나뉜 토막이면 그 뿌리). 신설 노선의 관이면 null.</summary>

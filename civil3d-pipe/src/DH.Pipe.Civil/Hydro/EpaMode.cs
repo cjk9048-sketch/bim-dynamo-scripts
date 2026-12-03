@@ -964,14 +964,14 @@ internal static class EpaMode
         rows.Items.Add(Menu("Project",
             ("Summary...", new Act(EpaDialogs.Summary)),
             ("Defaults...", new Act(EpaDialogs.Defaults)),
-            ("Calibration Data...", Soon("Calibration Data — 5단계에서")),
+            ("Calibration Data...", new Act(EpaExtras.CalibrationData)),
             (null, null),
             ("Analysis Options...", C("DHEPAOPT")),
             ("Run Analysis", C("DHEPARUN"))));
         rows.Items.Add(Menu("Report",
             ("Status", C("DHEPAINFO", new() { ["what"] = "status" })),
             ("Energy", new Act(EpaReports.Energy)),
-            ("Calibration", Soon("Calibration Report — 5단계에서")),
+            ("Calibration", new Act(EpaExtras.CalibrationReport)),
             ("Reaction", Soon("Reaction Report — 5단계에서")),
             ("Full...", new Act(EpaReports.Full)),
             (null, null),
@@ -983,9 +983,9 @@ internal static class EpaMode
             ("Arrange", Soon("Arrange — 창은 캐드가 관리함")),
             ("Close All", Soon("Close All — 창은 캐드가 관리함"))));
         rows.Items.Add(Menu("Help",
-            ("Help Topics", Soon("Help Topics — EPANET 2.2 사용 설명서(참고자료)의 내용과 같음")),
+            ("Help Topics", new Act(EpaExtras.Help)),
             ("Units", C("DHEPAINFO", new() { ["what"] = "units" })),
-            ("Tutorial", Soon("Tutorial — 준비 중")),
+            ("Tutorial", new Act(EpaExtras.Help)),
             (null, null),
             ("About...", C("DHPIPEABOUT"))));
         rows.Items.Add(new RibbonRowBreak());

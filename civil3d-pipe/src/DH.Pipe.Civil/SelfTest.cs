@@ -1426,6 +1426,15 @@ public sealed class SelfTest
             var en = st.Res?.Out?.Energy;
             Check("㉒ 표 · 전체 보고서 · 펌프 에너지", Math.Abs(pr0 - (1004.35 - 710) * 0.3048) < 0.05 && full.Contains("Node Results at 0:00 Hrs") && full.Contains("Link Results at 24:00 Hrs") && en != null && en.Count == 1 && en[0].Utilization > 10 && en[0].AvgKw > 1,
                 $"절점 10 압력 {pr0:0.000} m · 보고서 {full.Length:N0}자 · 펌프 가동률 {(en != null && en.Count > 0 ? en[0].Utilization : 0):0.0} % · 평균 {(en != null && en.Count > 0 ? en[0].AvgKw : 0):0.0} kW");
+            // 수질(염소): 처음 농도 0.5 mg/L · 배수지의 공급 농도 1.0 mg/L — 펌프가 도는 동안 절점 10 은 1.0 에 가까워진다
+            var oq = st.Res?.Out;
+            double q0 = EpaReports.NodeAt(st, j10, "Quality", 0) ?? double.NaN, qMax = double.NaN;
+            if (oq != null) { qMax = 0; for (int t = 0; t < oq.Periods; t++) qMax = Math.Max(qMax, EpaReports.NodeAt(st, j10, "Quality", t) ?? 0); }
+            Check("㉒ 수질(염소) — 처음 0.5 mg/L · 공급 1.0 mg/L", oq != null && oq.QualityKind == 1 && Math.Abs(q0 - 0.5) < 0.01 && qMax > 0.9 && qMax < 1.01, $"수질 종류 {oq?.QualityKind} · 절점 10: 0 시 {q0:0.00} · 최대 {qMax:0.00} mg/L");
+            // 측정값 견주기: 절점 10 의 0 시 압력을 «측정값»으로 넣으면 오차 0 · 다른 값이면 그만큼
+            var obs = EpaExtras.ReadCalib("10  0  " + pr0.ToString("0.000", System.Globalization.CultureInfo.InvariantCulture) + "\n    12:00  50\n; 메모 줄\n");
+            string calib = oq != null ? EpaExtras.CalibText(st, "Pressure", obs) : "";
+            Check("㉒ 측정값 견주기(Calibration)", obs.Count == 2 && obs[1].Time == 12 * 3600 && calib.Contains("Network") && calib.Contains("Correlation"), $"측정 {obs.Count}줄 · {calib.Split('\n').FirstOrDefault(l => l.Contains("Network"))?.Trim()}");
             Check("㉒ 시간을 옮기면 그 시각의 값(탱크 수위가 변함)", st.Res?.Period == 12 && Math.Abs(hTankB - hTank) > 0.5 && !double.IsNaN(h10b), $"12 시: 절점 10 수두 {h10b:0.000} · 탱크 {hTankB:0.000}(0 시 {hTank:0.000})");
             EpaFiles.Clear(st); HydroOps.Save(db, st.P);
             EpaMode.Off(doc);

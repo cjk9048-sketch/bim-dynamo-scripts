@@ -205,7 +205,7 @@ internal static class EpaReports
         var s = EpaMode.Current;
         if (!Ready(s)) return;
         var o = s!.Res!.Out!;
-        var type = Combo(new[] { "Time Series", "Profile Plot", "Frequency Plot", "System Flow" });
+        var type = Combo(new[] { "Time Series", "Profile Plot", "Frequency Plot", "System Flow", "Contour Plot" });
         var obj = Combo(new[] { "Nodes", "Links" });
         var param = Combo(NodeSeries, "Pressure");
         var time = Combo(Times(s), Clock(s, s.Res.Period));
@@ -215,14 +215,15 @@ internal static class EpaReports
         if (sel.Length > 2 && (sel.StartsWith("N:", StringComparison.Ordinal) || sel.StartsWith("L:", StringComparison.Ordinal))) items.Text = sel[2..];
         void Sync()
         {
-            bool node = obj.SelectedIndex == 0 || type.SelectedIndex == 1;
+            bool node = obj.SelectedIndex == 0 || type.SelectedIndex is 1 or 4;
             if (type.SelectedIndex == 1) obj.SelectedIndex = 0;
             var want = type.SelectedIndex == 0 ? (node ? NodeSeries : LinkSeries.Where(c => c != "Status").ToArray()) : node ? NodeCols : LinkCols.Where(c => c != "Status").ToArray();
             string keep = param.SelectedItem as string ?? "";
             param.Items.Clear(); foreach (string c in want) param.Items.Add(c);
             param.SelectedItem = keep; if (param.SelectedIndex < 0) param.SelectedIndex = Math.Min(param.Items.Count - 1, node ? 2 : 0);
+            if (type.SelectedIndex == 4) obj.SelectedIndex = 0;
             obj.IsEnabled = type.SelectedIndex is 0 or 2; param.IsEnabled = type.SelectedIndex != 3;
-            time.IsEnabled = type.SelectedIndex is 1 or 2; items.IsEnabled = type.SelectedIndex is 0 or 1;
+            time.IsEnabled = type.SelectedIndex is 1 or 2 or 4; items.IsEnabled = type.SelectedIndex is 0 or 1;
         }
         type.SelectionChanged += (_, _) => Sync(); obj.SelectionChanged += (_, _) => Sync();
         Sync();
@@ -236,6 +237,7 @@ internal static class EpaReports
         string col = param.SelectedItem as string ?? "";
         int period = Math.Max(0, time.SelectedIndex);
         var ids = items.Text.Replace("\r", "").Split(new[] { '\n', ',', ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+        if (type.SelectedIndex == 4) { EpaExtras.Contour(s, col, period); return; }
         var chart = new EpaChart();
         string unit = Unit(s, col);
         string yTitle = col + (unit.Length > 0 ? " (" + unit + ")" : "");
