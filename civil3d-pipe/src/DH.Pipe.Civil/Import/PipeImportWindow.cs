@@ -246,6 +246,7 @@ internal sealed class PipeImportWindow : Window
         var top = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         top.Children.Add(B("SHP 가져오기", "관로 선 SHP 를 불러옴 — 속성 표와 구경별 색 그림이 뜸", LoadShp, true));
         top.Children.Add(B("기존관 고르기", "모형에서 관 객체 하나를 누르면 그 레이어의 모든 선 · 폴리선이 잡힘", PickLayer, true));
+        top.Children.Add(B("해석한 관 가져오기", "관망해석(EPANET)에서 «평면도로 관로 보내기»로 보낸 관을 바로 불러옴 — 구경 · 해석 결과가 객체 자료(OD)에 들어 있음", LoadSent, true));
         var l1 = PipeUi.Lab("구경 칸"); l1.Margin = new Thickness(14, 0, 5, 6); top.Children.Add(l1); top.Children.Add(_diaCol);
         top.Children.Add(PipeUi.Lab("재질 칸")); top.Children.Add(_matCol);
         _diaCol.ToolTip = "구경으로 쓸 열 — 구경 · 관경 · 관구경 이름의 열은 저절로 잡힘";
@@ -380,18 +381,42 @@ internal sealed class PipeImportWindow : Window
         Loaded2($"{_source} — 관 {_rows.Count:N0}개 · 속성 칸 {_cols.Count}개");
     }
 
-    private void PickLayer()
+    private void PickLayer() => LoadLayer(null);
+
+    private const string SentLayer = "EPANET-Pipes";
+
+    /// <summary>
+    /// ★[JACK 1203 «관망해석에서 노선을 정하고 평면으로 보내 설계»] 관망해석(EPANET)에서 «평면도로 보낸 관»을 바로 불러온다 — 누를 것 없이 그 레이어(EPANET-Pipes) 전부.
+    /// </summary>
+    private void LoadSent()
+    {
+        bool has;
+        using (var tr0 = _doc.Database.TransactionManager.StartTransaction())
+        {
+            has = ((LayerTable)tr0.GetObject(_doc.Database.LayerTableId, OpenMode.ForRead)).Has(SentLayer);
+            tr0.Commit();
+        }
+        if (!has) { Say("관망해석에서 보낸 관 없음 → 관망해석(EPANET)에서 관을 고르고 «평면도로 관로 보내기»", true); return; }
+        LoadLayer(SentLayer);
+    }
+
+    private void LoadLayer(string? fixedLayer)
     {
         var db = _doc.Database;
-        string layer;
+        string layer = fixedLayer ?? "";
         var ids = new List<ObjectId>();
-        using (_doc.Editor.StartUserInteraction(this))
+        if (fixedLayer == null)
+            using (_doc.Editor.StartUserInteraction(this))
+            {
+                var peo = new PromptEntityOptions("\n기존 관 객체 하나 누르기(그 레이어의 모든 선 · 폴리선이 잡힘): ");
+                var per = _doc.Editor.GetEntity(peo);
+                if (per.Status != PromptStatus.OK) return;
+                using var trL = db.TransactionManager.StartTransaction();
+                layer = ((Entity)trL.GetObject(per.ObjectId, OpenMode.ForRead)).Layer;
+                trL.Commit();
+            }
         {
-            var peo = new PromptEntityOptions("\n기존 관 객체 하나 누르기(그 레이어의 모든 선 · 폴리선이 잡힘): ");
-            var per = _doc.Editor.GetEntity(peo);
-            if (per.Status != PromptStatus.OK) return;
             using var tr = db.TransactionManager.StartTransaction();
-            layer = ((Entity)tr.GetObject(per.ObjectId, OpenMode.ForRead)).Layer;
             var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
             foreach (ObjectId id in ms)
             {
