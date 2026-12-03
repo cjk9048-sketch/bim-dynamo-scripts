@@ -60,8 +60,52 @@ public sealed partial class PipeCommands
         var log = new StringBuilder();
         var made = new List<string>();
         string pipeName = "", snapAll = "";
+        // ★[JACK 1203 스샷 «한 객체만 노선이 되어 다시 만들었더니 전체가 만들어졌는데 측점들이 이상해»] 같은 선 위에 노선이 두 번 생겨 측점 · 굽은 점 표식이 포개졌다
+        //   → 새로 만들 선 위에 통째로 얹혀 있는 옛 노선은 먼저 지운다(종단을 이미 만든 노선은 설계가 들어 있으므로 남기고 알린다).
+        List<Point2d> PathOf(ObjectId id)
+        {
+            var pts = new List<Point2d>();
+            try
+            {
+                using var trP = db.TransactionManager.StartTransaction();
+                switch (trP.GetObject(id, OpenMode.ForRead))
+                {
+                    case Polyline pl: for (int i = 0; i < pl.NumberOfVertices; i++) pts.Add(pl.GetPoint2dAt(i)); break;
+                    case Line ln: pts.Add(new Point2d(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new Point2d(ln.EndPoint.X, ln.EndPoint.Y)); break;
+                }
+                trP.Commit();
+            }
+            catch { }
+            return pts;
+        }
+        static double Off(Point2d q, List<Point2d> path)
+        {
+            double best = double.MaxValue;
+            for (int i = 0; i + 1 < path.Count; i++)
+            {
+                var a = path[i]; var b = path[i + 1];
+                double dx = b.X - a.X, dy = b.Y - a.Y, l2 = dx * dx + dy * dy;
+                double t = l2 < 1e-12 ? 0 : Math.Clamp(((q.X - a.X) * dx + (q.Y - a.Y) * dy) / l2, 0, 1);
+                best = Math.Min(best, Math.Sqrt(Math.Pow(q.X - a.X - t * dx, 2) + Math.Pow(q.Y - a.Y - t * dy, 2)));
+            }
+            return best;
+        }
         foreach (var chain in chains)
         {
+            var path = PathOf(chain.Id);
+            if (path.Count >= 2)
+                foreach (var old in PipeStore.All(db))
+                {
+                    try
+                    {
+                        var ov = PlanOps.Vertices(db, old);
+                        if (ov.Count < 2 || !ov.All(q => Off(new Point2d(q.X, q.Y), path) <= 0.5)) continue;
+                        if (old.PipeProfileHandle.Length > 0) { log.AppendLine($"같은 선 위의 노선 «{old.Name}»(종단 있음)은 남김 → 필요 없으면 [이 노선 지우기]"); continue; }
+                        PlanOps.DeleteRoute(doc, old);
+                        log.AppendLine($"같은 선 위의 옛 노선 «{old.Name}» 지움");
+                    }
+                    catch (System.Exception ex) { PipeLog.Line("[노선] 겹친 옛 노선 확인 — " + ex.Message); }
+                }
             var route = Ops.CreateRoute(doc, chain.Id, surf, name, log);
             try { Ops.DrawMarks(doc, route); } catch { }        // 측점 눈금 · 이름
             // 고른 선에 속성(구경 · 관재질)이 있으면 그 값으로 — 없으면 창 · 명령줄의 값

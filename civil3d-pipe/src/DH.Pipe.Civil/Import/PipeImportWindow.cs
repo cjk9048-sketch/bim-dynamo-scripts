@@ -315,7 +315,7 @@ internal sealed class PipeImportWindow : Window
         root.Children.Add(mid);
 
         _apply = PipeUi.Btn("속성 저장", "표의 값을 도면의 객체에 넣음 — 구경 · 관재질 · 연장 + 모든 열을 위에 적은 이름의 객체 자료(OD) 표로(SHP 는 도면에 선으로 그려 넣음)", () => Safe(() => Apply(false)), primary: true);
-        var routes = PipeUi.Btn("노선으로 만들기", "속성을 저장하고, 고른 줄(없으면 전부)의 관을 실시설계 노선으로 — 맞닿은 선은 한 노선으로 이음", () => Safe(() => Apply(true)));
+        var routes = PipeUi.Btn("노선으로 만들기", "속성을 저장하고 관 전부를 실시설계 노선으로(줄을 둘 이상 골랐으면 그 줄들만) — 맞닿은 선은 한 노선으로 이음", () => Safe(() => Apply(true)));
         var close = PipeUi.Btn("닫기", "창 닫기", Close);
         PipeUi.Shell(this, "노선 가져오기", "SHP 또는 도면의 기존 관 → 표에서 바로 고치기 → 저장(객체 자료 OD)", root, _state, routes, _apply, close);
         try { System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(7), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false }); } catch { }
@@ -700,7 +700,10 @@ internal sealed class PipeImportWindow : Window
         int none = _rows.Count(r => r.Dia < 1);
         Say($"{n:N0}개 객체에 속성(구경 · 관재질 · 연장) 넣음" + odNote + (none > 0 ? $" · 구경 없음 {none:N0}개" : ""), none > 0);
         if (!toRoutes) return;
+        // ★[JACK 1203 «구경만 쳐 넣고 노선 만들기를 눌렀는데 한 객체만 노선이 되더라»] 칸을 고치느라 줄 하나가 골라져 있어 그 줄만 만들어졌다
+        //   → 줄을 둘 이상 골랐을 때만 그 줄들 · 아니면 전부(표는 늘 칸 하나가 골라져 있다)
         var sel = Selected();
+        if (sel.Count < 2) sel.Clear();
         foreach (var r in _rows) if ((sel.Count == 0 || sel.Contains(r.No)) && !r.Id.IsNull) ToRoutes.Add(r.Id);
         if (ToRoutes.Count > 60 && MessageBox.Show(this, $"관 {ToRoutes.Count:N0}개를 노선으로 만듭니다(맞닿은 선은 이어서). 많으면 오래 걸립니다. 계속할까요?", "노선으로 만들기", MessageBoxButton.OKCancel) != MessageBoxResult.OK) { ToRoutes.Clear(); return; }
         Close();
