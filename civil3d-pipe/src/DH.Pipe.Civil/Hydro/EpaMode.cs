@@ -64,6 +64,7 @@ internal static class EpaMode
         public bool Reverted;
         /// <summary>사용자가 그립으로 고친 관(이름표) — 가운데 꺾인 점을 고친 것이면 받아들인다(EPANET 의 Vertices).</summary>
         public HashSet<string> LinkTouched = new();
+        public HashSet<string> Erased = new();      // 캐드의 지우기(Delete 키 · ERASE)로 지운 관망 객체의 이름표
         /// <summary>우리가 그리는 중(이때의 객체 변화는 사용자가 끈 것이 아니다).</summary>
         public bool Drawing;
         public Dictionary<ObjectId, string> TagOf = new();
@@ -139,13 +140,13 @@ internal static class EpaMode
             {
                 _drawWatched.Add(doc);
                 doc.CommandWillStart += OnCmdStart; doc.CommandEnded += OnCmdEnd; doc.CommandCancelled += OnCmdEnd;
-                doc.Database.ObjectAppended += OnAppended; doc.Database.ObjectModified += OnModified;
+                doc.Database.ObjectAppended += OnAppended; doc.Database.ObjectModified += OnModified; doc.Database.ObjectErased += OnErased;
             }
             else
             {
                 _drawWatched.Remove(doc);
                 doc.CommandWillStart -= OnCmdStart; doc.CommandEnded -= OnCmdEnd; doc.CommandCancelled -= OnCmdEnd;
-                doc.Database.ObjectAppended -= OnAppended; doc.Database.ObjectModified -= OnModified;
+                doc.Database.ObjectAppended -= OnAppended; doc.Database.ObjectModified -= OnModified; doc.Database.ObjectErased -= OnErased;
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 그린 선 지켜보기 — " + ex.Message); }
@@ -158,7 +159,13 @@ internal static class EpaMode
         if (Of(sender as Document) is not { } s) return;
         bool drew = DrawCmds.Contains(s.Cmd);
         s.Cmd = "";
-        if (drew && s.NewEnts.Count > 0) Send("DHEPATAKE");
+        if (s.Erased.Count > 0)
+        {
+            string many = string.Join(((char)31).ToString(), s.Erased);
+            s.Erased.Clear();
+            Send("DHEPADEL", new Dictionary<string, string> { ["tags"] = many, ["yes"] = "1" });
+        }
+        else if (drew && s.NewEnts.Count > 0) Send("DHEPATAKE");
         else if (s.Moved.Count > 0 || s.Reverted) Send("DHEPAMOVE");
     }
 
@@ -191,6 +198,26 @@ internal static class EpaMode
                     for (int k = 0; same && k < pts.Count; k++) { var v = lp.GetPoint2dAt(k); if (Math.Abs(v.X - pts[k].X) > 1e-4 || Math.Abs(v.Y - pts[k].Y) > 1e-4) same = false; }
                     if (!same) s.Reverted = true;
                 }
+                return;
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// ★[JACK 1203 «객체를 삭제하고 런하니깐 다시 생겨»] 캐드의 지우기(Delete 키 · ERASE)는 «그림»만 지워서 다시 그릴 때 되살아났다
+    /// → 지운 객체의 이름표를 적어 두었다가 명령이 끝나면 관망 자료에서도 지운다(되돌리기 · 우리 명령이 지우는 것은 빼고).
+    /// </summary>
+    private static void OnErased(object? sender, ObjectErasedEventArgs e)
+    {
+        try
+        {
+            if (!e.Erased || e.DBObject == null) return;
+            foreach (var (doc, s) in _on)
+            {
+                if (sender is not Database sdb || doc.Database.UnmanagedObject != sdb.UnmanagedObject) continue;
+                if (s.Drawing || !s.Cmd.Equals("ERASE", StringComparison.OrdinalIgnoreCase)) return;
+                if (s.TagOf.TryGetValue(e.DBObject.ObjectId, out string? tag)) s.Erased.Add(tag);
                 return;
             }
         }

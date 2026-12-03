@@ -112,14 +112,41 @@ internal static class EpaDiagnose
             if (w.Contains("EPANET 1 ")) list.Add(new Issue(1, "계산이 끝까지 맞춰지지 않음(불균형)", "정한 횟수(Maximum Trials) 안에 유량 · 수두가 서로 맞지 않음.", "Options › Hydraulics 의 Maximum Trials 를 늘리거나 Accuracy 를 느슨하게", ""));
             else if (w.Contains("EPANET 2 ")) list.Add(new Issue(1, "계산이 불안정할 수 있음", "밸브 · 펌프의 상태가 계산마다 오락가락함.", "밸브 설정 · 체크밸브 · 펌프 곡선을 확인(Options 의 CHECKFREQ · DAMPLIMIT)", ""));
             else if (w.Contains("EPANET 3 ") && s.Built.Cut.Count == 0) list.Add(new Issue(1, "물이 닿지 않는 절점이 있음", "닫힌 관 · 밸브 · 펌프 때문에 수요가 있는 절점이 공급에서 끊김.", "닫힌 관(Initial Status = Closed) · 밸브 상태 · 제어를 확인", ""));
-            else if (w.StartsWith("EPANET 4 ", StringComparison.Ordinal) && !list.Any(i => i.Title.StartsWith("펌프", StringComparison.Ordinal))) list.Add(new Issue(1, "펌프가 필요한 유량 · 양정을 못 냄", "펌프 곡선의 범위를 벗어나 돌고 있음.", "펌프 곡선 · 수요 · 토출 쪽 수두를 확인", ""));
-            else if (w.StartsWith("EPANET 5 ", StringComparison.Ordinal) && !list.Any(i => i.Title.StartsWith("밸브", StringComparison.Ordinal))) list.Add(new Issue(1, "밸브가 설정을 못 맞춤", "밸브를 다 열어도 설정한 유량 · 압력에 못 미침.", "밸브의 Setting · 앞쪽 수두를 확인", ""));
+            else if (w.StartsWith("EPANET 4 ", StringComparison.Ordinal) && !list.Any(i => i.Title.StartsWith("펌프", StringComparison.Ordinal)))
+            {
+                // ★[JACK 1203 «멘트를 누르면 그 지점의 객체나 설정 창을»] 어느 펌프인지 엔진 보고서에서 찾는다 — 못 찾으면 관망의 펌프 전부를 한 줄씩
+                var ids = Named(s.Report, "Pump");
+                if (ids.Count == 0) ids = net.Pipes.Where(p => p.Kind == "Pump").Select(p => p.Id).ToList();
+                foreach (string id in ids.Take(10)) list.Add(new Issue(1, $"펌프 {id} — 필요한 유량 · 양정을 못 냄", "펌프 곡선의 범위를 벗어나 돌고 있음.", "펌프 곡선 · 수요 · 토출 쪽 수두를 확인", "L:" + id));
+                if (ids.Count == 0) list.Add(new Issue(1, "펌프가 필요한 유량 · 양정을 못 냄", "펌프 곡선의 범위를 벗어나 돌고 있음.", "펌프 곡선 · 수요 · 토출 쪽 수두를 확인", ""));
+            }
+            else if (w.StartsWith("EPANET 5 ", StringComparison.Ordinal) && !list.Any(i => i.Title.StartsWith("밸브", StringComparison.Ordinal)))
+            {
+                var ids = Named(s.Report, "PRV").Concat(Named(s.Report, "PSV")).Concat(Named(s.Report, "FCV")).Concat(Named(s.Report, "Valve")).Distinct().ToList();
+                if (ids.Count == 0) ids = net.Pipes.Where(p => p.Kind == "Valve").Select(p => p.Id).ToList();
+                foreach (string id in ids.Take(10)) list.Add(new Issue(1, $"밸브 {id} — 설정을 못 맞춤", "밸브를 다 열어도 설정한 유량 · 압력에 못 미침.", "밸브의 Setting · 앞쪽 수두를 확인", "L:" + id));
+                if (ids.Count == 0) list.Add(new Issue(1, "밸브가 설정을 못 맞춤", "밸브를 다 열어도 설정한 유량 · 압력에 못 미침.", "밸브의 Setting · 앞쪽 수두를 확인", ""));
+            }
             else if (w.StartsWith("EPANET 6 ", StringComparison.Ordinal) && neg.Count == 0) list.Add(new Issue(1, "압력이 음수인 절점이 있음", "물을 보낼 수두가 모자란 곳이 있음.", "View › Query 에서 «Pressure · Below · 0»으로 찾을 것", ""));
             else if (!w.StartsWith("EPANET ", StringComparison.Ordinal)) list.Add(new Issue(2, w, "", "", ""));
         }
         // ── 관망을 만들 때의 알림(참고)
         foreach (string n in s.Built.Notes) if (!list.Any(i => i.Title == n)) list.Add(new Issue(2, n, "", "", ""));
         return list;
+    }
+
+    /// <summary>엔진 보고서의 «WARNING: Pump 9 open but …» 줄에서 그 종류의 이름들.</summary>
+    private static List<string> Named(string report, string kind)
+    {
+        var ids = new List<string>();
+        foreach (string line in (report ?? "").Split((char)10))
+        {
+            int k = line.IndexOf("WARNING: " + kind + " ", StringComparison.OrdinalIgnoreCase);
+            if (k < 0) continue;
+            var t = line[(k + 10 + kind.Length)..].Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (t.Length > 1 && !ids.Contains(t[0])) ids.Add(t[0]);
+        }
+        return ids;
     }
 
     private static string Why(string text) =>
@@ -181,7 +208,15 @@ internal static class EpaDiagnose
                 DockPanel.SetDock(go, Dock.Right); row.Children.Add(go);
             }
             row.Children.Add(text);
-            list.Children.Add(new Border { Child = row, Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(0xD8, 0xDC, 0xE0)), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 6), Padding = new Thickness(0, 6, 0, 6) });
+            var card = new Border { Child = row, Background = Brushes.White, BorderBrush = new SolidColorBrush(Color.FromRgb(0xD8, 0xDC, 0xE0)), BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 0, 6), Padding = new Thickness(0, 6, 0, 6) };
+            if (it.Tag.Length > 0)
+            {
+                // 줄 어디를 눌러도 그 객체로 가서 속성 창을 연다
+                string ctag = it.Tag;
+                card.Cursor = System.Windows.Input.Cursors.Hand; card.ToolTip = "누르면 그 객체로 가서 속성 창을 엶";
+                card.MouseLeftButtonUp += (_, _) => Locate(ctag);
+            }
+            list.Children.Add(card);
         }
         string head = failed ? "해석을 못 했습니다 — 아래를 고친 뒤 다시 Run" : warn == 0 ? "해석이 끝났습니다 — 알릴 것 없음" : $"해석은 끝났습니다 — 확인할 것 {warn}가지";
         var headText = new TextBlock { Text = head, FontSize = 14, FontWeight = FontWeights.SemiBold, Foreground = failed ? Mark(0) : warn > 0 ? Mark(1) : ink, Margin = new Thickness(0, 0, 0, 4) };

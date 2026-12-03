@@ -791,6 +791,7 @@ public sealed partial class PipeCommands
         if (Epa(doc) is not { } s) return;
         var tags = new List<string>();
         if (Arg("tag") is string one) tags.Add(one);
+        else if (Arg("tags") is string many) tags.AddRange(many.Split((char)31).Where(t => t.Length > 2));      // 캐드의 지우기로 지운 것들(EpaMode.OnErased)
         else
         {
             var r = doc.Editor.SelectImplied();

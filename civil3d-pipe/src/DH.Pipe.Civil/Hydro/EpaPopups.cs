@@ -159,11 +159,13 @@ internal static class EpaInput
             // 화면 점 → 도면 좌표 계산은 «돌리지 않은 평면 보기»에서만 맞는다 — 궤도 보기 · 돌린 화면에서는 캐드가 하던 대로 둔다
             try
             {
-                var dir = (Autodesk.AutoCAD.Geometry.Vector3d)AcadApp.GetSystemVariable("VIEWDIR");
-                if (Math.Abs(dir.X) > 1e-6 * Math.Abs(dir.Z) || Math.Abs(dir.Y) > 1e-6 * Math.Abs(dir.Z) || dir.Z <= 0) return;
+                // ★[JACK 1203 «오른쪽 버튼이 안 돼»] VIEWDIR 은 «점» 꼴로 온다 — 벡터로 바꾸다 실패해 늘 여기서 빠져나갔다(v0.44.0 의 잘못)
+                var dir = (Autodesk.AutoCAD.Geometry.Point3d)AcadApp.GetSystemVariable("VIEWDIR");
+                if (dir.Z > 0 && (Math.Abs(dir.X) > 1e-6 * dir.Z || Math.Abs(dir.Y) > 1e-6 * dir.Z)) return;
+                if (dir.Z < 0) return;
                 if (Math.Abs(Convert.ToDouble(AcadApp.GetSystemVariable("VIEWTWIST"), System.Globalization.CultureInfo.InvariantCulture)) > 1e-6) return;
             }
-            catch { return; }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET] 화면 방향 읽기 — " + ex.Message); }      // 못 읽으면 평면으로 보고 계속한다
             if (Convert.ToInt32(AcadApp.GetSystemVariable("TILEMODE")) != 1) return;
             IntPtr hwnd = e.Message.hwnd, dw = doc.Window.Handle;
             if (hwnd != dw && !IsChild(dw, hwnd)) return;
