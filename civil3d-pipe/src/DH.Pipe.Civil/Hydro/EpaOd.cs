@@ -56,7 +56,7 @@ internal static class EpaOd
             s.LooseRes.TryGetValue(id, out var free);
             bool res = n?.Kind == HydroNodeKind.Reservoir || free != null;
             var ed = s.P.Edits.Node(id);
-            v[0] = res ? "Reservoir" : "Junction"; v[1] = id; v[FDesc] = ed?.Description ?? ""; v[FTag] = ed?.Tag ?? "";
+            v[0] = res ? (n?.Tank == true || free?.Tank == true ? "Tank" : "Reservoir") : "Junction"; v[1] = id; v[FDesc] = ed?.Description ?? ""; v[FTag] = ed?.Tag ?? "";
             HydroResult.NodeOut? o = null;
             if (ok) s.Res!.Nodes.TryGetValue(id, out o);
             if (res) v[FHead] = F(n?.Head ?? free?.Head ?? 0);

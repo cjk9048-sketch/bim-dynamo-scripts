@@ -28,8 +28,6 @@ internal sealed class EpaPropGrid
     private TextBlock _title => Title;
     private string _sel = "";
     internal string Sel => _sel;
-    /// <summary>값을 고쳤다 — 객체 자료(OD)의 같은 객체도 다시 적게 한다.</summary>
-    private void Touch(bool redraw) { EpaMode.Touch(redraw); EpaMode.Current?.OdTouch.Add(_sel); }
 
     // ───────────────────────────────────────────────────────── 속성 표(Property Editor)
     private int _row;
@@ -62,7 +60,7 @@ internal sealed class EpaPropGrid
 
     private void Text(string name, string value, Action<string> set, string tip = "")
     {
-        var tb = new TextBox { Text = value, BorderBrush = Line, BorderThickness = new Thickness(0.5), Padding = new Thickness(2, 2, 2, 2), Foreground = Ink, ToolTip = tip.Length > 0 ? tip : null };
+        var tb = new TextBox { Text = value, BorderBrush = Line, BorderThickness = new Thickness(0.5), Padding = new Thickness(2, 2, 2, 2), Foreground = Navy, ToolTip = tip.Length > 0 ? tip : null };
         string last = value;
         void Commit() { if (tb.Text == last) return; last = tb.Text; try { set(tb.Text.Trim()); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 값 — " + ex.Message); } }
         tb.LostKeyboardFocus += (_, _) => Commit();
@@ -83,107 +81,199 @@ internal sealed class EpaPropGrid
     private static string Fo(double? v, string fmt = "0.00") => v is double d ? d.ToString(fmt, CultureInfo.InvariantCulture) : "#N/A";
     internal static double? Num(string t) => t.Length == 0 ? null : double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
 
+    /// <summary>값을 고쳤다 — 객체 자료(OD)의 같은 객체도 다시 적게 한다.</summary>
+    private void Touch(bool redraw) { EpaMode.Touch(redraw); EpaMode.Current?.OdTouch.Add(_sel); }
+
+    /// <summary>이름 → 값 묶음(Extra · Props)에 두는 줄 — EPANET 속성 창에는 있으나 아직 해석에 안 쓰는 값도 여기 적어 둔다(파일 · 도면에 남는다).</summary>
+    private void Kept(string name, string now, Func<Dictionary<string, string>> dict, string key, string tip = "", bool rerun = false)
+        => Text(name, now, v => { var d = dict(); if (v.Length == 0) d.Remove(key); else d[key] = v; Touch(rerun); }, tip);
+
+    private void KeptChoice(string name, string now, string[] items, Func<Dictionary<string, string>> dict, string key)
+        => Choice(name, now, items, v => { dict()[key] = v; Touch(false); });
+
+    private static string Get(Dictionary<string, string>? d, string key, string fallback = "") => d != null && d.TryGetValue(key, out var v) && (v ?? "").Length > 0 ? v : fallback;
+
+    // ★[JACK 1203 스샷 14장 «EPANET 기능들 죄다 찍었으니까 참고해»] 줄의 이름 · 차례 · 처음 값을 EPANET 2.2 의 Property Editor 화면 그대로
     internal void Fill(string sel)
     {
         _sel = sel ?? "";
         var s = EpaMode.Current;
         if (s?.Built == null || _sel.Length < 3) { Begin(""); return; }
         string id = _sel[2..];
-        var net = s.Built.Net;
+        if (_sel.StartsWith("O:", StringComparison.Ordinal)) OptionProps(s, id);
+        else if (_sel.StartsWith("N:", StringComparison.Ordinal)) NodeProps(s, id);
+        else if (_sel.StartsWith("L:", StringComparison.Ordinal)) LinkProps(s, id);
+        else Begin("");
+    }
+
+    private void NodeProps(EpaMode.State s, string id)
+    {
+        var net = s.Built!.Net;
         string unit = s.P.Hydro.FlowUnits;
         double qf = HydroOptions.PerLps(unit);
-        if (_sel.StartsWith("O:", StringComparison.Ordinal)) { OptionProps(s); return; }
-        if (_sel.StartsWith("N:", StringComparison.Ordinal))
+        var n = net.Node(id);
+        if (n == null && !s.LooseIds.ContainsKey(id)) { Begin(""); return; }
+        P2 at = n != null ? new P2(n.X, n.Y) : s.LooseIds[id];
+        HydroEdits.NodeEdit Ed() { if (!s.P.Edits.Nodes.TryGetValue(id, out var e)) s.P.Edits.Nodes[id] = e = new(); return e; }
+        var ed = s.P.Edits.Node(id);
+        HydroResult.NodeOut? o = null;
+        if (s.Res != null && s.Res.Ok) s.Res.Nodes.TryGetValue(id, out o);
+        s.LooseRes.TryGetValue(id, out var freeRes);
+        bool res = n?.Kind == HydroNodeKind.Reservoir || freeRes != null;
+        var src = !res ? null : freeRes ?? s.P.Sources.OrderBy(q => RawPipe.DistPublic(q.At, at)).FirstOrDefault();
+        bool tank = src?.Tank == true;
+        void Common(string kind)
         {
-            var n = net.Node(id);
-            if (n == null && !s.LooseIds.ContainsKey(id)) { Begin(""); return; }
-            P2 at = n != null ? new P2(n.X, n.Y) : s.LooseIds[id];
-            HydroEdits.NodeEdit Ed() { if (!s.P.Edits.Nodes.TryGetValue(id, out var e)) s.P.Edits.Nodes[id] = e = new(); return e; }
-            var ed = s.P.Edits.Node(id);
-            HydroResult.NodeOut? o = null;
-            if (s.Res != null && s.Res.Ok) s.Res.Nodes.TryGetValue(id, out o);
-            s.LooseRes.TryGetValue(id, out var freeRes);
-            bool res = n?.Kind == HydroNodeKind.Reservoir || freeRes != null;
-            Begin((res ? "Reservoir " : "Junction ") + id);
-            Ro(res ? "*Reservoir ID" : "*Junction ID", id);
-            Ro("X-Coordinate", F(at.X)); Ro("Y-Coordinate", F(at.Y));
+            Begin(kind + " " + id);
+            Ro("*" + kind + " ID", id);
+            Ro("X-Coordinate", F(at.X, "0.000")); Ro("Y-Coordinate", F(at.Y, "0.000"));
             Text("Description", ed?.Description ?? "", v => { Ed().Description = v; Touch(false); });
             Text("Tag", ed?.Tag ?? "", v => { Ed().Tag = v; Touch(false); });
-            if (res)
-            {
-                var src = freeRes ?? s.P.Sources.OrderBy(q => RawPipe.DistPublic(q.At, at)).FirstOrDefault();
-                Text("*Total Head", F(n?.Head ?? src?.Head ?? 0), v => { if (Num(v) is double h && src != null) { src.Head = h; if (n != null) n.Head = h; Touch(true); } }, "수두(m) — 배수지의 수위 표고");
-                Ro("Net Inflow", o == null ? "#N/A" : F(-o.Demand, "0.00"));
-                Ro("Elevation", Fo(o?.Head)); Ro("Pressure", o == null ? "#N/A" : "0.00");
-            }
-            else
-            {
-                Text("*Elevation", n != null ? F(n.Elev) : F(ed?.Elev ?? 0), v => { Ed().Elev = Num(v); if (n != null && Num(v) is double z) n.Elev = z; Touch(true); },
-                    "표고(m) — 비우면 종단의 관 높이(신설 노선) 또는 지표면 − 깊이. 값을 넣으면 그 값으로 고정");
-                Text("Base Demand", n != null ? F(n.Demand * qf, "0.####") : F((ed?.Demand ?? 0) * qf, "0.####"), v => { double? q = Num(v); Ed().Demand = q / qf; if (n != null && q is double d) n.Demand = d / qf; Touch(true); },
-                    $"기본 수요({unit}) — 비우면 계량기에서 온 수요. 값을 넣으면 그 값으로 고정");
-                Ro("Actual Demand", Fo(o?.Demand)); Ro("Total Head", Fo(o?.Head)); Ro("Pressure", Fo(o?.Pressure));
-            }
+        }
+        if (tank)
+        {
+            var tp = src!.Props;
+            void T(string name, string key, string def, string tip = "")
+                => Text(name, Get(tp, key, def), v => { if (v.Length == 0) tp.Remove(key); else tp[key] = v; src.Head = src.Level; if (n != null) n.Head = src.Level; Touch(true); }, tip);
+            Common("Tank");
+            T("*Elevation", "Elev", "0", "탱크 바닥의 표고(m)");
+            T("*Initial Level", "InitLevel", "10", "처음 수위(m · 바닥에서)");
+            T("*Minimum Level", "MinLevel", "0"); T("*Maximum Level", "MaxLevel", "20");
+            T("*Diameter", "Diameter", "50", "지름(m)");
+            T("Minimum Volume", "MinVol", ""); T("Volume Curve", "VolCurve", "");
+            KeptChoice("Can Overflow", Get(tp, "Overflow", "No"), new[] { "No", "Yes" }, () => tp, "Overflow");
+            KeptChoice("Mixing Model", Get(tp, "MixModel", "Mixed"), new[] { "Mixed", "2Comp", "FIFO", "LIFO" }, () => tp, "MixModel");
+            Kept("Mixing Fraction", Get(tp, "MixFraction"), () => tp, "MixFraction");
+            Kept("Reaction Coeff.", Get(tp, "Kbulk"), () => tp, "Kbulk");
+            Kept("Initial Quality", Get(tp, "InitQual"), () => tp, "InitQual");
+            Kept("Source Quality", Get(tp, "SrcQual"), () => tp, "SrcQual");
+            Ro("Net Inflow", o == null ? "#N/A" : F(-o.Demand, "0.00")); Ro("Elevation", Fo(o?.Head)); Ro("Pressure", o == null ? "#N/A" : F(o.Pressure, "0.00")); Ro("Quality", "#N/A");
             return;
         }
-        var p = net.Pipes.FirstOrDefault(q => q.Id == id);
+        if (res)
+        {
+            Common("Reservoir");
+            Text("*Total Head", F(n?.Head ?? src?.Head ?? 0), v => { if (Num(v) is double h && src != null) { src.Head = h; if (n != null) n.Head = h; Touch(true); } }, "수두(m) — 배수지의 수위 표고");
+            Kept("Head Pattern", Get(ed?.Extra, "Pattern"), () => Ed().Extra, "Pattern");
+            Kept("Initial Quality", Get(ed?.Extra, "InitQual"), () => Ed().Extra, "InitQual");
+            Kept("Source Quality", Get(ed?.Extra, "SrcQual"), () => Ed().Extra, "SrcQual");
+            Ro("Net Inflow", o == null ? "#N/A" : F(-o.Demand, "0.00")); Ro("Elevation", Fo(o?.Head)); Ro("Pressure", o == null ? "#N/A" : "0.00"); Ro("Quality", "#N/A");
+            return;
+        }
+        Common("Junction");
+        Text("*Elevation", n != null ? F(n.Elev) : F(ed?.Elev ?? 0), v => { Ed().Elev = Num(v); if (n != null && Num(v) is double z) n.Elev = z; Touch(true); },
+            "표고(m) — 비우면 종단의 관 높이(신설 노선) 또는 지반고 − 깊이. 값을 넣으면 그 값으로 고정");
+        Text("Base Demand", n != null ? F(n.Demand * qf, "0.####") : F((ed?.Demand ?? 0) * qf, "0.####"), v => { double? q = Num(v); Ed().Demand = q / qf; if (n != null && q is double d) n.Demand = d / qf; Touch(true); },
+            $"기본 수요({unit}) — 비우면 계량기에서 온 수요. 값을 넣으면 그 값으로 고정");
+        Kept("Demand Pattern", Get(ed?.Extra, "Pattern"), () => Ed().Extra, "Pattern", "수요 패턴의 ID(시간 모의에서 씀)");
+        Kept("Demand Categories", Get(ed?.Extra, "Categories", "1"), () => Ed().Extra, "Categories");
+        Kept("Emitter Coeff.", Get(ed?.Extra, "Emitter"), () => Ed().Extra, "Emitter", "방출 계수 — 압력 1 m 일 때의 유량(누수 · 소화전 · 스프링클러)", rerun: true);
+        Kept("Initial Quality", Get(ed?.Extra, "InitQual"), () => Ed().Extra, "InitQual");
+        Kept("Source Quality", Get(ed?.Extra, "SrcQual"), () => Ed().Extra, "SrcQual");
+        Ro("Actual Demand", Fo(o?.Demand)); Ro("Total Head", Fo(o?.Head)); Ro("Pressure", Fo(o?.Pressure)); Ro("Quality", "#N/A");
+    }
+
+    private void LinkProps(EpaMode.State s, string id)
+    {
+        var p = s.Built!.Net.Pipes.FirstOrDefault(q => q.Id == id);
         if (p == null) { Begin(""); return; }
         HydroEdits.PipeEdit Pe() { if (!s.P.Edits.Pipes.TryGetValue(id, out var e)) s.P.Edits.Pipes[id] = e = new(); return e; }
         var pe = s.P.Edits.Pipe(id);
         HydroResult.PipeOut? po = null;
         if (s.Res != null && s.Res.Ok) s.Res.Pipes.TryGetValue(id, out po);
-        // ★[JACK 1203 «밸브나 펌프 버튼을 눌러서 관로 위에 추가»] 밸브 · 펌프 — 줄의 이름 · 차례는 EPANET 의 Property Editor 그대로
+        string flow = po == null ? "#N/A" : F(po.Flow, "0.00");
+        void Common(string kind)
+        {
+            Begin(kind + " " + id);
+            Ro("*" + kind + " ID", id); Ro("*Start Node", p.From); Ro("*End Node", p.To);
+            Text("Description", pe?.Description ?? (p.Existing || p.Kind.Length > 0 ? "" : p.Label), v => { Pe().Description = v; Touch(false); });
+            Text("Tag", pe?.Tag ?? "", v => { Pe().Tag = v; Touch(false); });
+        }
         if (p.Kind.Length > 0)
         {
+            // 밸브 · 펌프의 속성은 관 자료(RawPipe.Props)에 바로 적는다
             var raw = s.P.Pipes.FirstOrDefault(q => "P" + q.Uid == id);
             void Set(string key, string v) { p.Props[key] = v; Touch(true); }
-            string flow = po == null ? "#N/A" : F(po.Flow, "0.00"), hl = po == null ? "#N/A" : F(Math.Abs(po.Headloss), "0.00");
             if (p.Kind == "Valve")
             {
-                Begin("Valve " + id);
-                Ro("*Valve ID", id); Ro("*Start Node", p.From); Ro("*End Node", p.To);
-                Text("Description", pe?.Description ?? "", v => { Pe().Description = v; Touch(false); });
-                Text("Tag", pe?.Tag ?? "", v => { Pe().Tag = v; Touch(false); });
+                Common("Valve");
                 Text("*Diameter", F(p.DiaMm), v => { if (Num(v) is double d && d > 0) { p.DiaMm = d; if (raw != null) raw.DiaMm = d; Touch(true); } }, "관경(mm)");
                 Choice("*Type", p.Prop("Type").Length > 0 ? p.Prop("Type") : "PRV", new[] { "PRV", "PSV", "PBV", "FCV", "TCV", "GPV" }, v => Set("Type", v));
                 Text("*Setting", p.Prop("Setting").Length > 0 ? p.Prop("Setting") : "0", v => Set("Setting", v), "PRV · PSV · PBV = 압력(m) · FCV = 유량 · TCV = 손실 계수 · GPV = 손실 곡선의 ID");
                 Text("Loss Coeff.", F(p.Loss), v => { p.Loss = Num(v) ?? 0; Pe().Loss = Num(v); Touch(false); }, "부손실 계수(완전히 열렸을 때)");
                 Choice("Fixed Status", p.Prop("Status").Length > 0 ? p.Prop("Status") : "None", new[] { "None", "Open", "Closed" }, v => Set("Status", v));
-                Ro("Flow", flow); Ro("Velocity", po == null ? "#N/A" : F(Math.Abs(po.Velocity), "0.00")); Ro("Headloss", hl);
+                Ro("Flow", flow); Ro("Velocity", po == null ? "#N/A" : F(Math.Abs(po.Velocity), "0.00")); Ro("Headloss", po == null ? "#N/A" : F(Math.Abs(po.Headloss), "0.00"));
+                Ro("Quality", "#N/A"); Ro("Status", po == null ? "#N/A" : p.Prop("Status") == "Closed" ? "Closed" : "Active");
             }
             else
             {
-                Begin("Pump " + id);
-                Ro("*Pump ID", id); Ro("*Start Node", p.From); Ro("*End Node", p.To);
-                Text("Description", pe?.Description ?? "", v => { Pe().Description = v; Touch(false); });
-                Text("Tag", pe?.Tag ?? "", v => { Pe().Tag = v; Touch(false); });
+                Common("Pump");
                 Choice("Pump Curve", p.Prop("Curve"), new[] { "" }.Concat(s.P.Curves.Where(c => c.Type == "PUMP").Select(c => c.Id)).ToArray(), v => Set("Curve", v));
                 Text("Power", p.Prop("Power"), v => Set("Power", v), "동력(kW) — 펌프 곡선이 없을 때. 곡선은 Browser › Curves 에서 만듦");
                 Text("Speed", p.Prop("Speed").Length > 0 ? p.Prop("Speed") : "1", v => Set("Speed", v), "상대 속도(1 = 정격)");
+                Kept("Pattern", p.Prop("Pattern"), () => p.Props, "Pattern", "속도 패턴의 ID(시간 모의에서 씀)");
                 Choice("Initial Status", p.Prop("Status") == "Closed" ? "Closed" : "Open", new[] { "Open", "Closed" }, v => Set("Status", v));
+                Kept("Effic. Curve", p.Prop("EffCurve"), () => p.Props, "EffCurve");
+                Kept("Energy Price", p.Prop("EnergyPrice"), () => p.Props, "EnergyPrice");
+                Kept("Price Pattern", p.Prop("PricePattern"), () => p.Props, "PricePattern");
                 Ro("Flow", flow); Ro("Headloss", po == null ? "#N/A" : F(po.Headloss, "0.00"));
+                Ro("Quality", "#N/A"); Ro("Status", po == null ? "#N/A" : p.Prop("Status") == "Closed" ? "Closed" : "Open");
             }
             return;
         }
-        Begin("Pipe " + id);
-        Ro("*Pipe ID", id); Ro("*Start Node", p.From); Ro("*End Node", p.To);
-        Text("Description", pe?.Description ?? (p.Existing ? "" : p.Label), v => { Pe().Description = v; Touch(false); });
-        Text("Tag", pe?.Tag ?? "", v => { Pe().Tag = v; Touch(false); });
+        Common("Pipe");
         Text("*Length", F(p.Length), v => { Pe().Length = Num(v); if (Num(v) is double l && l > 0) p.Length = l; Touch(true); }, "길이(m) — 비우면 그린 길이(신설 노선은 종단을 따라 잰 길이)");
         if (p.Existing) Text("*Diameter", F(p.DiaMm), v => { Pe().DiaMm = Num(v); if (Num(v) is double d && d > 0) p.DiaMm = d; Touch(true); }, "관경(mm)");
         else Ro("*Diameter", F(p.DiaMm) + "  (노선의 관)");
         Text("*Roughness", F(p.Rough), v => { Pe().Rough = Num(v); if (Num(v) is double r && r > 0) p.Rough = r; Touch(true); }, "조도 — H-W 는 C · D-W 는 mm · C-M 은 n");
         Text("Loss Coeff.", F(p.Loss), v => { Pe().Loss = Num(v); p.Loss = Num(v) ?? 0; Touch(false); }, "부손실 계수");
         Choice("Initial Status", p.Status, new[] { "Open", "Closed", "CV" }, v => { Pe().Status = v; p.Status = v; Touch(false); });
-        Ro("Flow", po == null ? "#N/A" : F(po.Flow, "0.00")); Ro("Velocity", po == null ? "#N/A" : F(Math.Abs(po.Velocity), "0.00"));
+        Kept("Bulk Coeff.", Get(pe?.Extra, "Kbulk"), () => Pe().Extra, "Kbulk");
+        Kept("Wall Coeff.", Get(pe?.Extra, "Kwall"), () => Pe().Extra, "Kwall");
+        double vel = po == null ? 0 : Math.Abs(po.Velocity);
+        Ro("Flow", flow); Ro("Velocity", po == null ? "#N/A" : F(vel, "0.00"));
         Ro("Unit Headloss", po == null ? "#N/A" : F(p.Length > 0 ? Math.Abs(po.Headloss) / p.Length * 1000 : 0, "0.00"));
+        // 마찰 계수(Darcy f) = 손실 수두 · 지름 · 2g / (길이 · 유속²) — 어느 손실 공식이든 결과에서 되셈한다(EPANET 과 같다)
+        Ro("Friction Factor", po == null ? "#N/A" : F(vel > 1e-6 && p.Length > 0 ? Math.Abs(po.Headloss) * (p.DiaMm / 1000) * 2 * 9.80665 / (p.Length * vel * vel) : 0, "0.000"));
+        Ro("Reaction Rate", "#N/A"); Ro("Quality", "#N/A");
+        Ro("Status", po == null ? "#N/A" : p.Status == "Closed" ? "Closed" : "Open");
     }
 
-    private void OptionProps(EpaMode.State s)
+    internal static readonly string[] OptionPages = { "Hydraulics", "Quality", "Reactions", "Times", "Energy" };
+
+    private void OptionProps(EpaMode.State s, string page)
     {
         var h = s.P.Hydro;
-        Begin("Hydraulics Options");
         void T() => Touch(false);
+        void K(string name, string key, string def, string tip = "") => Kept(name, h.Ex(key, def), () => h.Extra, key, tip);
+        void KC(string name, string key, string def, params string[] items) => KeptChoice(name, h.Ex(key, def), items, () => h.Extra, key);
+        switch (page)
+        {
+            case "Quality":
+                Begin("Quality Options");
+                KC("Parameter", "Q:Parameter", "None", "None", "Chemical", "Trace", "Age");
+                KC("Mass Units", "Q:MassUnits", "mg/L", "mg/L", "ug/L");
+                K("Relative Diffusivity", "Q:Diffusivity", "1"); K("Trace Node", "Q:TraceNode", ""); K("Quality Tolerance", "Q:Tolerance", "0.01");
+                return;
+            case "Reactions":
+                Begin("Reactions Options");
+                K("Bulk Reaction Order", "R:BulkOrder", "1"); KC("Wall Reaction Order", "R:WallOrder", "First", "First", "Zero");
+                K("Global Bulk Coeff.", "R:GlobalBulk", "0"); K("Global Wall Coeff.", "R:GlobalWall", "0");
+                K("Limiting Concentration", "R:Limit", "0"); K("Wall Coeff. Correlation", "R:Correlation", "0");
+                return;
+            case "Times":
+                Begin("Times Options");
+                K("Total Duration", "T:Duration", "0", "0 = 정상 상태 한 번(시간 모의는 3단계에서)"); K("Hydraulic Time Step", "T:HydStep", "1:00"); K("Quality Time Step", "T:QualStep", "0:05");
+                K("Pattern Time Step", "T:PatStep", "1:00"); K("Pattern Start Time", "T:PatStart", "0:00"); K("Reporting Time Step", "T:RptStep", "1:00");
+                K("Report Start Time", "T:RptStart", "0:00"); K("Clock Start Time", "T:ClockStart", "12 am");
+                KC("Statistic", "T:Statistic", "None", "None", "Average", "Minimum", "Maximum", "Range");
+                return;
+            case "Energy":
+                Begin("Energy Options");
+                K("Pump Efficiency (%)", "E:Efficiency", "75"); K("Energy Price/kwh", "E:Price", "0"); K("Price Pattern", "E:PricePattern", ""); K("Demand Charge", "E:DemandCharge", "0");
+                return;
+        }
+        Begin("Hydraulics Options");
         Choice("Flow Units", h.FlowUnits, HydroOptions.Units, v => { h.FlowUnits = v; T(); Fill(_sel); });
         Choice("Headloss Formula", h.Headloss, new[] { "H-W", "D-W", "C-M" }, v => { h.Headloss = v; T(); });
         Text("Specific Gravity", F(h.SpecificGravity, "0.###"), v => { h.SpecificGravity = Num(v) ?? 1; T(); });
@@ -191,12 +281,16 @@ internal sealed class EpaPropGrid
         Text("Maximum Trials", h.Trials.ToString(CultureInfo.InvariantCulture), v => { h.Trials = (int)Math.Clamp(Num(v) ?? 40, 1, 10000); T(); });
         Text("Accuracy", F(h.Accuracy, "0.#######"), v => { h.Accuracy = Math.Clamp(Num(v) ?? 0.001, 1e-8, 0.1); T(); });
         Choice("If Unbalanced", h.Unbalanced, new[] { "Stop", "Continue" }, v => { h.Unbalanced = v; T(); });
+        K("Default Pattern", "Default Pattern", "1", "수요 패턴이 없는 절점이 쓰는 패턴(시간 모의에서)");
         Text("Demand Multiplier", F(h.DemandMultiplier, "0.###"), v => { h.DemandMultiplier = Math.Max(0, Num(v) ?? 1); T(); });
+        K("Emitter Exponent", "Emitter Exponent", "0.5", "방출 유량 = 계수 × 압력^지수");
+        KC("Status Report", "Status Report", "No", "No", "Yes", "Full");
         Text("Max. Head Error", F(h.HeadError, "0.#####"), v => { h.HeadError = Math.Max(0, Num(v) ?? 0); T(); });
         Text("Max. Flow Change", F(h.FlowChange, "0.#####"), v => { h.FlowChange = Math.Max(0, Num(v) ?? 0); T(); });
         Choice("Demand Model", h.DemandModel, new[] { "DDA", "PDA" }, v => { h.DemandModel = v; T(); });
         Text("Minimum Pressure", F(h.MinPressure, "0.###"), v => { h.MinPressure = Num(v) ?? 0; T(); });
         Text("Required Pressure", F(h.RequiredPressure, "0.###"), v => { h.RequiredPressure = Num(v) ?? 0.1; T(); });
         Text("Pressure Exponent", F(h.PressureExponent, "0.###"), v => { h.PressureExponent = Num(v) ?? 0.5; T(); });
+        K("CHECKFREQ", "CHECKFREQ", "2", "상태를 몇 번의 계산마다 살필지"); K("MAXCHECK", "MAXCHECK", "10", "몇 번째 계산까지 상태를 살필지"); K("DAMPLIMIT", "DAMPLIMIT", "0", "이 정확도에 이르면 계산을 누그러뜨림");
     }
 }

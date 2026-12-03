@@ -47,6 +47,11 @@ internal sealed class HydroProject
     public List<HydroCurve> Curves { get; set; } = new();
     /// <summary>EPANET 프로젝트 파일(.net)의 자리 — File › Save 가 다시 쓰는 곳.</summary>
     public string NetPath { get; set; } = "";
+    /// <summary>
+    /// ★[JACK 1203 «새로 생긴 노드의 지반고가 이상해 — 주변은 230대인데 370대»] 도면 좌표의 원점(EPSG). 0 = 도면 좌표계에서 저절로(새 원점으로 봄).
+    /// 도면 좌표계 이름으로는 새 원점(5186 · 북쪽 가산 600,000)과 옛 원점(5181 · 500,000)을 가릴 수 없다 — 틀리면 100 km 떨어진 곳의 높이를 읽는다.
+    /// </summary>
+    public int Epsg { get; set; }
     public HydroOptions Hydro { get; set; } = new();
     /// <summary>신설 노선(이 도면의 DH 관로 노선)도 관망에 넣는다.</summary>
     public bool IncludeRoutes { get; set; } = true;
@@ -194,17 +199,17 @@ internal static class HydroOps
     //   지표면이 없는 자리만 서버에서 받고, 받은 것은 도면에 넣어 둔다 → 다음부터는 서버에 안 간다. 모자란 칸만 더 받는다.
     private const string GlKey = "HYDROGL";
     private const string FinalSurface = "최종지표면_DH";
-    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Database, ContourField> Fields = new();
+    private static readonly Dictionary<IntPtr, ContourField> Fields = new();
     private static DateTime _glRetryAt = DateTime.MinValue;
     /// <summary>시험 고리 — 서버 대신 이 함수로 모자란 칸을 채운다(화면 없는 시험 · 사내망 밖).</summary>
     internal static Func<ContourField, IReadOnlyCollection<(int, int)>, (bool, string)>? _glFillForTest;
 
     internal static ContourField Field(Database db)
     {
-        if (Fields.TryGetValue(db, out var f)) return f;
+        if (Fields.TryGetValue(db.UnmanagedObject, out var f)) return f;
         try { string t = PipeStore.GetText(db, GlKey); f = t.Length > 0 ? ContourField.Unpack(Convert.FromBase64String(t)) : new ContourField(); }
         catch (System.Exception ex) { PipeLog.Line("[지반고] 넣어 둔 등고선 못 읽음 — " + ex.Message); f = new ContourField(); }
-        Fields.AddOrUpdate(db, f);
+        Fields[db.UnmanagedObject] = f;
         return f;
     }
 
@@ -222,9 +227,63 @@ internal static class HydroOps
     /// <summary>넣어 둔 등고선을 버린다(다음에 다시 받는다).</summary>
     internal static void ClearField(Database db)
     {
-        Fields.AddOrUpdate(db, new ContourField());
+        Fields[db.UnmanagedObject] = new ContourField();
         try { PipeStore.SetText(db, GlKey, ""); } catch { }
         _glRetryAt = DateTime.MinValue;
+    }
+
+    /// <summary>고를 수 있는 원점 — 새 원점 넷 · 옛 원점(GRS80) 넷 · 옛 원점(Bessel) 넷.</summary>
+    internal static readonly (int Epsg, string Name)[] EpsgChoices =
+    {
+        (5186, "중부원점 127° (5186)"), (5185, "서부원점 125° (5185)"), (5187, "동부원점 129° (5187)"), (5188, "동해원점 131° (5188)"),
+        (5181, "중부원점 127° (구 · 5181)"), (5180, "서부원점 125° (구 · 5180)"), (5183, "동부원점 129° (구 · 5183)"), (5184, "동해원점 131° (구 · 5184)"),
+        (5174, "중부원점 127° (Bessel · 5174)"), (5173, "서부원점 125° (Bessel · 5173)"), (5176, "동부원점 129° (Bessel · 5176)"), (5177, "동해원점 131° (Bessel · 5177)"),
+    };
+
+    /// <summary>이 관망의 좌표 원점(EPSG) — 사용자가 고른 것 먼저 · 없으면 도면 좌표계에서(새 원점으로 봄).</summary>
+    internal static int EpsgFor(Database db, HydroProject p, out string note)
+    {
+        if (p.Epsg > 0) { note = "고른 값"; return p.Epsg; }
+        string cs = "";
+        try { cs = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(db).Settings.DrawingSettings.UnitZoneSettings.CoordinateSystemCode ?? ""; } catch { }
+        note = cs.Length == 0 ? "도면 좌표계 없음 → 중부원점으로 봄" : "도면 좌표계 " + cs;
+        return EpsgOf(cs);
+    }
+
+    /// <summary>원점을 바꾼다 — 받아 둔 등고선은 그 원점의 것이라 버린다.</summary>
+    internal static void SetEpsg(Database db, HydroProject p, int epsg)
+    {
+        if (p.Epsg == epsg) return;
+        p.Epsg = epsg;
+        ClearField(db);
+    }
+
+    /// <summary>
+    /// 높이를 아는 절점들(파일에서 온 표고)로 원점을 맞춰 본다 — 원점마다 그 자리의 서버 지반고를 읽어 «지반고 − 아는 높이»가 가장 고른 것.
+    /// 반환 = (가장 맞는 원점 · 그 어긋남의 가운데값 · 지금 원점의 어긋남의 가운데값). 서버에 못 가면 null.
+    /// </summary>
+    internal static (int Epsg, double Off, double? NowOff)? GuessEpsg(Database db, HydroProject p, IReadOnlyList<(P2 At, double Z)> known)
+    {
+        if (PipeLog.Headless || known.Count < 3) return null;
+        var sample = known.Count <= 12 ? known.ToList() : Enumerable.Range(0, 12).Select(i => known[i * known.Count / 12]).ToList();
+        int now = EpsgFor(db, p, out _);
+        (int, double)? best = null; double? nowOff = null;
+        foreach (var (epsg, _) in EpsgChoices)
+        {
+            var f = new ContourField();
+            var cells = new HashSet<(int, int)>();
+            foreach (var (at, _) in sample) foreach (var c in ContourField.CellsFor(at)) cells.Add(c);
+            var (ok, _) = GlServer.Fill(f, cells, epsg);
+            if (!ok) return null;
+            var diffs = new List<double>();
+            foreach (var (at, z) in sample) if (f.At(at) is double g) diffs.Add(Math.Abs(g - z));
+            if (diffs.Count < Math.Max(3, sample.Count / 2)) continue;
+            diffs.Sort();
+            double med = diffs[diffs.Count / 2];
+            if (epsg == now) nowOff = med;
+            if (best == null || med < best.Value.Item2) best = (epsg, med);
+        }
+        return best == null ? null : (best.Value.Item1, best.Value.Item2, nowOff);
     }
 
     private static List<CivilDb.TinSurface> GlSurfaces(Database db, Transaction tr, HydroProject p)
@@ -267,10 +326,9 @@ internal static class HydroOps
             if (cells.Count > 4000) notes?.Add($"지반고 — 범위가 너무 넓음(칸 {cells.Count:N0}개 · 4,000개까지)");
             else if (cells.Count > 0 && (_glFillForTest != null || (!PipeLog.Headless && DateTime.UtcNow >= _glRetryAt)))
             {
-                string cs = "";
-                try { cs = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(db).Settings.DrawingSettings.UnitZoneSettings.CoordinateSystemCode ?? ""; } catch { }
-                var (ok, note) = _glFillForTest != null ? _glFillForTest(field, cells) : ((bool, string))GlServer.Fill(field, cells, EpsgOf(cs));
-                PipeLog.Line("[지반고] " + note + (cs.Length == 0 ? " · 도면 좌표계 없음 → 중부원점으로 봄" : ""));
+                int epsg = EpsgFor(db, p, out string csNote);
+                var (ok, note) = _glFillForTest != null ? _glFillForTest(field, cells) : ((bool, string))GlServer.Fill(field, cells, epsg);
+                PipeLog.Line($"[지반고] {note} · 원점 EPSG {epsg}({csNote})");
                 if (ok) SaveField(db, field);
                 else { _glRetryAt = DateTime.UtcNow.AddMinutes(1); notes?.Add(note); }
             }

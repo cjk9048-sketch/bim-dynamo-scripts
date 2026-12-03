@@ -140,7 +140,7 @@ internal static class EpaMode
     {
         try
         {
-            if (e.DBObject is not (DBPoint or Autodesk.AutoCAD.DatabaseServices.Polyline) || e.DBObject.IsErased) return;
+            if (e.DBObject is not (DBPoint or Autodesk.AutoCAD.DatabaseServices.Polyline or Polyline3d) || e.DBObject.IsErased) return;
             foreach (var (doc, s) in _on)
             {
                 if (sender is not Database sdb || doc.Database.UnmanagedObject != sdb.UnmanagedObject) continue;      // 같은 도면인지는 감싼 객체가 아니라 속의 도면으로 견준다
@@ -151,6 +151,10 @@ internal static class EpaMode
                     if (e.DBObject is DBPoint dp) now = new P2(dp.Position.X, dp.Position.Y);
                     else if (e.DBObject is Autodesk.AutoCAD.DatabaseServices.Polyline pl && pl.NumberOfVertices == 2) { var a = pl.GetPoint2dAt(0); var b = pl.GetPoint2dAt(1); now = new P2((a.X + b.X) / 2, (a.Y + b.Y) / 2); }
                     if (now is P2 q && RawPipe.DistPublic(q, na.At) > 1e-4) s.Moved[tag] = q;
+                }
+                else if (tag.StartsWith("L:", StringComparison.Ordinal) && e.DBObject is Polyline3d)
+                {
+                    if (s.Cmd.Length > 0 && !s.Cmd.StartsWith("DHEPA", StringComparison.OrdinalIgnoreCase)) s.Reverted = true;
                 }
                 else if (tag.StartsWith("L:", StringComparison.Ordinal) && e.DBObject is Autodesk.AutoCAD.DatabaseServices.Polyline lp)
                 {
@@ -383,21 +387,33 @@ internal static class EpaMode
         var pipeOfRaw = new Dictionary<int, HydroPipe>();
         if (s.Built != null) for (int k = 0; k < net!.Pipes.Count; k++) pipeOfRaw[s.Built.PipeOf[k]] = net.Pipes[k];
         var lbr = s.P.LegendOf(false, s.P.LinkView);
+        // 절점의 높이(3D): 절점 = 표고 · 배수지 = 수두 · 탱크 = 바닥 표고 + 처음 수위
+        var zOf = new Dictionary<string, double>();
+        if (net != null) foreach (var n0 in net.Nodes) zOf[n0.Id] = n0.Kind == HydroNodeKind.Reservoir ? n0.Head : n0.Elev;
         for (int i = 0; i < s.Raw.Pipes.Count; i++)
         {
             var p = s.Raw.Pipes[i];
             if (p.Pts.Count < 2) continue;
-            var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
-            for (int k = 0; k < p.Pts.Count; k++) pl.AddVertexAt(k, new Point2d(p.Pts[k].X, p.Pts[k].Y), 0, 0, 0);
             if (pipeOfRaw.TryGetValue(i, out var hp))
             {
+                // ★[JACK 1203 «관들도 전부 평면이야 — 3D화 안 되었어»] 관 = 3D 폴리선. 양 끝 = 절점의 높이 · 가운데 꺾인 점 = 길이 비례
+                double za = zOf.TryGetValue(hp.From, out double z0) ? z0 : 0, zb = zOf.TryGetValue(hp.To, out double z1) ? z1 : 0;
+                double total = 0, run = 0;
+                for (int k = 0; k + 1 < p.Pts.Count; k++) total += RawPipe.DistPublic(p.Pts[k], p.Pts[k + 1]);
+                var p3 = new Point3dCollection();
+                for (int k = 0; k < p.Pts.Count; k++)
+                {
+                    if (k > 0) run += RawPipe.DistPublic(p.Pts[k - 1], p.Pts[k]);
+                    p3.Add(new Point3d(p.Pts[k].X, p.Pts[k].Y, total > 1e-9 ? za + (zb - za) * run / total : za));
+                }
+                var pl = new Polyline3d(Poly3dType.SimplePoly, p3, false);
+                double zMid = (za + zb) / 2;
                 short c = 256;
                 double? lv = s.P.LinkView != "No View" ? LinkValue(s, hp, s.P.LinkView) : null;
                 if (lv is double v) c = ColorOf(v, lbr);
-                if (lw > 0) pl.ConstantWidth = lw;
+                if (mo.LinkSize > 1) pl.LineWeight = LinkWeight(mo.LinkSize);      // 3D 폴리선에는 폭이 없다 → 선 굵기(캐드의 «선가중치 표시»가 켜져 있어야 보인다)
                 Put(pl, ll, c, "L:" + hp.Id);
                 s.LinkAt.Add(("L:" + hp.Id, p.Pts));
-                if (lw > 0) s.Scaled.Add((s.Ent["L:" + hp.Id], 'L', p.Pts[0], 0, 0));
                 // 밸브 · 펌프: 그 자리에 기호(양쪽 절점은 겹쳐 보인다 — 선의 길이는 «보이기 위한 것»일 뿐)
                 if (hp.Kind.Length > 0)
                 {
@@ -406,6 +422,7 @@ internal static class EpaMode
                     for (int k = 0; k < 3; k++) sym.AddVertexAt(k, Point2d.Origin, 0, 0, 0);
                     char sk = hp.Kind == "Pump" ? 'U' : 'V';
                     ShapeSymbol(sym, sk, sm, sa, r);
+                    sym.Elevation = zMid;
                     Extra(sym, sk, sm, sa, 0, c == 256 ? (short)(sk == 'U' ? 6 : 3) : c, "L:" + hp.Id);
                     s.SpecialAt.Add(("L:" + hp.Id, sm));
                 }
@@ -421,11 +438,17 @@ internal static class EpaMode
                         var ar = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                         ar.AddVertexAt(0, Point2d.Origin, 0, 0, 0); ar.AddVertexAt(1, Point2d.Origin, 0, 0, 0);
                         ShapeArrow(ar, mid, dir, ah);
+                        ar.Elevation = zMid;
                         Extra(ar, 'A', mid, dir, 0, c);
                     }
                 }
             }
-            else Put(pl, lc, 256, "X:P" + (p.Uid.Length > 0 ? p.Uid : (i + 1).ToString(CultureInfo.InvariantCulture)));     // 공급 점과 안 이어져 해석에서 빠진 관
+            else
+            {
+                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                for (int k = 0; k < p.Pts.Count; k++) pl.AddVertexAt(k, new Point2d(p.Pts[k].X, p.Pts[k].Y), 0, 0, 0);
+                Put(pl, lc, 256, "X:P" + (p.Uid.Length > 0 ? p.Uid : (i + 1).ToString(CultureInfo.InvariantCulture)));     // 공급 점과 안 이어져 해석에서 빠진 관
+            }
         }
         // 절점: 속이 찬 동그라미(폭이 있는 닫힌 폴리선) · 배수지: 속이 찬 네모
         // ★[JACK 1203 «절점이 폴리선으로 작성되는데 그냥 점 형태로»] 절점 = 점 객체(Point). 보이는 모양은 도면의 점 모양(PDMODE · PDSIZE)을 따른다
@@ -436,7 +459,7 @@ internal static class EpaMode
             db.Pdmode = 32; db.Pdsize = 2 * r;
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 점 모양 — " + ex.Message); }
-        Entity Dot(double x, double y, double rad) => new DBPoint(new Point3d(x, y, 0));
+        Entity Dot(double x, double y, double z) => new DBPoint(new Point3d(x, y, z));
         var nbr = s.P.LegendOf(true, s.P.NodeView);
         if (net != null)
             foreach (var n in net.Nodes)
@@ -448,13 +471,17 @@ internal static class EpaMode
                     var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                     box.AddVertexAt(0, new Point2d(n.X - 2.2 * r, n.Y), 0, 2.6 * r, 2.6 * r);
                     box.AddVertexAt(1, new Point2d(n.X + 2.2 * r, n.Y), 0, 2.6 * r, 2.6 * r);
-                    Put(Dot(n.X, n.Y, r), ln, c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
-                    Extra(box, 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? (short)5 : c, "N:" + n.Id);
+                    Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
+                    box.Elevation = zOf[n.Id];
+                    // 탱크는 다른 기호(위가 넓은 T 꼴) — EPANET 화면처럼 배수지와 가려 보이게
+                    if (n.Tank) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, new P2(n.X, n.Y), r); }
+                    Extra(box, n.Tank ? 'K' : 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? (short)(n.Tank ? 4 : 5) : c, "N:" + n.Id);
                 }
                 else
                 {
-                    Put(Dot(n.X, n.Y, r), ln, c, "N:" + n.Id);
-                    Extra(Disc(new P2(n.X, n.Y), r), 'D', new P2(n.X, n.Y), 0, 0, c, "N:" + n.Id);
+                    Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c, "N:" + n.Id);
+                    var disc = Disc(new P2(n.X, n.Y), r); disc.Elevation = zOf[n.Id];
+                    Extra(disc, 'D', new P2(n.X, n.Y), 0, 0, c, "N:" + n.Id);
                 }
                 s.NodeAt["N:" + n.Id] = (new P2(n.X, n.Y), n.Kind == HydroNodeKind.Reservoir);
                 if (mo.NodeIds) Label(n.Id, new P2(n.X, n.Y), 1.5, 0.4);
@@ -468,12 +495,15 @@ internal static class EpaMode
                 var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                 box.AddVertexAt(0, new Point2d(q.X - 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
                 box.AddVertexAt(1, new Point2d(q.X + 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
-                Put(Dot(q.X, q.Y, r), ln, 8, "N:" + id);
-                Extra(box, 'R', q, 0, 0, 8, "N:" + id);
+                Put(Dot(q.X, q.Y, s.LooseRes[id].Level), ln, 8, "N:" + id);
+                box.Elevation = s.LooseRes[id].Level;
+                bool lt2 = s.LooseRes[id].Tank;
+                if (lt2) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, q, r); }
+                Extra(box, lt2 ? 'K' : 'R', q, 0, 0, 8, "N:" + id);
             }
             else
             {
-                Put(Dot(q.X, q.Y, r), ln, 8, "N:" + id);
+                Put(Dot(q.X, q.Y, 0), ln, 8, "N:" + id);
                 Extra(Disc(q, r), 'D', q, 0, 0, 8, "N:" + id);
             }
             s.NodeAt["N:" + id] = (q, isRes);
@@ -494,6 +524,12 @@ internal static class EpaMode
     // Map Options 의 크기 → 도면 길이(화면 높이에 비례 — EPANET 의 처음 값: Node Size 3 · Link Size 1 · Font 7 · Arrow 5)
     private static double NodeScale(EpaMapOptions o) => Math.Clamp(o.NodeSize, 1, 9) / 3.0;
     private static double LinkWidth(EpaMapOptions o, double view) => o.LinkSize <= 1 ? 0 : view * 0.0007 * (Math.Clamp(o.LinkSize, 1, 9) - 1);
+    private static LineWeight LinkWeight(int size) => Math.Clamp(size, 1, 9) switch
+    {
+        2 => LineWeight.LineWeight030, 3 => LineWeight.LineWeight040, 4 => LineWeight.LineWeight050, 5 => LineWeight.LineWeight060,
+        6 => LineWeight.LineWeight070, 7 => LineWeight.LineWeight080, 8 => LineWeight.LineWeight090, 9 => LineWeight.LineWeight100, _ => LineWeight.ByLayer,
+    };
+
     private static double TextHeight(EpaMapOptions o, double view) => view * 0.0013 * Math.Clamp(o.FontSize, 4, 20);
     private static double ArrowLen(EpaMapOptions o, double view) => view * 0.0014 * Math.Clamp(o.ArrowSize, 1, 9);
 
@@ -524,6 +560,13 @@ internal static class EpaMode
     {
         d.SetPointAt(0, new Point2d(at.X - r / 2, at.Y)); d.SetPointAt(1, new Point2d(at.X + r / 2, at.Y));
         d.SetStartWidthAt(0, r); d.SetEndWidthAt(0, r); d.SetStartWidthAt(1, r); d.SetEndWidthAt(1, r);
+    }
+
+    /// <summary>탱크 기호 — 위가 넓고 아래가 좁은 T 꼴(꼭짓점 셋 · 폭으로 모양을 낸다).</summary>
+    private static void ShapeTank(Autodesk.AutoCAD.DatabaseServices.Polyline pl, P2 at, double r)
+    {
+        pl.SetPointAt(0, new Point2d(at.X, at.Y + 2.0 * r)); pl.SetPointAt(1, new Point2d(at.X, at.Y + 0.5 * r)); pl.SetPointAt(2, new Point2d(at.X, at.Y - 2.0 * r));
+        pl.SetStartWidthAt(0, 4.6 * r); pl.SetEndWidthAt(0, 4.6 * r); pl.SetStartWidthAt(1, 1.8 * r); pl.SetEndWidthAt(1, 1.8 * r);
     }
 
     /// <summary>밸브(나비 꼴 — 두 세모가 꼭짓점을 맞댐) · 펌프(네모 몸 + 세모 토출) 기호. 크기 = 절점 기호의 배수(화면 비례).</summary>
@@ -603,6 +646,7 @@ internal static class EpaMode
                     rp.SetPointAt(0, new Point2d(at.X - 2.2 * r, at.Y)); rp.SetPointAt(1, new Point2d(at.X + 2.2 * r, at.Y));
                     rp.SetStartWidthAt(0, 2.6 * r); rp.SetEndWidthAt(0, 2.6 * r); rp.SetStartWidthAt(1, 2.6 * r); rp.SetEndWidthAt(1, 2.6 * r);
                 }
+                else if (kind == 'K' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline kp && kp.NumberOfVertices == 3) ShapeTank(kp, at, r);
                 else if (kind is 'V' or 'U' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline sp && sp.NumberOfVertices == 3) ShapeSymbol(sp, kind, at, a, r);
             }
             tr.Commit();
@@ -922,7 +966,7 @@ internal static class EpaMode
             Sep(),
             Tool("map_07", "Add Junction", "절점을 찍음 — 관 위를 찍으면 그 관을 나눔", C("DHEPAADD", new() { ["kind"] = "J" })),
             Tool("map_08", "Add Reservoir", "배수지(수두 고정 점)를 찍음 — Total Head 는 브라우저에서", C("DHEPAADD", new() { ["kind"] = "R" })),
-            Tool("map_09", "Add Tank", "탱크", Soon("Add Tank — 3단계에서")),
+            Tool("map_09", "Add Tank", "탱크를 찍음 — 바닥 표고 · 수위 · 지름은 속성 창에서(정상 상태 해석에서는 처음 수위의 수두로 물을 댐)", C("DHEPAADD", new() { ["kind"] = "T" })),
             Tool("map_10", "Add Pipe", "관을 그림 — 시작 절점 · 꺾인 점들 · 끝 절점(Enter 로 끝)", C("DHEPAADD", new() { ["kind"] = "P" })),
             Tool("map_11", "Add Pump", "펌프를 넣음 — 관 위를 찍으면 그 자리에서 관이 나뉘고 펌프가 들어감(관 길이는 그대로)", C("DHEPAADD", new() { ["kind"] = "U" })),
             Tool("map_12", "Add Valve", "밸브를 넣음 — 관 위를 찍으면 그 자리에서 관이 나뉘고 밸브가 들어감(관 길이는 그대로)", C("DHEPAADD", new() { ["kind"] = "V" })),
@@ -933,6 +977,7 @@ internal static class EpaMode
         Panel("DH 관로",
             Btn("다시 읽기", "지금의 노선 · 종단 · 저장된 관망으로 관망도를 다시 만듦", "pick", "DHEPAREFRESH"),
             Btn("CAD에\n반영","고른 관 · 절점 · 배수지를 보통의 캐드 객체로 남김(모드를 꺼도 남음) — 객체 자료(OD) 표 «EPANET»에 넣은 값 + 해석 결과", "pick", "DHEPATOCAD"),
+            Btn("GL\u0020설정", "지반고(GL) — 도면 좌표의 원점을 고르거나 저절로 맞춤. 절점 GL 이 엉뚱하게 높거나 낮을 때", "pick", "DHEPAGL"),
             Btn("INP 생성", "지금 관망을 EPANET 입력 파일(.inp)로 내보냄 — EPANET 에서 그대로 열림", "sheet", "DHEPAINP"),
             Btn("EPANET\n모드 끄기", "탭 · 브라우저 · 모형의 관망 객체를 모두 없앰(자료는 도면에 남음)", "del", "DHEPANET"));
         if (!_sizeHooked)

@@ -28,7 +28,7 @@ internal sealed class EpaBrowser : UserControl
     private bool _busy;
     private string _sel = "";      // 고른 객체의 표식(«N:12» · «L:P3» · «O:Hydraulics»)
 
-    private static readonly string[] Kinds = { "Junctions", "Reservoirs", "Pipes", "Pumps", "Valves", "Curves", "Options" };
+    private static readonly string[] Kinds = { "Junctions", "Reservoirs", "Tanks", "Pipes", "Pumps", "Valves", "Curves", "Options" };
     internal static readonly string[] NodeViews = { "No View", "Elevation", "Base Demand", "Demand", "Head", "Pressure" };
     internal static readonly string[] LinkViews = { "No View", "Length", "Diameter", "Roughness", "Flow", "Velocity", "Unit Headloss" };
 
@@ -124,8 +124,12 @@ internal sealed class EpaBrowser : UserControl
                     foreach (string id in s.LooseIds.Keys.Where(k => !s.LooseRes.ContainsKey(k)).OrderBy(Order)) Item(id, "N:" + id);
                     break;
                 case "Reservoirs":
-                    foreach (var n in s.Built.Net.Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir).OrderBy(n => Order(n.Id))) Item(n.Id, "N:" + n.Id);
-                    foreach (string id in s.LooseRes.Keys.OrderBy(Order)) Item(id, "N:" + id);
+                    foreach (var n in s.Built.Net.Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir && !n.Tank).OrderBy(n => Order(n.Id))) Item(n.Id, "N:" + n.Id);
+                    foreach (string id in s.LooseRes.Where(kv => !kv.Value.Tank).Select(kv => kv.Key).OrderBy(Order)) Item(id, "N:" + id);
+                    break;
+                case "Tanks":
+                    foreach (var n in s.Built.Net.Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir && n.Tank).OrderBy(n => Order(n.Id))) Item(n.Id, "N:" + n.Id);
+                    foreach (string id in s.LooseRes.Where(kv => kv.Value.Tank).Select(kv => kv.Key).OrderBy(Order)) Item(id, "N:" + id);
                     break;
                 case "Pipes":
                     foreach (var p in s.Built.Net.Pipes.Where(p => p.Kind.Length == 0).OrderBy(p => Order(p.Id))) Item(p.Id, "L:" + p.Id);
@@ -140,7 +144,7 @@ internal sealed class EpaBrowser : UserControl
                     foreach (var c in s.P.Curves) Item(c.Id, "C:" + c.Id);
                     break;
                 default:
-                    Item("Hydraulics", "O:Hydraulics");
+                    foreach (string pg in EpaPropGrid.OptionPages) Item(pg, "O:" + pg);
                     break;
             }
             foreach (ListBoxItem it in _list.Items) if ((string)it.Tag == _sel) { _list.SelectedItem = it; break; }
@@ -169,7 +173,11 @@ internal sealed class EpaBrowser : UserControl
         string kind = s.Built.Net.Pipes.FirstOrDefault(q => "L:" + q.Id == tag)?.Kind switch { "Pump" => "Pumps", "Valve" => "Valves", _ => "Pipes" };
         if (tag.StartsWith("C:", StringComparison.Ordinal)) kind = "Curves";
         if (tag.StartsWith("O:", StringComparison.Ordinal)) kind = "Options";
-        else if (tag.StartsWith("N:", StringComparison.Ordinal)) kind = s.Built.Net.Node(tag[2..])?.Kind == HydroNodeKind.Reservoir || s.LooseRes.ContainsKey(tag[2..]) ? "Reservoirs" : "Junctions";
+        else if (tag.StartsWith("N:", StringComparison.Ordinal)) {
+            var nd = s.Built.Net.Node(tag[2..]);
+            s.LooseRes.TryGetValue(tag[2..], out var lr);
+            kind = nd?.Tank == true || lr?.Tank == true ? "Tanks" : nd?.Kind == HydroNodeKind.Reservoir || lr != null ? "Reservoirs" : "Junctions";
+        }
         _sel = tag;
         _busy = true;
         try { _kind.SelectedItem = kind; } finally { _busy = false; }
@@ -236,7 +244,7 @@ internal sealed class EpaBrowser : UserControl
     {
         string kind = _kind.SelectedItem as string ?? "";
         if (kind == "Curves") { EpaCurveWindow.Edit(null); Reload(); return; }
-        string k = kind switch { "Junctions" => "J", "Reservoirs" => "R", "Pipes" => "P", "Pumps" => "U", "Valves" => "V", _ => "" };
+        string k = kind switch { "Junctions" => "J", "Reservoirs" => "R", "Tanks" => "T", "Pipes" => "P", "Pumps" => "U", "Valves" => "V", _ => "" };
         if (k.Length > 0) EpaMode.Send("DHEPAADD", new() { ["kind"] = k });
     }
 }

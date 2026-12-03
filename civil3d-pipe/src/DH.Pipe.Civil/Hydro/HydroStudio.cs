@@ -449,6 +449,10 @@ internal sealed class HydroStudio : Window
                 p.Children.Add(Row(PipeUi.Lab("쓸 지표면"), _surf));
                 _surf.SelectionChanged -= SurfChanged; _surf.SelectionChanged += SurfChanged;
                 p.Children.Add(Row(PipeUi.Lab("관 중심 깊이(m)"), _depth));
+                p.Children.Add(Row(B("좌표 원점…", "지반고(GL)를 읽을 좌표 원점 — 절점 GL 이 엉뚱하게 높거나 낮으면 여기서 고름(새 원점 5186 / 옛 원점 5181 …)", () =>
+                {
+                    if (EpaGlWindow.ShowIt(_doc.Database, _p, new List<(P2, double)>())) { Build(); Go(2); }
+                })));
                 p.Children.Add(Row(B("GL 다시 받기", "받아 둔 서버 등고선을 버리고 관망 자리에 맞게 다시 받음(평소에는 저절로 — 모자란 자리만 더 받음)", () => { HydroOps.ClearField(_doc.Database); Build(); Go(2); })));
                 break;
             case 3:

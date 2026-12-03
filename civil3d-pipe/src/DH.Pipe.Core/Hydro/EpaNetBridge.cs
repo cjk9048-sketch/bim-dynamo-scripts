@@ -37,11 +37,19 @@ public static class EpaNetBridge
             var ed = edits?.Node(n.Id);
             var e = new EpaNetFile.Node { Id = n.Id, X = n.X, Y = n.Y };
             e.Data[0] = ed?.Description ?? ""; e.Data[1] = ed?.Tag ?? "";
-            if (n.Kind == HydroNodeKind.Reservoir) { e.Data[2] = F(n.Head); e.Data[7] = "CONCEN"; f.Reservoirs.Add(e); }
+            if (n.Kind == HydroNodeKind.Reservoir && n.Tank)
+            {
+                string P(string k, string d) => n.Props.TryGetValue(k, out var v) && (v ?? "").Trim().Length > 0 ? v.Trim() : d;
+                e.Data[2] = P("Elev", "0"); e.Data[3] = P("InitLevel", "10"); e.Data[4] = P("MinLevel", "0"); e.Data[5] = P("MaxLevel", "20"); e.Data[6] = P("Diameter", "50");
+                e.Data[7] = P("MinVol", ""); e.Data[8] = P("VolCurve", ""); e.Data[9] = P("MixModel", "Mixed"); e.Data[10] = P("MixFraction", ""); e.Data[15] = "CONCEN"; e.Data[16] = P("Overflow", "No");
+                f.Tanks.Add(e);
+            }
+            else if (n.Kind == HydroNodeKind.Reservoir) { e.Data[2] = F(n.Head); e.Data[7] = "CONCEN"; f.Reservoirs.Add(e); }
             else
             {
                 string d = F(n.Demand * qf);
                 e.Data[2] = F(n.Elev); e.Data[3] = d; e.Data[5] = "1"; e.Data[10] = "CONCEN";
+                if (n.Props.TryGetValue("Emitter", out var em)) e.Data[6] = em;
                 e.Demands.Add(d + "\r \r ");
                 f.Junctions.Add(e);
             }
@@ -182,11 +190,19 @@ public static class EpaNetBridge
         }
         foreach (var n in f.Tanks)
         {
-            // 탱크: 아직 우리 쪽에 없다 → 처음 수위의 배수지로(바닥 표고 + 처음 수위)
-            im.Sources.Add(new RawSource { At = at[n.Id], Head = (N(n.Data[2]) + N(n.Data[3])) * lenK, Label = n.Id });
+            // 탱크: 높이 · 지름은 길이 단위(ft → m) · 부피는 ft³ → m³
+            string L(string v) => v.Trim().Length == 0 ? "" : F(N(v) * lenK);
+            var src = new RawSource { At = at[n.Id], Label = n.Id, Tank = true };
+            src.Props = new()
+            {
+                ["Elev"] = L(n.Data[2]), ["InitLevel"] = L(n.Data[3]), ["MinLevel"] = L(n.Data[4]), ["MaxLevel"] = L(n.Data[5]), ["Diameter"] = L(n.Data[6]),
+                ["MinVol"] = n.Data[7].Trim().Length == 0 ? "" : F(N(n.Data[7]) * lenK * lenK * lenK), ["VolCurve"] = n.Data[8].Trim(),
+                ["MixModel"] = n.Data[9].Trim().Length > 0 ? n.Data[9].Trim() : "Mixed", ["MixFraction"] = n.Data[10].Trim(), ["Overflow"] = n.Data[16].Trim().Length > 0 ? n.Data[16].Trim() : "No",
+            };
+            src.Head = src.Level;
+            im.Sources.Add(src);
             if (!used.Contains(n.Id)) im.Loose.Add(at[n.Id]);
         }
-        if (f.Tanks.Count > 0) im.Notes.Add($"탱크 {f.Tanks.Count}개 → 처음 수위의 배수지로 읽음(탱크는 3단계에서)");
         foreach (var c in f.Curves)
         {
             var hc = new HydroCurve { Id = c.Id, Description = c.Comment, Type = c.Type.Trim().Length > 0 ? c.Type.Trim().ToUpperInvariant() : "PUMP" };

@@ -92,6 +92,22 @@ internal static class EpaFiles
             s.P.Edits.Nodes[id] = new HydroEdits.NodeEdit { Elev = elev, Demand = demand, Description = desc, Tag = tag };
         }
         if (lostNodes > 0) im.Notes.Add($"자리가 겹쳐 값을 못 넣은 절점 {lostNodes}개");
+        // 좌표 원점: 파일의 표고와 서버 지반고를 견줘 가장 맞는 원점으로(새로 그리는 절점의 GL 이 엉뚱한 곳에서 읽히지 않게)
+        try
+        {
+            var known = im.Junctions.Where(q => Math.Abs(q.Elev) > 0.5).Select(q => (q.At, q.Elev)).ToList();
+            if (HydroOps.GuessEpsg(doc.Database, s.P, known) is { } g)
+            {
+                int now = HydroOps.EpsgFor(doc.Database, s.P, out _);
+                PipeLog.Line($"[지반고] 원점 맞추기 — 가장 맞는 것 EPSG {g.Epsg}(어긋남 {g.Off:0.0} m) · 지금 EPSG {now}(어긋남 {(g.NowOff is double d ? d.ToString("0.0") : "못 읽음")} m)");
+                if (g.Epsg != now && g.Off < 25 && (g.NowOff == null || g.NowOff > g.Off * 2 + 10))
+                {
+                    HydroOps.SetEpsg(doc.Database, s.P, g.Epsg);
+                    im.Notes.Add($"좌표 원점 = {HydroOps.EpsgChoices.First(c => c.Epsg == g.Epsg).Name} 로 맞춤(파일의 표고와 서버 지반고를 견줌)");
+                }
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[지반고] 원점 맞추기 — " + ex.Message); }
         im.Notes.Add("이름(ID)은 우리 규칙(N번호 · P번호)으로 다시 붙음 — 파일의 이름은 관의 설명 줄기(Label)에 남김");
         HydroOps.Save(doc.Database, s.P);
         EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);

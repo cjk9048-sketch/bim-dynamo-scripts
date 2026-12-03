@@ -1358,6 +1358,42 @@ public sealed class SelfTest
             EpaMode.Off(doc);
         });
 
+        // 탱크 · 3D: 절점 = 표고 높이의 점 · 관 = 양 끝 절점 높이를 잇는 3D 폴리선 · 탱크는 [TANKS] 로
+        Step("㉑ 탱크 · 3D 객체", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            EpaMode.On(doc);
+            var st = EpaMode.Of(doc)!;
+            EpaFiles.Clear(st);
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(6000, 6000), Q(6050, 6040), Q(6100, 6000) }, DiaMm = 200, Rough = 100 });
+            st.P.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(6000, 6000), Label = "T1", Tank = true, Props = new() { ["Elev"] = "40", ["InitLevel"] = "10", ["MinLevel"] = "0", ["MaxLevel"] = "20", ["Diameter"] = "30" } });
+            EpaMode.Rebuild(doc, st);
+            string end = st.Built!.Net.Nodes.Single(n => Math.Abs(n.X - 6100) < 1e-6).Id, tk = st.Built.Net.Nodes.Single(n => n.Tank).Id;
+            st.P.Edits.Nodes[end] = new() { Elev = 12, Demand = 3 };
+            string msg = EpaMode.Run(doc, st);
+            string status = st.Status;
+            double head = st.Res != null && st.Res.Nodes.TryGetValue(tk, out var ot) ? ot.Head : double.NaN;
+            string inp = st.Built!.Net.ToInp();
+            Check("㉑ 탱크: 바닥 40 + 수위 10 = 수두 50 · INP 의 [TANKS]", status == "Run was successful." && Math.Abs(head - 50) < 0.01 && inp.Contains("[TANKS]") && !inp.Contains("[RESERVOIRS]\r\n" + tk),
+                $"{status} · 탱크 수두 {head:0.00} · {msg.Replace("\n", " / ")}");
+            double zEnd, zTank, zFirst, zLast, zMid; bool is3d;
+            using (var trZ = db.TransactionManager.StartTransaction())
+            {
+                zEnd = ((DBPoint)trZ.GetObject(st.Ent["N:" + end], OpenMode.ForRead)).Position.Z;
+                zTank = ((DBPoint)trZ.GetObject(st.Ent["N:" + tk], OpenMode.ForRead)).Position.Z;
+                var link = trZ.GetObject(st.Ent.First(kv => kv.Key.StartsWith("L:", StringComparison.Ordinal)).Value, OpenMode.ForRead) as Polyline3d;
+                is3d = link != null;
+                var zs = new List<double>();
+                if (link != null) foreach (ObjectId vid in link) zs.Add(((PolylineVertex3d)trZ.GetObject(vid, OpenMode.ForRead)).Position.Z);
+                zFirst = zs.Count > 0 ? zs[0] : double.NaN; zLast = zs.Count > 0 ? zs[^1] : double.NaN; zMid = zs.Count == 3 ? zs[1] : double.NaN;
+                trZ.Commit();
+            }
+            Check("㉑ 3D: 절점 = 표고의 점 · 관 = 양 끝 높이를 잇는 3D 폴리선", is3d && Math.Abs(zEnd - 12) < 1e-6 && Math.Abs(zTank - 50) < 1e-6 && Math.Abs(zFirst - 50) < 1e-6 && Math.Abs(zLast - 12) < 1e-6 && Math.Abs(zMid - 31) < 1e-6,
+                $"3D 폴리선 {is3d} · 절점 Z {zEnd:0.##} · 탱크 Z {zTank:0.##} · 관 Z {zFirst:0.##} → {zMid:0.##} → {zLast:0.##}");
+            EpaFiles.Clear(st); HydroOps.Save(db, st.P);
+            EpaMode.Off(doc);
+        });
+
         Finish(dir);
     }
 

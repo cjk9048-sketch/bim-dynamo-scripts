@@ -67,6 +67,12 @@ public sealed class RawSource
     public P2 At { get; set; }
     public double Head { get; set; }
     public string Label { get; set; } = "배수지";
+    /// <summary>탱크인가 · 그 속성(Elev · InitLevel · MinLevel · MaxLevel · Diameter · MinVol · VolCurve · Overflow · MixModel …). 배수지면 Head 만 쓴다.</summary>
+    public bool Tank { get; set; }
+    public Dictionary<string, string> Props { get; set; } = new();
+    private double Pv(string k) => Props.TryGetValue(k, out var v) && double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double d) ? d : 0;
+    /// <summary>물 표면의 높이 — 배수지 = Head · 탱크 = 바닥 표고 + 처음 수위.</summary>
+    public double Level => Tank ? Pv("Elev") + Pv("InitLevel") : Head;
 }
 
 /// <summary>불러온 관망 자료 한 벌(보정 전 · 후).</summary>
@@ -909,7 +915,7 @@ public static class NetRepair
             int best = 0; double bd = double.MaxValue;
             for (int i = 0; i < nodes.Count; i++) { double d = RawPipe.Dist(nodes[i], s.At); if (d < bd) { bd = d; best = i; } }
             var n = b.Net.Nodes[best];
-            n.Kind = HydroNodeKind.Reservoir; n.Head = s.Head; n.Label = s.Label;
+            n.Kind = HydroNodeKind.Reservoir; n.Head = s.Level; n.Label = s.Label; n.Tank = s.Tank; if (s.Tank) n.Props = s.Props;
             if (n.Demand > 0) { b.Notes.Add($"공급 점 {s.Label} 의 수요 {n.Demand:0.###} L/s 는 뺌"); b.DemandTotal -= n.Demand; n.Demand = 0; }
         }
         // ★[JACK 1202 스샷 «해석을 눌러도 결과를 볼 수 없어» — 끊긴 관이 몇 개만 있어도 해석 전체가 거절됐다]

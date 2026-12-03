@@ -86,14 +86,15 @@ public class EpaNetFileTests
         var im = EpaNetBridge.ToImport(EpaNetFile.Read(Sample("net1.net")));
         Assert.Equal(13, im.Pipes.Count);                                   // 관 12 + 펌프 1
         Assert.Single(im.Pipes, p => p.Kind == "Pump");
-        Assert.Equal(2, im.Sources.Count);                                  // 배수지 1 + 탱크 1(배수지로)
+        Assert.Equal(2, im.Sources.Count);                                  // 배수지 1 + 탱크 1
         Assert.Equal(9, im.Junctions.Count);
         Assert.Equal("LPS", im.Options.FlowUnits);
         Assert.Equal(710 * 0.3048, im.Junctions[0].Elev, 6);                // ft → m
         Assert.Equal(10530 * 0.3048, im.Pipes[0].Len!.Value, 6);            // ft → m
         Assert.Equal(18 * 25.4, im.Pipes[0].DiaMm, 6);                      // in → mm
         Assert.Equal(150 * 0.0630902, im.Junctions[1].Demand, 6);           // GPM → L/s
-        Assert.Contains(im.Notes, n => n.Contains("탱크"));
+        var tank = Assert.Single(im.Sources, q => q.Tank);                 // 탱크: 바닥 850 ft · 처음 수위 120 ft
+        Assert.Equal((850 + 120) * 0.3048, tank.Level, 6);
     }
 
     [Fact]

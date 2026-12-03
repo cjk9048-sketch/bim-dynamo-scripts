@@ -222,18 +222,28 @@ public sealed partial class PipeCommands
                 EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);
             }
         }
-        else if (kind == "R")
+        else if (kind is "R" or "T")
         {
-            while (Pick("Reservoir 자리 <Enter = 끝>: ") is P2 at)
+            bool tank = kind == "T";
+            while (Pick((tank ? "Tank" : "Reservoir") + " 자리 <Enter = 끝>: ") is P2 at)
             {
                 P2 to = EpaAttach(s, stored, at, r);
                 if (EpaSnapNode(s, to, s.P.Options.Tol) == null) s.P.Loose.Add(to);
-                s.P.Sources.Add(new RawSource { At = to, Head = 0, Label = "Reservoir" + (s.P.Sources.Count + 1) });
+                var src = new RawSource { At = to, Head = 0, Label = (tank ? "Tank" : "Reservoir") + (s.P.Sources.Count + 1), Tank = tank };
+                if (tank)
+                {
+                    // EPANET 의 처음 값(미터계): 처음 수위 10 · 최저 0 · 최고 20 · 지름 50. 바닥 표고 = 그 자리의 지반고(읽히면)
+                    double gl = 0;
+                    try { using var trG = doc.Database.TransactionManager.StartTransaction(); gl = HydroOps.ElevFunc(doc.Database, trG, s.P, new[] { to })?.Invoke(to) ?? 0; trG.Commit(); } catch { }
+                    src.Props = new() { ["Elev"] = gl.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), ["InitLevel"] = "10", ["MinLevel"] = "0", ["MaxLevel"] = "20", ["Diameter"] = "50", ["Overflow"] = "No", ["MixModel"] = "Mixed" };
+                    src.Head = src.Level;
+                }
+                s.P.Sources.Add(src);
                 n++;
                 s.P.TakePipes(stored);
                 EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);
             }
-            if (n > 0) Say("Reservoir 의 *Total Head 를 브라우저에서 넣을 것(처음 값 0)");
+            if (n > 0) Say(tank ? "Tank 의 바닥 표고 · 수위 · 지름을 속성 창에서 확인할 것(처음 값: 수위 10 · 지름 50)" : "Reservoir 의 *Total Head 를 속성 창에서 넣을 것(처음 값 0)");
         }
         else if (kind is "V" or "U")
         {
@@ -315,7 +325,7 @@ public sealed partial class PipeCommands
         }
         s.P.TakePipes(stored);
         if (n > 0) EpaAgain(doc, s);
-        Say(n == 0 ? "넣은 것 없음" : $"{(kind == "J" ? "Junction" : kind == "R" ? "Reservoir" : kind == "V" ? "Valve" : kind == "U" ? "Pump" : "Pipe")} {n}개 넣음");
+        Say(n == 0 ? "넣은 것 없음" : $"{(kind == "J" ? "Junction" : kind == "R" ? "Reservoir" : kind == "T" ? "Tank" : kind == "V" ? "Valve" : kind == "U" ? "Pump" : "Pipe")} {n}개 넣음");
     });
 
     /// <summary>
@@ -368,9 +378,18 @@ public sealed partial class PipeCommands
             {
                 var pts = s.LinkAt.FirstOrDefault(q => q.Tag == tag).Pts;
                 if (pts == null || pts.Count < 2) continue;
-                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
-                for (int k = 0; k < pts.Count; k++) pl.AddVertexAt(k, new Autodesk.AutoCAD.Geometry.Point2d(pts[k].X, pts[k].Y), 0, 0, 0);
-                pl.LayerId = lp; e = pl; nPipe++;
+                // 3D 폴리선: 양 끝 = 절점의 높이(절점 = 표고 · 배수지 = 수두) · 가운데 = 길이 비례
+                var hp = s.Built.Net.Pipes.FirstOrDefault(q => "L:" + q.Id == tag);
+                double Zn(string nid) { var nd = s.Built.Net.Node(nid); return nd == null ? 0 : nd.Kind == HydroNodeKind.Reservoir ? nd.Head : nd.Elev; }
+                double za = hp != null ? Zn(hp.From) : 0, zb = hp != null ? Zn(hp.To) : 0, total = 0, run = 0;
+                for (int k = 0; k + 1 < pts.Count; k++) total += RawPipe.DistPublic(pts[k], pts[k + 1]);
+                var p3 = new Autodesk.AutoCAD.Geometry.Point3dCollection();
+                for (int k = 0; k < pts.Count; k++)
+                {
+                    if (k > 0) run += RawPipe.DistPublic(pts[k - 1], pts[k]);
+                    p3.Add(new Autodesk.AutoCAD.Geometry.Point3d(pts[k].X, pts[k].Y, total > 1e-9 ? za + (zb - za) * run / total : za));
+                }
+                e = new Polyline3d(Poly3dType.SimplePoly, p3, false) { LayerId = lp }; nPipe++;
             }
             else if (s.NodeAt.TryGetValue(tag, out var na))
             {
@@ -573,6 +592,26 @@ public sealed partial class PipeCommands
         HydroOps.Save(doc.Database, s.P);
         EpaAgain(doc, s);
         Say("새 관망 — 비움");
+    });
+
+    /// <summary>지반고(GL) 설정 — 도면 좌표의 원점을 고르거나 저절로 맞춘다. 바뀌면 받아 둔 등고선을 버리고 GL 을 다시 읽는다.</summary>
+    [CommandMethod("DH_PIPE", "DHEPAGL", CommandFlags.Modal)]
+    public void EpaGl() => Run("EPANET 지반고 설정", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        // 높이를 아는 절점 = 표고를 넣어 둔 절점(파일에서 온 것 · 직접 넣은 것)
+        var known = new List<(P2 At, double Z)>();
+        if (s.Built != null)
+            foreach (var n in s.Built.Net.Nodes)
+                if (s.P.Edits.Nodes.TryGetValue(n.Id, out var e) && e.Elev is double z && Math.Abs(z) > 0.5) known.Add((new P2(n.X, n.Y), z));
+        bool changed;
+        if (Arg("epsg") is string code && int.TryParse(code, out int forced)) { changed = s.P.Epsg != forced; HydroOps.SetEpsg(doc.Database, s.P, forced); }
+        else changed = EpaGlWindow.ShowIt(doc.Database, s.P, known);
+        if (!changed) return;
+        HydroOps.Save(doc.Database, s.P);
+        EpaAgain(doc, s);
+        int now = HydroOps.EpsgFor(doc.Database, s.P, out string note);
+        Say($"지반고 — 원점 EPSG {now}({note}) · GL 다시 읽음(표고를 직접 넣은 절점은 그대로)" + (s.Built!.Notes.Count > 0 ? " · " + string.Join(" · ", s.Built.Notes) : ""));
     });
 
     [CommandMethod("DH_PIPE", "DHEPADEL", CommandFlags.Modal | CommandFlags.UsePickSet)]

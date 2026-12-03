@@ -20,6 +20,12 @@ public sealed class HydroNode
     public double Head { get; set; }
     /// <summary>화면에 보일 이름(«배수지» · «No.3+12.0» …).</summary>
     public string Label { get; set; } = "";
+    /// <summary>
+    /// ★[JACK 1203 스샷(EPANET 의 Tank · Junction 속성 창)] 탱크인가(Kind 는 Reservoir — 물을 대는 절점) · 그 밖의 속성
+    /// (탱크: Elev · InitLevel · MinLevel · MaxLevel · Diameter · MinVol · VolCurve … / 절점: Emitter · Pattern · InitQual …).
+    /// </summary>
+    public bool Tank { get; set; }
+    public Dictionary<string, string> Props { get; set; } = new();
 }
 
 /// <summary>관망의 관 한 토막(절점에서 절점까지).</summary>
@@ -63,7 +69,9 @@ public sealed class HydroEdits
         public double? Demand { get; set; }
         public string Description { get; set; } = "";
         public string Tag { get; set; } = "";
-        public bool IsEmpty => Elev == null && Demand == null && Description.Length == 0 && Tag.Length == 0;
+        /// <summary>EPANET 속성 창의 나머지 줄(Demand Pattern · Emitter Coeff. · Initial Quality …) — 이름 → 값.</summary>
+        public Dictionary<string, string> Extra { get; set; } = new();
+        public bool IsEmpty => Elev == null && Demand == null && Description.Length == 0 && Tag.Length == 0 && Extra.Count == 0;
     }
 
     public sealed class PipeEdit
@@ -75,7 +83,9 @@ public sealed class HydroEdits
         public string Status { get; set; } = "";
         public string Description { get; set; } = "";
         public string Tag { get; set; } = "";
-        public bool IsEmpty => Length == null && DiaMm == null && Rough == null && Loss == null && Status.Length == 0 && Description.Length == 0 && Tag.Length == 0;
+        /// <summary>EPANET 속성 창의 나머지 줄(Bulk Coeff. · Wall Coeff. · Pattern · Effic. Curve …) — 이름 → 값.</summary>
+        public Dictionary<string, string> Extra { get; set; } = new();
+        public bool IsEmpty => Extra.Count == 0 && Length == null && DiaMm == null && Rough == null && Loss == null && Status.Length == 0 && Description.Length == 0 && Tag.Length == 0;
     }
 
     public Dictionary<string, NodeEdit> Nodes { get; set; } = new();
@@ -102,6 +112,7 @@ public sealed class HydroEdits
             if (!nodes.TryGetValue(id, out var n)) { if (!e.IsEmpty) lost.Add(id); continue; }
             if (e.Elev is double z) n.Elev = z;
             if (e.Demand is double q && n.Kind == HydroNodeKind.Junction) n.Demand = q;
+            if (n.Kind == HydroNodeKind.Junction) foreach (var (k, v) in e.Extra) n.Props[k] = v;
         }
         var seen = new HashSet<string>();
         foreach (var p in net.Pipes)
@@ -158,6 +169,9 @@ public sealed class HydroOptions
     public static double PerLps(string u) => UnitName(u) switch { "LPM" => 60, "MLD" => 0.0864, "CMH" => 3.6, "CMD" => 86.4, _ => 1 };
     /// <summary>관의 조도를 한꺼번에 바꿀 값(0 = 관마다의 값 그대로). H-W 는 C · D-W 는 mm · C-M 은 n.</summary>
     public double RoughAll { get; set; }
+    /// <summary>EPANET 옵션 창의 나머지 줄(Default Pattern · Emitter Exponent · Status Report · CHECKFREQ · MAXCHECK · DAMPLIMIT · Quality · Reactions · Times · Energy) — 이름 → 값.</summary>
+    public Dictionary<string, string> Extra { get; set; } = new();
+    public string Ex(string key, string fallback = "") => Extra.TryGetValue(key, out var v) && (v ?? "").Trim().Length > 0 ? v.Trim() : fallback;
 }
 
 public sealed class HydroNet
@@ -226,7 +240,25 @@ public sealed class HydroNet
         double qf = HydroOptions.PerLps(Options.FlowUnits);
         foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Junction)) sb.AppendLine($"{n.Id}\t{F(n.Elev)}\t{F(n.Demand * qf)}");
         sb.AppendLine().AppendLine("[RESERVOIRS]");
-        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir)) sb.AppendLine($"{n.Id}\t{F(n.Head)}");
+        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir && !n.Tank)) sb.AppendLine($"{n.Id}\t{F(n.Head)}");
+        var tanks = Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir && n.Tank).ToList();
+        if (tanks.Count > 0)
+        {
+            sb.AppendLine().AppendLine("[TANKS]");
+            foreach (var n in tanks)
+            {
+                string P(string k, string d) => n.Props.TryGetValue(k, out var v) && (v ?? "").Trim().Length > 0 ? v.Trim() : d;
+                string line = $"{n.Id}\t{P("Elev", "0")}\t{P("InitLevel", "10")}\t{P("MinLevel", "0")}\t{P("MaxLevel", "20")}\t{P("Diameter", "50")}\t{P("MinVol", "0")}";
+                if (P("VolCurve", "").Length > 0) line += "\t" + P("VolCurve", "");
+                sb.AppendLine(line);
+            }
+        }
+        var emit = Nodes.Where(n => n.Kind == HydroNodeKind.Junction && n.Props.TryGetValue("Emitter", out var ev) && double.TryParse(ev, NumberStyles.Float, CultureInfo.InvariantCulture, out double ec) && ec > 0).ToList();
+        if (emit.Count > 0)
+        {
+            sb.AppendLine().AppendLine("[EMITTERS]");
+            foreach (var n in emit) sb.AppendLine($"{n.Id}\t{n.Props["Emitter"].Trim()}");
+        }
         sb.AppendLine().AppendLine("[PIPES]");
         foreach (var p in Pipes.Where(p => p.Kind.Length == 0)) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(Options.RoughAll > 0 ? Options.RoughAll : p.Rough)}\t{F(Math.Max(0, p.Loss))}\t{(p.Status is "Closed" or "CV" ? p.Status : "Open")}");
         // 펌프 · 밸브(선 꼴의 객체 — 길이 없음)
@@ -274,6 +306,8 @@ public sealed class HydroNet
             .AppendLine("Demand Model\t" + (Options.DemandModel == "PDA" ? "PDA" : "DDA"));
         if (Options.DemandModel == "PDA")
             sb.AppendLine("Minimum Pressure\t" + F(Options.MinPressure)).AppendLine("Required Pressure\t" + F(Math.Max(Options.RequiredPressure, Options.MinPressure + 0.1))).AppendLine("Pressure Exponent\t" + F(Options.PressureExponent > 0 ? Options.PressureExponent : 0.5));
+        if (Options.Ex("Emitter Exponent").Length > 0) sb.AppendLine("Emitter Exponent	" + Options.Ex("Emitter Exponent"));
+        foreach (string k in new[] { "CHECKFREQ", "MAXCHECK", "DAMPLIMIT" }) if (Options.Ex(k).Length > 0) sb.AppendLine(k + "	" + Options.Ex(k));
         if (Options.HeadError > 0) sb.AppendLine("HEADERROR\t" + F(Options.HeadError));
         if (Options.FlowChange > 0) sb.AppendLine("FLOWCHANGE\t" + F(Options.FlowChange));
         sb.AppendLine().AppendLine("[TIMES]").AppendLine("Duration\t0");
