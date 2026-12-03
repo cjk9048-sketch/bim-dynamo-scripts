@@ -59,6 +59,12 @@ internal static class EpaMode
         public HashSet<string> OdTouch = new();
         /// <summary>모드 중에 캐드의 선 · 폴리선 명령으로 새로 그린 객체(명령이 끝나면 관으로 받는다) · 지금 도는 명령.</summary>
         public List<ObjectId> NewEnts = new();
+        /// <summary>모형에서 끌어 옮긴 절점(이름표 → 새 자리) · 관을 끌었다(되돌려 그릴 것) · 객체 → 이름표.</summary>
+        public Dictionary<string, P2> Moved = new();
+        public bool Reverted;
+        /// <summary>우리가 그리는 중(이때의 객체 변화는 사용자가 끈 것이 아니다).</summary>
+        public bool Drawing;
+        public Dictionary<ObjectId, string> TagOf = new();
         public string Cmd = "";
         /// <summary>화면 배율을 따라 크기를 다시 맞출 것들(글 · 화살표 · 굵은 관) — (객체 · 종류 T/A/L · 기준 자리 · 값 둘).</summary>
         public List<(ObjectId Id, char Kind, P2 At, double A, double B)> Scaled = new();
@@ -104,13 +110,13 @@ internal static class EpaMode
             {
                 _drawWatched.Add(doc);
                 doc.CommandWillStart += OnCmdStart; doc.CommandEnded += OnCmdEnd; doc.CommandCancelled += OnCmdEnd;
-                doc.Database.ObjectAppended += OnAppended;
+                doc.Database.ObjectAppended += OnAppended; doc.Database.ObjectModified += OnModified;
             }
             else
             {
                 _drawWatched.Remove(doc);
                 doc.CommandWillStart -= OnCmdStart; doc.CommandEnded -= OnCmdEnd; doc.CommandCancelled -= OnCmdEnd;
-                doc.Database.ObjectAppended -= OnAppended;
+                doc.Database.ObjectAppended -= OnAppended; doc.Database.ObjectModified -= OnModified;
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 그린 선 지켜보기 — " + ex.Message); }
@@ -124,6 +130,38 @@ internal static class EpaMode
         bool drew = DrawCmds.Contains(s.Cmd);
         s.Cmd = "";
         if (drew && s.NewEnts.Count > 0) Send("DHEPATAKE");
+        else if (s.Moved.Count > 0 || s.Reverted) Send("DHEPAMOVE");
+    }
+
+    /// <summary>모형의 관망 객체가 고쳐졌다 — 절점(점 · 배수지)의 자리가 바뀌었으면 적어 두고, 관의 꼴이 바뀌었으면 되돌릴 표시를 한다.</summary>
+    private static void OnModified(object? sender, ObjectEventArgs e)
+    {
+        try
+        {
+            if (e.DBObject is not (DBPoint or Autodesk.AutoCAD.DatabaseServices.Polyline) || e.DBObject.IsErased) return;
+            foreach (var (doc, s) in _on)
+            {
+                if (sender is not Database sdb || doc.Database.UnmanagedObject != sdb.UnmanagedObject) continue;      // 같은 도면인지는 감싼 객체가 아니라 속의 도면으로 견준다
+                if (s.Drawing || !s.TagOf.TryGetValue(e.DBObject.ObjectId, out string? tag)) return;
+                if (tag.StartsWith("N:", StringComparison.Ordinal) && s.NodeAt.TryGetValue(tag, out var na))
+                {
+                    P2? now = null;
+                    if (e.DBObject is DBPoint dp) now = new P2(dp.Position.X, dp.Position.Y);
+                    else if (e.DBObject is Autodesk.AutoCAD.DatabaseServices.Polyline pl && pl.NumberOfVertices == 2) { var a = pl.GetPoint2dAt(0); var b = pl.GetPoint2dAt(1); now = new P2((a.X + b.X) / 2, (a.Y + b.Y) / 2); }
+                    if (now is P2 q && RawPipe.DistPublic(q, na.At) > 1e-4) s.Moved[tag] = q;
+                }
+                else if (tag.StartsWith("L:", StringComparison.Ordinal) && e.DBObject is Autodesk.AutoCAD.DatabaseServices.Polyline lp)
+                {
+                    var pts = s.LinkAt.FirstOrDefault(x => x.Tag == tag).Pts;
+                    if (pts == null) return;
+                    bool same = lp.NumberOfVertices == pts.Count;
+                    for (int k = 0; same && k < pts.Count; k++) { var v = lp.GetPoint2dAt(k); if (Math.Abs(v.X - pts[k].X) > 1e-4 || Math.Abs(v.Y - pts[k].Y) > 1e-4) same = false; }
+                    if (!same) s.Reverted = true;
+                }
+                return;
+            }
+        }
+        catch { }
     }
 
     private static void OnAppended(object? sender, ObjectEventArgs e)
@@ -133,7 +171,7 @@ internal static class EpaMode
             if (e.DBObject is not (Autodesk.AutoCAD.DatabaseServices.Polyline or Line)) return;
             foreach (var (doc, s) in _on)
             {
-                if (!ReferenceEquals(doc.Database, sender)) continue;
+                if (sender is not Database sdb || doc.Database.UnmanagedObject != sdb.UnmanagedObject) continue;      // 같은 도면인지는 감싼 객체가 아니라 속의 도면으로 견준다
                 if (DrawCmds.Contains(s.Cmd) && e.DBObject.OwnerId == SymbolUtilityServices.GetBlockModelSpaceId(doc.Database)) s.NewEnts.Add(e.DBObject.ObjectId);
                 return;
             }
@@ -283,6 +321,16 @@ internal static class EpaMode
         var swDraw = System.Diagnostics.Stopwatch.StartNew();
         s.Ent.Clear();
         s.DrawDirty = false;
+        s.Drawing = true;
+        try { DrawCore(doc, s, db, swDraw); }
+        finally { s.Drawing = false; }
+        s.TagOf.Clear();
+        foreach (var (tag, id) in s.Ent) s.TagOf[id] = tag;
+        s.Moved.Clear(); s.Reverted = false;
+    }
+
+    private static void DrawCore(Document doc, State s, Database db, System.Diagnostics.Stopwatch swDraw)
+    {
         using var tr = db.TransactionManager.StartTransaction();
         CivilUtil.EraseGroup(db, tr, Group);
         var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);

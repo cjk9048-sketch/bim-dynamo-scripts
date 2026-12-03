@@ -456,6 +456,59 @@ public sealed partial class PipeCommands
         Say($"그린 선 → Pipe {made}개(절점 · 길이 · GL 저절로 · 관경 300 · 조도 100 — 속성 창에서 고칠 것)");
     });
 
+    /// <summary>
+    /// ★[JACK 1203 «노드를 움직여서 관로 위치를 변경하면 그 위치에 맞게 GL 이 업데이트» · «관을 끌어 옮기는 기능은 없어 — 무조건 절점으로만» ·
+    ///   «밸브나 펌프가 아닌 관은 끌어당기면 관 길이와 해당 위치의 노드 GL 이 업데이트»] 모형에서 절점(점 · 배수지)을 끌어 옮긴 것을 자료에 반영한다.
+    ///  · 그 절점에 붙은 관의 끝이 따라간다 → 길이 = 새로 그려진 길이(직접 넣은 길이는 그대로) · GL = 새 자리(직접 넣은 표고는 그대로)
+    ///  · 밸브 · 펌프의 두 절점은 한 몸 — 한쪽을 끌면 반대쪽도 같이 간다(밸브 · 펌프는 늘 한 점)
+    ///  · 절점의 이름 · 넣은 값(수요 …)은 그대로 따라간다 · 신설 노선의 절점은 여기서 못 옮김(노선에서) · 관을 끈 것은 되돌린다
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPAMOVE", CommandFlags.Modal)]
+    public void EpaMove() => Run("EPANET 절점 옮기기", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        var moves = s.Moved.ToList();
+        s.Moved.Clear(); s.Reverted = false;
+        double tol = Math.Max(s.P.Options.Tol, 0.02);
+        int done = 0, skipped = 0;
+        foreach (var (tag, to) in moves)
+        {
+            if (!s.NodeAt.TryGetValue(tag, out var na)) continue;
+            P2 from = na.At;
+            if (RawPipe.DistPublic(from, to) < 1e-6) continue;
+            if (s.Raw.Pipes.Any(q => q.Source == HydroProject.RouteSource && q.Pts.Count >= 2 && (RawPipe.DistPublic(q.Pts[0], from) <= tol || RawPipe.DistPublic(q.Pts[^1], from) <= tol))) { skipped++; continue; }
+            double dx = to.X - from.X, dy = to.Y - from.Y;
+            // 같이 옮길 자리: 그 절점 + 그 절점에 붙은 밸브 · 펌프의 반대쪽 절점
+            var olds = new List<P2> { from };
+            foreach (var q in s.P.Pipes)
+            {
+                if (q.Kind.Length == 0 || q.Pts.Count < 2) continue;
+                if (RawPipe.DistPublic(q.Pts[0], from) <= tol) olds.Add(q.Pts[^1]);
+                else if (RawPipe.DistPublic(q.Pts[^1], from) <= tol) olds.Add(q.Pts[0]);
+            }
+            bool Hit(P2 q) => olds.Any(o => RawPipe.DistPublic(o, q) <= tol);
+            foreach (var q in s.P.Pipes)
+            {
+                if (q.Pts.Count < 2) continue;
+                double geo = q.Length;
+                bool a = Hit(q.Pts[0]), b = Hit(q.Pts[^1]);
+                if (!a && !b) continue;
+                if (a) q.Pts[0] = new P2(q.Pts[0].X + dx, q.Pts[0].Y + dy);
+                if (b) q.Pts[^1] = new P2(q.Pts[^1].X + dx, q.Pts[^1].Y + dy);
+                // 수리 길이를 따로 지닌 관(밸브 곁 · 종단 길이): 그려진 길이와의 차이는 지키고 새 길이를 따라간다
+                if (q.Kind.Length == 0 && q.Len is double l) q.Len = Math.Max(0.01, q.Length + (l - geo));
+            }
+            for (int k = 0; k < s.P.Loose.Count; k++) if (Hit(s.P.Loose[k])) s.P.Loose[k] = new P2(s.P.Loose[k].X + dx, s.P.Loose[k].Y + dy);
+            foreach (var src in s.P.Sources) if (Hit(src.At)) src.At = new P2(src.At.X + dx, src.At.Y + dy);
+            // 이름은 자리에 매여 있다 → 이름표의 자리도 옮긴다(이름 · 넣은 값이 따라가게)
+            foreach (var o in olds) s.P.Book.Move(o, new P2(o.X + dx, o.Y + dy), tol);
+            done++;
+        }
+        HydroOps.Save(doc.Database, s.P);
+        EpaAgain(doc, s);
+        if (done > 0 || skipped > 0) Say((done > 0 ? $"절점 {done}개 옮김 — 붙은 관의 길이 · GL 다시 계산" : "") + (skipped > 0 ? $"{(done > 0 ? " · " : "")}신설 노선의 절점 {skipped}개는 노선에서 옮길 것(되돌림)" : ""));
+    });
+
     [CommandMethod("DH_PIPE", "DHEPADEL", CommandFlags.Modal | CommandFlags.UsePickSet)]
     public void EpaDelete() => Run("EPANET Delete", doc =>
     {

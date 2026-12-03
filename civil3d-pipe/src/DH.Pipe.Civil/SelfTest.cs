@@ -1282,6 +1282,45 @@ public sealed class SelfTest
             EpaMode.Off(doc);
         });
 
+        // 절점 끌어 옮기기: 점을 옮기면 붙은 관의 끝 · 이름 · 넣은 값이 따라가고 길이가 새로 / 밸브의 두 절점은 한 몸
+        Step("⑲ 절점 끌어 옮기기", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            EpaMode.On(doc);
+            var st = EpaMode.Of(doc)!;
+            st.P.Pipes.Clear(); st.P.Meters.Clear(); st.P.Sources.Clear(); st.P.Loose.Clear(); st.P.Edits = new(); st.P.IncludeRoutes = false;
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(4000, 4000), Q(4100, 4000) }, DiaMm = 200, Rough = 100 });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(4100, 4000), Q(4149.95, 4000) }, DiaMm = 200, Rough = 100, Len = 50 });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(4149.95, 4000), Q(4150.05, 4000) }, DiaMm = 200, Kind = "Valve", Props = new() { ["Type"] = "TCV", ["Setting"] = "0" } });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(4150.05, 4000), Q(4200, 4000) }, DiaMm = 200, Rough = 100, Len = 50 });
+            EpaMode.Rebuild(doc, st); EpaMode.Draw(doc, st);
+            string nid = st.Built!.Net.Nodes.Single(n => Math.Abs(n.X - 4100) < 1e-6).Id, vid = st.Built.Net.Nodes.Single(n => Math.Abs(n.X - 4149.95) < 1e-6).Id;
+            st.P.Edits.Nodes[nid] = new() { Demand = 3 };
+            void MovePoint(string id, double x, double y)
+            {
+                using var trM = db.TransactionManager.StartTransaction();
+                ((DBPoint)trM.GetObject(st.Ent["N:" + id], OpenMode.ForWrite)).Position = new Point3d(x, y, 0);
+                trM.Commit();
+            }
+            // ① 보통 절점을 위로 30 m
+            MovePoint(nid, 4100, 4030);
+            bool seen = st.Moved.ContainsKey("N:" + nid);
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaMove();
+            var moved = st.Built!.Net.Node(nid);
+            double l1 = st.Built.Net.Pipes.First(p => p.From == nid || p.To == nid).Length;
+            Check("⑲ 절점을 옮기면 이름 · 넣은 값이 따라가고 붙은 관의 길이가 새로", seen && moved != null && Math.Abs(moved.Y - 4030) < 1e-6 && Math.Abs(moved.Demand - 3) < 1e-9 && Math.Abs(l1 - Math.Sqrt(100 * 100 + 30 * 30)) < 1e-6,
+                $"감지 {seen} · {nid} 자리 {(moved == null ? "없음" : $"{moved.X:0.##},{moved.Y:0.##}")} · 수요 {moved?.Demand} · 길이 {l1:0.###}");
+            // ② 밸브의 한쪽 절점을 아래로 20 m → 반대쪽도 같이(밸브 선은 10 cm 그대로)
+            MovePoint(vid, 4149.95, 3980);
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaMove();
+            var valve = st.P.Pipes.First(p => p.Kind == "Valve");
+            double vlen = valve.Length;
+            Check("⑲ 밸브의 두 절점은 한 몸(밸브는 늘 한 점)", Math.Abs(vlen - 0.1) < 1e-6 && Math.Abs(valve.Pts[0].Y - 3980) < 1e-6 && Math.Abs(valve.Pts[^1].Y - 3980) < 1e-6 && st.Built!.Net.Node(vid) != null,
+                $"밸브 선 {vlen:0.###} m · 양 끝 Y {valve.Pts[0].Y:0.##} / {valve.Pts[^1].Y:0.##}");
+            st.P.Pipes.Clear(); st.P.Edits = new();
+            EpaMode.Off(doc);
+        });
+
         Finish(dir);
     }
 

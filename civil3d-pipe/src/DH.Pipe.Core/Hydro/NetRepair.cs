@@ -87,6 +87,22 @@ public sealed class NodeBook
     /// taken = 이번에 만드는 관망에서 이미 준 번호. 서로 다른 두 절점이 같은 번호를 받으면 안 된다
     /// (JACK 1202 실자료: 1 ~ 2 cm 떨어진 두 절점이 같은 번호를 받아 «절점 이름 겹침 · 양 끝이 같은 절점»으로 해석이 거절됐다) → 이미 준 번호는 건너뛴다.
     /// </summary>
+    /// <summary>절점을 옮겼다 — 그 자리의 이름표를 새 자리로(이름이 따라간다). 그 자리에 이름표가 없으면 아무것도 안 한다.</summary>
+    public bool Move(P2 from, P2 to, double tol)
+    {
+        double r = Math.Max(tol, 0.02);
+        Mark? best = null; double bd = r;
+        foreach (var m in Marks)
+        {
+            double d = Math.Sqrt((m.X - from.X) * (m.X - from.X) + (m.Y - from.Y) * (m.Y - from.Y));
+            if (d <= bd) { bd = d; best = m; }
+        }
+        if (best == null) return false;
+        best.X = to.X; best.Y = to.Y;
+        _cells = null;
+        return true;
+    }
+
     public int At(P2 p, double tol, HashSet<int>? taken = null)
     {
         if (_cells == null)
