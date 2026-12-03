@@ -18,7 +18,7 @@ internal static class NetPick
 {
     private const string Line1 = "Ctrl: 연결된 객체 모두 선택", Line2 = "Alt: 선택한 객체 레이어 모두 선택";
     // 부지정지 커서 라벨(글 15 px)의 60 %
-    private const double TextPx = 9, OffPx = 18, UpPx = 20, PadX = 7, PadY = 5, GapPx = 3, RadPx = 3;
+    private const double TextPx = 9, OffPx = 18, UpPx = 20, PadX = 7, PadY = 4, RadPx = 3;
     private static readonly SelectionFilter Lines = new(new[] { new TypedValue((int)DxfCode.Start, "LWPOLYLINE,LINE,POLYLINE") });
 
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
@@ -36,7 +36,7 @@ internal static class NetPick
         {
             while (true)
             {
-                var jig = new LabelJig(ed, $"\n관으로 넣을 선 고르기(Ctrl = 연결된 것 모두 · Alt = 같은 레이어 모두 · Enter = 끝) — {picked.Count:N0}개: ");
+                var jig = new LabelJig(ed, $"\n선 고르기 — {picked.Count:N0}개: ");
                 PromptResult r;
                 try { r = ed.Drag(jig); } catch (System.Exception ex) { PipeLog.Line("[도면에서 고르기] 지그 — " + ex.Message); return Fallback(ed); }
                 if (r.Status != PromptStatus.OK) { if (jig.Last == PromptStatus.None) return picked.ToList(); return null; }
@@ -240,7 +240,7 @@ internal static class NetPick
                 _ts.TextSize = h;
                 Point3d P(double x, double y) => Point + _right * x + _up * y;
                 double w = Math.Max(Width(Line1), Width(Line2));
-                double x0 = OffPx * u, yB = UpPx * u, x1 = x0 + PadX * 2 * u + w, yT = yB + PadY * 2 * u + h * 2 + GapPx * u, rad = RadPx * u;
+                double x0 = OffPx * u, yB = UpPx * u, x1 = x0 + PadX * 2 * u + w, pitch = h * 1.75, yT = yB + PadY * 2 * u + pitch * 2, rad = RadPx * u;
                 var tr = draw.SubEntityTraits;
                 try { tr.Transparency = new Autodesk.AutoCAD.Colors.Transparency(255); } catch { }
                 tr.FillType = FillType.FillNever;
@@ -258,8 +258,8 @@ internal static class NetPick
                 draw.Geometry.Polyline(edge, _normal, IntPtr.Zero);
                 tr.TrueColor = new Autodesk.AutoCAD.Colors.EntityColor(255, 255, 255);
                 double xT = x0 + PadX * u;
-                draw.Geometry.Text(P(xT, yB + PadY * u + h + GapPx * u + h * 0.12), _normal, _right, Line1, true, _ts);
-                draw.Geometry.Text(P(xT, yB + PadY * u + h * 0.12), _normal, _right, Line2, true, _ts);
+                draw.Geometry.Text(P(xT, yB + PadY * u + pitch + h * 0.4), _normal, _right, Line1, true, _ts);
+                draw.Geometry.Text(P(xT, yB + PadY * u + h * 0.4), _normal, _right, Line2, true, _ts);
             }
             catch { }
             return true;
