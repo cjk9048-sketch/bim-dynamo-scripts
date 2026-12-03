@@ -46,7 +46,22 @@ internal static class EpaLegend
             double k = 96.0 / Math.Max(96u, GetDpiForWindow(h));
             return (pt.X * k, pt.Y * k, (pt.X + rc.R - rc.L) * k);
         }
-        catch { return null; }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 도면 창 자리 — " + ex.Message); return null; }
+    }
+
+    /// <summary>
+    /// ★[JACK 1203 스샷 «노드 범례랑 링크 범례가 겹쳐»] 관 범례는 절점 범례 바로 아래에 둔다 — 절점 범례의 실제 높이를 재서(값 줄 수 · 단위 줄에 따라 높이가 다르다).
+    /// 사용자가 끌어 옮긴 뒤에는 건드리지 않는다(겹쳐 있을 때만 민다).
+    /// </summary>
+    private static void Unstack()
+    {
+        try
+        {
+            if (_node is not { IsVisible: true } n || _link is not { IsVisible: true } l) return;
+            bool overlap = l.Left < n.Left + n.ActualWidth && n.Left < l.Left + l.ActualWidth && l.Top < n.Top + n.ActualHeight && n.Top < l.Top + l.ActualHeight;
+            if (overlap) { l.Left = n.Left; l.Top = n.Top + n.ActualHeight + 8; }
+        }
+        catch { }
     }
 
     private static Window Make(bool node)
@@ -63,7 +78,14 @@ internal static class EpaLegend
         {
             // ★[JACK 1203 «여전히 제 마음대로 아무 곳에»] 도면 창의 자리 값은 큰 창 «안에서의» 자리였다(화면 자리가 아님)
             //   → 도면 창 안쪽의 왼쪽 위 구석을 화면 자리로 바꿔 쓴다(배율이 100 % 가 아닌 화면도)
-            if (DocBox() is { } box) { w.Left = box.Left + 12; w.Top = box.Top + (node ? 40 : 190); }
+            if (DocBox() is { } box) { w.Left = box.Left + 12; w.Top = box.Top + (node ? 40 : 200); }
+            else
+            {
+                // 도면 창의 자리를 못 쟀을 때도 둘이 같은 자리에 포개지지 않게(큰 창 기준)
+                var mw = AcadApp.MainWindow.DeviceIndependentLocation;
+                w.Left = mw.X + 330; w.Top = mw.Y + (node ? 220 : 380);
+                PipeLog.Line("[EPANET] 범례 — 도면 창의 자리를 못 재서 큰 창 기준으로 둠");
+            }
         }
         catch { }
         w.MouseLeftButtonDown += (_, e) =>
@@ -112,6 +134,8 @@ internal static class EpaLegend
         {
             var s = EpaMode.Current;
             One(ref _node, s, true); One(ref _link, s, false);
+            // 크기가 정해진 뒤에 겹침을 푼다
+            (_link ?? _node)?.Dispatcher.BeginInvoke(new Action(Unstack), System.Windows.Threading.DispatcherPriority.Loaded);
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 범례 — " + ex.Message); }
     }
