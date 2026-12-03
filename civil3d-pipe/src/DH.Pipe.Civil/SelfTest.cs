@@ -1347,8 +1347,11 @@ public sealed class SelfTest
             Check("⑳ .net 으로 저장(EPANET 2.2 판)", back.Version == DH.Pipe.Core.Hydro.EpaNetFile.Version2 && back.Junctions.Count == 3 && back.Reservoirs.Count == 1 && back.Pipes.Count == 2 && back.Valves.Count == 1 && back.Pipes[0].Vertices.Count == 1,
                 saved + $" · 판 {back.Version} · 꺾인 점 {back.Pipes[0].Vertices.Count}");
             EpaFiles.Clear(st);
+            var idsBefore = string.Join(",", back.Junctions.Select(q => q.Id).Concat(back.Pipes.Select(q => q.Id)).Concat(back.Valves.Select(q => q.Id)).OrderBy(q => q));
             var notes = EpaFiles.Open(doc, st, path);
             var n2 = st.Built!.Net.Nodes.SingleOrDefault(n => Math.Abs(n.X - 5200) < 1e-6);
+            string idsAfter = string.Join(",", st.Built.Net.Nodes.Where(n => n.Kind == DH.Pipe.Core.Hydro.HydroNodeKind.Junction).Select(n => n.Id).Concat(st.Built.Net.Pipes.Select(p => p.Id)).OrderBy(q => q));
+            Check("⑳ 이름(ID)이 파일을 거쳐도 그대로(EPANET 식 1 · 2 · 3 …)", idsBefore == idsAfter && n2?.Id == end && end.All(char.IsDigit), $"저장 {idsBefore} · 열기 {idsAfter} · 끝 절점 {end} → {n2?.Id}");
             EpaMode.Run(doc, st);
             double p2 = n2 != null && st.Res != null && st.Res.Nodes.TryGetValue(n2.Id, out var o2) ? o2.Pressure : double.NaN;
             Check("⑳ 비우고 다시 열면 같은 관망 · 같은 해석", st.Built.Net.Pipes.Count == 3 && st.Built.Net.Pipes.Count(p => p.Kind == "Valve") == 1 && n2 != null && Math.Abs(n2.Demand - 4) < 1e-9 && Math.Abs(n2.Elev - 3) < 1e-9

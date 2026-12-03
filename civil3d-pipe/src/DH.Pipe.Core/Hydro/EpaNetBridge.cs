@@ -103,7 +103,7 @@ public static class EpaNetBridge
         public List<(double Loss, string Status, string Description, string Tag)> PipeVals { get; } = new();
         public List<RawSource> Sources { get; } = new();
         /// <summary>절점(자리 · 표고 · 수요 L/s · 설명 · 꼬리표). 배수지 · 탱크는 빼고.</summary>
-        public List<(P2 At, double Elev, double Demand, string Description, string Tag)> Junctions { get; } = new();
+        public List<(P2 At, double Elev, double Demand, string Description, string Tag, string Id)> Junctions { get; } = new();
         /// <summary>어느 관에도 안 붙은 절점의 자리.</summary>
         public List<P2> Loose { get; } = new();
         public List<HydroCurve> Curves { get; } = new();
@@ -180,7 +180,7 @@ public static class EpaNetBridge
         foreach (var n in f.Junctions)
         {
             var p = at[n.Id];
-            im.Junctions.Add((p, N(n.Data[2]) * lenK, N(n.Data[3]) * qk, n.Data[0], n.Data[1]));
+            im.Junctions.Add((p, N(n.Data[2]) * lenK, N(n.Data[3]) * qk, n.Data[0], n.Data[1], n.Id));
             if (!used.Contains(n.Id)) im.Loose.Add(p);
         }
         foreach (var n in f.Reservoirs)

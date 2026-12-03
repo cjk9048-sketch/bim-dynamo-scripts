@@ -47,6 +47,16 @@ internal sealed class HydroProject
     public List<HydroCurve> Curves { get; set; } = new();
     /// <summary>EPANET 프로젝트 파일(.net)의 자리 — File › Save 가 다시 쓰는 곳.</summary>
     public string NetPath { get; set; } = "";
+    /// <summary>이름(ID) — 안쪽 이름(N번호 · P번호) 위에 얹는 EPANET 식 이름.</summary>
+    public HydroNames Names { get; set; } = new();
+    /// <summary>보이는 이름(ID)의 관 → 저장된 관(나뉜 토막이면 그 뿌리). 신설 노선의 관이면 null.</summary>
+    public RawPipe? RawOf(string id)
+    {
+        string inner = Names.InnerOf(id, false);
+        if (!inner.StartsWith("P", StringComparison.Ordinal)) return null;
+        string uid = inner[1..];
+        return Pipes.FirstOrDefault(q => q.Uid == uid) ?? (uid.LastIndexOf('_') is int cut and > 0 ? Pipes.FirstOrDefault(q => q.Uid == uid[..cut]) : null);
+    }
     /// <summary>
     /// ★[JACK 1203 «새로 생긴 노드의 지반고가 이상해 — 주변은 230대인데 370대»] 도면 좌표의 원점(EPSG). 0 = 도면 좌표계에서 저절로(새 원점으로 봄).
     /// 도면 좌표계 이름으로는 새 원점(5186 · 북쪽 가산 600,000)과 옛 원점(5181 · 500,000)을 가릴 수 없다 — 틀리면 100 km 떨어진 곳의 높이를 읽는다.

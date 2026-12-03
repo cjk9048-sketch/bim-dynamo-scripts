@@ -56,10 +56,8 @@ public sealed partial class PipeCommands
     {
         if (Epa(doc) is not { } s) return;
         string tag = Arg("tag") ?? "";
-        if (!tag.StartsWith("L:P", StringComparison.Ordinal)) { Say("관을 고를 것"); return; }
-        string uid = tag[3..];
-        int cut = uid.IndexOf('_'); if (cut > 0) uid = uid[..cut];
-        var rp = s.P.Pipes.FirstOrDefault(q => q.Uid == uid);
+        if (!tag.StartsWith("L:", StringComparison.Ordinal)) { Say("관을 고를 것"); return; }
+        var rp = s.P.RawOf(tag[2..]);
         if (rp == null) { Say("신설 노선의 관 — 노선의 방향을 따름"); return; }
         rp.Pts.Reverse();
         (rp.ZFrom, rp.ZTo) = (rp.ZTo, rp.ZFrom);
@@ -281,7 +279,7 @@ public sealed partial class PipeCommands
                     }
                     return pipe.Pts[^1];
                 }
-                string oldId = "P" + pipe.Uid;
+                string oldId = s.P.Names.Of("P" + pipe.Uid);
                 var oldEdit = s.P.Edits.Pipes.TryGetValue(oldId, out var oe) ? oe : null;
                 double total = oldEdit?.Length is double el && el > 0 ? el : pipe.HydLength;
                 P2 a = Along(sq - gap / 2), b = Along(sq + gap / 2);
@@ -297,7 +295,8 @@ public sealed partial class PipeCommands
                 if (oldEdit != null)
                 {
                     oldEdit.Length = null;
-                    s.P.Edits.Pipes["P" + far.Uid] = new HydroEdits.PipeEdit { DiaMm = oldEdit.DiaMm, Rough = oldEdit.Rough, Loss = null, Status = oldEdit.Status, Description = oldEdit.Description, Tag = oldEdit.Tag };
+                    var linkNames = new HashSet<string>(s.Built!.Net.Pipes.Select(q => q.Id));
+                    s.P.Edits.Pipes[s.P.Names.Ensure("P" + far.Uid, 3, linkNames)] = new HydroEdits.PipeEdit { DiaMm = oldEdit.DiaMm, Rough = oldEdit.Rough, Loss = null, Status = oldEdit.Status, Description = oldEdit.Description, Tag = oldEdit.Tag };
                 }
                 n++;
                 s.P.TakePipes(stored);
@@ -614,6 +613,28 @@ public sealed partial class PipeCommands
         Say($"지반고 — 원점 EPSG {now}({note}) · GL 다시 읽음(표고를 직접 넣은 절점은 그대로)" + (s.Built!.Notes.Count > 0 ? " · " + string.Join(" · ", s.Built.Notes) : ""));
     });
 
+    /// <summary>이름(ID) 고치기 — EPANET 처럼 속성 창의 ID 칸에서. 넣은 값(수요 · 표고 …)은 새 이름으로 따라간다.</summary>
+    [CommandMethod("DH_PIPE", "DHEPARENAME", CommandFlags.Modal)]
+    public void EpaRename() => Run("EPANET ID", doc =>
+    {
+        if (Epa(doc) is not { } s || s.Built == null) return;
+        string tag = Arg("tag") ?? "", to = (Arg("to") ?? "").Trim();
+        if (tag.Length < 3) return;
+        string old = tag[2..];
+        bool node = tag.StartsWith("N:", StringComparison.Ordinal);
+        if (to == old) return;
+        if (!HydroNames.Valid(to)) { Say("ID — 영문 · 숫자 · _ · - 로 31자 안"); EpaMode.ReloadBrowser(); return; }
+        bool taken = node ? s.Built.Net.Nodes.Any(n => n.Id == to) || s.LooseIds.ContainsKey(to) : s.Built.Net.Pipes.Any(p => p.Id == to);
+        if (taken) { Say($"ID «{to}» 는 이미 있음"); EpaMode.ReloadBrowser(); return; }
+        s.P.Names.Set(s.P.Names.InnerOf(old, node), to);
+        if (node) { if (s.P.Edits.Nodes.Remove(old, out var ne)) s.P.Edits.Nodes[to] = ne; }
+        else if (s.P.Edits.Pipes.Remove(old, out var pe)) s.P.Edits.Pipes[to] = pe;
+        HydroOps.Save(doc.Database, s.P);
+        EpaAgain(doc, s);
+        if (!PipeLog.Headless) { EpaMode.SelectInBrowser((node ? "N:" : "L:") + to); EpaProps.Update((node ? "N:" : "L:") + to); }
+        Say($"ID {old} → {to}");
+    });
+
     [CommandMethod("DH_PIPE", "DHEPADEL", CommandFlags.Modal | CommandFlags.UsePickSet)]
     public void EpaDelete() => Run("EPANET Delete", doc =>
     {
@@ -652,14 +673,13 @@ public sealed partial class PipeCommands
                 else notes.Add($"{id}: 관이 붙은 절점 — 붙은 관을 먼저 지움");
                 continue;
             }
-            // 관: 모형의 이름 «P» + 고유 번호(나뉜 토막은 «_» 앞이 저장된 관의 번호)
-            string uid = id.StartsWith('P') ? id[1..] : id;
+            // 관: 보이는 이름 → 안쪽 이름(«P» + 고유 번호 · 나뉜 토막은 «_» 앞이 저장된 관의 번호) → 저장된 관
+            string inner = s.P.Names.InnerOf(id, false);
+            string uid = inner.StartsWith('P') ? inner[1..] : inner;
             var raw = s.Raw.Pipes.FirstOrDefault(q => q.Uid == uid);
             if (raw != null && raw.Source == HydroProject.RouteSource) { notes.Add($"{id}: 신설 노선의 관 — 평면도에서 노선을 고침"); continue; }
-            int k = uid.IndexOf('_');
-            string root = k > 0 ? uid[..k] : uid;
-            int removed = s.P.Pipes.RemoveAll(q => q.Uid == root);
-            if (removed > 0) { s.P.Edits.Pipes.Remove("P" + root); done++; }
+            var rootPipe = s.P.RawOf(id);
+            if (rootPipe != null) { s.P.Pipes.Remove(rootPipe); s.P.Edits.Pipes.Remove(id); s.P.Names.Forget(inner); done++; }
         }
         if (done > 0) EpaAgain(doc, s);
         Say((done > 0 ? $"{done}개 지움" : "지운 것 없음") + (notes.Count > 0 ? " · " + string.Join(" · ", notes.Take(3)) : ""));

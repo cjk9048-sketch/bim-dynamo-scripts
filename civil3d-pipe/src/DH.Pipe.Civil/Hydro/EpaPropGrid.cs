@@ -128,7 +128,7 @@ internal sealed class EpaPropGrid
         void Common(string kind)
         {
             Begin(kind + " " + id);
-            Ro("*" + kind + " ID", id);
+            Text("*" + kind + " ID", id, v => EpaMode.Send("DHEPARENAME", new() { ["tag"] = _sel, ["to"] = v }), "이름(ID) — 영문 · 숫자 31자 안 · 다른 절점과 겹치면 안 됨");
             Ro("X-Coordinate", F(at.X, "0.000")); Ro("Y-Coordinate", F(at.Y, "0.000"));
             Text("Description", ed?.Description ?? "", v => { Ed().Description = v; Touch(false); });
             Text("Tag", ed?.Tag ?? "", v => { Ed().Tag = v; Touch(false); });
@@ -188,14 +188,15 @@ internal sealed class EpaPropGrid
         void Common(string kind)
         {
             Begin(kind + " " + id);
-            Ro("*" + kind + " ID", id); Ro("*Start Node", p.From); Ro("*End Node", p.To);
+            Text("*" + kind + " ID", id, v => EpaMode.Send("DHEPARENAME", new() { ["tag"] = _sel, ["to"] = v }), "이름(ID) — 영문 · 숫자 31자 안 · 다른 관 · 펌프 · 밸브와 겹치면 안 됨");
+            Ro("*Start Node", p.From); Ro("*End Node", p.To);
             Text("Description", pe?.Description ?? (p.Existing || p.Kind.Length > 0 ? "" : p.Label), v => { Pe().Description = v; Touch(false); });
             Text("Tag", pe?.Tag ?? "", v => { Pe().Tag = v; Touch(false); });
         }
         if (p.Kind.Length > 0)
         {
             // 밸브 · 펌프의 속성은 관 자료(RawPipe.Props)에 바로 적는다
-            var raw = s.P.Pipes.FirstOrDefault(q => "P" + q.Uid == id);
+            var raw = s.P.RawOf(id);
             void Set(string key, string v) { p.Props[key] = v; Touch(true); }
             if (p.Kind == "Valve")
             {

@@ -89,6 +89,8 @@ internal static class EpaMode
         Hook();
         var s = new State { P = HydroOps.Load(doc.Database) };
         _on[doc] = s;
+        // 빈 도면에서 처음 켰다 = 새 관망 → 이름은 EPANET 의 규칙(1 · 2 · 3 …). 이미 자료가 있는 도면은 지금 이름(N번호 · P번호) 그대로
+        if (s.P.Pipes.Count == 0 && s.P.Sources.Count == 0 && s.P.Loose.Count == 0 && s.P.Book.Marks.Count == 0 && s.P.Names.Map.Count == 0) s.P.Names.Epanet = true;
         Watch(doc, true);
         _checked.Add(doc);
         PipeStore.SetText(doc.Database, FlagKey, "1");
@@ -267,6 +269,18 @@ internal static class EpaMode
                 if (used.Contains(id)) continue;
                 s.LooseIds[id] = q;
                 if (freeSrc.FirstOrDefault(f => RawPipe.DistPublic(f.At, q) <= reach) is { } fs) s.LooseRes[id] = fs;
+            }
+            // 안쪽 이름(N번호 · P번호) → 보이는 이름(ID). 옛 자료는 그대로 · EPANET 식 관망은 EPANET 의 번호 규칙 · 파일에서 온 이름은 그 이름
+            s.P.Names.Apply(s.Built.Net);
+            var nodeNames = new HashSet<string>(s.Built.Net.Nodes.Select(n => n.Id));
+            var looseInner = s.LooseIds.ToList(); var looseRes = new Dictionary<string, RawSource>(s.LooseRes);
+            s.LooseIds.Clear(); s.LooseRes.Clear();
+            foreach (var (inner, q) in looseInner)
+            {
+                looseRes.TryGetValue(inner, out var fsrc);
+                string id = s.P.Names.Ensure(inner, fsrc == null ? 0 : fsrc.Tank ? 2 : 1, nodeNames);
+                s.LooseIds[id] = q;
+                if (fsrc != null) s.LooseRes[id] = fsrc;
             }
             tr.Commit();
         }
