@@ -418,12 +418,25 @@ internal static class EpaMode
                 if (hp.Kind.Length > 0)
                 {
                     var (sm, sa) = MidOf(p.Pts);
-                    var sym = new Autodesk.AutoCAD.DatabaseServices.Polyline();
-                    for (int k = 0; k < 3; k++) sym.AddVertexAt(k, Point2d.Origin, 0, 0, 0);
-                    char sk = hp.Kind == "Pump" ? 'U' : 'V';
-                    ShapeSymbol(sym, sk, sm, sa, r);
-                    sym.Elevation = zMid;
-                    Extra(sym, sk, sm, sa, 0, c == 256 ? (short)(sk == 'U' ? 6 : 3) : c, "L:" + hp.Id);
+                    short sc = c == 256 ? (short)(hp.Kind == "Pump" ? 6 : 3) : c;
+                    if (hp.Kind == "Pump")
+                    {
+                        // ★[JACK 1203 스샷 «펌프가 화살표로 나와 — EPANET처럼»] 펌프 = 동그란 몸 + 흐름 쪽으로 난 토출구(네모)
+                        var body = Disc(sm, 1.9 * r); body.Elevation = zMid;
+                        Extra(body, 'B', sm, 0, 0, sc, "L:" + hp.Id);
+                        var noz = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                        noz.AddVertexAt(0, Point2d.Origin, 0, 0, 0); noz.AddVertexAt(1, Point2d.Origin, 0, 0, 0);
+                        ShapeNozzle(noz, sm, sa, r); noz.Elevation = zMid;
+                        Extra(noz, 'U', sm, sa, 0, sc, "L:" + hp.Id);
+                    }
+                    else
+                    {
+                        var sym = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                        for (int k = 0; k < 3; k++) sym.AddVertexAt(k, Point2d.Origin, 0, 0, 0);
+                        ShapeSymbol(sym, 'V', sm, sa, r);
+                        sym.Elevation = zMid;
+                        Extra(sym, 'V', sm, sa, 0, sc, "L:" + hp.Id);
+                    }
                     s.SpecialAt.Add(("L:" + hp.Id, sm));
                 }
                 // 이름 · 값 · 흐름 화살표(관의 가운데)
@@ -569,6 +582,15 @@ internal static class EpaMode
         pl.SetStartWidthAt(0, 4.6 * r); pl.SetEndWidthAt(0, 4.6 * r); pl.SetStartWidthAt(1, 1.8 * r); pl.SetEndWidthAt(1, 1.8 * r);
     }
 
+    /// <summary>펌프의 토출구 — 몸(동그라미)의 한쪽 어깨에서 흐름 쪽으로 난 네모(EPANET 의 펌프 기호).</summary>
+    private static void ShapeNozzle(Autodesk.AutoCAD.DatabaseServices.Polyline pl, P2 at, double dir, double r)
+    {
+        double dx = Math.Cos(dir), dy = Math.Sin(dir), nx = -dy, ny = dx;
+        double ox = at.X + nx * 1.15 * r, oy = at.Y + ny * 1.15 * r;
+        pl.SetPointAt(0, new Point2d(ox, oy)); pl.SetPointAt(1, new Point2d(ox + dx * 3.1 * r, oy + dy * 3.1 * r));
+        pl.SetStartWidthAt(0, 1.5 * r); pl.SetEndWidthAt(0, 1.5 * r);
+    }
+
     /// <summary>밸브(나비 꼴 — 두 세모가 꼭짓점을 맞댐) · 펌프(네모 몸 + 세모 토출) 기호. 크기 = 절점 기호의 배수(화면 비례).</summary>
     private static void ShapeSymbol(Autodesk.AutoCAD.DatabaseServices.Polyline pl, char kind, P2 at, double dir, double r)
     {
@@ -647,7 +669,9 @@ internal static class EpaMode
                     rp.SetStartWidthAt(0, 2.6 * r); rp.SetEndWidthAt(0, 2.6 * r); rp.SetStartWidthAt(1, 2.6 * r); rp.SetEndWidthAt(1, 2.6 * r);
                 }
                 else if (kind == 'K' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline kp && kp.NumberOfVertices == 3) ShapeTank(kp, at, r);
-                else if (kind is 'V' or 'U' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline sp && sp.NumberOfVertices == 3) ShapeSymbol(sp, kind, at, a, r);
+                else if (kind == 'V' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline sp && sp.NumberOfVertices == 3) ShapeSymbol(sp, kind, at, a, r);
+                else if (kind == 'B' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline bp && bp.NumberOfVertices == 2) ShapeDisc(bp, at, 1.9 * r);
+                else if (kind == 'U' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline np && np.NumberOfVertices == 2) ShapeNozzle(np, at, a, r);
             }
             tr.Commit();
             s.NodeR = r; s.DrawnView = view;
