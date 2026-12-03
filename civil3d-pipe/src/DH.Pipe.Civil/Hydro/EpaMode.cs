@@ -1006,6 +1006,9 @@ internal static class EpaMode
         // ★[JACK 1202 «버튼을 두 줄로 해서 원래 EPANET 처럼 File · Edit 부분도 구현»] 윗줄 = EPANET 의 메뉴 · 아랫줄 = Standard 도구줄 | Map 도구줄
         var rows = new RibbonRowPanel();
         Cmd C(string cmd, Dictionary<string, string>? args = null) => new(cmd, args);
+        // ★[JACK 1203 스샷 «아이콘이 위로 치우쳐 있는데 세로 중심»] 두 줄(메뉴 + 아이콘)이 칸의 위쪽에 붙어 아래가 비었다 → 맨 위에 얇은 빈 줄을 둬 가운데로 내린다
+        rows.Items.Add(new RibbonLabel { Text = " ", Height = 12, MinHeight = 12 });
+        rows.Items.Add(new RibbonRowBreak());
         rows.Items.Add(Menu("File",
             ("New", C("DHEPANEW")),
             ("Open...", C("DHEPAOPEN")),
