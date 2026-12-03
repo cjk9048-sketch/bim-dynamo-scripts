@@ -350,9 +350,17 @@ internal static class ProfileMarks
             //    샘플 양식: 그래프 바닥(띠 표 바로 위)에 두 줄 — 위 = 관경(관종) · 아래 = 공법. 줄마다 양쪽 화살표 치수선, 선 위에 이름 · 선 아래에 «L=…M».
             {
                 double xq = 0, yBot = 0;
-                double msA = Math.Max(va, b.S0), msB = Math.Min(vb, b.S1);
-                if (msB - msA > 1e-6 && pv.FindXYAtStationAndElevation(b.StaBase + msA, pv.ElevationMin, ref xq, ref yBot))
+                // ★[JACK 1203 스샷 «한 페이지에서 세로 축척만 분리된 도면인데 맨 아래 관종 · 오픈컷 구간이 계속 반복되어 너무 복잡 — 통일되게 하나로» ·
+                //   «구간 · 관종이 바뀌어도 세로를 나누지 않은 상태와 똑같아야»] 한 장을 표고 단차로 여러 조각(뷰)으로 끊었어도
+                //   관경 · 공법 줄은 «장에 한 번» — 장의 첫 조각에서 장 전체 범위로 그린다(조각들은 가로로 이어져 있고 바닥이 나란하다 · 가로 1 m = 도면 1 단위)
+                int SheetOf(int w) => sheetMap.TryGetValue(views[w].ObjectId, out int sn) ? sn : w;
+                bool firstOfSheet = vi == 0 || SheetOf(vi - 1) != SheetOf(vi);
+                double sheetB = vb;
+                for (int w = vi + 1; w < views.Count && SheetOf(w) == SheetOf(vi); w++) sheetB = views[w].StationEnd - b.StaBase;
+                double msA = Math.Max(va, b.S0), msB = Math.Min(sheetB, b.S1);
+                if (firstOfSheet && msB - msA > 1e-6 && pv.FindXYAtStationAndElevation(b.StaBase + msA, pv.ElevationMin, ref xq, ref yBot))
                 {
+                    double XAt(double sv) => xq + (sv - msA);      // 장 안의 측점 → 가로 자리(다른 조각의 측점도)
                     List<(double A, double B, string Name)> Merge(Func<double, string> nameAt, IEnumerable<double> breaks)
                     {
                         var cuts = new List<double> { b.S0, b.S1 };
@@ -375,9 +383,7 @@ internal static class ProfileMarks
                     //   글(이름 · L=)이 그 구간의 치수선 안에 안 들어가면 치수선 가운데에서 지시선을 위로 올려 선반 위에 «이름  L=…M» 을 적는다.
                     //   선반은 두 줄(관경 · 공법) 위쪽에 놓고, 서로 겹치면 한 단씩 올린다. 오른쪽으로 뻗되 그림 끝을 넘으면 왼쪽으로.
                     var shelves = new List<(double X0, double X1, int Level)>();
-                    double xLimA = 0, xLimB = 0, yLim = 0;
-                    pv.FindXYAtStationAndElevation(b.StaBase + msA, pv.ElevationMin, ref xLimA, ref yLim);
-                    pv.FindXYAtStationAndElevation(b.StaBase + msB, pv.ElevationMin, ref xLimB, ref yLim);
+                    double xLimA = XAt(msA), xLimB = XAt(msB);
                     double shelfBase = yBot + 20.5 * f;
                     void Leader(double mx, double yd, string text)
                     {
@@ -398,8 +404,7 @@ internal static class ProfileMarks
                         {
                             double qa = Math.Max(sA, msA), qb = Math.Min(sB, msB);
                             if (qb - qa < 1e-6) continue;
-                            double xa = 0, xb2 = 0, yq = 0;
-                            if (!pv.FindXYAtStationAndElevation(b.StaBase + qa, pv.ElevationMin, ref xa, ref yq) || !pv.FindXYAtStationAndElevation(b.StaBase + qb, pv.ElevationMin, ref xb2, ref yq)) continue;
+                            double xa = XAt(qa), xb2 = XAt(qb);
                             Put(new Line(new Point3d(xa, yd, 0), new Point3d(xb2, yd, 0)), lineLay, 1);
                             double ah = Math.Min(2.2 * f, (xb2 - xa) * 0.4), aw = ah * 0.3;
             // ★[JACK 1203 «시작 장과 끝 장에만 화살표가 있고 중간에 있는 건 없어 — 모든 장마다 시종점에 화살표»]
@@ -690,6 +695,9 @@ internal static class ProfileMarks
                     foreach (double xs in route.ExtraStations) if (xs > a0 && xs < a1) want.Add(xs);
                     foreach (var apS in route.Appts) if (apS.Sta > a0 && apS.Sta < a1 && !want.Any(w => Math.Abs(w - apS.Sta) < 0.05)) want.Add(apS.Sta);      // 밸브 자리도 측점으로
                     foreach (var m in marks) if (m.Sta > a0 && m.Sta < a1) want.Add(m.Sta);
+                    // ★[JACK 1203 스샷 «한 장에서 세로로 구간이 나뉜 종단의 경우 밴드에 같은 측점이 연속으로 나옴»] 단차로 끊은 자리의 측점은
+                    //   앞 조각의 끝 = 뒤 조각의 시작이라 두 번 적혔다 → 장의 첫 조각이 아니면 제 시작 측점은 안 적는다(앞 조각이 이미 적었다)
+                    if (!head) want.Remove(a0);
                     double X(double sv) { double xx = 0, yy = 0; pv.FindXYAtStationAndElevation(b.StaBase + sv, e0, ref xx, ref yy); return xx; }
                     // ★[JACK 1130 «종단 시점의 측점이 제목칸에 닿음 · 측점이 가까울 때 글씨 겹침 안 되게 — 부지정지 때 로직으로»]
                     //   칸마다 글 자리를 따로 둔다: 왼쪽부터 앞 글과 3.4 mm 는 띄우고(시점은 제목칸에서 2.2 mm), 오른쪽 끝을 넘으면 뒤에서부터 당긴다.

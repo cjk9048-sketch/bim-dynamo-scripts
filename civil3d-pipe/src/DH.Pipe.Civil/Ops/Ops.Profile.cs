@@ -465,6 +465,9 @@ internal static partial class Ops
                         double topMm = Math.Max(LabelTopMm(stems0, b, got, ranges[k].A, hs1, v), got.Max(p => p.Hi - p.Lo) * perM);
                         double add = Math.Floor((spaceMm - topMm) / perM + 1e-6);
                         if (add >= 1) got = got.Select(p => (p.A, p.B, p.Lo - add, p.Hi)).ToList();
+                        // ★[JACK 1203 스샷 «축척 재계산했는데 라벨 끝과 종단면도 사이에 공간이 있는데도 아래를 갑갑하게 쓰고 있음»] 읽어서는 까닭을 못 찾아 잰다 —
+                        //   장마다: 조각 수 · 라벨 꼭대기 · 그래프 높이 · 종단 자리 · 내린 표고
+                        PipeLog.Line($"[종단 자리] 장 {k + 1} 1:{v:0} — 조각 {got.Count} · 라벨 꼭대기 {LabelTopMm(stems0, b, got, ranges[k].A, hs1, v):0} mm · 그래프 {got.Max(p => p.Hi - p.Lo) * perM:0} mm · 종단 자리 {spaceMm:0} mm · 바닥 {add:0} m 내림");
                     }
                     // 한 장의 조각들은 같은 높이의 그래프로(위 끝이 나란하게)
                     double hc = got.Max(p => p.Hi - p.Lo);
