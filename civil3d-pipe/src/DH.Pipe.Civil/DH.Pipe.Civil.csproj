@@ -83,6 +83,8 @@
   -->
   <ItemGroup>
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2478.35" />
+    <!-- ★[JACK 1203 «노드에 GL 넣는 것 외엔 의미가 없는데»] 사내 지도 서버에서 등고선을 직접 받는다 — 부지정지(DH.Grading)와 똑같은 판이어야 한다(위 WebView2 와 같은 까닭) -->
+    <PackageReference Include="Npgsql" Version="8.0.3" />
   </ItemGroup>
   <!-- 네이티브 로더를 출력 폴더 바로 밑에도 둔다(Civil 이 우리를 올릴 때는 runtimes 아래의 native 폴더를 못 찾는다 — 부지정지와 같은 까닭) -->
   <Target Name="CopyWebView2Loader" AfterTargets="Build">

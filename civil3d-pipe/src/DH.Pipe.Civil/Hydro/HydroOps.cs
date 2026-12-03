@@ -159,13 +159,96 @@ internal static class HydroOps
         return res;
     }
 
-    /// <summary>지표면에서 높이를 읽는 함수(없으면 null).</summary>
-    internal static Func<P2, double?>? ElevFunc(Database db, Transaction tr, HydroProject p)
+    // ───────────────────────────────────────────────────────── 지반고(GL)
+    // ★[JACK 1203 «EPANET 만들 때 원지반을 통째로 가져오는 건 필요 없어 — 노드에 GL 넣는 것 외엔 의미가 없는데» ·
+    //   «부지정지를 하고 나서 쓸 것 같은데» · «관을 그려 넣거나 노드를 움직이면 그 위치에 맞게 GL이 업데이트»]
+    //   읽는 차례 = ① 도면의 지표면(부지정지의 최종 지표면 → 고른 원지반 → 노선의 원지반) ② 서버 등고선(도면에 숨겨 둔 묶음).
+    //   지표면이 없는 자리만 서버에서 받고, 받은 것은 도면에 넣어 둔다 → 다음부터는 서버에 안 간다. 모자란 칸만 더 받는다.
+    private const string GlKey = "HYDROGL";
+    private const string FinalSurface = "최종지표면_DH";
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Database, ContourField> Fields = new();
+    private static DateTime _glRetryAt = DateTime.MinValue;
+    /// <summary>시험 고리 — 서버 대신 이 함수로 모자란 칸을 채운다(화면 없는 시험 · 사내망 밖).</summary>
+    internal static Func<ContourField, IReadOnlyCollection<(int, int)>, (bool, string)>? _glFillForTest;
+
+    internal static ContourField Field(Database db)
     {
-        ObjectId id = CivilUtil.FromHandle(db, p.SurfaceHandle);
-        if (id.IsNull) foreach (var r in PipeStore.All(db)) { id = CivilUtil.FromHandle(db, r.SurfaceHandle); if (!id.IsNull) break; }
-        if (id.IsNull || tr.GetObject(id, OpenMode.ForRead) is not CivilDb.TinSurface surf) return null;
-        return q => { try { return surf.FindElevationAtXY(q.X, q.Y); } catch { return null; } };
+        if (Fields.TryGetValue(db, out var f)) return f;
+        try { string t = PipeStore.GetText(db, GlKey); f = t.Length > 0 ? ContourField.Unpack(Convert.FromBase64String(t)) : new ContourField(); }
+        catch (System.Exception ex) { PipeLog.Line("[지반고] 넣어 둔 등고선 못 읽음 — " + ex.Message); f = new ContourField(); }
+        Fields.AddOrUpdate(db, f);
+        return f;
+    }
+
+    private static void SaveField(Database db, ContourField f)
+    {
+        try
+        {
+            string t = Convert.ToBase64String(f.Pack());
+            PipeStore.SetText(db, GlKey, t);
+            PipeLog.Line($"[지반고] 등고선을 도면에 넣어 둠 — {f.LineCount:N0}가닥 · 칸 {f.CellCount:N0}개 · {t.Length / 1024:N0} KB");
+        }
+        catch (System.Exception ex) { PipeLog.Line("[지반고] 등고선 넣어 두기 실패 — " + ex.Message); }
+    }
+
+    /// <summary>넣어 둔 등고선을 버린다(다음에 다시 받는다).</summary>
+    internal static void ClearField(Database db)
+    {
+        Fields.AddOrUpdate(db, new ContourField());
+        try { PipeStore.SetText(db, GlKey, ""); } catch { }
+        _glRetryAt = DateTime.MinValue;
+    }
+
+    private static List<CivilDb.TinSurface> GlSurfaces(Database db, Transaction tr, HydroProject p)
+    {
+        var res = new List<CivilDb.TinSurface>();
+        var seen = new HashSet<ObjectId>();
+        void Take(ObjectId id)
+        {
+            try { if (!id.IsNull && seen.Add(id) && tr.GetObject(id, OpenMode.ForRead) is CivilDb.TinSurface t) res.Add(t); } catch { }
+        }
+        var all = RouteBuilder.Surfaces(db);
+        foreach (var (id, name) in all) if (name == FinalSurface) Take(id);
+        Take(CivilUtil.FromHandle(db, p.SurfaceHandle));
+        foreach (var r in PipeStore.All(db)) Take(CivilUtil.FromHandle(db, r.SurfaceHandle));
+        if (res.Count == 0 && all.Count == 1) Take(all[0].Id);
+        return res;
+    }
+
+    /// <summary>
+    /// 지반고를 읽는 함수(읽을 곳이 하나도 없으면 null). <paramref name="need"/>(절점이 될 자리)를 주면 지표면이 없는 자리의
+    /// 등고선 가운데 아직 안 받은 칸을 서버에서 받아 도면에 넣어 둔다. 못 받으면 <paramref name="notes"/>에 까닭.
+    /// </summary>
+    internal static Func<P2, double?>? ElevFunc(Database db, Transaction tr, HydroProject p, IEnumerable<P2>? need = null, List<string>? notes = null)
+    {
+        var surfs = GlSurfaces(db, tr, p);
+        double? Surf(P2 q)
+        {
+            foreach (var s in surfs) { try { return s.FindElevationAtXY(q.X, q.Y); } catch { } }
+            return null;
+        }
+        var field = Field(db);
+        if (need != null)
+        {
+            var cells = new HashSet<(int, int)>();
+            foreach (var q in need)
+            {
+                if (field.Covers(q) || Surf(q) != null) continue;
+                foreach (var c in ContourField.CellsFor(q)) if (!field.HasCell(c)) cells.Add(c);
+            }
+            if (cells.Count > 4000) notes?.Add($"지반고 — 범위가 너무 넓음(칸 {cells.Count:N0}개 · 4,000개까지)");
+            else if (cells.Count > 0 && (_glFillForTest != null || (!PipeLog.Headless && DateTime.UtcNow >= _glRetryAt)))
+            {
+                string cs = "";
+                try { cs = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(db).Settings.DrawingSettings.UnitZoneSettings.CoordinateSystemCode ?? ""; } catch { }
+                var (ok, note) = _glFillForTest != null ? _glFillForTest(field, cells) : ((bool, string))GlServer.Fill(field, cells, EpsgOf(cs));
+                PipeLog.Line("[지반고] " + note + (cs.Length == 0 ? " · 도면 좌표계 없음 → 중부원점으로 봄" : ""));
+                if (ok) SaveField(db, field);
+                else { _glRetryAt = DateTime.UtcNow.AddMinutes(1); notes?.Add(note); }
+            }
+        }
+        if (surfs.Count == 0 && field.LineCount == 0) return null;
+        return q => Surf(q) ?? field.At(q);
     }
 
     /// <summary>도면에서 고른 선(폴리선 · 선)을 관으로 — 관경은 레이어 이름의 숫자(예 «상수_D150») · 없으면 기본값.</summary>

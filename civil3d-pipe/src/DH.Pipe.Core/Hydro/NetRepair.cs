@@ -847,8 +847,8 @@ public static class NetRepair
             }
             b.Net.Nodes.Add(new HydroNode { Id = nid[i], X = nodes[i].X, Y = nodes[i].Y, Elev = elev, Label = nid[i] });
         }
-        if (elevAt == null && noElev > 0) b.Notes.Add(noElev == nodes.Count ? "지표면 없음 → 절점 표고를 0 으로(압력 = 수두)" : $"지표면 없음 → 종단이 없는 절점 {noElev}곳의 표고 0");
-        else if (noElev > 0) b.Notes.Add($"지표면 밖 절점 {noElev}곳 → 표고 0");
+        if (elevAt == null && noElev > 0) b.Notes.Add(noElev == nodes.Count ? "지반고 없음 → 절점 표고를 0 으로(압력 = 수두)" : $"지반고 없음 → 종단이 없는 절점 {noElev}곳의 표고 0");
+        else if (noElev > 0) b.Notes.Add($"지반고를 못 읽은 절점 {noElev}곳 → 표고 0");
         int noDia = 0;
         for (int i = 0; i < raw.Pipes.Count; i++)
         {

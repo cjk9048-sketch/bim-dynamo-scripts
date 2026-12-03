@@ -106,8 +106,8 @@ internal sealed class HydroStudio : Window
 
         // ════ 위: 작업 단계 띠
         var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        string[] names = { "① 불러오기", "② 검증 · 보정", "③ 원지반", "④ 자료조인", "⑤ INP 생성", "⑥ EPANET 해석" };
-        string[] tips = { "관로 SHP · 계량기 SHP · 도면의 선 — 속성 칸 맞추기", "관망도 검증 — 오류를 찾아 자동 보정", "절점 표고에 쓸 지표면 — 없으면 원지반 가져오기", "사용량 엑셀을 수용가번호로 잇기 · 수요점 · 도로(급수관)", "공급 점 · 옵션 · 절점 / 관 값 → EPANET 입력(INP)", "EPANET 으로 풀고 기준과 견줌" };
+        string[] names = { "① 불러오기", "② 검증 · 보정", "③ 지반고", "④ 자료조인", "⑤ INP 생성", "⑥ EPANET 해석" };
+        string[] tips = { "관로 SHP · 계량기 SHP · 도면의 선 — 속성 칸 맞추기", "관망도 검증 — 오류를 찾아 자동 보정", "절점 지반고 — 지표면이 있으면 지표면 · 없는 자리는 서버 등고선에서 저절로", "사용량 엑셀을 수용가번호로 잇기 · 수요점 · 도로(급수관)", "공급 점 · 옵션 · 절점 / 관 값 → EPANET 입력(INP)", "EPANET 으로 풀고 기준과 견줌" };
         for (int i = 0; i < names.Length; i++)
         {
             int k = i;
@@ -163,7 +163,7 @@ internal sealed class HydroStudio : Window
         root.Children.Add(mid);
 
         var close = PipeUi.Btn("닫기", "창 닫기 — 자료는 도면에 저장됨", Close);
-        PipeUi.Shell(this, "관망해석", "불러오기 → 검증 · 보정 → 원지반 → 자료조인 → INP 생성 → EPANET 해석", root, _state, close);
+        PipeUi.Shell(this, "관망해석", "불러오기 → 검증 · 보정 → 지반고 → 자료조인 → INP 생성 → EPANET 해석", root, _state, close);
         try { System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(7), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false }); } catch { }
         Closed += (_, _) => { ReadOptions(); HydroOps.Save(_doc.Database, _p); };
 
@@ -246,8 +246,10 @@ internal sealed class HydroStudio : Window
         _sumInp.Foreground = _p.Sources.Count == 0 ? PipeUi.Warn : PipeUi.Sub;
         var surfs = RouteBuilder.Surfaces(_doc.Database);
         ObjectId cur = CivilUtil.FromHandle(_doc.Database, _p.SurfaceHandle);
-        _sumSurf.Text = surfs.Count == 0 ? "지표면 없음 → [원지반 가져오기] (없이 해석하면 절점 표고 0 — 압력 = 수두)" : $"지표면 {surfs.Count}개 — 절점 표고 = 지표면 − 관 깊이";
-        _sumSurf.Foreground = surfs.Count == 0 ? PipeUi.Warn : PipeUi.Sub;
+        var gl = HydroOps.Field(_doc.Database);
+        _sumSurf.Text = (surfs.Count == 0 ? "지표면 없음 — 절점 GL = 서버 등고선(저절로)" : $"지표면 {surfs.Count}개 — 있는 자리는 지표면 · 없는 자리는 서버 등고선")
+            + (gl.CellCount > 0 ? $" · 받아 둔 등고선 {gl.LineCount:N0}가닥" : "") + " · 절점 표고 = GL − 관 깊이";
+        _sumSurf.Foreground = PipeUi.Sub;
         _surf.Items.Clear();
         foreach (var (id, name) in surfs) _surf.Items.Add(new ComboBoxItem { Content = name, Tag = CivilUtil.Handle(id) });
         for (int i = 0; i < _surf.Items.Count; i++) if ((string)((ComboBoxItem)_surf.Items[i]).Tag == _p.SurfaceHandle) _surf.SelectedIndex = i;
@@ -433,13 +435,13 @@ internal sealed class HydroStudio : Window
                 ShowIssues();
                 break;
             case 2:
-                _stepTitle.Text = "③ 원지반";
+                _stepTitle.Text = "③ 지반고(GL)";
                 Sums();
                 p.Children.Add(_sumSurf);
                 p.Children.Add(Row(PipeUi.Lab("쓸 지표면"), _surf));
                 _surf.SelectionChanged -= SurfChanged; _surf.SelectionChanged += SurfChanged;
                 p.Children.Add(Row(PipeUi.Lab("관 중심 깊이(m)"), _depth));
-                p.Children.Add(Row(B("원지반 가져오기", "이 창을 닫고 «서버에서 가져오기» 지도를 엶 — 관망 범위가 구역으로 미리 그려져 있음(자료는 저장됨)", () => { After = "DHPIPEGRADING"; string box = NetBox(); AfterArgs = box.Length > 0 ? new() { ["g"] = "M", ["box"] = box } : new() { ["g"] = "G" }; Close(); }, RouteBuilder.Surfaces(_doc.Database).Count == 0)));
+                p.Children.Add(Row(B("GL 다시 받기", "받아 둔 서버 등고선을 버리고 관망 자리에 맞게 다시 받음(평소에는 저절로 — 모자란 자리만 더 받음)", () => { HydroOps.ClearField(_doc.Database); Build(); Go(2); })));
                 break;
             case 3:
                 _stepTitle.Text = "④ 자료조인 — 수요";
@@ -678,8 +680,12 @@ internal sealed class HydroStudio : Window
         ReadOptions();
         AutoRoads();
         using var tr = _doc.Database.TransactionManager.StartTransaction();
-        var elev = HydroOps.ElevFunc(_doc.Database, tr, _p);
+        var need = new List<P2>();
+        foreach (var rp in _raw.Pipes) if (rp.Pts.Count >= 2) { need.Add(rp.Pts[0]); need.Add(rp.Pts[^1]); }
+        var glNotes = new List<string>();
+        var elev = HydroOps.ElevFunc(_doc.Database, tr, _p, need, glNotes);
         _built = NetRepair.Build(_raw, _p.Options, elev, _p.Depth, _p.Book);
+        _built.Notes.AddRange(glNotes);
         tr.Commit();
         _built.Net.Options = _p.Hydro;
         _links = _built.Links;

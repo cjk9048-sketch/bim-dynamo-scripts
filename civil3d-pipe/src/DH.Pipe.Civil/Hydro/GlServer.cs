@@ -1,0 +1,134 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.Json;
+using DH.Pipe.Core.Geom;
+using DH.Pipe.Core.Hydro;
+using Npgsql;
+
+namespace DH.Pipe.Civil;
+
+/// <summary>
+/// ★[JACK 1203 «노드에 GL 넣는 것 외엔 의미가 없는데 빠르게 할 방법»] 사내 지도 서버에서 등고선을 <b>메모리로만</b> 받는다
+/// (도면에 그리지 않고 지표면도 만들지 않는다). 접속 정보는 소스에 없다 — 설치 폴더의 키 파일(관로 것 먼저 · 없으면 부지정지 것).
+/// 값(주소 · 계정)은 기록 · 화면에 적지 않는다. 이 파일은 캐드 부품을 쓰지 않는다(따로 떼어 시험할 수 있게).
+/// </summary>
+internal static class GlServer
+{
+    private const int DbSrid = 5186;          // 서버 원본 좌표계(중부원점 2010)
+    private const int MaxRows = 400000;
+
+    private sealed class Db { public string Host = "", Database = "", User = "", Password = ""; public int Port = 5432; public bool Ready => Host.Length > 0 && Database.Length > 0 && User.Length > 0; }
+
+    private static IEnumerable<string> KeyFiles()
+    {
+        string here = Path.GetDirectoryName(typeof(GlServer).Assembly.Location) ?? "";
+        yield return Path.Combine(here, "dh.keys.json");
+        yield return Path.Combine(here, "..", "dh.keys.json");
+        yield return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Autodesk", "ApplicationPlugins", "DH.Grading.bundle", "Contents", "dh.keys.json");
+    }
+
+    private static Db Keys()
+    {
+        var d = new Db();
+        foreach (string p in KeyFiles())
+        {
+            try
+            {
+                if (!File.Exists(p)) continue;
+                using var doc = JsonDocument.Parse(File.ReadAllText(p));
+                if (!doc.RootElement.TryGetProperty("gisdb", out var g) || g.ValueKind != JsonValueKind.Object) continue;
+                string S(string k) => g.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? (v.GetString() ?? "").Trim() : "";
+                d.Host = S("host"); d.Database = S("database"); d.User = S("user"); d.Password = S("password");
+                if (g.TryGetProperty("port", out var pt) && pt.ValueKind == JsonValueKind.Number && pt.TryGetInt32(out int port) && port > 0) d.Port = port;
+                if (d.Ready) return d;
+            }
+            catch { }
+        }
+        return d;
+    }
+
+    /// <summary>오류 글에서 접속 주소 · 계정을 가린다.</summary>
+    private static string Clean(string msg, Db d)
+    {
+        foreach (string s in new[] { d.Host, d.User, d.Password, d.Database })
+            if (s.Length > 2) msg = msg.Replace(s, "…");
+        return msg.Split('\n')[0].Trim();
+    }
+
+    /// <summary>모자란 칸의 등고선을 받아 묶음에 보탠다. 반환 = (됐나 · 알림 글).</summary>
+    internal static (bool Ok, string Note) Fill(ContourField field, IReadOnlyCollection<(int, int)> cells, int srid)
+    {
+        if (cells.Count == 0) return (true, "");
+        var d = Keys();
+        if (!d.Ready) return (false, "서버 접속 정보 없음(키 파일) → 지반고를 못 읽음");
+        var boxes = ContourField.Boxes(cells);
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            string cs = new NpgsqlConnectionStringBuilder
+            {
+                Host = d.Host, Port = d.Port, Database = d.Database, Username = d.User, Password = d.Password,
+                SslMode = SslMode.Require, Timeout = 5, CommandTimeout = 120, Pooling = true,
+            }.ConnectionString;
+            // 칸(가로로 이어 붙인 네모)마다 색인으로 좁히고 → 도면 좌표계로 옮겨 네모로 자른다(행만 고르면 범위 밖 수 km 가 딸려 온다)
+            const string sql = @"
+WITH b AS (
+  SELECT ST_MakeEnvelope(u.x0,u.y0,u.x1,u.y1,@srid) AS gd,
+         ST_Transform(ST_MakeEnvelope(u.x0,u.y0,u.x1,u.y1,@srid), @dbsrid) AS g6
+  FROM unnest(@x0::float8[], @y0::float8[], @x1::float8[], @y1::float8[]) AS u(x0,y0,x1,y1)
+)
+SELECT c.cont, ST_AsBinary(ST_Force2D(d.geom))
+FROM b JOIN public.contour c ON c.geom && b.g6 AND ST_Intersects(c.geom, b.g6)
+CROSS JOIN LATERAL ST_Dump(
+  ST_SimplifyPreserveTopology(
+    ST_CollectionExtract(ST_Intersection(ST_Transform(c.geom, @srid), b.gd), 2), 0.5)) d
+LIMIT @max";
+            var lines = new List<(double, P2[])>();
+            using (var conn = new NpgsqlConnection(cs))
+            {
+                conn.Open();
+                using var cmd = new NpgsqlCommand(sql, conn);
+                cmd.Parameters.AddWithValue("srid", srid);
+                cmd.Parameters.AddWithValue("dbsrid", DbSrid);
+                cmd.Parameters.AddWithValue("x0", boxes.Select(q => q.X0).ToArray());
+                cmd.Parameters.AddWithValue("y0", boxes.Select(q => q.Y0).ToArray());
+                cmd.Parameters.AddWithValue("x1", boxes.Select(q => q.X1).ToArray());
+                cmd.Parameters.AddWithValue("y1", boxes.Select(q => q.Y1).ToArray());
+                cmd.Parameters.AddWithValue("max", MaxRows);
+                using var r = cmd.ExecuteReader();
+                while (r.Read())
+                {
+                    if (r.IsDBNull(0) || r.IsDBNull(1)) continue;
+                    double z = Convert.ToDouble(r.GetValue(0), System.Globalization.CultureInfo.InvariantCulture);
+                    var pts = Line((byte[])r.GetValue(1));
+                    if (pts != null && pts.Length >= 2) lines.Add((z, pts));
+                }
+            }
+            field.Add(cells, lines);
+            return (true, $"서버 등고선 {lines.Count}가닥 · 칸 {cells.Count}개 · {sw.ElapsedMilliseconds} ms" + (lines.Count >= MaxRows ? " · 상한에 닿음(범위가 너무 넓음)" : ""));
+        }
+        catch (Exception ex) { return (false, "서버 등고선 못 받음 — " + Clean(ex.InnerException?.Message ?? ex.Message, d)); }
+    }
+
+    /// <summary>WKB 선(LineString) → 점들. 다른 꼴이면 null.</summary>
+    private static P2[]? Line(byte[] b)
+    {
+        if (b.Length < 9) return null;
+        bool le = b[0] == 1;
+        uint U(int o) => le ? BitConverter.ToUInt32(b, o) : (uint)(b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3]);
+        double D(int o)
+        {
+            if (le == BitConverter.IsLittleEndian) return BitConverter.ToDouble(b, o);
+            var t = new byte[8]; Array.Copy(b, o, t, 0, 8); Array.Reverse(t); return BitConverter.ToDouble(t, 0);
+        }
+        if ((U(1) & 0xFF) != 2) return null;
+        int n = (int)U(5);
+        if (n < 2 || b.Length < 9 + n * 16) return null;
+        var p = new P2[n];
+        for (int i = 0; i < n; i++) p[i] = new P2(D(9 + i * 16), D(9 + i * 16 + 8));
+        return p;
+    }
+}

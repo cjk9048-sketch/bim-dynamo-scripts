@@ -119,8 +119,14 @@ internal static class EpaMode
         long tJoin = sw.ElapsedMilliseconds; sw.Restart();
         using (var tr = db.TransactionManager.StartTransaction())
         {
-            var elev = HydroOps.ElevFunc(db, tr, s.P);
+            // 절점이 될 자리(관의 양 끝 · 먼저 찍어 둔 절점) — 지표면이 없는 자리는 서버 등고선에서(모자란 칸만 받는다)
+            var need = new List<P2>();
+            foreach (var rp in s.Raw.Pipes) if (rp.Pts.Count >= 2) { need.Add(rp.Pts[0]); need.Add(rp.Pts[^1]); }
+            need.AddRange(s.P.Loose);
+            var glNotes = new List<string>();
+            var elev = HydroOps.ElevFunc(db, tr, s.P, need, glNotes);
             s.Built = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.Depth, s.P.Book);
+            s.Built.Notes.AddRange(glNotes);
             // 관에 안 붙은 절점(먼저 찍어 둔 것) — 관이 붙으면 같은 자리라 같은 이름을 받는다
             s.LooseIds.Clear();
             var used = new HashSet<string>(s.Built.Net.Nodes.Select(n => n.Id));

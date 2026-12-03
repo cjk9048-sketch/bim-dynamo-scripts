@@ -1172,6 +1172,51 @@ public sealed class SelfTest
                 $"남은 객체 {CountOnLayerPrefix(db, "DHP-EPA-")} · 저장된 관 {HydroOps.Load(db).Pipes.Count} · 넣은 값 {HydroOps.Load(db).Edits.Nodes.Count}");
         });
 
+        // 지반고(GL): 지표면이 없는 자리는 등고선 묶음에서 — 한 번 받으면 도면에 넣어 두고, 모자란 칸만 더 받는다
+        Step("⑯ 절점 GL = 등고선에서", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            int calls = 0, cellsAsked = 0;
+            // 시험 등고선: 높이 = x / 10 (50 m 마다 세로 등고선 · 5 m 간격)
+            HydroOps._glFillForTest = (f, cells) =>
+            {
+                calls++; cellsAsked += cells.Count;
+                var lines = new List<(double, DH.Pipe.Core.Geom.P2[])>();
+                foreach (var (ca, cb) in cells)
+                    for (double x = ca * DH.Pipe.Core.Hydro.ContourField.Cell; x < (ca + 1) * DH.Pipe.Core.Hydro.ContourField.Cell - 1e-6; x += 50)
+                        lines.Add((x / 10, new[] { Q(x, cb * DH.Pipe.Core.Hydro.ContourField.Cell), Q(x, (cb + 1) * DH.Pipe.Core.Hydro.ContourField.Cell) }));
+                f.Add(cells, lines);
+                return (true, $"시험 등고선 {lines.Count}가닥");
+            };
+            try
+            {
+                HydroOps.ClearField(db);
+                EpaMode.On(doc);
+                var st = EpaMode.Of(doc)!;
+                st.P.Pipes.Clear(); st.P.Meters.Clear(); st.P.Sources.Clear(); st.P.Loose.Clear(); st.P.Edits = new(); st.P.IncludeRoutes = false; st.P.Depth = 1.5; st.P.SurfaceHandle = "";
+                HydroOps.ClearField(db); calls = 0; cellsAsked = 0;      // 켤 때 앞 시험의 관으로 받은 것은 버린다
+                st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(900100, 900000), Q(900220, 900000) }, DiaMm = 200, Rough = 100 });
+                EpaMode.Rebuild(doc, st);
+                double E(double x) => st.Built!.Net.Nodes.Single(n => Math.Abs(n.X - x) < 1e-6).Elev;
+                double e1 = E(900100), e2 = E(900220);
+                Check("⑯ 절점 표고 = 등고선 사이 높이 − 관 깊이", calls == 1 && Math.Abs(e1 - (90010 - 1.5)) < 0.02 && Math.Abs(e2 - (90022 - 1.5)) < 0.02, $"받기 {calls}번 · {e1:0.00} · {e2:0.00}");
+                EpaMode.Rebuild(doc, st);
+                int stored = PipeStore.GetText(db, "HYDROGL").Length;
+                Check("⑯ 다시 만들어도 서버에 안 감 · 도면에 넣어 둠", calls == 1 && stored > 0, $"받기 {calls}번 · 넣어 둔 글 {stored}자");
+                // 절점을 옮김(같은 칸 안) → 안 받고 새 자리 높이 / 멀리 관을 더 그림 → 모자란 칸만
+                st.P.Pipes[0].Pts[1] = Q(900180, 900050);
+                st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(900180, 900050), Q(903030, 900050) }, DiaMm = 150, Rough = 100 });
+                int before = cellsAsked;
+                EpaMode.Rebuild(doc, st);
+                double e3 = E(900180), e4 = E(903030);
+                Check("⑯ 절점을 옮기면 그 자리 GL · 관을 더 그리면 모자란 칸만 받음", calls == 2 && cellsAsked - before <= 6 && Math.Abs(e3 - (90018 - 1.5)) < 0.02 && Math.Abs(e4 - (90303 - 1.5)) < 0.02,
+                    $"받기 {calls}번 · 더 받은 칸 {cellsAsked - before} · {e3:0.00} · {e4:0.00}");
+                st.P.Pipes.Clear();
+                EpaMode.Off(doc);
+            }
+            finally { HydroOps._glFillForTest = null; HydroOps.ClearField(db); }
+        });
+
         Finish(dir);
     }
 
