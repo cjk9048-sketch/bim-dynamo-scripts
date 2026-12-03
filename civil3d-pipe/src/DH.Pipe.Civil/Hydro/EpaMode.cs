@@ -950,7 +950,7 @@ internal static class EpaMode
             ("Full Extent", new Raw("'_.ZOOM _E ")),
             (null, null),
             ("Find...", C("DHEPAFIND")),
-            ("Query...", Soon("Query — 4단계에서")),
+            ("Query...", new Act(EpaReports.Query)),
             (null, null),
             ("Overview Map", Soon("Overview Map — 캐드의 화면이 대신함")),
             ("Legends  Node", new Act(() => EpaLegend.Toggle(true))),
@@ -969,13 +969,13 @@ internal static class EpaMode
             ("Run Analysis", C("DHEPARUN"))));
         rows.Items.Add(Menu("Report",
             ("Status", C("DHEPAINFO", new() { ["what"] = "status" })),
-            ("Energy", Soon("Energy Report — 5단계에서")),
+            ("Energy", new Act(EpaReports.Energy)),
             ("Calibration", Soon("Calibration Report — 5단계에서")),
             ("Reaction", Soon("Reaction Report — 5단계에서")),
-            ("Full...", Soon("Full Report — 4단계에서")),
+            ("Full...", new Act(EpaReports.Full)),
             (null, null),
-            ("Graph...", Soon("Graph — 4단계에서")),
-            ("Table...", Soon("Table — 4단계에서")),
+            ("Graph...", new Act(EpaReports.Graph)),
+            ("Table...", new Act(EpaReports.Table)),
             (null, null),
             ("Options...", Soon("Report Options — 4단계에서"))));
         rows.Items.Add(Menu("Window",
@@ -1001,9 +1001,9 @@ internal static class EpaMode
             Sep(),
             Tool("std_07", "Run", "Run Analysis — 지금의 노선 · 종단 · 넣은 값으로 해석", C("DHEPARUN")),
             Sep(),
-            Tool("std_08", "Query", "Query — 조건에 맞는 객체 찾기", Soon("Query — 4단계(결과 보기)에서")),
-            Tool("std_09", "Graph", "Graph — 그래프", Soon("Graph — 4단계(결과 보기)에서")),
-            Tool("std_10", "Table", "Table — 표", Soon("Table — 4단계(결과 보기)에서")),
+            Tool("std_08", "Query", "Query — 조건에 맞는 절점 · 관을 찾아 모형에서 고름", new Act(EpaReports.Query)),
+            Tool("std_09", "Graph", "Graph — 시간 그래프 · 종단(Profile) · 분포 · 계통 유량", new Act(EpaReports.Graph)),
+            Tool("std_10", "Table", "Table — 절점 · 관의 값 표(어느 시각 · 시간별)", new Act(EpaReports.Table)),
             Tool("std_11", "Options", "Options — 브라우저의 Options › Hydraulics", C("DHEPAOPT")),
             Sep(),
             Tool("map_00", "Select Object", "객체 고르기 — 캐드의 고르기(돌던 명령을 끝냄)", new Raw("\u0003\u0003")),
@@ -1130,7 +1130,7 @@ internal static class EpaMode
                         if (xd == null) continue;
                         string tag = "";
                         foreach (TypedValue tv in xd) if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t) tag = t;
-                        if (tag.Length > 2) { picked = tag; _browser?.SelectTag(tag); break; }
+                        if (tag.Length > 2) { picked = tag; EpaProps.Selected = tag; _browser?.SelectTag(tag); break; }
                     }
                     tr.Commit();
                 }
@@ -1207,5 +1207,20 @@ internal static class EpaMode
 
     internal static void ReloadBrowser() { if (!PipeLog.Headless) { _browser?.Reload(); EpaProps.Refresh(); EpaLegend.Refresh(); } }
     internal static void ShowOptions() { _browser?.SelectTag("O:Hydraulics"); EpaProps.Show("O:Hydraulics"); }
-    internal static void SelectInBrowser(string tag) { if (!PipeLog.Headless) _browser?.SelectTag(tag); }
+    internal static void SelectInBrowser(string tag) { EpaProps.Selected = tag; if (!PipeLog.Headless) _browser?.SelectTag(tag); }
+
+    /// <summary>모형에서 여러 객체를 한꺼번에 고른다(Query 의 결과).</summary>
+    internal static void PickMany(IEnumerable<string> tags)
+    {
+        var doc = AcadApp.DocumentManager.MdiActiveDocument;
+        var s = Of(doc);
+        if (doc == null || s == null) return;
+        try
+        {
+            var ids = tags.Select(t => s.Ent.TryGetValue(t, out var id) ? id : ObjectId.Null).Where(id => !id.IsNull && !id.IsErased).ToArray();
+            using (doc.LockDocument()) doc.Editor.SetImpliedSelection(ids);
+            try { doc.Editor.UpdateScreen(); } catch { }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 여러 객체 고르기 — " + ex.Message); }
+    }
 }

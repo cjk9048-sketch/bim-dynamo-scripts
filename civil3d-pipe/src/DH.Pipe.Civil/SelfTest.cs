@@ -1419,6 +1419,13 @@ public sealed class SelfTest
             st.Res?.Show(12);
             double h10b = st.Res != null && st.Res.Nodes.TryGetValue("10", out var n10b) ? n10b.Head : double.NaN;
             double hTankB = st.Res != null && st.Res.Nodes.TryGetValue("2", out var n2b) ? n2b.Head : double.NaN;
+            // 보고서 자료(표 · 그래프 · 전체 보고서 · 에너지)가 같은 결과에서 나온다
+            var j10 = st.Built!.Net.Node("10")!;
+            double pr0 = EpaReports.NodeAt(st, j10, "Pressure", 0) ?? double.NaN;
+            string full = st.Res?.Out != null ? EpaReports.FullText(st) : "";
+            var en = st.Res?.Out?.Energy;
+            Check("㉒ 표 · 전체 보고서 · 펌프 에너지", Math.Abs(pr0 - (1004.35 - 710) * 0.3048) < 0.05 && full.Contains("Node Results at 0:00 Hrs") && full.Contains("Link Results at 24:00 Hrs") && en != null && en.Count == 1 && en[0].Utilization > 10 && en[0].AvgKw > 1,
+                $"절점 10 압력 {pr0:0.000} m · 보고서 {full.Length:N0}자 · 펌프 가동률 {(en != null && en.Count > 0 ? en[0].Utilization : 0):0.0} % · 평균 {(en != null && en.Count > 0 ? en[0].AvgKw : 0):0.0} kW");
             Check("㉒ 시간을 옮기면 그 시각의 값(탱크 수위가 변함)", st.Res?.Period == 12 && Math.Abs(hTankB - hTank) > 0.5 && !double.IsNaN(h10b), $"12 시: 절점 10 수두 {h10b:0.000} · 탱크 {hTankB:0.000}(0 시 {hTank:0.000})");
             EpaFiles.Clear(st); HydroOps.Save(db, st.P);
             EpaMode.Off(doc);

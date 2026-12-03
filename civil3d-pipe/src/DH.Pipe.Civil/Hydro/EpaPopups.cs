@@ -20,6 +20,8 @@ internal static class EpaProps
 {
     private static Window? _w;
     private static EpaPropGrid? _pg;
+    /// <summary>마지막으로 고른 객체의 이름표(«N:12» · «L:3») — 표 · 그래프 창이 처음 값으로 쓴다.</summary>
+    internal static string Selected { get; set; } = "";
 
     private static void Ensure()
     {
