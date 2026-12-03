@@ -142,6 +142,7 @@ public sealed partial class PipeCommands
     public void EpaPrep() => Run("EPANET 자료 준비", doc =>
     {
         if (Epa(doc) is not { } s) return;
+        CsFirst(doc, s);
         HydroOps.Save(doc.Database, s.P);
         var w = HydroStudio.ShowIt(doc);
         s.P = HydroOps.Load(doc.Database);
@@ -197,6 +198,7 @@ public sealed partial class PipeCommands
     public void EpaAdd() => Run("EPANET Add", doc =>
     {
         if (Epa(doc) is not { } s) return;
+        CsFirst(doc, s);
         string kind = Arg("kind") ?? "J";
         var ed = doc.Editor;
         double r = 1.0;
@@ -679,6 +681,20 @@ public sealed partial class PipeCommands
     public void EpaGl() => Run("EPANET 좌표계", doc =>
     {
         if (Epa(doc) is not { } s) return;
+        CsDialog(doc, s);
+    });
+
+    /// <summary>
+    /// ★[JACK 1203 «모드 누르자마자 바로 뜨게 하지 말고 불러오기나 작성 누르면 뜨게»] 좌표계가 없는 도면에서 불러오기 · 그리기를 처음 시작할 때 좌표계부터(한 번만).
+    /// </summary>
+    private static void CsFirst(Autodesk.AutoCAD.ApplicationServices.Document doc, EpaMode.State s)
+    {
+        if (PipeLog.Headless || s.P.CsAsked || HydroOps.DrawingEpsg(doc.Database) != 0) return;
+        CsDialog(doc, s);
+    }
+
+    private static void CsDialog(Autodesk.AutoCAD.ApplicationServices.Document doc, EpaMode.State s)
+    {
         var db = doc.Database;
         // 높이를 아는 절점 = 표고를 넣어 둔 절점(파일에서 온 것 · 직접 넣은 것) — 자동 판정의 단서
         var known = new List<(P2 At, double Z)>();
@@ -721,7 +737,7 @@ public sealed partial class PipeCommands
         int now = HydroOps.EpsgFor(db, s.P, out string note);
         Say("좌표계 — " + (notes.Count > 0 ? string.Join(" · ", notes) + " · " : "") + $"지반고는 {HydroOps.EpsgName(now)}({note})로 읽음"
             + (s.P.Epsg != 0 && s.P.Epsg != drawEpsg ? " · 자료가 도면 좌표계와 달라 위성지도와는 어긋남" : ""));
-    });
+    }
 
     /// <summary>이름(ID) 고치기 — EPANET 처럼 속성 창의 ID 칸에서. 넣은 값(수요 · 표고 …)은 새 이름으로 따라간다.</summary>
     [CommandMethod("DH_PIPE", "DHEPARENAME", CommandFlags.Modal)]

@@ -101,8 +101,7 @@ internal static class EpaMode
         Draw(doc, s);
         // 화면 없는 Civil(accoreconsole)에는 리본 · 도킹 창 부품이 없다 — 그 함수를 부르기만 해도 프로세스가 죽는다(자가 시험 ⑮에서 확인)
         if (!PipeLog.Headless) { ShowUi(true); _browser?.Reload(); }
-        // 좌표계가 없는 도면에서 처음 켰다 → 좌표계부터 정하게 한다(한 번만)
-        if (!PipeLog.Headless && !s.P.CsAsked && HydroOps.DrawingEpsg(doc.Database) == 0) Send("DHEPAGL");
+        // ★[JACK 1203 «모드 누르자마자 바로 뜨게 하지 말고 불러오기나 작성 누르면 뜨게»] 좌표계 창은 여기서 안 띄운다 — 불러오기 · 그리기를 시작할 때(PipeCommands 의 CsFirst)
         PipeLog.Line($"[EPANET] 모드 켬 — 절점 {s.Built?.Net.Nodes.Count ?? 0} · 관 {s.Built?.Net.Pipes.Count ?? 0}");
     }
 
@@ -886,7 +885,7 @@ internal static class EpaMode
         {
             bool dark = true;
             try { dark = Convert.ToInt32(AcadApp.GetSystemVariable("COLORTHEME")) == 0; } catch { }
-            return EpaIcons.Get(name, dark, 1.5);
+            return EpaIcons.Get(name, dark, 1.8);      // JACK 1203: 1.5 배에서 다시 20 % 더
         }
         catch { return null; }
     }
@@ -905,7 +904,7 @@ internal static class EpaMode
         {
             // ★[JACK 1203 «아래 EPANET 단추들은 지금보다 50 %씩 더 키워»] 그림을 1.5 배(24 픽셀)로 · 단추 폭도 그만큼
             Text = name, ShowText = false, ShowImage = true, LargeImage = Icon(icon), Image = Icon(icon),
-            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical, MinWidth = 38,
+            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical, MinWidth = 44,
             ToolTip = new RibbonToolTip { Title = name, Content = tip, IsHelpEnabled = false },
             CommandHandler = run, CommandParameter = name,
         };
@@ -949,7 +948,7 @@ internal static class EpaMode
             var ribbon = ComponentManager.Ribbon;
             if (ribbon == null || _spacer == null) return;
             // 단추 묶음의 너비(어림): 그림 단추 26개 · 구분선 · 글 단추 3개 · 칸 테두리
-            const double content = 26 * 46 + 6 * 10 + 4 * 76 + 3 * 14;
+            const double content = 26 * 52 + 6 * 10 + 4 * 76 + 3 * 14;
             double w = Math.Max(0, (ribbon.ActualWidth - content) / 2 - 12);
             if (Math.Abs(_spacer.Width - w) > 4) { _spacer.Width = w; _spacer.MinWidth = w; }
         }
