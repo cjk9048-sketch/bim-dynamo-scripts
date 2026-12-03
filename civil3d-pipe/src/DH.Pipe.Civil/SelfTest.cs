@@ -1321,6 +1321,40 @@ public sealed class SelfTest
             EpaMode.Off(doc);
         });
 
+        // File 메뉴: .net 으로 저장 → 비움 → 다시 열기 → 같은 관망 · 같은 해석
+        Step("⑳ EPANET 파일(.net) 저장 · 열기", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            EpaMode.On(doc);
+            var st = EpaMode.Of(doc)!;
+            EpaFiles.Clear(st);
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(5000, 5000), Q(5050, 5020), Q(5100, 5000) }, DiaMm = 200, Rough = 100 });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(5100, 5000), Q(5100.1, 5000) }, DiaMm = 200, Kind = "Valve", Props = new() { ["Type"] = "PRV", ["Setting"] = "25", ["Status"] = "None" } });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(5100.1, 5000), Q(5200, 5000) }, DiaMm = 150, Rough = 110 });
+            st.P.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(5000, 5000), Head = 70, Label = "R1" });
+            EpaMode.Rebuild(doc, st);
+            string end = st.Built!.Net.Nodes.Single(n => Math.Abs(n.X - 5200) < 1e-6).Id;
+            foreach (var nd in st.Built.Net.Nodes) st.P.Edits.Nodes[nd.Id] = new() { Elev = 3 };
+            st.P.Edits.Nodes[end].Demand = 4;
+            EpaMode.Run(doc, st);
+            double p1 = st.Res != null && st.Res.Nodes.TryGetValue(end, out var o1) ? o1.Pressure : double.NaN;
+            string path = System.IO.Path.Combine(dir, "시험.net");
+            string saved = EpaFiles.Save(doc, st, path);
+            var back = DH.Pipe.Core.Hydro.EpaNetFile.Read(System.IO.File.ReadAllBytes(path));
+            Check("⑳ .net 으로 저장(EPANET 2.2 판)", back.Version == DH.Pipe.Core.Hydro.EpaNetFile.Version2 && back.Junctions.Count == 3 && back.Reservoirs.Count == 1 && back.Pipes.Count == 2 && back.Valves.Count == 1 && back.Pipes[0].Vertices.Count == 1,
+                saved + $" · 판 {back.Version} · 꺾인 점 {back.Pipes[0].Vertices.Count}");
+            EpaFiles.Clear(st);
+            var notes = EpaFiles.Open(doc, st, path);
+            var n2 = st.Built!.Net.Nodes.SingleOrDefault(n => Math.Abs(n.X - 5200) < 1e-6);
+            EpaMode.Run(doc, st);
+            double p2 = n2 != null && st.Res != null && st.Res.Nodes.TryGetValue(n2.Id, out var o2) ? o2.Pressure : double.NaN;
+            Check("⑳ 비우고 다시 열면 같은 관망 · 같은 해석", st.Built.Net.Pipes.Count == 3 && st.Built.Net.Pipes.Count(p => p.Kind == "Valve") == 1 && n2 != null && Math.Abs(n2.Demand - 4) < 1e-9 && Math.Abs(n2.Elev - 3) < 1e-9
+                && st.P.Pipes[0].Pts.Count == 3 && Math.Abs(p1 - p2) < 0.01 && Math.Abs(p2 - 25) < 0.5,
+                $"관 {st.Built.Net.Pipes.Count} · 끝 절점 수요 {n2?.Demand} · 표고 {n2?.Elev} · 압력 {p1:0.00} → {p2:0.00} · {string.Join(" / ", notes)}");
+            EpaFiles.Clear(st); HydroOps.Save(db, st.P);
+            EpaMode.Off(doc);
+        });
+
         Finish(dir);
     }
 

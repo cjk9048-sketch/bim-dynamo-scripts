@@ -1,0 +1,107 @@
+using System.IO;
+using Autodesk.AutoCAD.ApplicationServices;
+using DH.Pipe.Core.Geom;
+using DH.Pipe.Core.Hydro;
+
+namespace DH.Pipe.Civil;
+
+/// <summary>
+/// ★[JACK 1203 «File 기능들도 EPANET 으로 구현 — Save 하면 net 파일로 저장되어야 하고 Export 로 하면 inp 로 저장되는 등 기존 그대로»]
+/// EPANET 모드의 File 메뉴: Save · Save As(.net) · Open(.net · .inp) · New · Import Network(.inp) · Export Network(.inp).
+/// 파일의 꼴은 엔진의 EpaNetFile(원본 소스 그대로 · EPANET 2.2 가 쓴 파일과 한 바이트도 안 다르게 되쓰는 것을 시험으로 확인).
+/// 관망 자료는 지금처럼 도면 안에도 그대로 남는다 — 파일은 EPANET 과 주고받는 길.
+/// </summary>
+internal static class EpaFiles
+{
+    /// <summary>지금 관망 → .net 그릇(표시 옵션 포함).</summary>
+    internal static EpaNetFile ToFile(EpaMode.State s, string title)
+    {
+        var verts = new Dictionary<string, IReadOnlyList<P2>>();
+        foreach (var (tag, pts) in s.LinkAt) if (pts.Count > 2) verts[tag[2..]] = pts.GetRange(1, pts.Count - 2);
+        var f = EpaNetBridge.FromNet(s.Built!.Net, id => verts.TryGetValue(id, out var v) ? v : null, s.P.Edits, title);
+        var m = s.P.Map;
+        f.MapFlags[0] = m.NodeIds; f.MapFlags[1] = m.NodeValues; f.MapFlags[4] = m.LinkIds; f.MapFlags[5] = m.LinkValues;
+        f.MapInts[0] = m.NodeSize; f.MapInts[1] = m.LinkSize; f.MapInts[2] = m.Arrows == "None" ? 0 : 2; f.MapInts[3] = m.ArrowSize;
+        return f;
+    }
+
+    /// <summary>.net 으로 저장. 명령 안에서 부른다.</summary>
+    internal static string Save(Document doc, EpaMode.State s, string path)
+    {
+        EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);
+        var f = ToFile(s, Path.GetFileNameWithoutExtension(path));
+        File.WriteAllBytes(path, f.Write());
+        s.P.NetPath = path;
+        HydroOps.Save(doc.Database, s.P);
+        return $"{Path.GetFileName(path)} — 절점 {f.Junctions.Count} · 배수지 {f.Reservoirs.Count} · 관 {f.Pipes.Count} · 펌프 {f.Pumps.Count} · 밸브 {f.Valves.Count}";
+    }
+
+    /// <summary>관망을 비운다(신설 노선은 도면의 노선이라 그대로 — «신설 노선 포함»을 끈다).</summary>
+    internal static void Clear(EpaMode.State s)
+    {
+        s.P.Pipes.Clear(); s.P.Meters.Clear(); s.P.Roads.Clear(); s.P.Sources.Clear(); s.P.Loose.Clear(); s.P.Layers.Clear(); s.P.Curves.Clear();
+        s.P.Edits = new HydroEdits(); s.P.Book = new NodeBook(); s.P.NextUid = 1; s.P.NetPath = "";
+        s.P.IncludeRoutes = false;
+    }
+
+    /// <summary>.net · .inp 를 읽어 이 도면의 관망을 그것으로 바꾼다. 명령 안에서 부른다. 반환 = 알림 글들.</summary>
+    internal static List<string> Open(Document doc, EpaMode.State s, string path)
+    {
+        byte[] bytes = File.ReadAllBytes(path);
+        EpaNetFile f;
+        bool net = true;
+        try { f = EpaNetFile.Read(bytes); }
+        catch (InvalidDataException)
+        {
+            // .net 이 아니면 INP 글로 읽는다(EPANET 의 Open 과 같은 차례)
+            net = false;
+            f = EpaNetBridge.ReadInp(DecodeText(bytes));
+            if (f.Junctions.Count + f.Reservoirs.Count + f.Tanks.Count == 0) throw new InvalidDataException("EPANET 의 .net · .inp 파일이 아님");
+        }
+        var im = EpaNetBridge.ToImport(f);
+        Clear(s);
+        string layer = Path.GetFileNameWithoutExtension(path);
+        s.P.Layers.Add(new HydroLayer { Name = layer, Path = path, Kind = "도면" });
+        foreach (var p in im.Pipes) p.Layer = layer;
+        s.P.Pipes.AddRange(im.Pipes); s.P.Sources.AddRange(im.Sources); s.P.Loose.AddRange(im.Loose); s.P.Curves.AddRange(im.Curves);
+        s.P.Hydro = im.Options;
+        if (net)
+        {
+            s.P.Map.NodeIds = f.MapFlags[0]; s.P.Map.NodeValues = f.MapFlags[1]; s.P.Map.LinkIds = f.MapFlags[4]; s.P.Map.LinkValues = f.MapFlags[5];
+            s.P.Map.NodeSize = Math.Clamp(f.MapInts[0], 1, 9); s.P.Map.LinkSize = Math.Clamp(f.MapInts[1], 1, 9);
+            s.P.Map.Arrows = f.MapInts[2] == 0 ? "None" : "Filled"; s.P.Map.ArrowSize = Math.Clamp(f.MapInts[3], 1, 9);
+            s.P.NetPath = path;
+        }
+        // 관마다의 값(부손실 · 처음 상태 · 설명 · 꼬리표) — 고유 번호를 준 뒤 그 이름으로
+        s.P.ToRaw();
+        for (int i = 0; i < im.Pipes.Count; i++)
+        {
+            var (loss, status, desc, tag) = im.PipeVals[i];
+            if (loss == 0 && status == "Open" && desc.Length == 0 && tag.Length == 0) continue;
+            s.P.Edits.Pipes["P" + im.Pipes[i].Uid] = new HydroEdits.PipeEdit { Loss = loss != 0 ? loss : null, Status = status == "Open" ? "" : status, Description = desc, Tag = tag };
+        }
+        // 절점의 값(표고 · 수요 · 설명 · 꼬리표) — 관망을 한 번 만들어 자리로 이름을 찾는다
+        EpaMode.Rebuild(doc, s);
+        var byPlace = new Dictionary<(long, long), string>();
+        foreach (var n in s.Built!.Net.Nodes) byPlace[((long)Math.Round(n.X * 1000), (long)Math.Round(n.Y * 1000))] = n.Id;
+        foreach (var (id, q) in s.LooseIds) byPlace[((long)Math.Round(q.X * 1000), (long)Math.Round(q.Y * 1000))] = id;
+        int lostNodes = 0;
+        foreach (var (at, elev, demand, desc, tag) in im.Junctions)
+        {
+            if (!byPlace.TryGetValue(((long)Math.Round(at.X * 1000), (long)Math.Round(at.Y * 1000)), out string? id)) { lostNodes++; continue; }
+            s.P.Edits.Nodes[id] = new HydroEdits.NodeEdit { Elev = elev, Demand = demand, Description = desc, Tag = tag };
+        }
+        if (lostNodes > 0) im.Notes.Add($"자리가 겹쳐 값을 못 넣은 절점 {lostNodes}개");
+        im.Notes.Add("이름(ID)은 우리 규칙(N번호 · P번호)으로 다시 붙음 — 파일의 이름은 관의 설명 줄기(Label)에 남김");
+        HydroOps.Save(doc.Database, s.P);
+        EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);
+        return im.Notes;
+    }
+
+    /// <summary>INP 글의 문자 꼴 — BOM 이 있으면 그것 · 없으면 UTF-8(깨지면 한국어 Windows 꼴).</summary>
+    private static string DecodeText(byte[] b)
+    {
+        try { return new System.Text.UTF8Encoding(false, true).GetString(b); }
+        catch { try { return System.Text.Encoding.GetEncoding(949).GetString(b); } catch { return System.Text.Encoding.Latin1.GetString(b); } }
+    }
+}

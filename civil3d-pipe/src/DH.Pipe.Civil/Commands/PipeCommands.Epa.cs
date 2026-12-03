@@ -509,6 +509,72 @@ public sealed partial class PipeCommands
         if (done > 0 || skipped > 0) Say((done > 0 ? $"절점 {done}개 옮김 — 붙은 관의 길이 · GL 다시 계산" : "") + (skipped > 0 ? $"{(done > 0 ? " · " : "")}신설 노선의 절점 {skipped}개는 노선에서 옮길 것(되돌림)" : ""));
     });
 
+    // ───────────────────────────────────────────────────────── File 메뉴(EPANET 그대로)
+    /// <summary>File › Save · Save As — EPANET 의 프로젝트 파일(.net)로. 처음이거나 as=1 이면 이름을 묻는다.</summary>
+    [CommandMethod("DH_PIPE", "DHEPASAVE", CommandFlags.Modal)]
+    public void EpaSave() => Run("EPANET Save", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        string? path = Arg("path");
+        if (path == null && Arg("as") != "1" && s.P.NetPath.Length > 0 && Directory.Exists(Path.GetDirectoryName(s.P.NetPath) ?? "")) path = s.P.NetPath;
+        if (path == null)
+        {
+            var d = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Save Project As", Filter = "Network files (*.net)|*.net|Input files (*.inp)|*.inp",
+                FileName = s.P.NetPath.Length > 0 ? Path.GetFileName(s.P.NetPath) : Path.GetFileNameWithoutExtension(doc.Name) + ".net",
+            };
+            if (d.ShowDialog() != true) return;
+            path = d.FileName;
+        }
+        // 이름이 .inp 면 글 꼴로(EPANET 의 Save As 와 같다)
+        if (path.EndsWith(".inp", StringComparison.OrdinalIgnoreCase))
+        {
+            File.WriteAllText(path, EpaMode.Inp(doc, s), new System.Text.UTF8Encoding(false));
+            Say("저장 — " + Path.GetFileName(path));
+            return;
+        }
+        Say("저장 — " + EpaFiles.Save(doc, s, path));
+    });
+
+    /// <summary>File › Open · Import Network — .net · .inp 를 읽어 이 도면의 관망을 그것으로 바꾼다.</summary>
+    [CommandMethod("DH_PIPE", "DHEPAOPEN", CommandFlags.Modal)]
+    public void EpaOpen() => Run("EPANET Open", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        string? path = Arg("path");
+        if (path == null)
+        {
+            bool inp = Arg("inp") == "1";
+            var d = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = inp ? "Import Network" : "Open a Project",
+                Filter = inp ? "Input files (*.inp)|*.inp|All files (*.*)|*.*" : "Network files (*.net)|*.net|Input files (*.inp)|*.inp|All files (*.*)|*.*",
+            };
+            if (d.ShowDialog() != true) return;
+            path = d.FileName;
+            if (s.P.Pipes.Count + s.P.Sources.Count > 0 && System.Windows.MessageBox.Show("지금 관망(관 · 절점 · 넣은 값)을 파일의 것으로 바꿈.\n계속?", "Open", System.Windows.MessageBoxButton.OKCancel) != System.Windows.MessageBoxResult.OK) return;
+        }
+        List<string> notes;
+        try { notes = EpaFiles.Open(doc, s, path); }
+        catch (System.Exception ex) { Say("못 읽음 — " + ex.Message); return; }
+        if (!PipeLog.Headless) { EpaMode.ReloadBrowser(); try { doc.SendStringToExecute("'_.ZOOM _E ", true, false, true); } catch { } }
+        Say($"열기 — {Path.GetFileName(path)} · 절점 {s.Built!.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}" + (notes.Count > 0 ? " · " + string.Join(" · ", notes) : ""));
+    });
+
+    /// <summary>File › New — 이 도면의 관망을 비운다(신설 노선은 도면의 노선이라 그대로).</summary>
+    [CommandMethod("DH_PIPE", "DHEPANEW", CommandFlags.Modal)]
+    public void EpaNew() => Run("EPANET New", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        if (Arg("yes") != "1" && s.P.Pipes.Count + s.P.Sources.Count > 0
+            && System.Windows.MessageBox.Show("이 도면의 관망(관 · 절점 · 넣은 값)을 모두 비움.\n계속?", "New", System.Windows.MessageBoxButton.OKCancel) != System.Windows.MessageBoxResult.OK) return;
+        EpaFiles.Clear(s);
+        HydroOps.Save(doc.Database, s.P);
+        EpaAgain(doc, s);
+        Say("새 관망 — 비움");
+    });
+
     [CommandMethod("DH_PIPE", "DHEPADEL", CommandFlags.Modal | CommandFlags.UsePickSet)]
     public void EpaDelete() => Run("EPANET Delete", doc =>
     {

@@ -42,6 +42,8 @@ internal sealed class HydroProject
     public EpaMapOptions Map { get; set; } = new();
     /// <summary>곡선(펌프 곡선 …) — EPANET 의 Curves.</summary>
     public List<HydroCurve> Curves { get; set; } = new();
+    /// <summary>EPANET 프로젝트 파일(.net)의 자리 — File › Save 가 다시 쓰는 곳.</summary>
+    public string NetPath { get; set; } = "";
     public HydroOptions Hydro { get; set; } = new();
     /// <summary>신설 노선(이 도면의 DH 관로 노선)도 관망에 넣는다.</summary>
     public bool IncludeRoutes { get; set; } = true;
