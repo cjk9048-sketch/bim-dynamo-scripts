@@ -40,6 +40,28 @@ public class AreaPolygonTests
         Assert.False(AreaPolygon.FromRoute(new List<(double, double)> { (5, 5) }, 100).Ok);
     }
 
+    // ★[v117.45.1 · JACK 1203 «도면 노선 — 여러 개 선택»] 노선 여러 개 → 띠 하나
+    [Fact]
+    public void Routes_Joined_And_Apart_BecomeOneBand()
+    {
+        var a = new List<(double X, double Y)> { (0, 0), (300, 0) };
+        var b = new List<(double X, double Y)> { (300, 0), (300, 300) };            // a 의 끝에 닿음
+        var c = new List<(double X, double Y)> { (800, 300), (1000, 300) };         // 500 m 떨어짐
+        var joined = AreaPolygon.FromRoutes(new[] { a, b }, 40);
+        Assert.True(joined.Ok, joined.Why);
+        Assert.True(AreaPolygon.Contains(joined.Ring, 150, 0)); Assert.True(AreaPolygon.Contains(joined.Ring, 300, 150));
+        Assert.False(AreaPolygon.Contains(joined.Ring, 150, 150));                  // 두 노선 사이의 빈 곳은 안 들어감
+        Assert.DoesNotContain("이음", joined.Note);
+        var apart = AreaPolygon.FromRoutes(new[] { a, b, c }, 40);
+        Assert.True(apart.Ok, apart.Why);
+        Assert.Contains("떨어진 덩어리 1곳 이음", apart.Note);
+        Assert.True(AreaPolygon.Contains(apart.Ring, 900, 300));                    // 떨어진 노선
+        Assert.True(AreaPolygon.Contains(apart.Ring, 550, 300));                    // 이은 자리
+        Assert.True(AreaPolygon.SignedArea(apart.Ring) > 0);
+        Assert.True(AreaPolygon.FromRoutes(new[] { a }, 40).Ok);                     // 하나면 예전과 같음
+        Assert.False(AreaPolygon.FromRoutes(new[] { a, b }, 0.5).Ok);
+    }
+
     [Fact]
     public void Route_Loop_HoleFilled_WithNote()
     {

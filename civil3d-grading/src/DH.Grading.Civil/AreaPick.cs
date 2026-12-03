@@ -13,15 +13,14 @@ internal static class AreaPick
     /// <summary>지난번 띠 폭(m · 전체 폭) — 한 세션 동안 기억.</summary>
     internal static double LastWidth = AreaPolygon.DefaultWidth;
 
-    /// <summary>(b) 노선 고르기 + 전체 폭 → 띠. 취소 = null.</summary>
+    /// <summary>(b) 노선 고르기 + 전체 폭 → 띠. 취소 = null.
+    /// ★[v117.45.1 · JACK 1203 «한 개 객체밖에 안 되는데 여러 개 선택할 수 있게»] 여러 개를 한꺼번에 고른다(창으로 끌어도 됨) — 띠는 하나로 합친다.</summary>
     internal static AreaPolygon.Made? Route(Editor ed, Database db, string label)
     {
-        var po = new PromptEntityOptions($"\n[{label}] 노선 고르기(폴리선 · 선 · 호 · 선형): ");
-        po.SetRejectMessage("\n노선 아님 → 폴리선 · 선 · 호 · 선형");
-        po.AddAllowedClass(typeof(Curve), false);
-        po.AddAllowedClass(typeof(CivilDb.Alignment), true);
-        var pr = ed.GetEntity(po);
-        if (pr.Status != PromptStatus.OK) return null;
+        var so = new PromptSelectionOptions { MessageForAdding = $"\n[{label}] 노선 고르기(폴리선 · 선 · 호 · 선형 — 여러 개 · Enter 로 끝): ", AllowDuplicates = false };
+        var sr = ed.GetSelection(so);
+        if (sr.Status != PromptStatus.OK || sr.Value == null || sr.Value.Count == 0) return null;
+        var ids = sr.Value.GetObjectIds();
         var pw = new PromptDoubleOptions($"\n[{label}] 띠 전체 폭(m · 노선 양쪽 반씩)")
         {
             DefaultValue = LastWidth, UseDefaultValue = true, AllowNegative = false, AllowZero = false,
@@ -29,7 +28,34 @@ internal static class AreaPick
         var wr = ed.GetDouble(pw);
         if (wr.Status != PromptStatus.OK) return null;
         LastWidth = wr.Value;
-        return FromEntity(db, pr.ObjectId, route: true, wr.Value);
+        return ids.Length == 1 ? FromEntity(db, ids[0], route: true, wr.Value) : FromEntities(db, ids, wr.Value);
+    }
+
+    /// <summary>객체 여러 개(노선) → 띠 하나. 노선이 아닌 것(글자 · 블록 …)은 건너뛴다.</summary>
+    internal static AreaPolygon.Made FromEntities(Database db, IReadOnlyList<ObjectId> ids, double width)
+    {
+        try
+        {
+            var paths = new List<IReadOnlyList<(double X, double Y)>>();
+            int other = 0;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                foreach (var id in ids)
+                {
+                    var e = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                    if (e == null || e is Ray || e is Xline) { other++; continue; }
+                    List<(double X, double Y)>? path = null;
+                    try { path = PathOf(e, out _); } catch { }
+                    if (path == null || path.Count < 2) { other++; continue; }
+                    paths.Add(path);
+                }
+                tr.Commit();
+            }
+            if (paths.Count == 0) return AreaPolygon.Made.No("노선 아님 → 폴리선 · 선 · 호 · 선형 고르기");
+            var made = AreaPolygon.FromRoutes(paths, width);
+            return made.Ok && other > 0 ? made with { Note = made.Note + $" · 노선 아닌 것 {other}개 뺌" } : made;
+        }
+        catch (Exception ex) { return AreaPolygon.Made.No("선 못 읽음 → 다른 선 고르기(" + ex.GetType().Name + ")"); }
     }
 
     /// <summary>(c) 닫힌 선 고르기 → 다각형. 취소 = null.</summary>

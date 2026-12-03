@@ -72,6 +72,65 @@ public static class AreaPolygon
         return Finish(poly, note);
     }
 
+    /// <summary>
+    /// ★[v117.45.1 · JACK 1203 «도면 노선으로 가져올 때 한 개 객체밖에 안 되는데 여러 개 선택할 수 있게»] 노선 여러 개 + 전체 폭 → 띠 하나.
+    /// 노선마다 띠를 만들어 합친다. 서로 떨어진 덩어리는 가장 가까운 자리끼리 같은 폭의 띠로 이어 하나로 만든다(가져오기는 다각형 하나를 받는다).
+    /// </summary>
+    public static Made FromRoutes(IReadOnlyList<IReadOnlyList<(double X, double Y)>> paths, double width)
+    {
+        if (paths.Count == 0) return Made.No("노선 없음 → 선 고르기");
+        if (paths.Count == 1) return FromRoute(paths[0], width);
+        if (!(width >= 1)) return Made.No("폭 1 m 미만 → 폭 다시");
+        var bp = new BufferParameters { EndCapStyle = NetTopologySuite.Operation.Buffer.EndCapStyle.Flat, JoinStyle = NetTopologySuite.Operation.Buffer.JoinStyle.Round, QuadrantSegments = 8 };
+        var bands = new List<Geometry>();
+        int skipped = 0;
+        foreach (var path in paths)
+        {
+            var v = Dedupe(path, stripClose: false);
+            if (v.Count < 2) { skipped++; continue; }
+            var line = Gf.CreateLineString(v.Select(p => new Coordinate(p.X, p.Y)).ToArray());
+            if (line.Length < 1) { skipped++; continue; }
+            try { bands.Add(BufferOp.Buffer(line, width / 2, bp)); } catch { skipped++; }
+        }
+        if (bands.Count == 0) return Made.No("띠 못 만듦 → 다른 선 고르기");
+        Geometry all;
+        try { all = NetTopologySuite.Operation.Union.CascadedPolygonUnion.Union(bands); }
+        catch { return Made.No("띠 못 합침 → 선을 나눠 고르기"); }
+        // 떨어진 덩어리 잇기: 가장 큰 덩어리에 가까운 것부터 붙인다
+        var pieces = new List<Polygon>();
+        for (int i = 0; i < all.NumGeometries; i++) if (all.GetGeometryN(i) is Polygon p && p.Area >= MinArea) pieces.Add(p);
+        if (pieces.Count == 0) return Made.No("띠 못 만듦 → 다른 선 고르기");
+        pieces.Sort((a, b) => b.Area.CompareTo(a.Area));
+        Geometry merged = pieces[0];
+        var rest = pieces.Skip(1).ToList();
+        int bridged = 0;
+        var round = new BufferParameters { EndCapStyle = NetTopologySuite.Operation.Buffer.EndCapStyle.Round, JoinStyle = NetTopologySuite.Operation.Buffer.JoinStyle.Round, QuadrantSegments = 8 };
+        while (rest.Count > 0)
+        {
+            int best = 0; double bestD = double.MaxValue; Coordinate[]? link = null;
+            for (int i = 0; i < rest.Count; i++)
+            {
+                var near = NetTopologySuite.Operation.Distance.DistanceOp.NearestPoints(merged, rest[i]);
+                double d = near[0].Distance(near[1]);
+                if (d < bestD) { bestD = d; best = i; link = near; }
+            }
+            try
+            {
+                Geometry bridge = bestD > 1e-6 && link != null ? BufferOp.Buffer(Gf.CreateLineString(link), width / 2, round) : Gf.CreatePolygon();
+                merged = merged.Union(rest[best]).Union(bridge);
+            }
+            catch { return Made.No("떨어진 띠를 못 이음 → 선을 나눠 고르기"); }
+            rest.RemoveAt(best); bridged++;
+        }
+        var poly = Largest(merged);
+        if (poly == null || poly.Area < MinArea) return Made.No("띠 못 만듦 → 다른 선 고르기");
+        string note = $"노선 {bands.Count}개";
+        if (bridged > 0) note = Join(note, $"떨어진 덩어리 {bridged}곳 이음");
+        if (skipped > 0) note = Join(note, $"못 쓴 선 {skipped}개 뺌");
+        if (poly.NumInteriorRings > 0) { note = Join(note, $"띠 안 빈 곳 {poly.NumInteriorRings}곳 채움"); poly = Gf.CreatePolygon((LinearRing)poly.ExteriorRing.Copy()); }
+        return Finish(poly, note);
+    }
+
     /// <summary>꼭짓점 상한 · 반시계 · 닫는 점 뺌.</summary>
     static Made Finish(Polygon poly, string note)
     {
