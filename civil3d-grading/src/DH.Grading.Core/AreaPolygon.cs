@@ -81,21 +81,25 @@ public static class AreaPolygon
         if (paths.Count == 0) return Made.No("노선 없음 → 선 고르기");
         if (paths.Count == 1) return FromRoute(paths[0], width);
         if (!(width >= 1)) return Made.No("폭 1 m 미만 → 폭 다시");
-        var bp = new BufferParameters { EndCapStyle = NetTopologySuite.Operation.Buffer.EndCapStyle.Flat, JoinStyle = NetTopologySuite.Operation.Buffer.JoinStyle.Round, QuadrantSegments = 8 };
-        var bands = new List<Geometry>();
+        // ★[v117.45.2 · JACK 1203 스샷 «여러 개 선택했을 때 띠가 이상하게»] 노선마다 «끝이 평평한 띠»를 따로 만들어 합치면
+        //   선과 선이 꺾여 만나는 자리의 바깥쪽이 쐐기 모양으로 파이고(끝이 평평해서 못 메움), 짧은 선이 모인 끝은 톱니가 된다.
+        //   → 고른 선을 한 묶음으로 보고 «끝이 둥근 띠»를 한 번에 만든다(만나는 자리가 메워진다 · 띠는 선 끝에서 반폭만큼 더 나간다).
+        var lines = new List<LineString>();
         int skipped = 0;
         foreach (var path in paths)
         {
             var v = Dedupe(path, stripClose: false);
             if (v.Count < 2) { skipped++; continue; }
             var line = Gf.CreateLineString(v.Select(p => new Coordinate(p.X, p.Y)).ToArray());
-            if (line.Length < 1) { skipped++; continue; }
-            try { bands.Add(BufferOp.Buffer(line, width / 2, bp)); } catch { skipped++; }
+            if (line.Length < 0.01) { skipped++; continue; }
+            lines.Add(line);
         }
-        if (bands.Count == 0) return Made.No("띠 못 만듦 → 다른 선 고르기");
+        if (lines.Count == 0 || lines.Sum(l => l.Length) < 1) return Made.No("띠 못 만듦 → 다른 선 고르기");
+        var bands = lines;      // 알림의 «노선 N개»
+        var roundAll = new BufferParameters { EndCapStyle = NetTopologySuite.Operation.Buffer.EndCapStyle.Round, JoinStyle = NetTopologySuite.Operation.Buffer.JoinStyle.Round, QuadrantSegments = 8 };
         Geometry all;
-        try { all = NetTopologySuite.Operation.Union.CascadedPolygonUnion.Union(bands); }
-        catch { return Made.No("띠 못 합침 → 선을 나눠 고르기"); }
+        try { all = BufferOp.Buffer(Gf.CreateMultiLineString(lines.ToArray()), width / 2, roundAll); }
+        catch { return Made.No("띠 못 만듦 → 선을 나눠 고르기"); }
         // 떨어진 덩어리 잇기: 가장 큰 덩어리에 가까운 것부터 붙인다
         var pieces = new List<Polygon>();
         for (int i = 0; i < all.NumGeometries; i++) if (all.GetGeometryN(i) is Polygon p && p.Area >= MinArea) pieces.Add(p);

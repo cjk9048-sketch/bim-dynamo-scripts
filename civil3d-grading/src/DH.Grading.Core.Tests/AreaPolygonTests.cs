@@ -52,6 +52,14 @@ public class AreaPolygonTests
         Assert.True(AreaPolygon.Contains(joined.Ring, 150, 0)); Assert.True(AreaPolygon.Contains(joined.Ring, 300, 150));
         Assert.False(AreaPolygon.Contains(joined.Ring, 150, 150));                  // 두 노선 사이의 빈 곳은 안 들어감
         Assert.DoesNotContain("이음", joined.Note);
+        // ★[v117.45.2] 꺾여 만나는 자리의 바깥쪽이 파이지 않는다(끝이 평평한 띠를 따로 합치면 (314, -14) 쪽이 쐐기로 빈다)
+        Assert.True(AreaPolygon.Contains(joined.Ring, 312, -12));
+        // 짧은 선 여러 개가 꺾이며 이어져도 한 띠 — 바깥 모서리마다 메워진다
+        var bits = new List<IReadOnlyList<(double X, double Y)>>();
+        for (int k = 0; k < 12; k++) { double a0 = k * 0.15, a1 = (k + 1) * 0.15; bits.Add(new List<(double X, double Y)> { (500 * Math.Cos(a0), 500 * Math.Sin(a0)), (500 * Math.Cos(a1), 500 * Math.Sin(a1)) }); }
+        var arc = AreaPolygon.FromRoutes(bits, 40);
+        Assert.True(arc.Ok, arc.Why);
+        for (int k = 1; k < 12; k++) { double a0 = k * 0.15; Assert.True(AreaPolygon.Contains(arc.Ring, 518 * Math.Cos(a0), 518 * Math.Sin(a0)), "꺾인 자리 바깥 " + k); }
         var apart = AreaPolygon.FromRoutes(new[] { a, b, c }, 40);
         Assert.True(apart.Ok, apart.Why);
         Assert.Contains("떨어진 덩어리 1곳 이음", apart.Note);
