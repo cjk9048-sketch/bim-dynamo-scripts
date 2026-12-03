@@ -1475,6 +1475,45 @@ public sealed class SelfTest
             EpaMode.Off(doc);
         });
 
+        // 관로 임계점 끊기: 500 m 를 넘는 관의 길에서 양 끝보다 높은 점 · 낮은 점에 절점을 넣는다(짧은 관은 안 건드림)
+        Step("㉔ 관로 임계점 끊기", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            // 시험 등고선: x = 900400 에서 가장 높은 «고개»(높이 100) · 양쪽으로 10 m 에 1 m 씩 내려감
+            HydroOps._glFillForTest = (f, cells) =>
+            {
+                var lines = new List<(double, DH.Pipe.Core.Geom.P2[])>();
+                foreach (var (ca, cb) in cells)
+                    for (double x = ca * DH.Pipe.Core.Hydro.ContourField.Cell; x < (ca + 1) * DH.Pipe.Core.Hydro.ContourField.Cell - 1e-6; x += 50)
+                        lines.Add((100 - Math.Abs(x - 900400) / 10, new[] { Q(x, cb * DH.Pipe.Core.Hydro.ContourField.Cell), Q(x, (cb + 1) * DH.Pipe.Core.Hydro.ContourField.Cell) }));
+                f.Add(cells, lines);
+                return (true, "시험 등고선");
+            };
+            try
+            {
+                HydroOps.ClearField(db);
+                EpaMode.On(doc);
+                var st = EpaMode.Of(doc)!;
+                EpaFiles.Clear(st); st.P.IncludeRoutes = false; st.P.Depth = 1.5; st.P.SurfaceHandle = "";
+                st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(900100, 900000), Q(900700, 900000) }, DiaMm = 200, Rough = 100 });      // 600 m · 가운데가 고개
+                st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(900200, 900100), Q(900600, 900100) }, DiaMm = 200, Rough = 100 });      // 400 m · 고개를 넘지만 짧아서 안 봄
+                EpaMode.Rebuild(doc, st); EpaMode.Draw(doc, st);
+                PipeArgs.Set(new Dictionary<string, string> { ["minlen"] = "500" });      // 값을 주면 창 없이 돈다
+                new Commands.PipeCommands().EpaCritical();
+                var net = st.Built!.Net;
+                var top = net.Nodes.Where(n => Math.Abs(n.Y - 900000) < 1e-6 && n.X > 900150 && n.X < 900650).ToList();
+                Check("㉔ 600 m 관은 고개에서 나뉘고 400 m 관은 그대로", net.Pipes.Count == 3 && top.Count == 1 && Math.Abs(top[0].X - 900400) <= 10 && net.Nodes.Count(n => Math.Abs(n.Y - 900100) < 1e-6) == 2,
+                    $"관 {net.Pipes.Count} · 새 절점 {(top.Count == 1 ? $"x {top[0].X:0} · 표고 {top[0].Elev:0.00}" : top.Count + "개")}");
+                Check("㉔ 새 절점의 표고 = 그 자리 지반고 − 관 깊이(양 끝보다 높음)", top.Count == 1 && top[0].Elev > 95 && top[0].Elev < 99, top.Count == 1 ? $"{top[0].Elev:0.00}(양 끝 68.5)" : "절점 없음");
+                PipeArgs.Set(new Dictionary<string, string> { ["minlen"] = "500" });      // 값을 주면 창 없이 돈다
+                new Commands.PipeCommands().EpaCritical();
+                Check("㉔ 다시 눌러도 더 안 나뉨(나뉜 토막은 500 m 가 안 됨)", st.Built!.Net.Pipes.Count == 3, $"관 {st.Built!.Net.Pipes.Count}");
+                EpaFiles.Clear(st); HydroOps.Save(db, st.P);
+                EpaMode.Off(doc);
+            }
+            finally { HydroOps._glFillForTest = null; HydroOps.ClearField(db); }
+        });
+
         Finish(dir);
     }
 

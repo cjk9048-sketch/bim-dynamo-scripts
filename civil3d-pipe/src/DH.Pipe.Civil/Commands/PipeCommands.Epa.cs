@@ -50,6 +50,122 @@ public sealed partial class PipeCommands
         Say($"관망 다시 읽음 — 절점 {s.Built!.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}" + (s.Built.Notes.Count > 0 ? " · " + string.Join(" · ", s.Built.Notes) : ""));
     });
 
+    /// <summary>
+    /// ★[JACK 1203 «관의 절점은 시점 · 종점 둘뿐 — 그 경로에 시종점보다 높은 지점 · 낮은 지점이 있으면 자동으로 끊기고 노드가 생기는 기능 ·
+    ///   임계점과 최소점은 수압에서 중요한데 사람이 그리다 보니 시종점만 보고 압력에 문제없다고 착각»] 관로 임계점 끊기.
+    /// 관마다 길을 따라 지반고를 읽어(10 m 마다) 양 끝 절점의 표고보다 높은 가장 높은 점 · 낮은 가장 낮은 점을 찾고, 그 자리에서 관을 나눠 절점을 넣는다.
+    /// 새 절점의 표고는 그 자리의 지반고(자동 GL). 고른 관이 있으면 그 관만, 없으면 관 전부. 밸브 · 펌프는 건너뛴다.
+    /// ★[JACK 1203 «모든 관에 대해서 하는 건 아니고 관 길이가 최소 300 m 를 넘는 관에 한해서만» → «아니다 500 m 를 넘는 관에 한해서만»] 길이 500 m 를 넘는 관만 본다.
+    /// 창: 임계점 · 최소점 체크 + 대상 관로 길이. 인자(창 없이): high / low = 0 이면 끔 · minlen.
+    /// 인자: tol = 양 끝보다 이만큼 넘게 높거나 낮아야 끊음(m · 처음 값 0.5) · step = 읽는 간격(m · 처음 값 10) · minlen = 보는 관의 가장 짧은 길이(m · 처음 값 500).
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPACRIT", CommandFlags.Modal | CommandFlags.UsePickSet)]
+    public void EpaCritical() => Run("EPANET 관로 임계점 끊기", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        if (s.Built == null) { Say("관망 없음"); return; }
+        var db = doc.Database;
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        double tol = double.TryParse(Arg("tol"), System.Globalization.NumberStyles.Float, inv, out double t0) && t0 >= 0 ? t0 : 0.5;
+        double step = double.TryParse(Arg("step"), System.Globalization.NumberStyles.Float, inv, out double s0) && s0 > 0.5 ? s0 : 10;
+        // ★[JACK 1203 «버튼을 누르면 팝업 — 임계점 · 최소점 체크박스 · 대상 관로 길이(디폴트 500 m) · 확인 누르면 바로 실행»] 값을 인자로 주면(시험 · 스크립트) 창 없이 돈다
+        bool doHigh = Arg("high") != "0", doLow = Arg("low") != "0";
+        double minLen = 500;
+        if (Arg("minlen") is string ml) { if (double.TryParse(ml, System.Globalization.NumberStyles.Float, inv, out double m0) && m0 >= 0) minLen = m0; }
+        else
+        {
+            var pick = EpaCritWindow.ShowIt();
+            if (pick == null) return;
+            doHigh = pick.High; doLow = pick.Low; minLen = pick.MinLen;
+        }
+        const double endGap = 5;      // 끝에서 이 안쪽은 안 끊는다(절점 바로 옆에 또 절점이 생기지 않게)
+        // 고른 관만(없으면 전부)
+        var picked = new HashSet<string>();
+        var sel = doc.Editor.SelectImplied();
+        if (sel.Status == PromptStatus.OK && sel.Value != null)
+        {
+            using var trS = db.TransactionManager.StartOpenCloseTransaction();
+            foreach (ObjectId id in sel.Value.GetObjectIds())
+            {
+                if (trS.GetObject(id, OpenMode.ForRead) is not Entity ent) continue;
+                using var xd = ent.GetXDataForApplication(EpaMode.IdApp);
+                if (xd == null) continue;
+                foreach (TypedValue tv in xd) if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string tg && tg.StartsWith("L:", StringComparison.Ordinal)) picked.Add(tg);
+            }
+            trS.Commit();
+        }
+        // 관마다 읽을 자리(길을 따라 step 마다)
+        var jobs = new List<(string Id, double Za, double Zb, bool ResA, bool ResB, List<P2> Pts)>();
+        foreach (var (tag, pts) in s.LinkAt)
+        {
+            if (picked.Count > 0 && !picked.Contains(tag)) continue;
+            var hp = s.Built.Net.Pipes.FirstOrDefault(q => q.Id == tag[2..]);
+            if (hp == null || hp.Kind.Length > 0 || pts.Count < 2) continue;
+            var a = s.Built.Net.Node(hp.From); var b = s.Built.Net.Node(hp.To);
+            if (a == null || b == null) continue;
+            double total = 0;
+            for (int k = 0; k + 1 < pts.Count; k++) total += RawPipe.DistPublic(pts[k], pts[k + 1]);
+            if (total <= minLen || total < 2 * endGap + 1) continue;
+            var samples = new List<P2>();
+            for (double d = endGap; d <= total - endGap + 1e-9; d += step)
+            {
+                double run = 0;
+                for (int k = 0; k + 1 < pts.Count; k++)
+                {
+                    double seg = RawPipe.DistPublic(pts[k], pts[k + 1]);
+                    if (d <= run + seg + 1e-9 && seg > 1e-9) { double f = (d - run) / seg; samples.Add(new P2(pts[k].X + (pts[k + 1].X - pts[k].X) * f, pts[k].Y + (pts[k + 1].Y - pts[k].Y) * f)); break; }
+                    run += seg;
+                }
+            }
+            // 꺾인 점도 본다(고개 · 골이 꺾인 점에 있기 쉽다)
+            for (int k = 1; k + 1 < pts.Count; k++) samples.Add(pts[k]);
+            bool ra = a.Kind == HydroNodeKind.Reservoir, rb = b.Kind == HydroNodeKind.Reservoir;
+            jobs.Add((hp.Id, a.Elev, b.Elev, ra, rb, new List<P2> { new P2(a.X, a.Y), new P2(b.X, b.Y) }.Concat(samples).ToList()));
+        }
+        if (jobs.Count == 0) { Say(picked.Count > 0 ? $"고른 것 가운데 볼 관 없음({minLen:0} m 를 넘는 관만 봄 · 밸브 · 펌프 건너뜀)" : $"{minLen:0} m 를 넘는 관 없음"); return; }
+        var cuts = new List<(P2 At, bool High, string Id, double Z)>();
+        var notes = new List<string>();
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            var elev = HydroOps.ElevFunc(db, tr, s.P, jobs.SelectMany(j => j.Pts), notes);
+            if (elev == null) { tr.Commit(); Say("지반고를 읽을 곳 없음 → 지표면을 두거나 사내망(서버 등고선)에 이어야 함" + (notes.Count > 0 ? " · " + string.Join(" · ", notes) : "")); return; }
+            foreach (var j in jobs)
+            {
+                // 배수지 · 탱크 쪽 끝은 수두가 아니라 그 자리의 지반고와 견준다
+                //   견주는 높이 = 지반고 − 관 깊이(절점의 자동 표고와 같은 기준 — NetRepair.Build 가 그렇게 넣는다)
+                double dep = s.P.Depth;
+                double za = j.ResA ? (elev(j.Pts[0]) - dep) ?? j.Za : j.Za, zb = j.ResB ? (elev(j.Pts[1]) - dep) ?? j.Zb : j.Zb;
+                double hi = Math.Max(za, zb) + tol, lo = Math.Min(za, zb) - tol;
+                P2? top = null, bot = null; double topZ = hi, botZ = lo;
+                for (int k = 2; k < j.Pts.Count; k++)
+                {
+                    if (elev(j.Pts[k]) is not double g) continue;
+                    double z = g - dep;
+                    if (RawPipe.DistPublic(j.Pts[k], j.Pts[0]) < endGap || RawPipe.DistPublic(j.Pts[k], j.Pts[1]) < endGap) continue;
+                    if (z > topZ) { topZ = z; top = j.Pts[k]; }
+                    if (z < botZ) { botZ = z; bot = j.Pts[k]; }
+                }
+                if (doHigh && top is P2 tp) cuts.Add((tp, true, j.Id, topZ));
+                if (doLow && bot is P2 bp) cuts.Add((bp, false, j.Id, botZ));
+            }
+            tr.Commit();
+        }
+        if (cuts.Count == 0) { Say($"{minLen:0} m 넘는 관 {jobs.Count}개 — 양 끝보다 {tol:0.##} m 넘게 높거나 낮은 지점 없음"); return; }
+        var stored = s.P.ToRaw();
+        int high = 0, low = 0, miss = 0;
+        foreach (var c in cuts)
+        {
+            var near = NetRepair.Nearest(stored, c.At, 0.5);
+            if (near.Index < 0 || !SplitKeep(s, stored, near.Index, near.Q)) { miss++; continue; }
+            if (c.High) high++; else low++;
+        }
+        s.P.TakePipes(stored);
+        HydroOps.Save(db, s.P);
+        EpaAgain(doc, s);
+        PipeLog.Line($"[EPANET] 임계점 끊기 — 관 {jobs.Count}개 · 높은 점 {high} · 낮은 점 {low} · 못 끊음 {miss}: " + string.Join(" / ", cuts.Take(12).Select(c => $"{c.Id} {(c.High ? "▲" : "▼")}{c.Z:0.0}")));
+        Say($"임계점 끊기 — {minLen:0} m 넘는 관 {jobs.Count}개를 봄 · 높은 점 {high}곳 · 낮은 점 {low}곳에 절점을 넣음" + (miss > 0 ? $" · 못 끊음 {miss}곳" : "") + " → Run 으로 압력 확인");
+    });
+
     /// <summary>EPANET 의 Reverse — 관의 방향(시작 · 끝 절점)을 뒤집는다. 신설 노선의 관은 노선의 방향을 따른다(여기서 못 뒤집음).</summary>
     [CommandMethod("DH_PIPE", "DHEPAREVERSE", CommandFlags.Modal)]
     public void EpaReverse() => Run("EPANET Reverse", doc =>

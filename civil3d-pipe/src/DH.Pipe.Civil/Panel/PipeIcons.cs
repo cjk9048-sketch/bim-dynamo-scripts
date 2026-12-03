@@ -22,7 +22,7 @@ internal static class PipeIcons
         "ground", "groundin", "dxf", "shp", "obstdraw", "obstsel", "obst", "route", "routedraw", "pl2route",
         "pipe", "station", "ipmove", "ipadd", "ipdel", "branch", "valve", "pave", "zone", "profsheet",
         "xsec", "epanet", "info", "panel", "refresh", "toplan", "coord", "inp", "off", "check",
-        "del", "pick", "sheet", "surf", "profile", "guide", "method", "strata", "xlsx", "cube",
+        "del", "pick", "sheet", "surf", "profile", "guide", "method", "strata", "xlsx", "cube", "crit",
     };
 
     private static readonly Dictionary<(string, int), ImageSource> _cache = new();
@@ -503,6 +503,15 @@ internal static class PipeIcons
             k.Shape("M3.5 4.5 H28.5 V27.5 H3.5 Z", White, XlE);
             k.Shape("M3.5 4.5 H28.5 V10.5 H3.5 Z", XlG, XlE);
             k.Line("M3.5 16.5 H28.5 M3.5 22 H28.5 M12 10.5 V27.5 M20.5 10.5 V27.5", XlG, 1.2);
+        },
+
+        // 관로 임계점 끊기: 고개(높은 점) · 골(낮은 점)을 넘는 관 + 그 자리의 절점
+        ["crit"] = k =>
+        {
+            k.Shape("M1.5 20 C6 20 8 8 13 8 C18 8 18 24 23 24 C27 24 28 18 30.5 17 V29.5 H1.5 Z", Earth, EarthE);
+            k.Halo("M2 17 C6 17 8 5 13 5 C18 5 18 21 23 21 C27 21 28 15 30 14", Blue, BlueE, 2.2);
+            k.Shape(Circle(13, 5, 3.4), Red, RedE);
+            k.Shape(Circle(23, 21, 3.4), StarC, StarE);
         },
 
         // 3D: 상자
