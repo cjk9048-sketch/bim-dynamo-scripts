@@ -571,7 +571,7 @@ public sealed partial class PipeCommands
             catch (Cancelled) { break; }
             if (s == null) break;
             route.Appts.RemoveAll(x => x.Kind == kind && Math.Abs(x.Sta - s.Value) < 0.05);
-            route.Appts.Add(new Appurtenance { Sta = s.Value, Kind = kind, Auto = false, Reason = inProf ? "종단에서 넣음" : "평면에서 넣음" });
+            route.Appts.Add(new Appurtenance { Sta = s.Value, Kind = kind, Auto = false, Reason = inProf ? "종단에서 넣음" : "평면에서 넣음", Spec = DH.Pipe.Core.Profile.Guide.SpecOf(kind, route.PipeAt(s.Value).Dn, route.Std) });
             route.Appts = route.Appts.OrderBy(x => x.Sta).ToList();
             PipeStore.Save(db, route);
             try { Ops.DrawMarks(doc, route); } catch { }
@@ -590,6 +590,23 @@ public sealed partial class PipeCommands
         var db = doc.Database;
         var route = NeedRoute(doc);
         if (route.Appts.Count == 0) throw new InvalidOperationException("밸브 없음");
+        // 기호를 캐드에서 지웠을 때(ApptWatch) — 그 표식의 밸브들을 어느 노선의 것이든 찾아 지운다
+        if (Arg("ids") is string idList)
+        {
+            var want = new HashSet<string>(idList.Split(',', StringSplitOptions.RemoveEmptyEntries));
+            int gone = 0;
+            foreach (var rt in PipeStore.All(db))
+            {
+                int n0 = rt.Appts.RemoveAll(x => want.Contains(x.Id));
+                if (n0 == 0) continue;
+                gone += n0;
+                PipeStore.Save(db, rt);
+                try { Ops.DrawMarks(doc, rt); } catch { }
+                try { if (Ops.ProfileViews(db, rt).Count > 0) ProfileMarks.Draw(doc, rt); } catch { }
+            }
+            Say(gone > 0 ? $"밸브 {gone}개 지움(그 자리의 측점도 빠짐 — 원래 있던 측점은 그대로)" : "지운 기호의 밸브를 못 찾음");
+            return;
+        }
         int ix;
         if (ArgNum("i") is double ai) ix = (int)ai;
         else

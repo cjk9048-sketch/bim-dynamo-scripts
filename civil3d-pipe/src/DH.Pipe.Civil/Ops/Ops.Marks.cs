@@ -223,6 +223,16 @@ internal static partial class Ops
             Tick(es, 2.2 * f);
             Along(es, 3.2 * f, 1.6 * f, StaLabel(es), 0, 0, "xsta:" + es.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
         }
+        // ★[JACK 1203 «밸브 자리 제안은 측점이 생기는데 밸브 넣기는 안 생겨»] 밸브 자리마다 측점 — 이미 측점(간격 · 더한 측점 · 굽은 점)이 있는 자리면 또 그리지 않는다
+        foreach (var ap in route.Appts)
+        {
+            double es = ap.Sta;
+            if (es < b.S0 + 1e-6 || es > b.S1 - 1e-6) continue;
+            double ivA = route.Std.StationInterval > 0 ? route.Std.StationInterval : 20;
+            if (Math.Abs(es / ivA - Math.Round(es / ivA)) * ivA < 0.05 || route.ExtraStations.Any(x => Math.Abs(x - es) < 0.05) || plan.VertexStations().Any(x => Math.Abs(x - es) < 0.05)) continue;
+            Tick(es, 2.2 * f);
+            Along(es, 3.2 * f, 1.6 * f, StaLabel(es), 0, 0, "asta:" + ap.Id);
+        }
         // 공법 구간(왼쪽) · 관(오른쪽) 이름표
         for (int i = 0; i < route.Methods.Count; i++)
         {
@@ -322,7 +332,10 @@ internal static partial class Ops
         {
             var p = plan.PointAt(a.Sta);
             var q = new Point3d(p.X, p.Y, 0);
-            { var ring = ApptRing(db, q, f, a.Kind); foreach (var e in ring) Put(e); }
+            // 기호 = 블록 하나(누르면 통째로 잡힌다) · 어느 밸브인지 적어 둔다(지우면 그 밸브가 지워진다)
+            var sym = ApptSymbol(db, tr, q, f, a.Kind);
+            Put(sym);
+            TagAppt(db, tr, sym, a.Id);
         }
         // 원본이 없어진 라벨의 «옮긴 기록»은 정리한다(기획서 5.7 고아 라벨)
         var orphans = moves.Keys.Where(k => !seen.Contains(k)).ToList();

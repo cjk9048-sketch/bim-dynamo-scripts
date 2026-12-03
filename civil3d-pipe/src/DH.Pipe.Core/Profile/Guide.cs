@@ -281,6 +281,18 @@ public static class Guide
     }
 
     /// <summary>이토관 관경: 본관 × 비(1/2 ~ 1/4)에 가장 가까운 규격(작지 않은 쪽).</summary>
+    /// <summary>
+    /// ★[JACK 1203 «밸브 자리 제안으로 하는 것과 밸브 넣기의 라벨이 달라 — 제안 = 급속 또는 소형 공기밸브 · 밸브 넣기 = 구경»]
+    /// 종류 · 관경으로 정하는 규격 글 — 제안이든 손으로 넣은 것이든 같은 글을 쓴다.
+    /// </summary>
+    public static string SpecOf(ApptKind kind, int dn, Standards std) => kind switch
+    {
+        ApptKind.AirValve => AirSpec(dn, std.AirValveRapidDn),
+        ApptKind.Drain => $"이토관 D{DrainSize(dn, std.DrainRatio)}",
+        ApptKind.GateValve => $"제수밸브 D{dn}",
+        _ => dn >= 300 ? "쌍구 소화전" : "단구 소화전",
+    };
+
     public static int DrainSize(int dn, double ratio)
     {
         double want = dn * Math.Clamp(ratio, 0.25, 0.5);

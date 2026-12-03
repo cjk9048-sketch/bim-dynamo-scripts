@@ -423,6 +423,7 @@ public static class RouteEngine
         Soft(c.Plan.VertexStations());
         Soft(c.Profile.Pvi.Select(p => p.S));
         Soft(c.Route.ExtraStations);
+        Soft(c.Route.Appts.Select(a => a.Sta));      // ★[JACK 1203] 밸브 · 소화전 자리도 측점(밸브를 지우면 함께 빠진다 — 따로 적어 두지 않는다)
         return StationPlan.Build(s0, s1, c.Route.Std.StationInterval, must);
     }
 

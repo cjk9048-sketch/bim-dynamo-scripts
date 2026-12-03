@@ -52,6 +52,60 @@ internal static partial class Ops
         return res;
     }
 
+    internal const string ApptApp = "DH_PIPE_APPT";
+
+    /// <summary>
+    /// ★[JACK 1203 «드레인밸브같이 원형 따로 내부 모양 따로인 것들 전부 하나의 블록으로 — 선택하기 편하게»] 밸브 · 소화전 기호 = 블록 하나.
+    /// 종류마다 블록(DHP_APPT_종류)을 한 번 만들어 두고(원 + 코드표 블록 · 크기 1) 그 자리에 축척을 주어 넣는다. 누르면 통째로 잡힌다.
+    /// </summary>
+    internal static BlockReference ApptSymbol(Database db, Transaction tr, Point3d at, double f, ApptKind kind)
+    {
+        string name = "DHP_APPT_" + kind;
+        var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+        ObjectId id;
+        if (bt.Has(name)) id = bt[name];
+        else
+        {
+            var parts = ApptRing(db, Point3d.Origin, 1, kind);
+            bt.UpgradeOpen();
+            var btr = new BlockTableRecord { Name = name, Origin = Point3d.Origin };
+            id = bt.Add(btr);
+            tr.AddNewlyCreatedDBObject(btr, true);
+            foreach (var e in parts) { btr.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true); }
+        }
+        return new BlockReference(at, id) { ScaleFactors = new Scale3d(f) };
+    }
+
+    /// <summary>기호에 «어느 밸브인지»를 적어 둔다 — 사용자가 기호를 지우면 그 밸브를 찾아 지우려고.</summary>
+    internal static void TagAppt(Database db, Transaction tr, Entity e, string id)
+    {
+        try
+        {
+            var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
+            if (!rat.Has(ApptApp))
+            {
+                rat.UpgradeOpen();
+                var rec = new RegAppTableRecord { Name = ApptApp };
+                rat.Add(rec);
+                tr.AddNewlyCreatedDBObject(rec, true);
+            }
+            using var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, ApptApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, id));
+            e.XData = rb;
+        }
+        catch (System.Exception ex) { PipeLog.Line("[밸브] 기호에 표식 — " + ex.Message); }
+    }
+
+    internal static string ApptIdOf(DBObject o)
+    {
+        try
+        {
+            using var rb = o.GetXDataForApplication(ApptApp);
+            if (rb != null) foreach (TypedValue tv in rb) if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string v) return v;
+        }
+        catch { }
+        return "";
+    }
+
     internal static string MakeGuide(Document doc, RouteData route, StringBuilder log)
     {
         var db = doc.Database;

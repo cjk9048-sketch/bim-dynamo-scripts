@@ -87,7 +87,7 @@ internal static class ProfileMarks
             foreach (var ap in route.Appts)
             {
                 var pipeL = route.PipeAt(Math.Clamp(ap.Sta, b.S0, b.S1));
-                string spec = string.IsNullOrWhiteSpace(ap.Spec) ? $"D={pipeL.Dn}" : ap.Spec;
+                string spec = string.IsNullOrWhiteSpace(ap.Spec) ? DH.Pipe.Core.Profile.Guide.SpecOf(ap.Kind, pipeL.Dn, route.Std) : ap.Spec;      // 손으로 넣은 옛 밸브(규격 글 없음)도 제안과 같은 글
                 var am = new BendMark(ap.Sta, false, 0, Array.Empty<double>(), DH.Pipe.Core.Model.Appurtenance.NameOf(ap.Kind), spec, pipeL.Dn);
                 labelMarks.Add(am);
                 apptColor[am] = Ops.ApptColor(ap.Kind);
@@ -282,7 +282,7 @@ internal static class ProfileMarks
                         else
                         {
                             var kindL = tag switch { "A" => DH.Pipe.Core.Model.ApptKind.AirValve, "D" => DH.Pipe.Core.Model.ApptKind.Drain, "J" => DH.Pipe.Core.Model.ApptKind.GateValve, _ => DH.Pipe.Core.Model.ApptKind.Hydrant };
-                            foreach (var e in Ops.ApptRing(db, new Point3d(xc, ym, 0), f * 1.25, kindL)) { short c2 = e is BlockReference ? (short)256 : (short)1; Put(e, lineLay, c2); }
+                            Put(Ops.ApptSymbol(db, tr, new Point3d(xc, ym, 0), f * 1.25, kindL), lineLay, 256);
                         }
                     }
                 }
@@ -488,7 +488,7 @@ internal static class ProfileMarks
                 double zc = b.Ctx.Profile.At(sv) + pipeA.Od / 2, ax = 0, ay = 0, gx2 = 0, gy2 = 0;
                 if (!pv.FindXYAtStationAndElevation(b.StaBase + sv, Math.Clamp(zc, pv.ElevationMin, pv.ElevationMax), ref ax, ref ay)) continue;
                 var at3 = new Point3d(ax, ay, 0);
-                foreach (var e in Ops.ApptRing(db, at3, f, ap.Kind)) { short c = e is BlockReference ? (short)256 : (short)1; Put(e, lineLay, c); }
+                { var sym = Ops.ApptSymbol(db, tr, at3, f, ap.Kind); Put(sym, lineLay, 256); Ops.TagAppt(db, tr, sym, ap.Id); }      // 블록 하나 · 지우면 그 밸브가 지워진다
                 if (pv.FindXYAtStationAndElevation(b.StaBase + sv, Math.Clamp(b.Ground.At(sv), pv.ElevationMin, pv.ElevationMax), ref gx2, ref gy2) && gy2 > ay + 3.3 * f)
                     Put(new Line(new Point3d(ax, ay + 3.3 * f, 0), new Point3d(ax, gy2, 0)), lineLay, Ops.ApptColor(ap.Kind));
             }
@@ -688,6 +688,7 @@ internal static class ProfileMarks
                     // ★[JACK 1201 «구간을 나눴을 때 종단에 측점 추가가 안 되고 있어»] 공법 구간의 경계 · 더한 측점도 띠 표의 칸으로
                     foreach (var mm in route.Methods) foreach (double mbs in new[] { mm.StaFrom, mm.StaTo }) if (mbs > a0 && mbs < a1) want.Add(mbs);
                     foreach (double xs in route.ExtraStations) if (xs > a0 && xs < a1) want.Add(xs);
+                    foreach (var apS in route.Appts) if (apS.Sta > a0 && apS.Sta < a1 && !want.Any(w => Math.Abs(w - apS.Sta) < 0.05)) want.Add(apS.Sta);      // 밸브 자리도 측점으로
                     foreach (var m in marks) if (m.Sta > a0 && m.Sta < a1) want.Add(m.Sta);
                     double X(double sv) { double xx = 0, yy = 0; pv.FindXYAtStationAndElevation(b.StaBase + sv, e0, ref xx, ref yy); return xx; }
                     // ★[JACK 1130 «종단 시점의 측점이 제목칸에 닿음 · 측점이 가까울 때 글씨 겹침 안 되게 — 부지정지 때 로직으로»]
@@ -930,6 +931,7 @@ internal static class ProfileMarks
     {
         try
         {
+            ApptWatch.Hook(doc);
             if (PipeLog.Headless || !_watched.Add(doc.UnmanagedObject)) return;
             doc.ImpliedSelectionChanged += (_, _) => OnPick(doc);
             // 도면을 다시 열었을 때는 관 선 ↔ 종단의 짝을 모른다 → 처음 한 번 다시 그려 짝을 만든다
