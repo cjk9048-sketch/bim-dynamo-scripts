@@ -30,10 +30,13 @@ internal static class EpaOd
         ("StartNode", "시작 절점 — 관"), ("EndNode", "끝 절점 — 관"), ("Length", "길이(m) — 관"), ("Diameter", "관경(mm) — 관"),
         ("Roughness", "조도 — 관"), ("LossCoeff", "부손실 계수 — 관"), ("Status", "처음 상태(Open · Closed · CV) — 관"),
         ("Flow", "결과: 유량"), ("Velocity", "결과: 유속(m/s)"), ("UnitHeadloss", "결과: 단위 손실(m/km)"),
+        // ★[JACK 1203 «캐드에 반영은 관로만»] 관의 양 끝 절점 값 — 절점을 안 보내도 종단도의 동수경사선(수리종단도)을 관만으로 그릴 수 있게
+        ("StartElev", "시작 절점의 표고(m)"), ("EndElev", "끝 절점의 표고(m)"), ("StartHead", "결과: 시작 절점의 수두(m)"), ("EndHead", "결과: 끝 절점의 수두(m)"),
+        ("StartPressure", "결과: 시작 절점의 압력(m)"), ("EndPressure", "결과: 끝 절점의 압력(m)"),
     };
     private const int FDesc = 2, FTag = 3, FElev = 4, FDemand = 5, FHead = 6, FLen = 12, FDia = 13, FRough = 14, FLoss = 15, FStatus = 16;
     private static readonly int[] Editable = { FDesc, FTag, FElev, FDemand, FHead, FLen, FDia, FRough, FLoss, FStatus };
-    private static bool _broken;
+    private static bool _broken, _grown;
     /// <summary>지도 부품(객체 자료)을 못 쓰는 환경인가 — 화면 없는 Civil 에는 지도 프로젝트가 없다.</summary>
     internal static bool Unavailable => _broken;
 
@@ -70,6 +73,12 @@ internal static class EpaOd
         var pe = s.P.Edits.Pipe(id);
         v[0] = p.Kind.Length > 0 ? p.Kind : "Pipe"; v[1] = id; v[FDesc] = pe?.Description ?? (p.Existing ? "" : p.Label); v[FTag] = pe?.Tag ?? "";
         v[10] = p.From; v[11] = p.To; v[FLen] = p.Kind.Length > 0 ? "" : F(p.Length, "0.##"); v[FDia] = F(p.DiaMm, "0.##"); v[FRough] = F(p.Rough); v[FLoss] = F(p.Loss); v[FStatus] = p.Status;
+        // 양 끝 절점의 표고(배수지 · 탱크는 수두) · 결과(수두 · 압력)
+        var na = s.Built.Net.Node(p.From); var nb = s.Built.Net.Node(p.To);
+        if (na != null) v[20] = F(na.Kind == HydroNodeKind.Reservoir ? na.Head : na.Elev, "0.###");
+        if (nb != null) v[21] = F(nb.Kind == HydroNodeKind.Reservoir ? nb.Head : nb.Elev, "0.###");
+        if (ok && s.Res!.Nodes.TryGetValue(p.From, out var oa)) { v[22] = F(oa.Head, "0.00"); v[24] = F(oa.Pressure, "0.00"); }
+        if (ok && s.Res!.Nodes.TryGetValue(p.To, out var ob)) { v[23] = F(ob.Head, "0.00"); v[25] = F(ob.Pressure, "0.00"); }
         if (ok && s.Res!.Pipes.TryGetValue(id, out var po))
         {
             v[17] = F(po.Flow, "0.00"); v[18] = F(Math.Abs(po.Velocity), "0.00"); v[19] = F(p.Length > 0 ? Math.Abs(po.Headloss) / p.Length * 1000 : 0, "0.00");
@@ -93,7 +102,21 @@ internal static class EpaOd
                 for (int i = 0; i < Fields.Length; i++) defs.Add(Fields[i].Name, Fields[i].Desc, MapConst.DataType.Character, i);
                 tables.Add(Table, defs, "EPANET 속성(DH 관로 — EPANET 모드)", true);
             }
-            return tables[Table];
+            var table = tables[Table];
+            if (table.FieldDefinitions.Count < Fields.Length && !_grown)
+            {
+                _grown = true;
+                try
+                {
+                    var defs = project.MapUtility.NewODFieldDefinitions();
+                    for (int i = 0; i < Fields.Length; i++) defs.Add(Fields[i].Name, Fields[i].Desc, MapConst.DataType.Character, i);
+                    table.Dispose();
+                    tables.UpdateTable(Table, defs);
+                    table = tables[Table];
+                }
+                catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체 자료(OD) 표의 칸 늘리기 — " + ex.Message + " (앞의 칸만 씀)"); table = tables[Table]; }
+            }
+            return table;
         }
         catch (System.Exception ex) { _broken = true; PipeLog.Line("[EPANET] 객체 자료(OD) 표를 못 씀 — " + ex.Message); return null; }
     }

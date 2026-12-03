@@ -397,10 +397,8 @@ public sealed partial class PipeCommands
         }
         tags = tags.Distinct().ToList();
         if (tags.Count == 0) { tr.Commit(); Say("고른 것 가운데 관망 객체 없음"); return; }
-        // ★[JACK 1203 «나중에 종단도에 동수경사선 그리려면 뭘 가져와야 해? 노드도?»] 동수경사선 = 절점의 수두를 이은 선 → 관을 보내면 그 양 끝 절점도 같이 보낸다
-        foreach (string lt in tags.Where(t => t.StartsWith("L:", StringComparison.Ordinal)).ToList())
-            if (s.Built.Net.Pipes.FirstOrDefault(q => "L:" + q.Id == lt) is { } lp2)
-                foreach (string nid in new[] { lp2.From, lp2.To }) if (!tags.Contains("N:" + nid) && s.NodeAt.ContainsKey("N:" + nid)) tags.Add("N:" + nid);
+        // ★[JACK 1203 «관로 설계할 때 절점까지 보이면 평면도만 지저분 — 캐드에 반영은 관로만 하고 싶어»]
+        //   절점은 딸려 보내지 않는다(고른 것만). 동수경사선에 필요한 양 끝 절점의 표고 · 수두 · 압력은 관의 OD 에 같이 적는다(EpaOd 의 Start… · End… 칸)
         // 앞서 보낸 같은 이름의 객체(표식 DH_EPA_CAD)는 갈아 끼운다
         var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
         if (!rat.Has(EpaMode.CadApp)) { rat.UpgradeOpen(); var rec = new RegAppTableRecord { Name = EpaMode.CadApp }; rat.Add(rec); tr.AddNewlyCreatedDBObject(rec, true); }
