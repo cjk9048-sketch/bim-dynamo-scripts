@@ -459,7 +459,10 @@ internal static partial class Ops
                     //   → 라벨 꼭대기가 종단 자리의 위 끝에 닿을 때까지 그래프의 바닥(가장 낮은 표고)을 1 m 단위로 내린다(축척은 그대로 · 종단 자리는 안 넘게).
                     //   관 · 지반 선이 위로 올라가고 그 아래가 넓어진다.
                     {
-                        double topMm = LabelTopMm(stems0, b, got, ranges[k].A, hs1, v), perM = 1000.0 / v;
+                        double perM = 1000.0 / v;
+                        // ★[JACK 1203 스샷 «마지막 장이 이상해 — 평면도 자리를 침범»] 라벨이 하나도 없는 장은 라벨 높이가 0 으로 나와
+                        //   그래프를 종단 자리만큼 통째로 더 키웠다 → «지금 높이» = 라벨 꼭대기와 그래프 꼭대기 가운데 높은 쪽
+                        double topMm = Math.Max(LabelTopMm(stems0, b, got, ranges[k].A, hs1, v), got.Max(p => p.Hi - p.Lo) * perM);
                         double add = Math.Floor((spaceMm - topMm) / perM + 1e-6);
                         if (add >= 1) got = got.Select(p => (p.A, p.B, p.Lo - add, p.Hi)).ToList();
                     }
