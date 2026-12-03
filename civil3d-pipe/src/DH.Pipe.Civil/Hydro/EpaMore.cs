@@ -107,7 +107,7 @@ internal static class EpaMore
             {
                 _timeText = new TextBlock { Margin = new Thickness(8, 3, 8, 3), FontWeight = FontWeights.SemiBold, Foreground = EpaBrowser.Ink };
                 _timeLegend = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, SizeToContent = SizeToContent.WidthAndHeight, Background = Brushes.White, BorderBrush = Brushes.Black, BorderThickness = new Thickness(1), Content = _timeText, WindowStartupLocation = WindowStartupLocation.Manual, ToolTip = "끌어서 옮김" };
-                try { var at = AcadApp.MainWindow.DeviceIndependentLocation; _timeLegend.Left = at.X + 220; _timeLegend.Top = at.Y + 230; } catch { }
+                try { var dw = AcadApp.DocumentManager.MdiActiveDocument; var at = dw != null ? dw.Window.DeviceIndependentLocation : AcadApp.MainWindow.DeviceIndependentLocation; _timeLegend.Left = at.X + 110; _timeLegend.Top = at.Y + 30; } catch { }
                 _timeLegend.MouseLeftButtonDown += (_, _) => { try { _timeLegend.DragMove(); } catch { } };
                 _timeLegend.Closing += (_, e) => { e.Cancel = true; _timeLegend.Hide(); };
             }

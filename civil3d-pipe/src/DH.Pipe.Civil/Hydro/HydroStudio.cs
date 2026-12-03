@@ -327,6 +327,20 @@ internal sealed class HydroStudio : Window
         if (path == null) return;
         var shp = ShapeFile.Read(path, 2000000);
         if (!shp.IsLine) { Say("선 SHP 아님 → 관로 선 SHP", true); return; }
+        // ★[JACK 1203 «SHP 를 직접 불러서 만들 수도 있잖아 — 이때 좌표계는»] SHP 곁의 .prj 파일에서 자료의 좌표계를 읽는다(도면과 다르면 ③ 지반고의 [좌표계…]에서 바꿔 넣음)
+        string prjNote = "";
+        try
+        {
+            string prjFile = System.IO.Path.ChangeExtension(path, ".prj");
+            int pe = System.IO.File.Exists(prjFile) ? HydroOps.EpsgOfPrj(System.IO.File.ReadAllText(prjFile)) : 0;
+            int de = HydroOps.DrawingEpsg(_doc.Database);
+            if (pe != 0 && _p.Pipes.Count == 0)
+            {
+                HydroOps.SetEpsg(_doc.Database, _p, pe == de ? 0 : pe);
+                if (pe != de) prjNote = $" · 자료의 좌표계 = {HydroOps.EpsgName(pe)}(.prj) — 도면과 다름 → ③ 지반고 › [좌표계…]";
+            }
+        }
+        catch { }
         var layer = new HydroLayer { Name = UniqueLayer(System.IO.Path.GetFileNameWithoutExtension(path)), Path = path, Kind = "관", DiaField = Guess(shp.Fields, "구경", "관경", "DIA", "PIPE_D", "SIZE") };
         // 급수관로(표준 이름 SAA005 · 이름에 «급수»)는 급수관 묶음 — 해석에 넣을지는 [급수관 포함] 체크(처음 값 = 제외)
         string fn = System.IO.Path.GetFileNameWithoutExtension(path);
@@ -337,7 +351,7 @@ internal sealed class HydroStudio : Window
         _pickLayer = layer.Name;
         Rebuild(fit: true); Go(0);
         if (layer.Service && !_p.IncludeService) { Say($"«{layer.Name}» — 급수관 {list.Count:N0}개 · 해석에서 제외(넣으려면 [급수관 포함] 체크)"); return; }
-        Say($"«{layer.Name}» — 관 {list.Count:N0}개 · 관경 칸 «{(layer.DiaField.Length > 0 ? layer.DiaField : "없음")}» · 관경 없음 {list.Count(q => q.DiaMm < 1):N0}개", list.Any(q => q.DiaMm < 1));
+        Say($"«{layer.Name}» — 관 {list.Count:N0}개 · 관경 칸 «{(layer.DiaField.Length > 0 ? layer.DiaField : "없음")}» · 관경 없음 {list.Count(q => q.DiaMm < 1):N0}개" + prjNote, list.Any(q => q.DiaMm < 1) || prjNote.Length > 0);
     }
 
     private void LoadMeterShp()
@@ -449,9 +463,20 @@ internal sealed class HydroStudio : Window
                 p.Children.Add(Row(PipeUi.Lab("쓸 지표면"), _surf));
                 _surf.SelectionChanged -= SurfChanged; _surf.SelectionChanged += SurfChanged;
                 p.Children.Add(Row(PipeUi.Lab("관 중심 깊이(m)"), _depth));
-                p.Children.Add(Row(B("좌표 원점…", "지반고(GL)를 읽을 좌표 원점 — 절점 GL 이 엉뚱하게 높거나 낮으면 여기서 고름(새 원점 5186 / 옛 원점 5181 …)", () =>
+                p.Children.Add(Row(B("좌표계…", "좌표계 — ① 도면 좌표계(기준) ② 불러온 자료의 좌표계. 절점 GL 이 엉뚱하게 높거나 낮으면 여기서", () =>
                 {
-                    if (EpaGlWindow.ShowIt(_doc.Database, _p, new List<(P2, double)>())) { Build(); Go(2); }
+                    var r = EpaGlWindow.ShowIt(_doc.Database, _p, new List<(P2, double)>(), _p.Pipes.Count > 0);
+                    if (r == null) return;
+                    if (r.DrawingEpsg != 0) try { Autodesk.Gis.Map.CoordinateSystem.AcMapCoordsysCore.SetCoordinateSystem(HydroOps.CsCodeOf(r.DrawingEpsg), _doc.Database); } catch (System.Exception ex) { Say("도면 좌표계 지정 실패 — " + ex.Message, true); }
+                    int de = HydroOps.DrawingEpsg(_doc.Database);
+                    if (r.DataEpsg != 0 && r.Convert && de != 0)
+                    {
+                        string err = HydroOps.Reproject(_doc.Database, _p, r.DataEpsg, de);
+                        if (err.Length > 0) { Say("자료를 도면 좌표계로 못 바꿈 — " + err, true); HydroOps.SetEpsg(_doc.Database, _p, r.DataEpsg); }
+                    }
+                    else HydroOps.SetEpsg(_doc.Database, _p, r.DataEpsg);
+                    HydroOps.ClearField(_doc.Database);
+                    Rebuild(fit: true); Build(); Go(2);
                 })));
                 p.Children.Add(Row(B("GL 다시 받기", "받아 둔 서버 등고선을 버리고 관망 자리에 맞게 다시 받음(평소에는 저절로 — 모자란 자리만 더 받음)", () => { HydroOps.ClearField(_doc.Database); Build(); Go(2); })));
                 break;

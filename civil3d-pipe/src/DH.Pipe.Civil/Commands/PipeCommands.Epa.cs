@@ -73,7 +73,12 @@ public sealed partial class PipeCommands
         string msg = EpaMode.Run(doc, s);
         EpaMode.ReloadBrowser();
         Say(s.Status);
-        if (!PipeLog.Headless) System.Windows.MessageBox.Show(msg, "Run Status");
+        if (PipeLog.Headless) return;
+        // ★[JACK 1203 «EPANET 그대로 표출하지 말고 한글로 알기 쉽게 이유와 사유 · 해당 위치를 확인할 수 있는 기능»]
+        //   알릴 것이 있으면 한글 알림 창(무엇이 · 왜 · 할 일 + 위치 보기) · 없으면 EPANET 의 한 줄
+        bool clean = s.Res != null && s.Res.Ok && EpaDiagnose.Find(s).All(i => i.Level >= 2);
+        if (clean) { EpaDiagnose.Close(); System.Windows.MessageBox.Show("Run was successful.", "Run Status"); }
+        else EpaDiagnose.Show(s);
     });
 
     /// <summary>아직 없는 EPANET 단추 — 어느 단계에서 들어오는지 알린다(EPANET 과 같은 자리에 단추는 둔다 — JACK 1202 «똑같은 배치»).</summary>
@@ -325,7 +330,32 @@ public sealed partial class PipeCommands
             while (Pick("Pipe 의 시작 절점 <Enter = 끝>: ") is P2 a)
             {
                 var pts = new List<P2> { EpaAttach(s, stored, a, r) };
-                while (Pick("다음 점(끝 절점에서 Enter): ", pts[^1]) is P2 q) pts.Add(q);
+                // ★[JACK 1203 «파이프 기능 누르고 그릴 때 아무것도 안 보이다가 마지막에 엔터 쳐야 보여서 너무 불편»]
+                //   찍은 구간을 바로 보여 준다(임시 그림 — 도면에는 안 들어감). 끝나면 지우고 진짜 관으로 그린다
+                var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
+                var none = new Autodesk.AutoCAD.Geometry.IntegerCollection();
+                var ghost = new Autodesk.AutoCAD.DatabaseServices.Polyline { ColorIndex = 2 };
+                ghost.AddVertexAt(0, new Autodesk.AutoCAD.Geometry.Point2d(pts[0].X, pts[0].Y), 0, 0, 0);
+                bool shown = false;
+                try
+                {
+                    while (Pick("다음 점(끝 절점에서 Enter): ", pts[^1]) is P2 q)
+                    {
+                        pts.Add(q);
+                        ghost.AddVertexAt(ghost.NumberOfVertices, new Autodesk.AutoCAD.Geometry.Point2d(q.X, q.Y), 0, 0, 0);
+                        try
+                        {
+                            if (!shown) { tm.AddTransient(ghost, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectShortTerm, 128, none); shown = true; }
+                            else tm.UpdateTransient(ghost, none);
+                        }
+                        catch { }
+                    }
+                }
+                finally
+                {
+                    try { if (shown) tm.EraseTransient(ghost, none); } catch { }
+                    ghost.Dispose();
+                }
                 if (pts.Count < 2) break;
                 pts[^1] = EpaAttach(s, stored, pts[^1], r);
                 if (RawPipe.DistPublic(pts[0], pts[^1]) <= s.P.Options.Tol && pts.Count == 2) { Say("시작과 끝이 같은 절점"); continue; }
@@ -367,6 +397,10 @@ public sealed partial class PipeCommands
         }
         tags = tags.Distinct().ToList();
         if (tags.Count == 0) { tr.Commit(); Say("고른 것 가운데 관망 객체 없음"); return; }
+        // ★[JACK 1203 «나중에 종단도에 동수경사선 그리려면 뭘 가져와야 해? 노드도?»] 동수경사선 = 절점의 수두를 이은 선 → 관을 보내면 그 양 끝 절점도 같이 보낸다
+        foreach (string lt in tags.Where(t => t.StartsWith("L:", StringComparison.Ordinal)).ToList())
+            if (s.Built.Net.Pipes.FirstOrDefault(q => "L:" + q.Id == lt) is { } lp2)
+                foreach (string nid in new[] { lp2.From, lp2.To }) if (!tags.Contains("N:" + nid) && s.NodeAt.ContainsKey("N:" + nid)) tags.Add("N:" + nid);
         // 앞서 보낸 같은 이름의 객체(표식 DH_EPA_CAD)는 갈아 끼운다
         var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
         if (!rat.Has(EpaMode.CadApp)) { rat.UpgradeOpen(); var rec = new RegAppTableRecord { Name = EpaMode.CadApp }; rat.Add(rec); tr.AddNewlyCreatedDBObject(rec, true); }
@@ -382,6 +416,8 @@ public sealed partial class PipeCommands
                 if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && want.Contains(t)) { old.UpgradeOpen(); old.Erase(); replaced++; break; }
         }
         ObjectId lp = CivilUtil.EnsureLayer(db, tr, "EPANET-Pipes", 4), lj = CivilUtil.EnsureLayer(db, tr, "EPANET-Junctions", 2), lr = CivilUtil.EnsureLayer(db, tr, "EPANET-Reservoirs", 5);
+        // ★[JACK 1203 «캐드에 반영하면 EPANET 모드에도 남아서 겹쳐서 보여»] 반영한 객체의 레이어는 모드가 켜져 있는 동안 꺼 둔다(모드를 끄면 보인다)
+        EpaMode.ShowCadLayers(db, tr, false);
         int nPipe = 0, nNode = 0, nRes = 0, od = 0;
         foreach (string tag in tags)
         {
@@ -419,7 +455,7 @@ public sealed partial class PipeCommands
         }
         tr.Commit();
         bool solved = s.Res != null && s.Res.Ok;
-        Say($"CAD 에 반영 — 관 {nPipe} · 절점 {nNode} · 배수지 {nRes}" + (replaced > 0 ? $" · 갈아 끼움 {replaced}" : "") + (od < nPipe + nNode + nRes ? " · 객체 자료(OD) 못 적음" : " · OD «EPANET»")
+        Say($"CAD 에 반영(EPANET 모드를 끄면 보임) — 관 {nPipe} · 절점 {nNode} · 배수지 {nRes}" + (replaced > 0 ? $" · 갈아 끼움 {replaced}" : "") + (od < nPipe + nNode + nRes ? " · 객체 자료(OD) 못 적음" : " · OD «EPANET»")
             + (solved ? "" : " · 해석 결과 없음(Run 뒤에 다시 보내면 결과도 들어감)"));
     });
 
@@ -619,6 +655,8 @@ public sealed partial class PipeCommands
         catch (System.Exception ex) { Say("못 읽음 — " + ex.Message); return; }
         if (!PipeLog.Headless) { EpaMode.ReloadBrowser(); try { doc.SendStringToExecute("'_.ZOOM _E ", true, false, true); } catch { } }
         Say($"열기 — {Path.GetFileName(path)} · 절점 {s.Built!.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}" + (notes.Count > 0 ? " · " + string.Join(" · ", notes) : ""));
+        // ★[JACK 1203 «아예 처음부터 좌표계를 지정하는 순서»] 자료의 좌표계가 도면과 다르거나 도면에 좌표계가 없으면 좌표계 창을 먼저 띄운다
+        if (!PipeLog.Headless && Arg("path") == null && (HydroOps.DrawingEpsg(doc.Database) == 0 || (s.P.Epsg != 0 && s.P.Epsg != HydroOps.DrawingEpsg(doc.Database)))) EpaMode.Send("DHEPAGL");
     });
 
     /// <summary>File › New — 이 도면의 관망을 비운다(신설 노선은 도면의 노선이라 그대로).</summary>
@@ -634,41 +672,56 @@ public sealed partial class PipeCommands
         Say("새 관망 — 비움");
     });
 
-    /// <summary>지반고(GL) 설정 — 도면 좌표의 원점을 고르거나 저절로 맞춘다. 바뀌면 받아 둔 등고선을 버리고 GL 을 다시 읽는다.</summary>
+    /// <summary>
+    /// 좌표계 — ① 도면 좌표계(기준) ② 불러온 자료의 좌표계(다르면 도면 좌표계로 바꿔 넣기). 리본 «좌표계» · 자료를 처음 불러올 때 · 좌표계 없는 도면에서 처음 켤 때.
+    /// 인자(시험 · 다른 명령): draw=EPSG · data=EPSG · convert=1.
+    /// </summary>
     [CommandMethod("DH_PIPE", "DHEPAGL", CommandFlags.Modal)]
-    public void EpaGl() => Run("EPANET 지반고 설정", doc =>
+    public void EpaGl() => Run("EPANET 좌표계", doc =>
     {
         if (Epa(doc) is not { } s) return;
-        // 높이를 아는 절점 = 표고를 넣어 둔 절점(파일에서 온 것 · 직접 넣은 것)
+        var db = doc.Database;
+        // 높이를 아는 절점 = 표고를 넣어 둔 절점(파일에서 온 것 · 직접 넣은 것) — 자동 판정의 단서
         var known = new List<(P2 At, double Z)>();
         if (s.Built != null)
             foreach (var n in s.Built.Net.Nodes)
                 if (s.P.Edits.Nodes.TryGetValue(n.Id, out var e) && e.Elev is double z && Math.Abs(z) > 0.5) known.Add((new P2(n.X, n.Y), z));
-        bool changed;
-        if (Arg("epsg") is string code && int.TryParse(code, out int forced)) { changed = s.P.Epsg != forced; HydroOps.SetEpsg(doc.Database, s.P, forced); }
-        else changed = EpaGlWindow.ShowIt(doc.Database, s.P, known);
-        if (!changed) return;
-        string moved = "";
-        if (EpaGlWindow.ShiftAsked || Arg("shift") == "1")
+        bool hasData = s.P.Pipes.Count + s.P.Sources.Count + s.P.Loose.Count > 0;
+        EpaGlWindow.Result? r;
+        if (Arg("draw") != null || Arg("data") != null)
+            r = new EpaGlWindow.Result { DrawingEpsg = int.TryParse(Arg("draw"), out int a) ? a : 0, DataEpsg = int.TryParse(Arg("data"), out int b) ? b : 0, Convert = Arg("convert") == "1" };
+        else r = EpaGlWindow.ShowIt(db, s.P, known, hasData);
+        s.P.CsAsked = true;
+        if (r == null) { HydroOps.Save(db, s.P); return; }
+        var notes = new List<string>();
+        // ① 도면 좌표계
+        if (r.DrawingEpsg != 0)
         {
-            // 옛 원점 → 같은 띠의 새 원점: 좌표가 북쪽으로 100 km 만 다르다
-            EpaGlWindow.ShiftAsked = false;
-            int to = HydroOps.NewOriginOf(s.P.Epsg);
-            if (to != 0)
+            string code = HydroOps.CsCodeOf(r.DrawingEpsg);
+            try { Autodesk.Gis.Map.CoordinateSystem.AcMapCoordsysCore.SetCoordinateSystem(code, db); notes.Add("도면 좌표계 = " + code); }
+            catch (System.Exception ex) { notes.Add("도면 좌표계 지정 실패 — " + ex.Message); }
+        }
+        int drawEpsg = HydroOps.DrawingEpsg(db);
+        // ② 자료의 좌표계 — 다르면 도면 좌표계로 바꿔 넣는다(고른 경우)
+        int before = HydroOps.EpsgFor(db, s.P, out _);
+        if (r.DataEpsg != 0 && r.Convert && drawEpsg != 0)
+        {
+            string err = HydroOps.Reproject(db, s.P, r.DataEpsg, drawEpsg);
+            if (err.Length > 0) { notes.Add("자료를 도면 좌표계로 못 바꿈 — " + err); HydroOps.SetEpsg(db, s.P, r.DataEpsg); }
+            else
             {
-                HydroOps.ShiftAll(s.P, 0, 100000);
-                HydroOps.SetEpsg(doc.Database, s.P, to);
-                moved = " · 관망을 북쪽으로 100 km 옮김(새 원점 좌표)";
+                HydroOps.ClearField(db);
+                notes.Add($"자료를 {HydroOps.EpsgName(r.DataEpsg)} → {HydroOps.EpsgName(drawEpsg)} 로 바꿔 넣음");
                 if (!PipeLog.Headless) try { doc.SendStringToExecute("'_.ZOOM _E ", true, false, true); } catch { }
             }
         }
-        // 도면에 좌표계가 없으면 관망의 원점으로 적어 둔다(새 원점일 때만 이름이 있다)
-        string csNote = HydroOps.AssignCsIfMissing(doc.Database, HydroOps.EpsgFor(doc.Database, s.P, out _));
-        HydroOps.Save(doc.Database, s.P);
+        else HydroOps.SetEpsg(db, s.P, r.DataEpsg);
+        if (HydroOps.EpsgFor(db, s.P, out _) != before) HydroOps.ClearField(db);
+        HydroOps.Save(db, s.P);
         EpaAgain(doc, s);
-        int now = HydroOps.EpsgFor(doc.Database, s.P, out string note);
-        note += moved + (csNote.Length > 0 ? " · " + csNote : "");
-        Say($"지반고 — 원점 EPSG {now}({note}) · GL 다시 읽음(표고를 직접 넣은 절점은 그대로)" + (s.Built!.Notes.Count > 0 ? " · " + string.Join(" · ", s.Built.Notes) : ""));
+        int now = HydroOps.EpsgFor(db, s.P, out string note);
+        Say("좌표계 — " + (notes.Count > 0 ? string.Join(" · ", notes) + " · " : "") + $"지반고는 {HydroOps.EpsgName(now)}({note})로 읽음"
+            + (s.P.Epsg != 0 && s.P.Epsg != drawEpsg ? " · 자료가 도면 좌표계와 달라 위성지도와는 어긋남" : ""));
     });
 
     /// <summary>이름(ID) 고치기 — EPANET 처럼 속성 창의 ID 칸에서. 넣은 값(수요 · 표고 …)은 새 이름으로 따라간다.</summary>

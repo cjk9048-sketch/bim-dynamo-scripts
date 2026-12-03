@@ -35,10 +35,13 @@ internal static class EpaLegend
             Background = Brushes.White, BorderBrush = Brushes.Black, BorderThickness = new Thickness(1), FontSize = 11.5,
             WindowStartupLocation = WindowStartupLocation.Manual, ToolTip = "끌어서 옮김 · 두 번 누르면 경계 값 고치기",
         };
+        // ★[JACK 1203 스샷 «아무 위치에나 뜨는데 저 위치에 처음 뜨고 고정 · 드래그로 위치 변경»] 처음 자리 = 모형 화면의 왼쪽 위
+        //   (절점 범례가 위 · 관 범례가 그 아래). 한 번 뜬 뒤에는 사용자가 끌어다 둔 자리에 그대로 있다.
         try
         {
-            var at = AcadApp.MainWindow.DeviceIndependentLocation;
-            w.Left = at.X + 60; w.Top = at.Y + (node ? 230 : 400);
+            var doc = AcadApp.DocumentManager.MdiActiveDocument;
+            var at = doc != null ? doc.Window.DeviceIndependentLocation : AcadApp.MainWindow.DeviceIndependentLocation;
+            w.Left = at.X + 8; w.Top = at.Y + (node ? 30 : 160);
         }
         catch { }
         w.MouseLeftButtonDown += (_, e) =>

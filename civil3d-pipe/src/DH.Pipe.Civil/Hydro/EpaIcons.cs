@@ -13,15 +13,17 @@ internal static class EpaIcons
 {
     private static readonly Dictionary<string, ImageSource> _cache = new();
 
-    internal static ImageSource Get(string name, bool dark)
+    internal static ImageSource Get(string name, bool dark, double scale = 1)
     {
-        string key = name + (dark ? "|d" : "|l");
+        string key = name + (dark ? "|d" : "|l") + "|" + scale.ToString(System.Globalization.CultureInfo.InvariantCulture);
         if (_cache.TryGetValue(key, out var hit)) return hit;
         var g = new DrawingGroup();
         using (var dc = g.Open())
         {
-            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 16, 16));      // 그림의 크기를 16×16 으로 못 박는다
+            dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 16 * scale, 16 * scale));      // 그림의 크기를 못 박는다(16 × 배율)
+            dc.PushTransform(new ScaleTransform(scale, scale));
             Draw(dc, name, dark);
+            dc.Pop();
         }
         g.Freeze();
         var img = new DrawingImage(g);

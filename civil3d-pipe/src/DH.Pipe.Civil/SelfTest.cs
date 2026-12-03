@@ -1280,7 +1280,17 @@ public sealed class SelfTest
             string inp = EpaMode.Inp(doc, st);
             Check("⑱ PRV 뒤 압력 = 설정 20 m · 펌프 뒤가 앞보다 높음 · 관 길이 합 그대로", status18 == "Run was successful." && Math.Abs(pv - 20) < 0.05 && pe2 > pm + 1 && Math.Abs(lenSum - 200) < 1e-6,
                 $"{status18} · 밸브 뒤 {pv:0.00} · 펌프 앞 {pm:0.00} · 뒤 {pe2:0.00} · 관 길이 합 {lenSum:0.###} · {msg.Replace("\n", " / ")}");
-            Check("⑱ INP 에 [VALVES] · [PUMPS] · 기호 2개", inp.Contains("[VALVES]") && inp.Contains("PRV") && inp.Contains("[PUMPS]") && inp.Contains("POWER 5") && st.SpecialAt.Count == 2, $"기호 {st.SpecialAt.Count} · INP {inp.Length}자");
+            // 한글 알림: 펌프 곡선을 수요(2 L/s)보다 작게(설계점 0.5 L/s · 10 m → 최대 1 L/s) → «낼 수 있는 유량을 넘음»으로 그 펌프를 짚어 알린다
+            var pumpRaw = st.P.Pipes.First(q => q.Kind == "Pump");
+            st.P.Curves.Add(new DH.Pipe.Core.Hydro.HydroCurve { Id = "C1", Type = "PUMP", Pts = new() { new[] { 0.5, 10.0 } } });
+            pumpRaw.Props["Power"] = ""; pumpRaw.Props["Curve"] = "C1";
+            EpaMode.Run(doc, st);
+            var issues = EpaDiagnose.Find(st);
+            string pumpId = st.Built!.Net.Pipes.First(q => q.Kind == "Pump").Id;
+            Check("⑱ 해석 알림(한글) — 펌프를 짚음", issues.Any(i => i.Tag == "L:" + pumpId && i.Title.Contains("유량을 넘음") && i.Why.Length > 0 && i.Fix.Length > 0),
+                string.Join(" / ", issues.Take(3).Select(i => i.Title)));
+            pumpRaw.Props["Power"] = "5"; pumpRaw.Props["Curve"] = ""; st.P.Curves.Clear();
+            Check("⑱ INP 에 [VALVES] · [PUMPS] · 기호 2개", inp.Contains("[VALVES]") && inp.Contains("PRV") && inp.Contains("[PUMPS]") && inp.Contains("POWER") && st.SpecialAt.Count == 2, $"기호 {st.SpecialAt.Count} · INP {inp.Length}자");
             st.P.Pipes.Clear(); st.P.Sources.Clear(); st.P.Edits = new();
             EpaMode.Off(doc);
         });

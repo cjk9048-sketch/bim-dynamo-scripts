@@ -96,15 +96,36 @@ internal static class EpaMode
         Watch(doc, true);
         _checked.Add(doc);
         PipeStore.SetText(doc.Database, FlagKey, "1");
+        try { using var trL = doc.Database.TransactionManager.StartTransaction(); ShowCadLayers(doc.Database, trL, false); trL.Commit(); } catch { }
         Rebuild(doc, s);
         Draw(doc, s);
         // 화면 없는 Civil(accoreconsole)에는 리본 · 도킹 창 부품이 없다 — 그 함수를 부르기만 해도 프로세스가 죽는다(자가 시험 ⑮에서 확인)
         if (!PipeLog.Headless) { ShowUi(true); _browser?.Reload(); }
+        // 좌표계가 없는 도면에서 처음 켰다 → 좌표계부터 정하게 한다(한 번만)
+        if (!PipeLog.Headless && !s.P.CsAsked && HydroOps.DrawingEpsg(doc.Database) == 0) Send("DHEPAGL");
         PipeLog.Line($"[EPANET] 모드 켬 — 절점 {s.Built?.Net.Nodes.Count ?? 0} · 관 {s.Built?.Net.Pipes.Count ?? 0}");
     }
 
     /// <summary>제어 · 규칙의 글은 사용자가 보이는 이름(ID)으로 적는다 — 그대로 엔진에 넘긴다(이름 층이 이미 보이는 이름으로 바꿔 놓았다).</summary>
     private static string Renamed(State s, string text) => text ?? "";
+
+    private static readonly string[] CadLayers = { "EPANET-Pipes", "EPANET-Junctions", "EPANET-Reservoirs" };
+
+    /// <summary>«CAD에 반영»으로 남긴 객체의 레이어를 켜고 끈다 — 모드 중에는 관망 객체와 겹쳐 보이지 않게 꺼 둔다.</summary>
+    internal static void ShowCadLayers(Database db, Transaction tr, bool show)
+    {
+        try
+        {
+            var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+            foreach (string name in CadLayers)
+            {
+                if (!lt.Has(name)) continue;
+                var rec = (LayerTableRecord)tr.GetObject(lt[name], OpenMode.ForWrite);
+                if (rec.IsOff == show) rec.IsOff = !show;
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 반영 레이어 켜고 끄기 — " + ex.Message); }
+    }
 
     // ───────────────────────────────────────────────────────── 캐드로 그린 선 받기
     private static readonly HashSet<string> DrawCmds = new(StringComparer.OrdinalIgnoreCase) { "PLINE", "LINE" };
@@ -205,8 +226,9 @@ internal static class EpaMode
             PipeStore.SetText(doc.Database, PdKey, "");
         }
         catch { }
-        if (!PipeLog.Headless) { EpaProps.Close(); EpaLegend.CloseAll(); EpaMore.CloseAll(); }
+        if (!PipeLog.Headless) { EpaProps.Close(); EpaLegend.CloseAll(); EpaMore.CloseAll(); EpaDiagnose.Close(); }
         Sweep(doc.Database);
+        try { using var trL = doc.Database.TransactionManager.StartTransaction(); ShowCadLayers(doc.Database, trL, true); trL.Commit(); } catch { }
         if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
         if (!PipeLog.Headless) ShowUi(false);
         PipeLog.Line("[EPANET] 모드 끔");
@@ -404,11 +426,11 @@ internal static class EpaMode
             ids.Add(id);
             s.Scaled.Add((id, kind, at, a, b));
         }
-        void Label(string text, P2 at, double ox, double oy)
+        void Label(string text, P2 at, double ox, double oy, short color = 256)
         {
             var t = new DBText { TextString = text };
             ShapeText(t, at, ox, oy, r, th);
-            Extra(t, 'T', at, ox, oy);
+            Extra(t, 'T', at, ox, oy, color);
         }
         var net = s.Built?.Net;
         // 관
@@ -472,7 +494,7 @@ internal static class EpaMode
                 {
                     var (mid, ang) = MidOf(p.Pts);
                     if (mo.LinkIds) Label(hp.Id, mid, 0, 0.5);
-                    if (mo.LinkValues && lv is double lvv) Label(lvv.ToString("F" + Math.Clamp(s.P.Prefs.LinkDecimals, 0, 6), CultureInfo.InvariantCulture), mid, 0, -1.4);
+                    if (mo.LinkValues && lv is double lvv) Label(lvv.ToString("F" + Math.Clamp(s.P.Prefs.LinkDecimals, 0, 6), CultureInfo.InvariantCulture), mid, 0, -1.4, c);
                     if (mo.Arrows != "None" && s.Res != null && s.Res.Ok && s.Res.Pipes.TryGetValue(hp.Id, out var fo) && Math.Abs(fo.Flow) > 1e-9)
                     {
                         double dir = fo.Flow < 0 ? ang + Math.PI : ang;
@@ -526,7 +548,7 @@ internal static class EpaMode
                 }
                 s.NodeAt["N:" + n.Id] = (new P2(n.X, n.Y), n.Kind == HydroNodeKind.Reservoir);
                 if (mo.NodeIds) Label(n.Id, new P2(n.X, n.Y), 1.5, 0.4);
-                if (mo.NodeValues && s.P.NodeView != "No View" && NodeValue(s, n, s.P.NodeView) is double nv) Label(nv.ToString("F" + Math.Clamp(s.P.Prefs.NodeDecimals, 0, 6), CultureInfo.InvariantCulture), new P2(n.X, n.Y), 1.5, -1.3);
+                if (mo.NodeValues && s.P.NodeView != "No View" && NodeValue(s, n, s.P.NodeView) is double nv) Label(nv.ToString("F" + Math.Clamp(s.P.Prefs.NodeDecimals, 0, 6), CultureInfo.InvariantCulture), new P2(n.X, n.Y), 1.5, -1.3, c);
             }
         foreach (var (id, q) in s.LooseIds)
         {
@@ -549,6 +571,7 @@ internal static class EpaMode
             }
             s.NodeAt["N:" + id] = (q, isRes);
         }
+        Declutter(tr, s, r, th);
         // 지도 위의 글(Labels) — 계기를 건 글은 그 절점 · 관의 지금 값이 뒤에 붙는다
         for (int li = 0; li < s.P.Labels.Count; li++)
         {
@@ -611,6 +634,29 @@ internal static class EpaMode
     {
         d.SetPointAt(0, new Point2d(at.X - r / 2, at.Y)); d.SetPointAt(1, new Point2d(at.X + r / 2, at.Y));
         d.SetStartWidthAt(0, r); d.SetEndWidthAt(0, r); d.SetStartWidthAt(1, r); d.SetEndWidthAt(1, r);
+    }
+
+    /// <summary>
+    /// ★[JACK 1203 스샷 «줌아웃 때 노드 값이 겹쳐 보이면 안 돼 — 겹치지 않게 대표적으로 몇 개 보이고 확대할수록 다 표현»]
+    /// 값 · 이름 글 가운데 서로 겹치는 것은 숨긴다. 글 크기는 화면에 비례하므로, 멀리서 보면 글이 차지하는 도면 넓이가 커져 적게 보이고
+    /// 확대하면 다 보인다. 먼저 그린 글이 자리를 차지한다(차례가 늘 같아 확대 · 축소해도 같은 글이 남는다).
+    /// </summary>
+    private static void Declutter(Transaction tr, State s, double r, double th)
+    {
+        if (th <= 0) return;
+        double gx = th * 1.1, gy = th * 1.25;       // 자리 칸(글 한 자 폭 · 한 줄 높이쯤)
+        var taken = new HashSet<(long, long)>();
+        foreach (var (id, kind, at, ox, oy) in s.Scaled)
+        {
+            if (kind != 'T' || id.IsNull || id.IsErased) continue;
+            if (tr.GetObject(id, OpenMode.ForWrite, false, true) is not DBText t) continue;
+            double x0 = at.X + ox * r, y0 = at.Y + oy * th, w = Math.Max(1, t.TextString.Length) * th * 0.72, h = th;
+            long a0 = (long)Math.Floor((x0 - th * 0.3) / gx), a1 = (long)Math.Floor((x0 + w + th * 0.3) / gx), b0 = (long)Math.Floor((y0 - th * 0.2) / gy), b1 = (long)Math.Floor((y0 + h + th * 0.2) / gy);
+            bool free = true;
+            for (long a = a0; a <= a1 && free; a++) for (long b = b0; b <= b1; b++) if (taken.Contains((a, b))) { free = false; break; }
+            if (free) for (long a = a0; a <= a1; a++) for (long b = b0; b <= b1; b++) taken.Add((a, b));
+            if (t.Visible != free) t.Visible = free;
+        }
     }
 
     /// <summary>탱크 기호 — 위가 넓고 아래가 좁은 T 꼴(꼭짓점 셋 · 폭으로 모양을 낸다).</summary>
@@ -712,6 +758,7 @@ internal static class EpaMode
                 else if (kind == 'B' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline bp && bp.NumberOfVertices == 2) ShapeDisc(bp, at, 1.9 * r);
                 else if (kind == 'U' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline np && np.NumberOfVertices == 2) ShapeNozzle(np, at, a, r);
             }
+            Declutter(tr, s, r, th);
             tr.Commit();
             s.NodeR = r; s.DrawnView = view;
         }
@@ -839,7 +886,7 @@ internal static class EpaMode
         {
             bool dark = true;
             try { dark = Convert.ToInt32(AcadApp.GetSystemVariable("COLORTHEME")) == 0; } catch { }
-            return EpaIcons.Get(name, dark);
+            return EpaIcons.Get(name, dark, 1.5);
         }
         catch { return null; }
     }
@@ -856,8 +903,9 @@ internal static class EpaMode
     private static RibbonButton Tool(string icon, string name, string tip, ICommand run)
         => new()
         {
+            // ★[JACK 1203 «아래 EPANET 단추들은 지금보다 50 %씩 더 키워»] 그림을 1.5 배(24 픽셀)로 · 단추 폭도 그만큼
             Text = name, ShowText = false, ShowImage = true, LargeImage = Icon(icon), Image = Icon(icon),
-            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical,
+            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical, MinWidth = 38,
             ToolTip = new RibbonToolTip { Title = name, Content = tip, IsHelpEnabled = false },
             CommandHandler = run, CommandParameter = name,
         };
@@ -871,7 +919,7 @@ internal static class EpaMode
         var list = items.Select(q => (q.Text, q.Run == null ? (Action?)null : () => q.Run.Execute(q.Text))).ToList();
         return new RibbonButton
         {
-            Text = title, ShowText = true, ShowImage = false, Size = RibbonItemSize.Standard,
+            Text = title, ShowText = true, ShowImage = false, Size = RibbonItemSize.Standard, MinWidth = 64,      // ★[JACK 1203 «File 부분 단추가 너무 딱딱 붙어 — 여유 있게»]
             CommandHandler = new Pop(list), CommandParameter = title,
         };
     }
@@ -901,7 +949,7 @@ internal static class EpaMode
             var ribbon = ComponentManager.Ribbon;
             if (ribbon == null || _spacer == null) return;
             // 단추 묶음의 너비(어림): 그림 단추 26개 · 구분선 · 글 단추 3개 · 칸 테두리
-            const double content = 26 * 44 + 6 * 10 + 3 * 76 + 3 * 14;
+            const double content = 26 * 46 + 6 * 10 + 4 * 76 + 3 * 14;
             double w = Math.Max(0, (ribbon.ActualWidth - content) / 2 - 12);
             if (Math.Abs(_spacer.Width - w) > 4) { _spacer.Width = w; _spacer.MinWidth = w; }
         }
@@ -1041,7 +1089,7 @@ internal static class EpaMode
         Panel("DH 관로",
             Btn("다시 읽기", "지금의 노선 · 종단 · 저장된 관망으로 관망도를 다시 만듦", "pick", "DHEPAREFRESH"),
             Btn("CAD에\n반영","고른 관 · 절점 · 배수지를 보통의 캐드 객체로 남김(모드를 꺼도 남음) — 객체 자료(OD) 표 «EPANET»에 넣은 값 + 해석 결과", "pick", "DHEPATOCAD"),
-            Btn("GL\u0020설정", "지반고(GL) — 도면 좌표의 원점을 고르거나 저절로 맞춤. 절점 GL 이 엉뚱하게 높거나 낮을 때", "pick", "DHEPAGL"),
+            Btn("좌표계", "좌표계 — ① 도면 좌표계(기준) ② 불러온 자료의 좌표계. 절점 GL 이 엉뚱하거나 위성지도와 안 맞을 때 여기서", "pick", "DHEPAGL"),
             Btn("INP 생성", "지금 관망을 EPANET 입력 파일(.inp)로 내보냄 — EPANET 에서 그대로 열림", "sheet", "DHEPAINP"),
             Btn("EPANET\n모드 끄기", "탭 · 브라우저 · 모형의 관망 객체를 모두 없앰(자료는 도면에 남음)", "del", "DHEPANET"));
         if (!_sizeHooked)

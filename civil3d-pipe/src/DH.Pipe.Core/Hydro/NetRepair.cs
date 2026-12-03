@@ -109,6 +109,13 @@ public sealed class NodeBook
         return true;
     }
 
+    /// <summary>이름표의 자리를 통째로 갈아 넣는다(좌표계를 바꿀 때 — 번호는 그대로).</summary>
+    public void SetAll(IEnumerable<(int N, double X, double Y)> marks)
+    {
+        Marks = marks.Select(m => new Mark { N = m.N, X = m.X, Y = m.Y }).ToList();
+        _cells = null;
+    }
+
     /// <summary>모든 이름표를 한꺼번에 옮긴다(관망 전체를 옮길 때 — 이름이 따라간다).</summary>
     public void ShiftAll(double dx, double dy)
     {

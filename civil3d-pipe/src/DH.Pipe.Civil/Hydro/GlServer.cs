@@ -113,6 +113,41 @@ LIMIT @max";
         catch (Exception ex) { return (false, "서버 등고선 못 받음 — " + Clean(ex.InnerException?.Message ?? ex.Message, d)); }
     }
 
+    /// <summary>
+    /// ★[JACK 1203 «좌표계가 난립 — 알기 쉽게 · 사용자가 직관적으로»] 점들을 한 좌표계에서 다른 좌표계로 옮긴다(서버의 좌표 변환 — 원점 · 타원체가 달라도 정확).
+    /// 못 하면 null + 까닭.
+    /// </summary>
+    internal static (List<P2>? Pts, string Note) Transform(IReadOnlyList<P2> pts, int from, int to)
+    {
+        if (from == to || pts.Count == 0) return (pts.ToList(), "");
+        var d = Keys();
+        if (!d.Ready) return (null, "서버 접속 정보 없음(키 파일)");
+        try
+        {
+            string cs = new NpgsqlConnectionStringBuilder
+            {
+                Host = d.Host, Port = d.Port, Database = d.Database, Username = d.User, Password = d.Password,
+                SslMode = SslMode.Require, Timeout = 5, CommandTimeout = 120, Pooling = true,
+            }.ConnectionString;
+            const string sql = @"
+SELECT ST_X(g), ST_Y(g)
+FROM (SELECT u.ord, ST_Transform(ST_SetSRID(ST_MakePoint(u.x, u.y), @from), @to) AS g
+      FROM unnest(@xs::float8[], @ys::float8[]) WITH ORDINALITY AS u(x, y, ord)) q
+ORDER BY ord";
+            var res = new List<P2>(pts.Count);
+            using var conn = new NpgsqlConnection(cs);
+            conn.Open();
+            using var cmd = new NpgsqlCommand(sql, conn);
+            cmd.Parameters.AddWithValue("from", from); cmd.Parameters.AddWithValue("to", to);
+            cmd.Parameters.AddWithValue("xs", pts.Select(q => q.X).ToArray());
+            cmd.Parameters.AddWithValue("ys", pts.Select(q => q.Y).ToArray());
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) res.Add(new P2(r.GetDouble(0), r.GetDouble(1)));
+            return res.Count == pts.Count ? (res, "") : (null, "서버가 점의 수를 다르게 돌려줌");
+        }
+        catch (Exception ex) { return (null, "좌표 변환 실패 — " + Clean(ex.InnerException?.Message ?? ex.Message, d)); }
+    }
+
     /// <summary>WKB 선(LineString) → 점들. 다른 꼴이면 null.</summary>
     private static P2[]? Line(byte[] b)
     {

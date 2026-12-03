@@ -76,6 +76,8 @@ internal sealed class HydroProject
     /// 도면 좌표계 이름으로는 새 원점(5186 · 북쪽 가산 600,000)과 옛 원점(5181 · 500,000)을 가릴 수 없다 — 틀리면 100 km 떨어진 곳의 높이를 읽는다.
     /// </summary>
     public int Epsg { get; set; }
+    /// <summary>좌표계 창을 한 번 보여 주었다(좌표계 없는 도면에서 처음 켤 때 한 번만 저절로 띄운다).</summary>
+    public bool CsAsked { get; set; }
     public HydroOptions Hydro { get; set; } = new();
     /// <summary>신설 노선(이 도면의 DH 관로 노선)도 관망에 넣는다.</summary>
     public bool IncludeRoutes { get; set; } = true;
@@ -297,6 +299,65 @@ internal static class HydroOps
         if (code.Length == 0) return $"도면 좌표계 못 적음 — 옛 원점(EPSG {epsg})은 도면 좌표계 이름이 없음 → [새 원점으로 옮기기]";
         try { Autodesk.Gis.Map.CoordinateSystem.AcMapCoordsysCore.SetCoordinateSystem(code, db); return "도면 좌표계 지정 — " + code; }
         catch (System.Exception ex) { return "도면 좌표계 지정 실패 — " + ex.Message; }
+    }
+
+    /// <summary>좌표계 이름(EPSG → 사람이 읽는 글).</summary>
+    internal static string EpsgName(int epsg) => EpsgChoices.FirstOrDefault(c => c.Epsg == epsg).Name ?? ("EPSG " + epsg);
+
+    /// <summary>도면 좌표계가 가리키는 EPSG(없으면 0) — 한국 Civil 3D 사전의 새 원점 넷 · Bessel 이름이면 그 띠의 옛 원점.</summary>
+    internal static int DrawingEpsg(Database db)
+    {
+        string cs = ReadCs(db);
+        return cs.Trim('.', ' ').Length == 0 ? 0 : EpsgOf(cs);
+    }
+
+    /// <summary>SHP 의 .prj 글 → EPSG(못 알아보면 0). 가운데 자오선 · 북쪽 가산값 · 타원체로 가린다.</summary>
+    internal static int EpsgOfPrj(string prj)
+    {
+        if (string.IsNullOrWhiteSpace(prj)) return 0;
+        double Par(string name)
+        {
+            var m = Regex.Match(prj, "PARAMETER\\[\"" + name + "\"\\s*,\\s*([-0-9.eE]+)", RegexOptions.IgnoreCase);
+            return m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : double.NaN;
+        }
+        double cm = Par("Central_Meridian"), fn = Par("False_Northing"), fe = Par("False_Easting");
+        if (double.IsNaN(cm) || double.IsNaN(fn)) return 0;
+        bool bessel = Regex.IsMatch(prj, "Bessel|Korean_1985|Tokyo", RegexOptions.IgnoreCase);
+        int belt = (int)Math.Round(cm);
+        if (Math.Abs(fe - 200000) > 1) return 0;                                   // UTM-K(5179) 따위는 여기서 안 다룬다
+        if (bessel) return belt switch { 125 => 5173, 127 => 5174, 129 => 5176, 131 => 5177, _ => 0 };
+        if (Math.Abs(fn - 600000) < 1) return belt switch { 125 => 5185, 127 => 5186, 129 => 5187, 131 => 5188, _ => 0 };
+        if (Math.Abs(fn - 500000) < 1) return belt switch { 125 => 5180, 127 => 5181, 129 => 5183, 131 => 5184, _ => 0 };
+        return 0;
+    }
+
+    /// <summary>
+    /// 관망 자료 전체를 다른 좌표계로 바꾼다(관의 모든 점 · 공급 점 · 먼저 찍은 절점 · 계량기 · 도로 · 이름표).
+    /// 같은 띠의 옛 원점 ↔ 새 원점은 북쪽으로 100 km 만 다르므로 그 자리에서, 그 밖은 서버의 좌표 변환으로. 반환 = 못 했을 때의 까닭(됐으면 "").
+    /// </summary>
+    internal static string Reproject(Database db, HydroProject p, int from, int to)
+    {
+        if (from == to) return "";
+        if (NewOriginOf(from) == to) { ShiftAll(p, 0, 100000); SetEpsg(db, p, 0); p.Epsg = 0; return ""; }
+        if (NewOriginOf(to) == from) { ShiftAll(p, 0, -100000); SetEpsg(db, p, 0); p.Epsg = 0; return ""; }
+        var all = new List<P2>();
+        foreach (var q in p.Pipes) all.AddRange(q.Pts);
+        all.AddRange(p.Sources.Select(q => q.At)); all.AddRange(p.Loose); all.AddRange(p.Meters.Select(q => q.At));
+        foreach (var q in p.Roads) all.AddRange(q.Pts);
+        all.AddRange(p.Book.Marks.Select(m => new P2(m.X, m.Y)));
+        var (moved, note) = GlServer.Transform(all, from, to);
+        if (moved == null) return note;
+        int i = 0;
+        foreach (var q in p.Pipes) for (int k = 0; k < q.Pts.Count; k++) q.Pts[k] = moved[i++];
+        foreach (var q in p.Sources) q.At = moved[i++];
+        for (int k = 0; k < p.Loose.Count; k++) p.Loose[k] = moved[i++];
+        foreach (var q in p.Meters) q.At = moved[i++];
+        foreach (var q in p.Roads) for (int k = 0; k < q.Pts.Count; k++) q.Pts[k] = moved[i++];
+        var marks = p.Book.Marks.ToList();
+        p.Book.SetAll(marks.Select((m, k) => (m.N, moved[i + k].X, moved[i + k].Y)));
+        ClearField(db);
+        p.Epsg = 0;
+        return "";
     }
 
     /// <summary>관망 자료 전체를 옮긴다(관 · 공급 점 · 먼저 찍은 절점 · 계량기 · 도로 · 이름표). 도면의 다른 객체는 안 옮긴다.</summary>
