@@ -453,6 +453,16 @@ internal static partial class Ops
                         heightM = Math.Min(heightM, parts.Max(p => p.Hi - p.Lo)) - 0.5;
                     }
                     if (got == null) return false;
+                    // ★[JACK 1203 스샷 «지반이 낮다고 표현 고도를 낮게 쓰지 말고 최소한 라벨 포함해서 그래프 영역의 3/4 이상을 써서» ·
+                    //   «종단면도 자리와 라벨 가장 높은 곳 끝의 간격이 많이 비어서 아래쪽 관종 표기 · 터파기 표시가 갑갑 — 도면 공간을 최대한 활용»]
+                    //   표고 차가 작은(평탄한) 구간은 그래프가 납작해 종단 자리의 위쪽이 텅 비고, 관 아래의 표기 자리는 좁았다
+                    //   → 라벨 꼭대기가 종단 자리의 위 끝에 닿을 때까지 그래프의 바닥(가장 낮은 표고)을 1 m 단위로 내린다(축척은 그대로 · 종단 자리는 안 넘게).
+                    //   관 · 지반 선이 위로 올라가고 그 아래가 넓어진다.
+                    {
+                        double topMm = LabelTopMm(stems0, b, got, ranges[k].A, hs1, v), perM = 1000.0 / v;
+                        double add = Math.Floor((spaceMm - topMm) / perM + 1e-6);
+                        if (add >= 1) got = got.Select(p => (p.A, p.B, p.Lo - add, p.Hi)).ToList();
+                    }
                     // 한 장의 조각들은 같은 높이의 그래프로(위 끝이 나란하게)
                     double hc = got.Max(p => p.Hi - p.Lo);
                     foreach (var p in got) segs.Add((p.A, p.B, p.Lo, got.Count > 1 ? p.Lo + hc : p.Hi, k, ranges[k].A));
