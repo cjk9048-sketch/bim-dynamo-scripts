@@ -126,16 +126,17 @@ public sealed class PipeApp : IExtensionApplication
             ribbon.Tabs.Add(tab);
 
             // ★[JACK 1130 «드롭박스 다 없애 · 심플하게 · 단추 하나에 도킹 창 하나»] 원지반 · 평면도 · 종평면도 — 기능 · 매개변수는 각 창 안에 있다
-            Panel(tab, "DH 관로",
-                // ★[JACK 1203 스샷 «원지반 가져오기 누르면 부지 것과 같은 게 뜨는데 처음부터 부지 것이 뜨면 되지 않아» · «지표면이 여러 개일 확률은 극히 적어 — 고르는 건 필요 없을 것»]
-                //   관로의 원지반 창(단추 넷이 모두 부지정지 것을 부르던 창)을 거치지 않고 부지정지의 «원지반 가져오기» 창을 바로 연다. 관로가 쓸 지표면은 저절로 고른다
-                Btn("원지반", "DHGROUNDPANEL", "원지반 가져오기 창을 엽니다: 수치지도 DXF · 서버에서 가져오기 · 등고선으로 작성 · 측량도 보정.", "ground"),
-                // ★[JACK 1203 «EPANET 모드를 어느 단계에 — 선형을 만들고 설계에 들어가는 단계는 노선이 결정된(수리해석까지 끝난) 상태»] 원지반 다음 · 평면도 앞 = 노선을 정하는 단계
-                Btn("관망해석", "DHEPANET", "EPANET 모드를 켜고 끕니다: 켜면 리본 «EPANET» 탭 · 브라우저 · 모형의 관망도가 생기고, 언제든 지금의 노선 · 종단 상태로 수리해석을 합니다. 끄면 모두 사라집니다.", "epanet"),
+            // ★[JACK 1203 «노선계획 카테고리(원지반 작성 · 위성지도 켜기/끄기 · 관망해석) · 실시설계 카테고리(평면도 · 종평면도 · 현황 · 횡단면도)»]
+            Panel(tab, "노선계획",
+                Btn("원지반\n작성", "DHGROUNDPANEL", "원지반 가져오기 창을 엽니다: 수치지도 DXF · 서버에서 가져오기 · 등고선으로 작성 · 측량도 보정.", "ground"),
+                _bSat = Btn("위성지도\n켜기", "DHPIPESAT", "원지반의 범위에 위성지도를 깔고, 다시 누르면 지웁니다.", "sat"),
+                Btn("관망해석", "DHEPANET", "EPANET 모드를 켜고 끕니다: 켜면 리본 «EPANET» 탭 · 브라우저 · 모형의 관망도가 생기고, 언제든 지금의 노선 · 종단 상태로 수리해석을 합니다. 끄면 모두 사라집니다.", "epanet"));
+            Panel(tab, "실시설계",
                 _bPlan = WinBtn("평면도", PipeStage.Plan, "route", "평면도 창을 엽니다: 계획노선 · 측점 · 굽은 점 · 분기 · 밸브 자리 · 포장 구역 · 매개변수."),
                 _bProf = WinBtn("종평면도", PipeStage.Prof, "profsheet", "종평면도 창을 엽니다: 종단(토피) · 수평 · 수직곡관 라벨 · 밸브 자리 · 종평면도 그리기 · 매개변수."),
                 _bExist = WinBtn("현황", PipeStage.Exist, "zone", "현황 창을 엽니다: 기존 시설물(포장 · 보도 · 연석 · 측구 · 석축 · 옹벽 · 담장)을 평면에 그리거나 있는 선을 지정."),
-                _bXsec = WinBtn("횡단면도", PipeStage.Xsec, "xsec", "횡단면도 창을 엽니다: 구간 공법 · 터파기 설정 · 단면 미리보기 · 횡단면도 그리기 · 토적표."),
+                _bXsec = WinBtn("횡단면도", PipeStage.Xsec, "xsec", "횡단면도 창을 엽니다: 구간 공법 · 터파기 설정 · 단면 미리보기 · 횡단면도 그리기 · 토적표."));
+            Panel(tab, "정보",
                 Btn("정보", "DHPIPEABOUT", PipeSettings.ProductName + " " + PipeSettings.Version, "info"));
             // ★[JACK 1203 «DH 설계 — 부지설계 · 관로설계 · 맨 뒤에 홈»] 리본에는 «DH 설계» 하나 — 홈에서 [관로설계]를 눌러야 이 단추들이 보인다
             DH.Grading.Civil.DhHome.Attach(tab);
@@ -185,7 +186,7 @@ public sealed class PipeApp : IExtensionApplication
     /// <summary>그 창 하나를 여는 리본 단추.</summary>
     // ★[JACK 1203 «각 단계별로 수행하지 않으면 다음 단계는 비활성화 단추가 되게»] 앞 단계를 해야 다음 단추가 켜진다:
     //   평면도 = 원지반(지표면)이 있어야 · 종평면도 / 현황 = 노선이 있어야 · 횡단면도 = 종단이 있어야. 원지반 · 관망해석은 늘 켜짐(관망해석은 건너뛸 수 있는 단계).
-    private static RibbonButton? _bPlan, _bProf, _bExist, _bXsec;
+    private static RibbonButton? _bPlan, _bProf, _bExist, _bXsec, _bSat;
     private static bool _stageHooked;
     private static DateTime _stageAt = DateTime.MinValue;
     private static string _stageKey = "";
@@ -199,7 +200,7 @@ public sealed class PipeApp : IExtensionApplication
             if (!force && (DateTime.UtcNow - _stageAt).TotalSeconds < 2) return;
             _stageAt = DateTime.UtcNow;
             var doc = AcadApp.DocumentManager.MdiActiveDocument;
-            bool surf = false, route = false, prof = false;
+            bool surf = false, route = false, prof = false, sat = false;
             if (doc != null)
             {
                 string busy = "";
@@ -209,9 +210,10 @@ public sealed class PipeApp : IExtensionApplication
                 {
                     try { surf = RouteBuilder.Surfaces(doc.Database).Count > 0; } catch { }
                     try { var all = PipeStore.All(doc.Database); route = all.Count > 0; prof = all.Any(r => r.PipeProfileHandle.Length > 0); } catch { }
+                    try { sat = Commands.PipeCommands.HasBasemap(doc.Database); } catch { }
                 }
             }
-            string key = (surf ? "S" : "-") + (route ? "R" : "-") + (prof ? "P" : "-");
+            string key = (surf ? "S" : "-") + (route ? "R" : "-") + (prof ? "P" : "-") + (sat ? "M" : "-");
             if (key == _stageKey && !force) return;
             _stageKey = key;
             void Set(RibbonButton? b, bool on, string need)
@@ -227,7 +229,9 @@ public sealed class PipeApp : IExtensionApplication
                     tip.Content = on ? body : body + mark + need;
                 }
             }
-            Set(_bPlan, surf || route, "원지반(지표면) 만들기 — [원지반]");
+            // 위성지도 단추: 깔려 있으면 «끄기» · 없으면 «켜기»
+            if (_bSat != null) { string t = sat ? "위성지도\n끄기" : "위성지도\n켜기"; if (_bSat.Text != t) _bSat.Text = t; }
+            Set(_bPlan, surf || route, "원지반(지표면) 만들기 — [원지반 작성]");
             Set(_bProf, route, "노선 만들기 — [평면도]");
             Set(_bExist, route, "노선 만들기 — [평면도]");
             Set(_bXsec, prof, "종단 만들기 — [종평면도]");

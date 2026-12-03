@@ -84,6 +84,53 @@ public sealed partial class PipeCommands
         Say($"{Sta(route, p.Sta)} 토사 {(p.SoilThk.HasValue ? p.SoilThk.Value.ToString("0.0") : "끝없이")} · 풍화암 {(p.WrThk.HasValue ? p.WrThk.Value.ToString("0.0") : "-")} · 지하수위 {(p.WaterDepth.HasValue ? p.WaterDepth.Value.ToString("0.0") : "없음")} · 시추 {route.Strata.Count}곳");
     });
 
+    internal const string BasemapLayer = "DH-배경지도";
+
+    /// <summary>이 도면에 위성지도(부지정지의 배경지도 — 레이어 DH-배경지도의 그림)가 깔려 있는가. 객체를 열지 않고 종류부터 거른다.</summary>
+    internal static bool HasBasemap(Database db)
+    {
+        using var tr = db.TransactionManager.StartOpenCloseTransaction();
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+        foreach (ObjectId id in ms)
+        {
+            if (id.ObjectClass.DxfName != "IMAGE") continue;
+            if (tr.GetObject(id, OpenMode.ForRead) is RasterImage ri && string.Equals(ri.Layer, BasemapLayer, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// ★[JACK 1203 «위성지도 켜기(불러와져 있으면 끄기로 이름 바뀜) — 켜면 원지반에서 불러온 경계대로 위성지도가 매핑되고 다시 끄기를 누르면 없어지게»]
+    /// 위성지도 켜기 / 끄기 — 깔려 있으면 지우고(부지정지의 DHMAPOFF), 없으면 원지반(지표면)의 범위에 깐다(DHMAP 에 두 구석을 넘김).
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHPIPESAT", CommandFlags.Modal)]
+    public void SatToggle() => Run("위성지도", doc =>
+    {
+        var db = doc.Database;
+        if (!GradingLoaded()) throw new InvalidOperationException("부지정지 부품 없음 → 설치 확인");
+        if (HasBasemap(db)) { doc.SendStringToExecute("DHMAPOFF ", true, false, true); return; }
+        var surfs = RouteBuilder.Surfaces(db);
+        if (surfs.Count == 0) throw new InvalidOperationException("원지반 없음 → 먼저 [원지반 작성]");
+        // 원지반이 여럿이면 모두를 감싸는 범위
+        double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            foreach (var (id, _) in surfs)
+                try
+                {
+                    var e = ((Entity)tr.GetObject(id, OpenMode.ForRead)).GeometricExtents;
+                    x0 = Math.Min(x0, e.MinPoint.X); y0 = Math.Min(y0, e.MinPoint.Y); x1 = Math.Max(x1, e.MaxPoint.X); y1 = Math.Max(y1, e.MaxPoint.Y);
+                }
+                catch { }
+            tr.Commit();
+        }
+        if (x1 - x0 < 1 || y1 - y0 < 1) throw new InvalidOperationException("원지반의 범위를 못 읽음");
+        var inv = System.Globalization.CultureInfo.InvariantCulture;
+        Say($"위성지도 — 원지반 범위 {x1 - x0:N0} × {y1 - y0:N0} m");
+        // 부지정지의 «위성지도 추가»에 두 구석을 그대로 넘긴다(그 명령이 좌표계 · 화질 · 그림 붙이기를 다 한다)
+        doc.SendStringToExecute(string.Format(inv, "DHMAP {0:0.###},{1:0.###} {2:0.###},{3:0.###} ", x0, y0, x1, y1), true, false, true);
+    });
+
     /// <summary>부지정지 애드인의 명령을 부른다(원지반 만들기 · 지층 · 로드뷰).</summary>
     [CommandMethod("DH_PIPE", "DHPIPEGRADING", CommandFlags.Modal)]
     public void CallGrading() => Run("부지정지 부르기", doc =>

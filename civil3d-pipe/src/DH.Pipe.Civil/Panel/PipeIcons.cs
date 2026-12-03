@@ -22,7 +22,7 @@ internal static class PipeIcons
         "ground", "groundin", "dxf", "shp", "obstdraw", "obstsel", "obst", "route", "routedraw", "pl2route",
         "pipe", "station", "ipmove", "ipadd", "ipdel", "branch", "valve", "pave", "zone", "profsheet",
         "xsec", "epanet", "info", "panel", "refresh", "toplan", "coord", "inp", "off", "check",
-        "del", "pick", "sheet", "surf", "profile", "guide", "method", "strata", "xlsx", "cube", "crit",
+        "del", "pick", "sheet", "surf", "profile", "guide", "method", "strata", "xlsx", "cube", "crit", "sat",
     };
 
     private static readonly Dictionary<(string, int), ImageSource> _cache = new();
@@ -512,6 +512,17 @@ internal static class PipeIcons
             k.Halo("M2 17 C6 17 8 5 13 5 C18 5 18 21 23 21 C27 21 28 15 30 14", Blue, BlueE, 2.2);
             k.Shape(Circle(13, 5, 3.4), Red, RedE);
             k.Shape(Circle(23, 21, 3.4), StarC, StarE);
+        },
+
+        // 위성지도: 위에서 내려다본 사진 한 장(밭 · 숲 · 길 · 물)
+        ["sat"] = k =>
+        {
+            k.Shape("M2.5 5.5 H29.5 V26.5 H2.5 Z", Grass, GrassE);
+            k.Fill("M2.5 5.5 H13 L10 15 L2.5 17 Z", EarthL);
+            k.Fill("M18 26.5 L22 16 L29.5 13.5 V26.5 Z", GrassD);
+            k.Fill("M19 5.5 H29.5 V11 C26 12.5 22 10 19 5.5 Z", Blue);
+            k.Line("M2.5 20 L12 17 L20 9 L23 5.5", ConcL, 2.2);
+            k.Edge("M2.5 5.5 H29.5 V26.5 H2.5 Z", InkC);
         },
 
         // 3D: 상자
