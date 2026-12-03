@@ -729,7 +729,7 @@ public sealed partial class PipeCommands
         EpaGlWindow.Result? r;
         if (Arg("draw") != null || Arg("data") != null)
             r = new EpaGlWindow.Result { DrawingEpsg = int.TryParse(Arg("draw"), out int a) ? a : 0, DataEpsg = int.TryParse(Arg("data"), out int b) ? b : 0, Convert = Arg("convert") == "1" };
-        else r = EpaGlWindow.ShowIt(db, s.P, known, hasData);
+        else { EpaMode.FitSymbols(doc, s); r = EpaGlWindow.ShowIt(db, s.P, known, hasData); }      // 창 뒤로 보이는 기호가 거대하지 않게
         s.P.CsAsked = true;
         if (r == null) { HydroOps.Save(db, s.P); return; }
         var notes = new List<string>();

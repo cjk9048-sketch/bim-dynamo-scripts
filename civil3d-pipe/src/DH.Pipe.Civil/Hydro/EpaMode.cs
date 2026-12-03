@@ -445,6 +445,10 @@ internal static class EpaMode
         // ★[JACK 1202 «확대 · 축소해도 노드 크기가 그대로 유지되어야»] 기호 크기 = 지금 화면 높이의 일정 비율(EPANET 의 Node Size 3 쯤).
         //   화면 배율이 바뀌면 한가할 때 다시 맞춘다(OnIdle → ResizeNodes). 화면 없는 Civil 에서는 관망 크기에 맞춘다
         double view = ViewSize();
+        // ★[JACK 1203 스샷 «처음 부를 때 절점이 거대 · 불러지고 나면 작아져»] 파일을 막 열었을 때는 화면이 아직 관망에 안 맞춰져 있다(훨씬 넓게 보는 중)
+        //   → 그때는 «전체 보기»를 했을 때의 화면 높이로 그린다. 그 뒤 실제 화면에는 한가할 때 다시 맞춘다
+        double fit = FitView(x0, y0, x1, y1);
+        if (view > 0 && fit > 0 && view > 2 * fit) view = fit;
         var mo = s.P.Map;
         double r = (view > 0 ? view * NodeRatio : Math.Clamp(diag / 700, 0.15, 12)) * NodeScale(mo);
         double basis = view > 0 ? view : r / NodeRatio;       // 글 · 화살표 · 관 굵기의 기준(화면 높이)
@@ -737,6 +741,22 @@ internal static class EpaMode
         return (pts[0], 0);
     }
 
+
+    /// <summary>그 범위를 «전체 보기»했을 때의 화면 높이(도면 단위). 모르면 0.</summary>
+    private static double FitView(double x0, double y0, double x1, double y1)
+    {
+        if (PipeLog.Headless || x1 <= x0 && y1 <= y0) return 0;
+        double aspect = 2;
+        try { var sz = (Point2d)AcadApp.GetSystemVariable("SCREENSIZE"); if (sz.Y > 1) aspect = sz.X / sz.Y; } catch { }
+        return Math.Max(y1 - y0, (x1 - x0) / aspect) * 1.02;
+    }
+
+    /// <summary>기호 크기를 지금 화면에 바로 맞춘다 — 창을 띄우기 전처럼 한가할 때를 못 기다리는 자리에서(명령 안 · 문서 잠금은 부르는 쪽).</summary>
+    internal static void FitSymbols(Document doc, State s)
+    {
+        if (PipeLog.Headless) return;
+        try { ResizeNodes(doc, s); doc.Editor.UpdateScreen(); } catch { }
+    }
 
     private static double ViewSize()
     {

@@ -27,6 +27,10 @@ internal static class EpaLegend
         "Diameter" => "mm", "Velocity" => "m/s", "Unit Headloss" => "m/km", _ => "",
     };
 
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] private struct Pt { public int X, Y; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr h, ref Pt p);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
+
     private static Window Make(bool node)
     {
         var w = new Window
@@ -39,9 +43,16 @@ internal static class EpaLegend
         //   (절점 범례가 위 · 관 범례가 그 아래). 한 번 뜬 뒤에는 사용자가 끌어다 둔 자리에 그대로 있다.
         try
         {
+            // ★[JACK 1203 «여전히 제 마음대로 아무 곳에»] 도면 창의 자리 값은 큰 창 «안에서의» 자리였다(화면 자리가 아님)
+            //   → 도면 창 안쪽의 왼쪽 위 구석을 화면 자리로 바꿔 쓴다(배율이 100 % 가 아닌 화면도)
             var doc = AcadApp.DocumentManager.MdiActiveDocument;
-            var at = doc != null ? doc.Window.DeviceIndependentLocation : AcadApp.MainWindow.DeviceIndependentLocation;
-            w.Left = at.X + 8; w.Top = at.Y + (node ? 30 : 160);
+            IntPtr h = doc != null ? doc.Window.Handle : AcadApp.MainWindow.Handle;
+            var pt = new Pt();
+            if (ClientToScreen(h, ref pt))
+            {
+                double k = 96.0 / Math.Max(96u, GetDpiForWindow(h));
+                w.Left = pt.X * k + 12; w.Top = pt.Y * k + (node ? 40 : 190);
+            }
         }
         catch { }
         w.MouseLeftButtonDown += (_, e) =>
