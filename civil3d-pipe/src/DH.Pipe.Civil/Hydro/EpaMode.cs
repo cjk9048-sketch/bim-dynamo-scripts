@@ -1087,8 +1087,8 @@ internal static class EpaMode
             (null, null),
             ("Group Edit...", new Act(EpaDialogs.GroupEdit))));
         rows.Items.Add(Menu("View",
-            ("Dimensions...", new Act(EpaMore.Dimensions)),
-            ("Backdrop", Soon("Backdrop — 배경은 도면이 대신함(위성지도는 DH 관로의 배경)")),
+            ("Dimensions...", C("DHEPAGL")),      // ★[JACK 1203] Dimensions = 좌표계 창
+            ("Backdrop", C("DHEPABACK")),         // ★[JACK 1203] Backdrop = 위성지도 넣기(범위를 끌어 정함)
             (null, null),
             ("Pan", new Raw("'_.PAN ")),
             ("Zoom In", new Raw("'_.ZOOM 2X ")),

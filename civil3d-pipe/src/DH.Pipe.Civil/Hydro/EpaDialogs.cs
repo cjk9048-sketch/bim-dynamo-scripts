@@ -87,7 +87,7 @@ internal static class EpaDialogs
         tabs.Items.Add(new TabItem { Header = "ID Labels", Content = ids });
         tabs.Items.Add(new TabItem { Header = "Properties", Content = props });
         tabs.Items.Add(new TabItem { Header = "Hydraulics", Content = hyd });
-        if (AcadApp.ShowModalWindow(Dialog("Defaults", 360, tabs)) != true) return;
+        if (EpaStyle.ShowModal(Dialog("Defaults", 360, tabs)) != true) return;
         nm.Prefix = pre.Select(b => b.Text.Trim()).ToArray();
         nm.Increment = (int)Math.Clamp(Num(inc.Text) ?? 1, 1, 1000);
         nm.Epanet = epa.IsChecked == true;
@@ -121,7 +121,7 @@ internal static class EpaDialogs
         body.Children.Add(new TextBlock { Text = "Notes", Foreground = EpaBrowser.Ink, Margin = new Thickness(0, 6, 0, 0) }); body.Children.Add(notes);
         body.Children.Add(new TextBlock { Text = "Statistics", Foreground = EpaBrowser.Ink, Margin = new Thickness(0, 6, 0, 0) });
         body.Children.Add(new TextBox { Text = stats, IsReadOnly = true, FontFamily = new FontFamily("Consolas"), Foreground = EpaBrowser.Ink, Background = Brushes.White, BorderThickness = new Thickness(1), Padding = new Thickness(4) });
-        if (AcadApp.ShowModalWindow(Dialog("Project Summary", 400, body)) != true) return;
+        if (EpaStyle.ShowModal(Dialog("Project Summary", 400, body)) != true) return;
         s.P.Title = title.Text.Trim(); s.P.Notes = notes.Text;
         s.SaveDirty = true;
     }
@@ -148,7 +148,7 @@ internal static class EpaDialogs
         body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 3), Children = { new TextBlock { Text = "For all", Width = 54, VerticalAlignment = VerticalAlignment.Center, Foreground = EpaBrowser.Ink }, cls, within } });
         body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 3), Children = { useFilter, fProp, new Border { Width = 6 }, fRel, new Border { Width = 6 }, fVal } });
         body.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 0, 3), Children = { action, new Border { Width = 6 }, prop, new TextBlock { Text = "  with  ", VerticalAlignment = VerticalAlignment.Center, Foreground = EpaBrowser.Ink }, val } });
-        if (AcadApp.ShowModalWindow(Dialog("Group Edit", 440, body)) != true) return;
+        if (EpaStyle.ShowModal(Dialog("Group Edit", 440, body)) != true) return;
         bool junc = cls.SelectedIndex == 0;
         string p2 = prop.SelectedItem as string ?? "", fp = fProp.SelectedItem as string ?? "";
         string vtext = val.Text.Trim(); double? vnum = Num(vtext);
@@ -264,6 +264,6 @@ internal static class EpaDialogs
         var w = new Window { Title = "Map Finder", Width = 330, SizeToContent = SizeToContent.Height, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, FontSize = 12, Background = Back, Content = body, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         string sel = EpaProps.Selected;
         if (sel.Length > 2) { kind.SelectedIndex = sel.StartsWith("L:", StringComparison.Ordinal) ? 1 : 0; id.Text = sel[2..]; }
-        AcadApp.ShowModelessWindow(w);
+        EpaStyle.ShowModeless(w);
     }
 }

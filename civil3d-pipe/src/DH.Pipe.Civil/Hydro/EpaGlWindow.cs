@@ -34,7 +34,7 @@ internal sealed class EpaGlWindow : Window
     {
         if (PipeLog.Headless) return null;
         var w = new EpaGlWindow(db, p, known, hasData);
-        return AcadApp.ShowModalWindow(w) == true ? w._result : null;
+        return EpaStyle.ShowModal(w) == true ? w._result : null;
     }
 
     private readonly Result _result = new();

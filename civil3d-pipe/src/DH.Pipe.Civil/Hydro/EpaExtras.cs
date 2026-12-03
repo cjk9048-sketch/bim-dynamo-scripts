@@ -204,7 +204,7 @@ internal static class EpaExtras
         Canvas.SetLeft(legend, 4); Canvas.SetTop(legend, 4); canvas.Children.Add(legend);
         string time = s.Res?.Out is { } oo ? EpaOutFile.Clock(oo.TimeOf(period)) + " Hrs" : "";
         var win = new Window { Title = "Contour Plot - " + col + " at " + time, SizeToContent = SizeToContent.WidthAndHeight, ShowInTaskbar = false, FontSize = 12, Content = canvas, Background = Brushes.White, WindowStartupLocation = WindowStartupLocation.CenterOwner, ResizeMode = ResizeMode.NoResize };
-        AcadApp.ShowModelessWindow(win);
+        EpaStyle.ShowModeless(win);
     }
 
     // ───────────────────────────────────────────────────────── Calibration
@@ -238,7 +238,7 @@ internal static class EpaExtras
         root.Children.Add(body);
         root.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0), Children = { ok, cancel } });
         w.Content = root;
-        if (AcadApp.ShowModalWindow(w) != true) return;
+        if (EpaStyle.ShowModal(w) != true) return;
         s.P.Calib.Clear();
         foreach (var (p, tb) in boxes) if (tb.Text.Trim().Length > 0) s.P.Calib[p] = tb.Text.Trim();
         s.SaveDirty = true;

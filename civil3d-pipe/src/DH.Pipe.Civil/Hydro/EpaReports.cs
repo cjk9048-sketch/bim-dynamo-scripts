@@ -158,7 +158,7 @@ internal static class EpaReports
         body.Children.Add(new TextBlock { Text = "Columns", Foreground = EpaBrowser.Ink, Margin = new Thickness(0, 6, 0, 0) });
         body.Children.Add(colsBox);
         var w = Dialog("Table Selection", 430, body, out _);
-        if (AcadApp.ShowModalWindow(w) != true) return;
+        if (EpaStyle.ShowModal(w) != true) return;
         var cols2 = checks.Where(c => c.IsChecked == true).Select(c => (string)c.Content).ToList();
         if (cols2.Count == 0) return;
         var dt = new DataTable();
@@ -196,7 +196,7 @@ internal static class EpaReports
         }
         var grid = new DataGrid { ItemsSource = dt.DefaultView, IsReadOnly = true, AutoGenerateColumns = true, CanUserAddRows = false, Foreground = EpaBrowser.Ink, GridLinesVisibility = DataGridGridLinesVisibility.All, HeadersVisibility = DataGridHeadersVisibility.Column, SelectionUnit = DataGridSelectionUnit.CellOrRowHeader };
         var win = new Window { Title = title, Width = 640, Height = 480, ShowInTaskbar = false, FontSize = 12, Content = grid, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        AcadApp.ShowModelessWindow(win);
+        EpaStyle.ShowModeless(win);
     }
 
     // ───────────────────────────────────────────────────────── Graph
@@ -232,7 +232,7 @@ internal static class EpaReports
         body.Children.Add(new TextBlock { Text = "Items to Graph — 이름(ID)을 줄마다 하나(Profile Plot 은 절점을 지나는 차례대로)", Foreground = EpaBrowser.Ink, Margin = new Thickness(0, 6, 0, 2), TextWrapping = TextWrapping.Wrap });
         body.Children.Add(items);
         var w = Dialog("Graph Selection", 430, body, out _);
-        if (AcadApp.ShowModalWindow(w) != true) return;
+        if (EpaStyle.ShowModal(w) != true) return;
         bool nodes = obj.SelectedIndex == 0;
         string col = param.SelectedItem as string ?? "";
         int period = Math.Max(0, time.SelectedIndex);
@@ -314,7 +314,7 @@ internal static class EpaReports
         }
         if (chart.Series.All(q => q.Points.Count == 0)) { EpaMode.Send("DHEPASOON", new() { ["what"] = "그릴 값 없음(이름 · 값 종류를 확인할 것)" }); return; }
         var win = new Window { Title = chart.Title, Width = 640, Height = 440, ShowInTaskbar = false, FontSize = 12, Content = chart, Background = Brushes.White, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        AcadApp.ShowModelessWindow(win);
+        EpaStyle.ShowModeless(win);
     }
 
     // ───────────────────────────────────────────────────────── Energy
@@ -337,7 +337,7 @@ internal static class EpaReports
         dt.Rows.Add("Demand Charge", "", "", "", "", "", o.DemandCharge.ToString("0.00", CultureInfo.InvariantCulture));
         var grid = new DataGrid { ItemsSource = dt.DefaultView, IsReadOnly = true, CanUserAddRows = false, Foreground = EpaBrowser.Ink, GridLinesVisibility = DataGridGridLinesVisibility.All, HeadersVisibility = DataGridHeadersVisibility.Column };
         var win = new Window { Title = "Energy Report", Width = 620, Height = 300, ShowInTaskbar = false, FontSize = 12, Content = grid, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        AcadApp.ShowModelessWindow(win);
+        EpaStyle.ShowModeless(win);
     }
 
     // ───────────────────────────────────────────────────────── Full Report
@@ -396,7 +396,7 @@ internal static class EpaReports
         var body = new StackPanel();
         body.Children.Add(what); body.Children.Add(new Border { Height = 4 }); body.Children.Add(param); body.Children.Add(new Border { Height = 4 }); body.Children.Add(rel); body.Children.Add(new Border { Height = 4 }); body.Children.Add(val);
         var w = Dialog("Query", 260, body, out _);
-        if (AcadApp.ShowModalWindow(w) != true) return;
+        if (EpaStyle.ShowModal(w) != true) return;
         if (!double.TryParse(val.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double x)) return;
         bool nodes = what.SelectedIndex == 0;
         string col = param.SelectedItem as string ?? "";

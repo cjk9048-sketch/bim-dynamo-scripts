@@ -25,6 +25,7 @@ internal static class Program
         string outDir = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "dhpipe-uishot");
         Directory.CreateDirectory(outDir);
         _ = new Application();                       // pack:// 주소 · 기본 꾸밈을 쓸 수 있게
+        if (args.Length > 1 && args[1] == "epa") { EpaWindows(outDir); return 0; }      // EPANET 모드의 창(패턴 · 곡선)만
         if (args.Length > 1 && args[1] == "icons") { Icons(Path.Combine(outDir, "icons.png")); return 0; }      // 리본 그림만 빨리
 
         // ---------------------------------------------------------------- 시범 자료(엔진 미리보기와 같은 것)
@@ -332,6 +333,35 @@ internal static class Program
         enc.Frames.Add(BitmapFrame.Create(rtb));
         using var fs = File.Create(path);
         enc.Save(fs);
+    }
+
+    /// <summary>EPANET 모드의 Pattern Editor · Curve Editor 를 화면에 띄우지 않고 그림으로(원본과 견주려고). 창의 생성자는 숨겨져 있어 이름으로 찾아 만든다.</summary>
+    private static void EpaWindows(string outDir)
+    {
+        var asm = typeof(PipeIcons).Assembly;
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;      // 첫 창을 닫아도 다음 창을 띄울 수 있게
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;
+        void Shot(Window w, string name)
+        {
+            asm.GetType("DH.Pipe.Civil.EpaStyle")!.GetMethod("Apply", flags)!.Invoke(null, new object[] { w });
+            w.WindowStyle = WindowStyle.None; w.ShowActivated = false; w.Left = -5000; w.Top = -5000; w.WindowStartupLocation = WindowStartupLocation.Manual;
+            w.Show();
+            w.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var root = (FrameworkElement)w.Content;
+            double cw = w.ActualWidth, ch = w.ActualHeight;
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen()) { dc.DrawRectangle(w.Background, null, new Rect(0, 0, cw, ch)); dc.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, root.ActualWidth + root.Margin.Left + root.Margin.Right, root.ActualHeight + root.Margin.Top + root.Margin.Bottom)); }
+            Save(dv, cw, ch, 2.0, Path.Combine(outDir, name));
+            w.Close();
+        }
+        var pat = new DH.Pipe.Core.Hydro.HydroPattern { Id = "1", Mult = { 1, 1.23, 1.845 } };
+        var pats = new List<DH.Pipe.Core.Hydro.HydroPattern> { pat };
+        var pw = (Window)asm.GetType("DH.Pipe.Civil.EpaPatternWindow")!.GetConstructors(flags)[0].Invoke(new object?[] { pats, pat, "1:00" });
+        Shot(pw, "epa_pattern.png");
+        var cur = new DH.Pipe.Core.Hydro.HydroCurve { Id = "P02", Type = "PUMP", Description = "펌프", Pts = { new[] { 30.0, 20.0 } } };
+        var curs = new List<DH.Pipe.Core.Hydro.HydroCurve> { cur };
+        var cw2 = (Window)asm.GetType("DH.Pipe.Civil.EpaCurveWindow")!.GetConstructors(flags)[0].Invoke(new object?[] { curs, cur, "CMD" });
+        Shot(cw2, "epa_curve.png");
     }
 
     /// <summary>리본 그림 전부: 큰 것(32) · 작은 것(16)과 이름.</summary>

@@ -237,7 +237,7 @@ internal static class EpaDiagnose
         };
         close.Click += (_, _) => _w.Close();
         // 띄운 채 [위치 보기]를 눌러 가며 볼 수 있게(모형을 가리지 않는 창)
-        AcadApp.ShowModelessWindow(_w);
+        EpaStyle.ShowModeless(_w);
     }
 
     private static void Locate(string tag)

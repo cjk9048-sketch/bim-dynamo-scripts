@@ -86,7 +86,7 @@ internal static class EpaMore
         canvas.Children.Add(new TextBlock { Text = $"Inflow Rate = {inflow:0.0}", Foreground = EpaBrowser.Ink }.At(10, 232));
         if (sum <= 0) canvas.Children.Add(new TextBlock { Text = "반응 없음(반응 계수가 모두 0)", Foreground = EpaBrowser.Ink }.At(60, 110));
         var win = new Window { Title = "Reaction Report", SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, FontSize = 12, Content = canvas, WindowStartupLocation = WindowStartupLocation.CenterOwner };
-        AcadApp.ShowModelessWindow(win);
+        EpaStyle.ShowModeless(win);
     }
 
     // ───────────────────────────────────────────────────────── Time Legend
@@ -113,7 +113,7 @@ internal static class EpaMore
                 _timeLegend.Closing += (_, e) => { e.Cancel = true; _timeLegend.Hide(); };
             }
             _timeText!.Text = EpaOutFile.Clock(o!.TimeOf(s!.Res!.Period)) + " Hrs";
-            if (!_timeLegend.IsVisible) AcadApp.ShowModelessWindow(_timeLegend);
+            if (!_timeLegend.IsVisible) EpaStyle.ShowModeless(_timeLegend);
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 시간 범례 — " + ex.Message); }
     }
@@ -294,7 +294,7 @@ internal static class EpaMore
         root.Children.Add(tabs);
         root.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0), Children = { ok, cancel } });
         w.Content = root;
-        if (AcadApp.ShowModalWindow(w) != true) return;
+        if (EpaStyle.ShowModal(w) != true) return;
         pf.ConfirmDelete = confirm.IsChecked == true; pf.NodeDecimals = (int)nd.SelectedItem; pf.LinkDecimals = (int)ld.SelectedItem;
         s.SaveDirty = true; s.DrawDirty = true;
     }

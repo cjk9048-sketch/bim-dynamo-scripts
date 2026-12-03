@@ -67,7 +67,7 @@ internal static class EpaProps
         {
             Ensure();
             if (!Fill(tag)) { _w!.Hide(); return; }
-            if (!_w!.IsVisible) AcadApp.ShowModelessWindow(_w);
+            if (!_w!.IsVisible) EpaStyle.ShowModeless(_w);
             _w.Activate();
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 속성 창 — " + ex.Message); }
@@ -253,7 +253,7 @@ internal static class EpaInput
                 ((s.P.Map.NodeLegend ? "✓ " : "    ") + "Node Legend", () => EpaLegend.Toggle(true)),
                 ((s.P.Map.LinkLegend ? "✓ " : "    ") + "Link Legend", () => EpaLegend.Toggle(false)),
                 ((s.P.Map.TimeLegend ? "✓ " : "    ") + "Time Legend", EpaMore.ToggleTime),
-                ("Backdrop", Soon("Backdrop — 배경은 도면이 대신함")),
+                ("Backdrop", () => EpaMode.Send("DHEPABACK")),
                 (null, null),
                 ("Options...", EpaMapOptionsWindow.ShowIt),
             });

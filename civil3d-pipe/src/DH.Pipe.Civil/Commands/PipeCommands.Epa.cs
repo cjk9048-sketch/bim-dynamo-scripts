@@ -86,6 +86,19 @@ public sealed partial class PipeCommands
     [CommandMethod("DH_PIPE", "DHEPASOON", CommandFlags.Modal)]
     public void EpaSoon() => Run("EPANET", doc => Say(Arg("what") ?? "준비 중"));
 
+    /// <summary>
+    /// ★[JACK 1203 «Backdrop 누르면 위성지도 삽입 기능 실행 — 드래그하면 위성지도 나오게»] View › Backdrop = 위성지도 넣기.
+    /// DH 정지의 «위성지도 추가»(DHMAP — 두 점으로 범위를 끌면 그 범위의 위성사진을 도면 좌표계에 맞춰 깖)를 그대로 부른다. 도면에 좌표계가 없으면 좌표계 창부터.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPABACK", CommandFlags.Modal)]
+    public void EpaBackdrop() => Run("EPANET Backdrop", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        if (HydroOps.DrawingEpsg(doc.Database) == 0) { Say("도면 좌표계 없음 → 좌표계부터 지정(그 뒤 Backdrop 을 다시)"); EpaMode.Send("DHEPAGL"); return; }
+        Say("위성지도 — 넣을 범위의 두 구석을 찍음");
+        doc.SendStringToExecute("DHMAP ", true, false, true);
+    });
+
     /// <summary>메뉴의 알림 창 — Project › Summary · Report › Status · Help › Units.</summary>
     [CommandMethod("DH_PIPE", "DHEPAINFO", CommandFlags.Modal)]
     public void EpaInfo() => Run("EPANET", doc =>

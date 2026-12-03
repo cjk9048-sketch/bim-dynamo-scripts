@@ -122,7 +122,7 @@ internal static class EpaLegend
         if (!show) { w?.Hide(); return; }
         w ??= Make(node);
         Fill(w, s!, node);
-        if (!w.IsVisible) AcadApp.ShowModelessWindow(w);
+        if (!w.IsVisible) EpaStyle.ShowModeless(w);
     }
 
     /// <summary>범례를 켜고 끈다(오른쪽 단추 메뉴 · View › Legends).</summary>
@@ -170,7 +170,7 @@ internal static class EpaLegend
         ok.Click += (_, _) => w.DialogResult = true;
         p.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { ok, cancel } });
         w.Content = p;
-        if (AcadApp.ShowModalWindow(w) != true) return;
+        if (EpaStyle.ShowModal(w) != true) return;
         var nv = new double[4];
         for (int i = 0; i < 4; i++) nv[i] = double.TryParse(boxes[i].Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : br[i];
         Array.Sort(nv);

@@ -22,7 +22,7 @@ internal sealed class EpaMapOptionsWindow : Window
         var s = EpaMode.Current;
         if (s == null || PipeLog.Headless) return;
         var w = new EpaMapOptionsWindow(s.P.Map);
-        if (AcadApp.ShowModalWindow(w) != true) return;
+        if (EpaStyle.ShowModal(w) != true) return;
         s.SaveDirty = true; s.DrawDirty = true;
     }
 
