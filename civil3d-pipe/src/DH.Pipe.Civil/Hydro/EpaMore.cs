@@ -107,7 +107,8 @@ internal static class EpaMore
             {
                 _timeText = new TextBlock { Margin = new Thickness(8, 3, 8, 3), FontWeight = FontWeights.SemiBold, Foreground = EpaBrowser.Ink };
                 _timeLegend = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, SizeToContent = SizeToContent.WidthAndHeight, Background = Brushes.White, BorderBrush = Brushes.Black, BorderThickness = new Thickness(1), Content = _timeText, WindowStartupLocation = WindowStartupLocation.Manual, ToolTip = "끌어서 옮김" };
-                try { var dw = AcadApp.DocumentManager.MdiActiveDocument; var at = dw != null ? dw.Window.DeviceIndependentLocation : AcadApp.MainWindow.DeviceIndependentLocation; _timeLegend.Left = at.X + 110; _timeLegend.Top = at.Y + 30; } catch { }
+                // ★[JACK 1203 «시간 박스가 떠다녀 — 무조건 상단 우측에»] 처음 자리 = 도면 창의 오른쪽 위(예전에는 큰 창 안에서의 자리 값을 화면 자리로 잘못 썼다)
+                if (EpaLegend.DocBox() is { } box) { _timeLegend.Left = box.Right - 130; _timeLegend.Top = box.Top + 40; }
                 _timeLegend.MouseLeftButtonDown += (_, _) => { try { _timeLegend.DragMove(); } catch { } };
                 _timeLegend.Closing += (_, e) => { e.Cancel = true; _timeLegend.Hide(); };
             }

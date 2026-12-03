@@ -31,6 +31,24 @@ internal static class EpaLegend
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ClientToScreen(IntPtr h, ref Pt p);
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern uint GetDpiForWindow(IntPtr h);
 
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] private struct Rc { public int L, T, R, B; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out Rc r);
+
+    /// <summary>지금 도면 창 안쪽의 화면 자리(WPF 단위 · 화면 배율 반영): 왼쪽 · 위 · 오른쪽. 못 재면 null.</summary>
+    internal static (double Left, double Top, double Right)? DocBox()
+    {
+        try
+        {
+            var doc = AcadApp.DocumentManager.MdiActiveDocument;
+            IntPtr h = doc != null ? doc.Window.Handle : AcadApp.MainWindow.Handle;
+            var pt = new Pt();
+            if (!ClientToScreen(h, ref pt) || !GetClientRect(h, out var rc)) return null;
+            double k = 96.0 / Math.Max(96u, GetDpiForWindow(h));
+            return (pt.X * k, pt.Y * k, (pt.X + rc.R - rc.L) * k);
+        }
+        catch { return null; }
+    }
+
     private static Window Make(bool node)
     {
         var w = new Window
@@ -45,14 +63,7 @@ internal static class EpaLegend
         {
             // ★[JACK 1203 «여전히 제 마음대로 아무 곳에»] 도면 창의 자리 값은 큰 창 «안에서의» 자리였다(화면 자리가 아님)
             //   → 도면 창 안쪽의 왼쪽 위 구석을 화면 자리로 바꿔 쓴다(배율이 100 % 가 아닌 화면도)
-            var doc = AcadApp.DocumentManager.MdiActiveDocument;
-            IntPtr h = doc != null ? doc.Window.Handle : AcadApp.MainWindow.Handle;
-            var pt = new Pt();
-            if (ClientToScreen(h, ref pt))
-            {
-                double k = 96.0 / Math.Max(96u, GetDpiForWindow(h));
-                w.Left = pt.X * k + 12; w.Top = pt.Y * k + (node ? 40 : 190);
-            }
+            if (DocBox() is { } box) { w.Left = box.Left + 12; w.Top = box.Top + (node ? 40 : 190); }
         }
         catch { }
         w.MouseLeftButtonDown += (_, e) =>
