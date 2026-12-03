@@ -17,13 +17,11 @@ namespace DH.Pipe.Civil;
 /// </summary>
 internal sealed class EpaBrowser : UserControl
 {
-    private static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(0x20, 0x24, 0x28)), Sub = new SolidColorBrush(Color.FromRgb(0x6A, 0x72, 0x7A)),
+    internal static readonly Brush Ink = new SolidColorBrush(Color.FromRgb(0x20, 0x24, 0x28)), Sub = new SolidColorBrush(Color.FromRgb(0x6A, 0x72, 0x7A)),
         Line = new SolidColorBrush(Color.FromRgb(0xC8, 0xCE, 0xD4)), RoBack = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xE1)), Navy = new SolidColorBrush(Color.FromRgb(0x00, 0x00, 0x80));
 
     private readonly ComboBox _kind = new() { Margin = new Thickness(6, 6, 6, 4), Height = 24 };
     private readonly ListBox _list = new() { Margin = new Thickness(6, 0, 6, 4), MinHeight = 120 };
-    private readonly TextBlock _title = new() { FontWeight = FontWeights.SemiBold, Margin = new Thickness(6, 6, 6, 2), Foreground = Ink };
-    private readonly Grid _props = new() { Margin = new Thickness(6, 0, 6, 6) };
     private readonly TextBlock _status = new() { Margin = new Thickness(6, 2, 6, 6), Foreground = Sub, TextWrapping = TextWrapping.Wrap, FontSize = 11.5 };
     private readonly ComboBox _nodeView = new() { Margin = new Thickness(6, 2, 6, 6), Height = 24 }, _linkView = new() { Margin = new Thickness(6, 2, 6, 6), Height = 24 };
     private readonly StackPanel _nodeLegend = new() { Margin = new Thickness(6, 0, 6, 8) }, _linkLegend = new() { Margin = new Thickness(6, 0, 6, 8) };
@@ -46,7 +44,7 @@ internal sealed class EpaBrowser : UserControl
         {
             if (_busy || _list.SelectedItem is not ListBoxItem it) return;
             _sel = (string)it.Tag;
-            FillProps();
+            EpaProps.Update(_sel);
             if (!_sel.StartsWith("O:", StringComparison.Ordinal)) EpaMode.GoTo(_sel);
         };
 
@@ -59,14 +57,12 @@ internal sealed class EpaBrowser : UserControl
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 6, 4) };
         tools.Children.Add(Tool("Add", "새 객체를 넣음(모형에서 자리를 찍음)", Add));
         tools.Children.Add(Tool("Delete", "고른 객체를 지움", () => { if (_sel.Length > 0 && !_sel.StartsWith("O:", StringComparison.Ordinal)) EpaMode.Send("DHEPADEL", new() { ["tag"] = _sel }); }));
-        tools.Children.Add(Tool("Edit", "고른 객체의 속성을 고침(아래 표)", () => { foreach (var c in _props.Children) if (c is TextBox tb && !tb.IsReadOnly) { tb.Focus(); tb.SelectAll(); break; } }));
+        tools.Children.Add(Tool("Edit", "고른 객체의 속성 창(Property Editor)을 띄움 — 목록을 두 번 눌러도 됨", () => EpaProps.Show(_sel)));
+        _list.MouseDoubleClick += (_, _) => EpaProps.Show(_sel);
 
         var data = new DockPanel();
         DockPanel.SetDock(_kind, Dock.Top); data.Children.Add(_kind);
         DockPanel.SetDock(_status, Dock.Bottom); data.Children.Add(_status);
-        var propScroll = new ScrollViewer { Content = _props, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = 420 };
-        DockPanel.SetDock(propScroll, Dock.Bottom); data.Children.Add(propScroll);
-        DockPanel.SetDock(_title, Dock.Bottom); data.Children.Add(_title);
         DockPanel.SetDock(tools, Dock.Bottom); data.Children.Add(tools);
         data.Children.Add(_list);
 
@@ -117,10 +113,11 @@ internal sealed class EpaBrowser : UserControl
             {
                 case "Junctions":
                     foreach (var n in s.Built.Net.Nodes.Where(n => n.Kind == HydroNodeKind.Junction).OrderBy(n => Order(n.Id))) Item(n.Id, "N:" + n.Id);
-                    foreach (string id in s.LooseIds.Keys.OrderBy(Order)) Item(id, "N:" + id);
+                    foreach (string id in s.LooseIds.Keys.Where(k => !s.LooseRes.ContainsKey(k)).OrderBy(Order)) Item(id, "N:" + id);
                     break;
                 case "Reservoirs":
                     foreach (var n in s.Built.Net.Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir).OrderBy(n => Order(n.Id))) Item(n.Id, "N:" + n.Id);
+                    foreach (string id in s.LooseRes.Keys.OrderBy(Order)) Item(id, "N:" + id);
                     break;
                 case "Pipes":
                     foreach (var p in s.Built.Net.Pipes.OrderBy(p => Order(p.Id))) Item(p.Id, "L:" + p.Id);
@@ -133,7 +130,7 @@ internal sealed class EpaBrowser : UserControl
             if (_list.SelectedItem == null) _sel = "";
         }
         finally { _busy = false; }
-        FillProps();
+        EpaProps.Update(_sel);
     }
 
     /// <summary>이름을 숫자 차례로(N2 가 N10 앞).</summary>
@@ -154,146 +151,12 @@ internal sealed class EpaBrowser : UserControl
         if (s?.Built == null || tag.StartsWith("X:", StringComparison.Ordinal)) return;
         string kind = "Pipes";
         if (tag.StartsWith("O:", StringComparison.Ordinal)) kind = "Options";
-        else if (tag.StartsWith("N:", StringComparison.Ordinal)) kind = s.Built.Net.Node(tag[2..])?.Kind == HydroNodeKind.Reservoir ? "Reservoirs" : "Junctions";
+        else if (tag.StartsWith("N:", StringComparison.Ordinal)) kind = s.Built.Net.Node(tag[2..])?.Kind == HydroNodeKind.Reservoir || s.LooseRes.ContainsKey(tag[2..]) ? "Reservoirs" : "Junctions";
         _sel = tag;
         _busy = true;
         try { _kind.SelectedItem = kind; } finally { _busy = false; }
         FillList();
         if (_list.SelectedItem is ListBoxItem it) _list.ScrollIntoView(it);
-    }
-
-    // ───────────────────────────────────────────────────────── 속성 표(Property Editor)
-    private int _row;
-
-    private void Begin(string title)
-    {
-        _title.Text = title;
-        _props.Children.Clear(); _props.RowDefinitions.Clear(); _props.ColumnDefinitions.Clear();
-        _props.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _props.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _row = 0;
-        if (title.Length > 0) Cells(Head("Property"), Head("Value"));
-    }
-
-    private static Border Head(string t) => new() { Child = new TextBlock { Text = t, Margin = new Thickness(4, 2, 4, 2), Foreground = Ink }, Background = new SolidColorBrush(Color.FromRgb(0xE0, 0xE0, 0xE0)), BorderBrush = Line, BorderThickness = new Thickness(0.5) };
-
-    private void Cells(UIElement a, UIElement b)
-    {
-        _props.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        Grid.SetRow(a, _row); Grid.SetColumn(a, 0); _props.Children.Add(a);
-        Grid.SetRow(b, _row); Grid.SetColumn(b, 1); _props.Children.Add(b);
-        _row++;
-    }
-
-    private static Border Name(string t) => new() { Child = new TextBlock { Text = t, Margin = new Thickness(4, 3, 4, 3), Foreground = Ink, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = t }, Background = Brushes.White, BorderBrush = Line, BorderThickness = new Thickness(0.5) };
-
-    /// <summary>읽기 전용 줄(EPANET: 노란 바탕 · 남색 글).</summary>
-    private void Ro(string name, string value)
-        => Cells(Name(name), new Border { Child = new TextBlock { Text = value, Margin = new Thickness(4, 3, 4, 3), Foreground = Navy }, Background = RoBack, BorderBrush = Line, BorderThickness = new Thickness(0.5) });
-
-    private void Text(string name, string value, Action<string> set, string tip = "")
-    {
-        var tb = new TextBox { Text = value, BorderBrush = Line, BorderThickness = new Thickness(0.5), Padding = new Thickness(2, 2, 2, 2), Foreground = Ink, ToolTip = tip.Length > 0 ? tip : null };
-        string last = value;
-        void Commit() { if (tb.Text == last) return; last = tb.Text; try { set(tb.Text.Trim()); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 값 — " + ex.Message); } }
-        tb.LostKeyboardFocus += (_, _) => Commit();
-        tb.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } };
-        Cells(Name(name), tb);
-    }
-
-    private void Choice(string name, string value, string[] items, Action<string> set)
-    {
-        var cb = new ComboBox { BorderBrush = Line, BorderThickness = new Thickness(0.5), Padding = new Thickness(2, 1, 2, 1) };
-        foreach (string i in items) cb.Items.Add(i);
-        cb.SelectedItem = value; if (cb.SelectedIndex < 0) cb.SelectedIndex = 0;
-        cb.SelectionChanged += (_, _) => { if (cb.SelectedItem is string v) set(v); };
-        Cells(Name(name), cb);
-    }
-
-    private static string F(double v, string fmt = "0.##") => v.ToString(fmt, CultureInfo.InvariantCulture);
-    private static string Fo(double? v, string fmt = "0.00") => v is double d ? d.ToString(fmt, CultureInfo.InvariantCulture) : "#N/A";
-    private static double? Num(string t) => t.Length == 0 ? null : double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
-
-    private void FillProps()
-    {
-        var s = EpaMode.Current;
-        if (s?.Built == null || _sel.Length < 3) { Begin(""); return; }
-        string id = _sel[2..];
-        var net = s.Built.Net;
-        string unit = s.P.Hydro.FlowUnits;
-        double qf = HydroOptions.PerLps(unit);
-        if (_sel.StartsWith("O:", StringComparison.Ordinal)) { OptionProps(s); return; }
-        if (_sel.StartsWith("N:", StringComparison.Ordinal))
-        {
-            var n = net.Node(id);
-            if (n == null && !s.LooseIds.ContainsKey(id)) { Begin(""); return; }
-            P2 at = n != null ? new P2(n.X, n.Y) : s.LooseIds[id];
-            HydroEdits.NodeEdit Ed() { if (!s.P.Edits.Nodes.TryGetValue(id, out var e)) s.P.Edits.Nodes[id] = e = new(); return e; }
-            var ed = s.P.Edits.Node(id);
-            HydroResult.NodeOut? o = null;
-            if (s.Res != null && s.Res.Ok) s.Res.Nodes.TryGetValue(id, out o);
-            bool res = n?.Kind == HydroNodeKind.Reservoir;
-            Begin((res ? "Reservoir " : "Junction ") + id);
-            Ro(res ? "*Reservoir ID" : "*Junction ID", id);
-            Ro("X-Coordinate", F(at.X)); Ro("Y-Coordinate", F(at.Y));
-            Text("Description", ed?.Description ?? "", v => { Ed().Description = v; EpaMode.Touch(false); });
-            Text("Tag", ed?.Tag ?? "", v => { Ed().Tag = v; EpaMode.Touch(false); });
-            if (res)
-            {
-                var src = s.P.Sources.OrderBy(q => RawPipe.DistPublic(q.At, at)).FirstOrDefault();
-                Text("*Total Head", F(n!.Head), v => { if (Num(v) is double h && src != null) { src.Head = h; n.Head = h; EpaMode.Touch(true); } }, "수두(m) — 배수지의 수위 표고");
-                Ro("Net Inflow", o == null ? "#N/A" : F(-o.Demand, "0.00"));
-                Ro("Elevation", Fo(o?.Head)); Ro("Pressure", o == null ? "#N/A" : "0.00");
-            }
-            else
-            {
-                Text("*Elevation", n != null ? F(n.Elev) : F(ed?.Elev ?? 0), v => { Ed().Elev = Num(v); if (n != null && Num(v) is double z) n.Elev = z; EpaMode.Touch(true); },
-                    "표고(m) — 비우면 종단의 관 높이(신설 노선) 또는 지표면 − 깊이. 값을 넣으면 그 값으로 고정");
-                Text("Base Demand", n != null ? F(n.Demand * qf, "0.####") : F((ed?.Demand ?? 0) * qf, "0.####"), v => { double? q = Num(v); Ed().Demand = q / qf; if (n != null && q is double d) n.Demand = d / qf; EpaMode.Touch(true); },
-                    $"기본 수요({unit}) — 비우면 계량기에서 온 수요. 값을 넣으면 그 값으로 고정");
-                Ro("Actual Demand", Fo(o?.Demand)); Ro("Total Head", Fo(o?.Head)); Ro("Pressure", Fo(o?.Pressure));
-            }
-            return;
-        }
-        var p = net.Pipes.FirstOrDefault(q => q.Id == id);
-        if (p == null) { Begin(""); return; }
-        HydroEdits.PipeEdit Pe() { if (!s.P.Edits.Pipes.TryGetValue(id, out var e)) s.P.Edits.Pipes[id] = e = new(); return e; }
-        var pe = s.P.Edits.Pipe(id);
-        HydroResult.PipeOut? po = null;
-        if (s.Res != null && s.Res.Ok) s.Res.Pipes.TryGetValue(id, out po);
-        Begin("Pipe " + id);
-        Ro("*Pipe ID", id); Ro("*Start Node", p.From); Ro("*End Node", p.To);
-        Text("Description", pe?.Description ?? (p.Existing ? "" : p.Label), v => { Pe().Description = v; EpaMode.Touch(false); });
-        Text("Tag", pe?.Tag ?? "", v => { Pe().Tag = v; EpaMode.Touch(false); });
-        Text("*Length", F(p.Length), v => { Pe().Length = Num(v); if (Num(v) is double l && l > 0) p.Length = l; EpaMode.Touch(true); }, "길이(m) — 비우면 그린 길이(신설 노선은 종단을 따라 잰 길이)");
-        if (p.Existing) Text("*Diameter", F(p.DiaMm), v => { Pe().DiaMm = Num(v); if (Num(v) is double d && d > 0) p.DiaMm = d; EpaMode.Touch(true); }, "관경(mm)");
-        else Ro("*Diameter", F(p.DiaMm) + "  (노선의 관)");
-        Text("*Roughness", F(p.Rough), v => { Pe().Rough = Num(v); if (Num(v) is double r && r > 0) p.Rough = r; EpaMode.Touch(true); }, "조도 — H-W 는 C · D-W 는 mm · C-M 은 n");
-        Text("Loss Coeff.", F(p.Loss), v => { Pe().Loss = Num(v); p.Loss = Num(v) ?? 0; EpaMode.Touch(false); }, "부손실 계수");
-        Choice("Initial Status", p.Status, new[] { "Open", "Closed", "CV" }, v => { Pe().Status = v; p.Status = v; EpaMode.Touch(false); });
-        Ro("Flow", po == null ? "#N/A" : F(po.Flow, "0.00")); Ro("Velocity", po == null ? "#N/A" : F(Math.Abs(po.Velocity), "0.00"));
-        Ro("Unit Headloss", po == null ? "#N/A" : F(p.Length > 0 ? Math.Abs(po.Headloss) / p.Length * 1000 : 0, "0.00"));
-    }
-
-    private void OptionProps(EpaMode.State s)
-    {
-        var h = s.P.Hydro;
-        Begin("Hydraulics Options");
-        void T() => EpaMode.Touch(false);
-        Choice("Flow Units", h.FlowUnits, HydroOptions.Units, v => { h.FlowUnits = v; T(); FillProps(); });
-        Choice("Headloss Formula", h.Headloss, new[] { "H-W", "D-W", "C-M" }, v => { h.Headloss = v; T(); });
-        Text("Specific Gravity", F(h.SpecificGravity, "0.###"), v => { h.SpecificGravity = Num(v) ?? 1; T(); });
-        Text("Relative Viscosity", F(h.Viscosity, "0.###"), v => { h.Viscosity = Num(v) ?? 1; T(); });
-        Text("Maximum Trials", h.Trials.ToString(CultureInfo.InvariantCulture), v => { h.Trials = (int)Math.Clamp(Num(v) ?? 40, 1, 10000); T(); });
-        Text("Accuracy", F(h.Accuracy, "0.#######"), v => { h.Accuracy = Math.Clamp(Num(v) ?? 0.001, 1e-8, 0.1); T(); });
-        Choice("If Unbalanced", h.Unbalanced, new[] { "Stop", "Continue" }, v => { h.Unbalanced = v; T(); });
-        Text("Demand Multiplier", F(h.DemandMultiplier, "0.###"), v => { h.DemandMultiplier = Math.Max(0, Num(v) ?? 1); T(); });
-        Text("Max. Head Error", F(h.HeadError, "0.#####"), v => { h.HeadError = Math.Max(0, Num(v) ?? 0); T(); });
-        Text("Max. Flow Change", F(h.FlowChange, "0.#####"), v => { h.FlowChange = Math.Max(0, Num(v) ?? 0); T(); });
-        Choice("Demand Model", h.DemandModel, new[] { "DDA", "PDA" }, v => { h.DemandModel = v; T(); });
-        Text("Minimum Pressure", F(h.MinPressure, "0.###"), v => { h.MinPressure = Num(v) ?? 0; T(); });
-        Text("Required Pressure", F(h.RequiredPressure, "0.###"), v => { h.RequiredPressure = Num(v) ?? 0.1; T(); });
-        Text("Pressure Exponent", F(h.PressureExponent, "0.###"), v => { h.PressureExponent = Num(v) ?? 0.5; T(); });
     }
 
     // ───────────────────────────────────────────────────────── 범례

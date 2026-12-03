@@ -24,6 +24,10 @@ namespace DH.Pipe.Civil;
 internal static class EpaMode
 {
     internal const string Group = "DHP_EPA", IdApp = "DH_EPA_ID", FlagKey = "EPAMODE", TabId = "DH_EPANET_TAB";
+    private const string PdKey = "EPAPD";
+    /// <summary>«CAD에 반영»으로 남긴 객체의 표식(확장 자료 앱 이름).</summary>
+    internal const string CadApp = "DH_EPA_CAD";
+    private const string LLabel = "DHP-EPA-Labels";
     private const string LLink = "DHP-EPA-Links", LNode = "DHP-EPA-Nodes", LCut = "DHP-EPA-Unconnected";
 
     /// <summary>한 도면의 모드 상태.</summary>
@@ -42,8 +46,17 @@ internal static class EpaMode
         public bool SaveDirty, DrawDirty;
         /// <summary>관에 안 붙은 절점(먼저 찍어 둔 절점)의 이름 → 자리.</summary>
         public Dictionary<string, P2> LooseIds = new();
+        /// <summary>★[JACK 1203 «배수지를 추가했는데 근처 점이 배수지로 바뀌고 찍은 곳엔 노드가»] 관에 아직 안 붙은 배수지(이름 → 공급 점).</summary>
+        public Dictionary<string, RawSource> LooseRes = new();
         /// <summary>절점 기호의 자리(이름표 → 자리 · 배수지인가) · 지금 그려진 반지름 · 그때의 화면 높이 — 확대 · 축소 뒤 기호 크기를 다시 맞출 때 쓴다.</summary>
         public Dictionary<string, (P2 At, bool Res)> NodeAt = new();
+        /// <summary>관의 자리(이름표 → 굽은 점들) — 마우스로 누른 자리의 관을 찾는다.</summary>
+        public List<(string Tag, List<P2> Pts)> LinkAt = new();
+        /// <summary>객체 자료(OD)에 적어 둔 값(이름표 → 칸 값) · 팝업에서 고쳐 OD 를 다시 적어야 할 객체.</summary>
+        public Dictionary<string, string[]> OdWritten = new();
+        public HashSet<string> OdTouch = new();
+        /// <summary>화면 배율을 따라 크기를 다시 맞출 것들(글 · 화살표 · 굵은 관) — (객체 · 종류 T/A/L · 기준 자리 · 값 둘).</summary>
+        public List<(ObjectId Id, char Kind, P2 At, double A, double B)> Scaled = new();
         public double NodeR, DrawnView;
     }
 
@@ -74,8 +87,17 @@ internal static class EpaMode
 
     internal static void Off(Document doc)
     {
-        if (_on.TryGetValue(doc, out var s)) { HydroOps.Save(doc.Database, s.P); _on.Remove(doc); }
+        if (_on.TryGetValue(doc, out var s)) { EpaOd.Pull(doc.Database, s); HydroOps.Save(doc.Database, s.P); _on.Remove(doc); }
         PipeStore.SetText(doc.Database, FlagKey, "");
+        // 점 모양을 켜기 전 값으로
+        try
+        {
+            var pd = PipeStore.GetText(doc.Database, PdKey).Split(',');
+            if (pd.Length == 2 && int.TryParse(pd[0], out int pm) && double.TryParse(pd[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double ps)) { doc.Database.Pdmode = pm; doc.Database.Pdsize = ps; }
+            PipeStore.SetText(doc.Database, PdKey, "");
+        }
+        catch { }
+        if (!PipeLog.Headless) EpaProps.Close();
         Sweep(doc.Database);
         if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
         if (!PipeLog.Headless) ShowUi(false);
@@ -112,11 +134,19 @@ internal static class EpaMode
         var db = doc.Database;
         // ★[JACK 1202 «원지반 때문인지 너무 느린데»] 어디가 느린지 재서 기록에 남긴다(노선 읽기 · 잇기 · 지반고 읽기 + 관망 만들기)
         var sw = System.Diagnostics.Stopwatch.StartNew();
+        // 객체 자료(OD)에서 고친 값이 있으면 먼저 받아들인다(모형의 객체가 아직 있을 때)
+        EpaOd.Pull(db, s);
+        long tPull = sw.ElapsedMilliseconds; sw.Restart();
         var stored = s.P.ToRaw();
         var routes = s.P.IncludeRoutes ? HydroOps.RoutePipes(db) : new List<RawPipe>();
         long tRoutes = sw.ElapsedMilliseconds; sw.Restart();
         s.Raw = NetRepair.Join(stored, routes, s.P.Options);
         long tJoin = sw.ElapsedMilliseconds; sw.Restart();
+        // 빈 자리에 먼저 찍어 둔 배수지(EPANET 처럼 관은 나중에 잇는다)는 «가장 가까운 절점»에 붙이지 않는다 — 제자리에 배수지로 선다
+        double reach = Math.Max(s.P.Options.Tol, 0.05);
+        var freeSrc = s.Raw.Sources.Where(q => s.P.Loose.Any(l => RawPipe.DistPublic(l, q.At) <= reach)
+            && !s.Raw.Pipes.Any(rp => rp.Pts.Count >= 2 && (RawPipe.DistPublic(rp.Pts[0], q.At) <= reach || RawPipe.DistPublic(rp.Pts[^1], q.At) <= reach))).ToList();
+        foreach (var f in freeSrc) s.Raw.Sources.Remove(f);
         using (var tr = db.TransactionManager.StartTransaction())
         {
             // 절점이 될 자리(관의 양 끝 · 먼저 찍어 둔 절점) — 지표면이 없는 자리는 서버 등고선에서(모자란 칸만 받는다)
@@ -128,16 +158,18 @@ internal static class EpaMode
             s.Built = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.Depth, s.P.Book);
             s.Built.Notes.AddRange(glNotes);
             // 관에 안 붙은 절점(먼저 찍어 둔 것) — 관이 붙으면 같은 자리라 같은 이름을 받는다
-            s.LooseIds.Clear();
+            s.LooseIds.Clear(); s.LooseRes.Clear();
             var used = new HashSet<string>(s.Built.Net.Nodes.Select(n => n.Id));
             foreach (var q in s.P.Loose)
             {
                 string id = "N" + s.P.Book.At(q, s.P.Options.Tol);
-                if (!used.Contains(id)) s.LooseIds[id] = q;
+                if (used.Contains(id)) continue;
+                s.LooseIds[id] = q;
+                if (freeSrc.FirstOrDefault(f => RawPipe.DistPublic(f.At, q) <= reach) is { } fs) s.LooseRes[id] = fs;
             }
             tr.Commit();
         }
-        PipeLog.Line($"[EPANET] 관망 다시 만듦 — 노선 읽기 {tRoutes} ms · 잇기 {tJoin} ms · 지반고 + 관망 {sw.ElapsedMilliseconds} ms · 절점 {s.Built.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}");
+        PipeLog.Line($"[EPANET] 관망 다시 만듦 — OD 읽기 {tPull} ms · 노선 읽기 {tRoutes} ms · 잇기 {tJoin} ms · 지반고 + 관망 {sw.ElapsedMilliseconds} ms · 절점 {s.Built.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}");
         s.Built.Net.Options = s.P.Hydro;
         s.Lost = s.P.Edits.Apply(s.Built.Net);
         s.Res = null;
@@ -216,8 +248,25 @@ internal static class EpaMode
         // ★[JACK 1202 «확대 · 축소해도 노드 크기가 그대로 유지되어야»] 기호 크기 = 지금 화면 높이의 일정 비율(EPANET 의 Node Size 3 쯤).
         //   화면 배율이 바뀌면 한가할 때 다시 맞춘다(OnIdle → ResizeNodes). 화면 없는 Civil 에서는 관망 크기에 맞춘다
         double view = ViewSize();
-        double r = view > 0 ? view * NodeRatio : Math.Clamp(diag / 700, 0.15, 12);
-        s.NodeR = r; s.DrawnView = view; s.NodeAt.Clear();
+        var mo = s.P.Map;
+        double r = (view > 0 ? view * NodeRatio : Math.Clamp(diag / 700, 0.15, 12)) * NodeScale(mo);
+        double basis = view > 0 ? view : r / NodeRatio;       // 글 · 화살표 · 관 굵기의 기준(화면 높이)
+        double lw = LinkWidth(mo, basis), th = TextHeight(mo, basis), ah = ArrowLen(mo, basis);
+        ObjectId lt = CivilUtil.EnsureLayer(db, tr, LLabel, 7);
+        s.NodeR = r; s.DrawnView = view; s.NodeAt.Clear(); s.LinkAt.Clear(); s.Scaled.Clear();
+        void Extra(Entity e, char kind, P2 at, double a, double b, short color = 256)
+        {
+            e.LayerId = lt; e.ColorIndex = color;
+            var id = ms.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true);
+            ids.Add(id);
+            s.Scaled.Add((id, kind, at, a, b));
+        }
+        void Label(string text, P2 at, double ox, double oy)
+        {
+            var t = new DBText { TextString = text };
+            ShapeText(t, at, ox, oy, r, th);
+            Extra(t, 'T', at, ox, oy);
+        }
         var net = s.Built?.Net;
         // 관
         var pipeOfRaw = new Dictionary<int, HydroPipe>();
@@ -232,20 +281,40 @@ internal static class EpaMode
             if (pipeOfRaw.TryGetValue(i, out var hp))
             {
                 short c = 256;
-                if (s.P.LinkView != "No View" && LinkValue(s, hp, s.P.LinkView) is double v) c = ColorOf(v, lbr);
+                double? lv = s.P.LinkView != "No View" ? LinkValue(s, hp, s.P.LinkView) : null;
+                if (lv is double v) c = ColorOf(v, lbr);
+                if (lw > 0) pl.ConstantWidth = lw;
                 Put(pl, ll, c, "L:" + hp.Id);
+                s.LinkAt.Add(("L:" + hp.Id, p.Pts));
+                if (lw > 0) s.Scaled.Add((s.Ent["L:" + hp.Id], 'L', p.Pts[0], 0, 0));
+                // 이름 · 값 · 흐름 화살표(관의 가운데)
+                if (mo.LinkIds || mo.LinkValues || mo.Arrows != "None")
+                {
+                    var (mid, ang) = MidOf(p.Pts);
+                    if (mo.LinkIds) Label(hp.Id, mid, 0, 0.5);
+                    if (mo.LinkValues && lv is double lvv) Label(lvv.ToString("0.00", CultureInfo.InvariantCulture), mid, 0, -1.4);
+                    if (mo.Arrows != "None" && s.Res != null && s.Res.Ok && s.Res.Pipes.TryGetValue(hp.Id, out var fo) && Math.Abs(fo.Flow) > 1e-9)
+                    {
+                        double dir = fo.Flow < 0 ? ang + Math.PI : ang;
+                        var ar = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                        ar.AddVertexAt(0, Point2d.Origin, 0, 0, 0); ar.AddVertexAt(1, Point2d.Origin, 0, 0, 0);
+                        ShapeArrow(ar, mid, dir, ah);
+                        Extra(ar, 'A', mid, dir, 0, c);
+                    }
+                }
             }
             else Put(pl, lc, 256, "X:P" + (p.Uid.Length > 0 ? p.Uid : (i + 1).ToString(CultureInfo.InvariantCulture)));     // 공급 점과 안 이어져 해석에서 빠진 관
         }
         // 절점: 속이 찬 동그라미(폭이 있는 닫힌 폴리선) · 배수지: 속이 찬 네모
-        Entity Dot(double x, double y, double rad)
+        // ★[JACK 1203 «절점이 폴리선으로 작성되는데 그냥 점 형태로»] 절점 = 점 객체(Point). 보이는 모양은 도면의 점 모양(PDMODE · PDSIZE)을 따른다
+        //   → 모드를 켠 동안만 «동그라미 + 점 · 화면에 맞춘 크기»로 두고, 끌 때 원래 값으로 되돌린다. 배수지는 네모(폴리선) 그대로.
+        try
         {
-            var d = new Autodesk.AutoCAD.DatabaseServices.Polyline();
-            d.AddVertexAt(0, new Point2d(x - rad / 2, y), 1, rad, rad);
-            d.AddVertexAt(1, new Point2d(x + rad / 2, y), 1, rad, rad);
-            d.Closed = true;
-            return d;
+            if (PipeStore.GetText(db, PdKey).Length == 0) PipeStore.SetText(db, PdKey, db.Pdmode.ToString(CultureInfo.InvariantCulture) + "," + db.Pdsize.ToString("R", CultureInfo.InvariantCulture));
+            db.Pdmode = 32; db.Pdsize = 2 * r;
         }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 점 모양 — " + ex.Message); }
+        Entity Dot(double x, double y, double rad) => new DBPoint(new Point3d(x, y, 0));
         var nbr = s.P.LegendOf(true, s.P.NodeView);
         if (net != null)
             foreach (var n in net.Nodes)
@@ -261,15 +330,73 @@ internal static class EpaMode
                 }
                 else Put(Dot(n.X, n.Y, r), ln, c, "N:" + n.Id);
                 s.NodeAt["N:" + n.Id] = (new P2(n.X, n.Y), n.Kind == HydroNodeKind.Reservoir);
+                if (mo.NodeIds) Label(n.Id, new P2(n.X, n.Y), 1.5, 0.4);
+                if (mo.NodeValues && s.P.NodeView != "No View" && NodeValue(s, n, s.P.NodeView) is double nv) Label(nv.ToString("0.00", CultureInfo.InvariantCulture), new P2(n.X, n.Y), 1.5, -1.3);
             }
-        foreach (var (id, q) in s.LooseIds) { Put(Dot(q.X, q.Y, r), ln, 8, "N:" + id); s.NodeAt["N:" + id] = (q, false); }
+        foreach (var (id, q) in s.LooseIds)
+        {
+            bool isRes = s.LooseRes.ContainsKey(id);
+            if (isRes)
+            {
+                var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                box.AddVertexAt(0, new Point2d(q.X - 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
+                box.AddVertexAt(1, new Point2d(q.X + 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
+                Put(box, ln, 8, "N:" + id);
+            }
+            else Put(Dot(q.X, q.Y, r), ln, 8, "N:" + id);
+            s.NodeAt["N:" + id] = (q, isRes);
+        }
         CivilUtil.MakeGroup(db, tr, Group, ids, "DH 관로 — EPANET 모드");
+        // 객체 자료(OD) 표 «EPANET» — 객체마다 지금 값을 적는다(기존 OD 는 그대로)
+        var swOd = System.Diagnostics.Stopwatch.StartNew();
+        s.OdWritten.Clear(); s.OdTouch.Clear();
+        int odN = EpaOd.Write(db, tr, s);
+        long tOd = swOd.ElapsedMilliseconds;
         tr.Commit();
+        PipeLog.Line($"[EPANET] 객체 자료(OD) {odN}개 적음 — {tOd} ms");
         PipeLog.Line($"[EPANET] 모형에 그림 — 객체 {ids.Count} · {swDraw.ElapsedMilliseconds} ms");
         if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
     }
 
     private const double NodeRatio = 0.0042;
+    // Map Options 의 크기 → 도면 길이(화면 높이에 비례 — EPANET 의 처음 값: Node Size 3 · Link Size 1 · Font 7 · Arrow 5)
+    private static double NodeScale(EpaMapOptions o) => Math.Clamp(o.NodeSize, 1, 9) / 3.0;
+    private static double LinkWidth(EpaMapOptions o, double view) => o.LinkSize <= 1 ? 0 : view * 0.0007 * (Math.Clamp(o.LinkSize, 1, 9) - 1);
+    private static double TextHeight(EpaMapOptions o, double view) => view * 0.0013 * Math.Clamp(o.FontSize, 4, 20);
+    private static double ArrowLen(EpaMapOptions o, double view) => view * 0.0014 * Math.Clamp(o.ArrowSize, 1, 9);
+
+    private static void ShapeText(DBText t, P2 at, double ox, double oy, double r, double h)
+    {
+        t.Height = Math.Max(h, 1e-6);
+        t.Position = new Point3d(at.X + ox * r, at.Y + oy * h, 0);
+    }
+
+    private static void ShapeArrow(Autodesk.AutoCAD.DatabaseServices.Polyline pl, P2 at, double dir, double len)
+    {
+        double cx = Math.Cos(dir) * len, cy = Math.Sin(dir) * len;
+        pl.SetPointAt(0, new Point2d(at.X - cx, at.Y - cy)); pl.SetPointAt(1, new Point2d(at.X + cx, at.Y + cy));
+        pl.SetStartWidthAt(0, len * 1.3); pl.SetEndWidthAt(0, 0);
+    }
+
+    /// <summary>굽은 선의 가운데 점과 그 자리의 방향(rad).</summary>
+    private static (P2 At, double Ang) MidOf(List<P2> pts)
+    {
+        double total = 0;
+        for (int k = 0; k + 1 < pts.Count; k++) total += RawPipe.DistPublic(pts[k], pts[k + 1]);
+        double want = total / 2, run = 0;
+        for (int k = 0; k + 1 < pts.Count; k++)
+        {
+            double d = RawPipe.DistPublic(pts[k], pts[k + 1]);
+            if (run + d >= want && d > 1e-9)
+            {
+                double t = (want - run) / d;
+                return (new P2(pts[k].X + (pts[k + 1].X - pts[k].X) * t, pts[k].Y + (pts[k + 1].Y - pts[k].Y) * t), Math.Atan2(pts[k + 1].Y - pts[k].Y, pts[k + 1].X - pts[k].X));
+            }
+            run += d;
+        }
+        return (pts[0], 0);
+    }
+
 
     private static double ViewSize()
     {
@@ -286,20 +413,33 @@ internal static class EpaMode
         if (view <= 0 || s.DrawnView <= 0 || s.NodeAt.Count == 0) return;
         double k = view / s.DrawnView;
         if (k < 1.12 && k > 0.89) return;
-        double r = view * NodeRatio;
+        var mo = s.P.Map;
+        double r = view * NodeRatio * NodeScale(mo);
+        double lw = LinkWidth(mo, view), th = TextHeight(mo, view), ah = ArrowLen(mo, view);
         var db = doc.Database;
         bool undoOff = false;
         try { db.DisableUndoRecording(true); undoOff = true; } catch { }
         try
         {
+            db.Pdsize = 2 * r;
             using var tr = db.TransactionManager.StartTransaction();
             foreach (var (tag, (at, res)) in s.NodeAt)
             {
                 if (!s.Ent.TryGetValue(tag, out var id) || id.IsNull || id.IsErased) continue;
-                if (tr.GetObject(id, OpenMode.ForWrite, false, true) is not Autodesk.AutoCAD.DatabaseServices.Polyline pl || pl.NumberOfVertices != 2) continue;
+                var obj = tr.GetObject(id, OpenMode.ForWrite, false, true);
+                if (obj is DBPoint dp) { dp.RecordGraphicsModified(true); continue; }      // 점은 도면의 점 크기(PDSIZE)를 따른다 — 다시 그리게만 한다
+                if (obj is not Autodesk.AutoCAD.DatabaseServices.Polyline pl || pl.NumberOfVertices != 2) continue;
                 double half = res ? 2.2 * r : r / 2, w = res ? 2.6 * r : r;
                 pl.SetPointAt(0, new Point2d(at.X - half, at.Y)); pl.SetPointAt(1, new Point2d(at.X + half, at.Y));
                 pl.SetStartWidthAt(0, w); pl.SetEndWidthAt(0, w); pl.SetStartWidthAt(1, w); pl.SetEndWidthAt(1, w);
+            }
+            foreach (var (id, kind, at, a, b) in s.Scaled)
+            {
+                if (id.IsNull || id.IsErased) continue;
+                var obj = tr.GetObject(id, OpenMode.ForWrite, false, true);
+                if (kind == 'T' && obj is DBText t) ShapeText(t, at, a, b, r, th);
+                else if (kind == 'A' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline ap) ShapeArrow(ap, at, a, ah);
+                else if (kind == 'L' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline lp) lp.ConstantWidth = lw;
             }
             tr.Commit();
             s.NodeR = r; s.DrawnView = view;
@@ -453,19 +593,29 @@ internal static class EpaMode
     private static Cmd Soon(string what) => new("DHEPASOON", new() { ["what"] = what });
 
     /// <summary>EPANET 의 메뉴 하나(File · Edit …) — 누르면 아래로 펼쳐지는 목록. 항목 이름이 null 이면 구분선.</summary>
-    private static RibbonSplitButton Menu(string title, params (string? Text, ICommand? Run)[] items)
+    private static RibbonButton Menu(string title, params (string? Text, ICommand? Run)[] items)
     {
-        var m = new RibbonSplitButton
+        // ★[JACK 1203 «위에 File 쪽 부분은 눌러도 팝업이 뜨는 게 하나도 없어»] 리본의 펼침 단추가 줄 묶음 안에서 안 펼쳐졌다 → 누르면 우리 메뉴를 마우스 자리에 띄운다
+        var list = items.Select(q => (q.Text, q.Run == null ? (Action?)null : () => q.Run.Execute(q.Text))).ToList();
+        return new RibbonButton
         {
-            Text = title, ShowText = true, ShowImage = false, IsSplit = false, Size = RibbonItemSize.Standard,
-            IsSynchronizedWithCurrentItem = false, ListStyle = RibbonSplitButtonListStyle.List,
+            Text = title, ShowText = true, ShowImage = false, Size = RibbonItemSize.Standard,
+            CommandHandler = new Pop(list), CommandParameter = title,
         };
-        foreach (var (text, run) in items)
-        {
-            if (text == null) { m.Items.Add(new RibbonSeparator()); continue; }
-            m.Items.Add(new RibbonButton { Text = text, ShowText = true, ShowImage = false, CommandHandler = run, CommandParameter = text });
-        }
-        return m;
+    }
+
+    private sealed class Act(Action run) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter) { try { run(); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 메뉴 — " + ex.Message); } }
+    }
+
+    private sealed class Pop(List<(string? Text, Action? Run)> items) : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter) => EpaMenu.Show(items);
     }
 
     private static RibbonLabel? _spacer;
@@ -547,7 +697,7 @@ internal static class EpaMode
             ("Legends", Soon("Legends — 브라우저의 Map 탭에서 구간을 고침")),
             ("Toolbars", Soon("Toolbars — 이 탭이 도구줄")),
             (null, null),
-            ("Options...", Soon("Map Options — 4단계에서(기호 크기 · 글씨 · 화살표)"))));
+            ("Options...", new Act(EpaMapOptionsWindow.ShowIt))));
         rows.Items.Add(Menu("Project",
             ("Summary...", C("DHEPAINFO", new() { ["what"] = "summary" })),
             ("Defaults...", Soon("Defaults — 3단계에서(이름 머리글 · 처음 값)")),
@@ -614,6 +764,7 @@ internal static class EpaMode
         // 우리가 더한 것 — EPANET 부분과 섞지 않고 따로
         Panel("DH 관로",
             Btn("다시 읽기", "지금의 노선 · 종단 · 저장된 관망으로 관망도를 다시 만듦", "pick", "DHEPAREFRESH"),
+            Btn("CAD에\n반영","고른 관 · 절점 · 배수지를 보통의 캐드 객체로 남김(모드를 꺼도 남음) — 객체 자료(OD) 표 «EPANET»에 넣은 값 + 해석 결과", "pick", "DHEPATOCAD"),
             Btn("INP 생성", "지금 관망을 EPANET 입력 파일(.inp)로 내보냄 — EPANET 에서 그대로 열림", "sheet", "DHEPAINP"),
             Btn("EPANET\n모드 끄기", "탭 · 브라우저 · 모형의 관망 객체를 모두 없앰(자료는 도면에 남음)", "del", "DHEPANET"));
         if (!_sizeHooked)
@@ -646,9 +797,10 @@ internal static class EpaMode
     }
 
     /// <summary>애드인이 올라올 때 부른다 — 모드를 켠 채 저장한 도면을 열면 이어 간다.</summary>
-    internal static void Init() => Hook();
+    internal static void Init() { Hook(); EpaInput.Hook(); }
 
     private static Document? _shownFor;
+    private static string _lastPicked = "";
 
     private static void OnIdle(object? sender, EventArgs e)
     {
@@ -690,10 +842,20 @@ internal static class EpaMode
                     if (s.DrawDirty) Draw(doc, s);
                 }
             }
+            // 팝업에서 고친 객체: OD 도 같은 값으로
+            if (!s.DrawDirty && s.OdTouch.Count > 0)
+                using (doc.LockDocument())
+                using (var trO = doc.Database.TransactionManager.StartTransaction())
+                {
+                    var touched = s.OdTouch.ToList(); s.OdTouch.Clear();
+                    EpaOd.Write(doc.Database, trO, s, touched);
+                    trO.Commit();
+                }
             if (_selDirty)
             {
                 _selDirty = false;
                 var r = doc.Editor.SelectImplied();
+                string picked = "";
                 if (r.Status == PromptStatus.OK && r.Value != null && r.Value.Count >= 1)
                 {
                     using var tr = doc.Database.TransactionManager.StartOpenCloseTransaction();
@@ -704,10 +866,22 @@ internal static class EpaMode
                         if (xd == null) continue;
                         string tag = "";
                         foreach (TypedValue tv in xd) if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t) tag = t;
-                        if (tag.Length > 2) { _browser?.SelectTag(tag); break; }
+                        if (tag.Length > 2) { picked = tag; _browser?.SelectTag(tag); break; }
                     }
                     tr.Commit();
                 }
+                // 앞에 골랐던 객체의 OD 를 고쳤을 수 있다 → 받아들인다(지금 고른 것이 풀리지 않게 전체 다시 그리기는 아무것도 안 골랐을 때만)
+                if (_lastPicked.Length > 0 && _lastPicked != picked)
+                {
+                    string prev = _lastPicked;
+                    using (doc.LockDocument())
+                        if (EpaOd.Pull(doc.Database, s, new[] { prev }) > 0)
+                        {
+                            if (picked.Length > 0) { s.DrawDirty = false; s.OdTouch.Add(prev); }
+                            _browser?.Reload(); EpaProps.Refresh();
+                        }
+                }
+                _lastPicked = picked;
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 한가할 때 일 — " + ex.Message); }
@@ -742,7 +916,7 @@ internal static class EpaMode
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체로 가기 — " + ex.Message); }
     }
 
-    internal static void ReloadBrowser() { if (!PipeLog.Headless) _browser?.Reload(); }
-    internal static void ShowOptions() => _browser?.SelectTag("O:Hydraulics");
+    internal static void ReloadBrowser() { if (!PipeLog.Headless) { _browser?.Reload(); EpaProps.Refresh(); } }
+    internal static void ShowOptions() { _browser?.SelectTag("O:Hydraulics"); EpaProps.Show("O:Hydraulics"); }
     internal static void SelectInBrowser(string tag) { if (!PipeLog.Headless) _browser?.SelectTag(tag); }
 }

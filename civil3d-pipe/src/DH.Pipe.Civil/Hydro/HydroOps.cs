@@ -13,6 +13,20 @@ using CivilDb = Autodesk.Civil.DatabaseServices;
 
 namespace DH.Pipe.Civil;
 
+/// <summary>★[JACK 1203 «옵션에서 노드 크기 줄이고 키우고 노드 값 띄우는 것»] EPANET 의 Map Options — 처음 값은 EPANET 과 같다.</summary>
+internal sealed class EpaMapOptions
+{
+    public int NodeSize { get; set; } = 3;          // 1 ~ 9
+    public int LinkSize { get; set; } = 1;          // 1 ~ 9
+    public bool NodeIds { get; set; }
+    public bool NodeValues { get; set; }
+    public bool LinkIds { get; set; }
+    public bool LinkValues { get; set; }
+    public int FontSize { get; set; } = 7;          // 4 ~ 20
+    public string Arrows { get; set; } = "None";    // None · Filled
+    public int ArrowSize { get; set; } = 5;         // 1 ~ 9
+}
+
 /// <summary>도면에 저장하는 관망해석 자료 한 벌(불러온 관 · 계량기 · 도로 · 공급 점 + 설정).</summary>
 internal sealed class HydroProject
 {
@@ -24,6 +38,8 @@ internal sealed class HydroProject
     public HydroCriteria Criteria { get; set; } = new();
     /// <summary>불러온 묶음(«불러온 목록») · EPANET 옵션.</summary>
     public List<HydroLayer> Layers { get; set; } = new();
+    /// <summary>EPANET 의 Map Options(절점 크기 · 관 굵기 · 이름 / 값 표시 · 흐름 화살표).</summary>
+    public EpaMapOptions Map { get; set; } = new();
     public HydroOptions Hydro { get; set; } = new();
     /// <summary>신설 노선(이 도면의 DH 관로 노선)도 관망에 넣는다.</summary>
     public bool IncludeRoutes { get; set; } = true;

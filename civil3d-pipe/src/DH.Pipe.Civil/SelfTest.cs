@@ -1217,6 +1217,38 @@ public sealed class SelfTest
             finally { HydroOps._glFillForTest = null; HydroOps.ClearField(db); }
         });
 
+        // 빈 자리에 찍은 배수지 · 절점 = 점 객체 · 객체 자료(OD) 표 «EPANET» 양방향
+        Step("⑰ 배수지 제자리 · 점 객체 · OD", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            EpaMode.On(doc);
+            var st = EpaMode.Of(doc)!;
+            st.P.Pipes.Clear(); st.P.Meters.Clear(); st.P.Sources.Clear(); st.P.Loose.Clear(); st.P.Edits = new(); st.P.IncludeRoutes = false;
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(2000, 2000), Q(2100, 2000) }, DiaMm = 200, Rough = 100 });
+            st.P.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(2000, 2000), Head = 40, Label = "R1" });
+            // 관에서 30 m 떨어진 빈 자리에 배수지를 먼저 찍는다
+            st.P.Loose.Add(Q(2100, 2030));
+            st.P.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(2100, 2030), Head = 55, Label = "R2" });
+            EpaMode.Rebuild(doc, st); EpaMode.Draw(doc, st);
+            var near = st.Built!.Net.Nodes.Single(n => Math.Abs(n.X - 2100) < 1e-6);
+            Check("⑰ 빈 자리의 배수지는 제자리에(가까운 절점을 배수지로 안 바꿈)", st.LooseRes.Count == 1 && near.Kind == DH.Pipe.Core.Hydro.HydroNodeKind.Junction && st.NodeAt.Count(q => q.Value.Res) == 2,
+                $"따로 선 배수지 {st.LooseRes.Count} · 가까운 절점 {near.Kind} · 배수지 기호 {st.NodeAt.Count(q => q.Value.Res)}");
+            bool point;
+            using (var trP = db.TransactionManager.StartTransaction()) { point = trP.GetObject(st.Ent["N:" + near.Id], OpenMode.ForRead) is DBPoint; trP.Commit(); }
+            Check("⑰ 절점 = 점 객체", point, "");
+            // OD: 그릴 때 적고 → OD 쪽 값이 다르면 받아들인다(적어 둔 값을 일부러 바꿔 «OD 에서 고친 것»처럼)
+            string ltag = st.Ent.Keys.First(k => k.StartsWith("L:", StringComparison.Ordinal));
+            bool wrote = st.OdWritten.ContainsKey(ltag) && st.OdWritten[ltag][13] == "200";
+            if (wrote) st.OdWritten[ltag][14] = "77";
+            int got = wrote ? EpaOd.Pull(db, st) : -1;
+            double? rough = st.P.Edits.Pipes.TryGetValue(ltag[2..], out var pe) ? pe.Rough : null;
+            // 화면 없는 Civil 에는 지도 프로젝트가 없어 OD 를 못 쓴다 → 그때는 판정하지 않는다(통과로 세지 않음 — 실제 Civil 에서 확인할 것)
+            if (EpaOd.Unavailable) PipeLog.Line("[자가 시험] ⑰ 객체 자료(OD) — 이 환경에는 지도 부품이 없어 판정 안 함");
+            else Check("⑰ 객체 자료(OD) 표 «EPANET» — 적기 · 고친 값 받아들이기", wrote && got == 1 && rough == 100, $"적음 {st.OdWritten.Count}개 · 받아들인 칸 {got} · 조도 {rough}");
+            st.P.Pipes.Clear(); st.P.Sources.Clear(); st.P.Loose.Clear(); st.P.Edits = new();
+            EpaMode.Off(doc);
+        });
+
         Finish(dir);
     }
 

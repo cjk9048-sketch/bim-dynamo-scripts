@@ -50,6 +50,24 @@ public sealed partial class PipeCommands
         Say($"관망 다시 읽음 — 절점 {s.Built!.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}" + (s.Built.Notes.Count > 0 ? " · " + string.Join(" · ", s.Built.Notes) : ""));
     });
 
+    /// <summary>EPANET 의 Reverse — 관의 방향(시작 · 끝 절점)을 뒤집는다. 신설 노선의 관은 노선의 방향을 따른다(여기서 못 뒤집음).</summary>
+    [CommandMethod("DH_PIPE", "DHEPAREVERSE", CommandFlags.Modal)]
+    public void EpaReverse() => Run("EPANET Reverse", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        string tag = Arg("tag") ?? "";
+        if (!tag.StartsWith("L:P", StringComparison.Ordinal)) { Say("관을 고를 것"); return; }
+        string uid = tag[3..];
+        int cut = uid.IndexOf('_'); if (cut > 0) uid = uid[..cut];
+        var rp = s.P.Pipes.FirstOrDefault(q => q.Uid == uid);
+        if (rp == null) { Say("신설 노선의 관 — 노선의 방향을 따름"); return; }
+        rp.Pts.Reverse();
+        (rp.ZFrom, rp.ZTo) = (rp.ZTo, rp.ZFrom);
+        HydroOps.Save(doc.Database, s.P);
+        EpaAgain(doc, s);
+        Say("관 " + tag[2..] + " 방향 뒤집음");
+    });
+
     [CommandMethod("DH_PIPE", "DHEPARUN", CommandFlags.Modal)]
     public void EpaRun() => Run("EPANET Run", doc =>
     {
@@ -239,6 +257,78 @@ public sealed partial class PipeCommands
         Say(n == 0 ? "넣은 것 없음" : $"{(kind == "J" ? "Junction" : kind == "R" ? "Reservoir" : "Pipe")} {n}개 넣음");
     });
 
+    /// <summary>
+    /// ★[JACK 1203 «EPANET 모드에서 CAD에 반영 단추 — 고른 관로 · 절점 · 배수지만 캐드로 보냄 · 속성 OD 에 EPANET 에서 수행했던 속성이 다 ·
+    ///   나중에 이걸로 종단 기능에서 수리종단도»] 고른 EPANET 객체를 보통의 캐드 객체로 남긴다(모드를 꺼도 남는다).
+    /// 관 = 폴리선(레이어 EPANET-Pipes) · 절점 = 점(EPANET-Junctions · 점의 Z = 표고) · 배수지 = 점(EPANET-Reservoirs · Z = 수두).
+    /// 객체마다 객체 자료(OD) 표 «EPANET» 한 줄(넣은 값 + 해석 결과). 같은 이름을 다시 보내면 앞 것을 갈아 끼운다.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPATOCAD", CommandFlags.Modal | CommandFlags.UsePickSet)]
+    public void EpaToCad() => Run("EPANET → CAD", doc =>
+    {
+        if (Epa(doc) is not { } s || s.Built == null) return;
+        var db = doc.Database;
+        var r = doc.Editor.SelectImplied();
+        if (r.Status != PromptStatus.OK) r = doc.Editor.GetSelection(new PromptSelectionOptions { MessageForAdding = "\nCAD 에 반영할 관망 객체 고르기: " });
+        if (r.Status != PromptStatus.OK) return;
+        var tags = new List<string>();
+        using var tr = db.TransactionManager.StartTransaction();
+        foreach (ObjectId id in r.Value.GetObjectIds())
+        {
+            if (tr.GetObject(id, OpenMode.ForRead) is not Entity ent) continue;
+            using var xd = ent.GetXDataForApplication(EpaMode.IdApp);
+            if (xd == null) continue;
+            foreach (TypedValue tv in xd) if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && !t.StartsWith("X:", StringComparison.Ordinal)) tags.Add(t);
+        }
+        tags = tags.Distinct().ToList();
+        if (tags.Count == 0) { tr.Commit(); Say("고른 것 가운데 관망 객체 없음"); return; }
+        // 앞서 보낸 같은 이름의 객체(표식 DH_EPA_CAD)는 갈아 끼운다
+        var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
+        if (!rat.Has(EpaMode.CadApp)) { rat.UpgradeOpen(); var rec = new RegAppTableRecord { Name = EpaMode.CadApp }; rat.Add(rec); tr.AddNewlyCreatedDBObject(rec, true); }
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+        var want = new HashSet<string>(tags);
+        int replaced = 0;
+        foreach (ObjectId id in ms)
+        {
+            if (id.IsErased || tr.GetObject(id, OpenMode.ForRead) is not Entity old) continue;
+            using var xd = old.GetXDataForApplication(EpaMode.CadApp);
+            if (xd == null) continue;
+            foreach (TypedValue tv in xd)
+                if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && want.Contains(t)) { old.UpgradeOpen(); old.Erase(); replaced++; break; }
+        }
+        ObjectId lp = CivilUtil.EnsureLayer(db, tr, "EPANET-Pipes", 4), lj = CivilUtil.EnsureLayer(db, tr, "EPANET-Junctions", 2), lr = CivilUtil.EnsureLayer(db, tr, "EPANET-Reservoirs", 5);
+        int nPipe = 0, nNode = 0, nRes = 0, od = 0;
+        foreach (string tag in tags)
+        {
+            var vals = EpaOd.Values(s, tag);
+            if (vals == null) continue;
+            Entity? e = null;
+            if (tag.StartsWith("L:", StringComparison.Ordinal))
+            {
+                var pts = s.LinkAt.FirstOrDefault(q => q.Tag == tag).Pts;
+                if (pts == null || pts.Count < 2) continue;
+                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                for (int k = 0; k < pts.Count; k++) pl.AddVertexAt(k, new Autodesk.AutoCAD.Geometry.Point2d(pts[k].X, pts[k].Y), 0, 0, 0);
+                pl.LayerId = lp; e = pl; nPipe++;
+            }
+            else if (s.NodeAt.TryGetValue(tag, out var na))
+            {
+                var n = s.Built.Net.Node(tag[2..]);
+                double z = na.Res ? (n?.Head ?? 0) : (n?.Elev ?? 0);
+                e = new DBPoint(new Autodesk.AutoCAD.Geometry.Point3d(na.At.X, na.At.Y, z)) { LayerId = na.Res ? lr : lj };
+                if (na.Res) nRes++; else nNode++;
+            }
+            if (e == null) continue;
+            ms.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true);
+            using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, EpaMode.CadApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
+            if (EpaOd.WriteTo(db, e, vals)) od++;
+        }
+        tr.Commit();
+        bool solved = s.Res != null && s.Res.Ok;
+        Say($"CAD 에 반영 — 관 {nPipe} · 절점 {nNode} · 배수지 {nRes}" + (replaced > 0 ? $" · 갈아 끼움 {replaced}" : "") + (od < nPipe + nNode + nRes ? " · 객체 자료(OD) 못 적음" : " · OD «EPANET»")
+            + (solved ? "" : " · 해석 결과 없음(Run 뒤에 다시 보내면 결과도 들어감)"));
+    });
+
     [CommandMethod("DH_PIPE", "DHEPADEL", CommandFlags.Modal | CommandFlags.UsePickSet)]
     public void EpaDelete() => Run("EPANET Delete", doc =>
     {
@@ -268,7 +358,7 @@ public sealed partial class PipeCommands
             if (tag.StartsWith("N:", StringComparison.Ordinal))
             {
                 var node = s.Built?.Net.Node(id);
-                if (node == null && s.LooseIds.TryGetValue(id, out var lq)) { s.P.Loose.RemoveAll(q => RawPipe.DistPublic(q, lq) <= s.P.Options.Tol); s.P.Edits.Nodes.Remove(id); done++; }
+                if (node == null && s.LooseIds.TryGetValue(id, out var lq)) { s.P.Loose.RemoveAll(q => RawPipe.DistPublic(q, lq) <= s.P.Options.Tol); if (s.LooseRes.TryGetValue(id, out var fr)) s.P.Sources.Remove(fr); s.P.Edits.Nodes.Remove(id); done++; }
                 else if (node?.Kind == HydroNodeKind.Reservoir)
                 {
                     var src = s.P.Sources.OrderBy(q => RawPipe.DistPublic(q.At, new P2(node.X, node.Y))).FirstOrDefault();

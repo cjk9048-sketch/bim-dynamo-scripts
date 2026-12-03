@@ -1,0 +1,237 @@
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.Geometry;
+using DH.Pipe.Core.Geom;
+using DH.Pipe.Core.Hydro;
+using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
+
+namespace DH.Pipe.Civil;
+
+/// <summary>
+/// ★[JACK 1203 «절점과 관로를 더블클릭하면 EPANET처럼 팝업» · 스샷 «팝업으로 떠야 할 창이 도킹 창 밑에 떠서 불편»]
+/// EPANET 의 Property Editor — 따로 떠 있는 작은 창 하나(제목 = «Junction 12»). 다른 객체를 고르면 그 창의 내용이 바뀐다.
+/// </summary>
+internal static class EpaProps
+{
+    private static Window? _w;
+    private static EpaPropGrid? _pg;
+
+    private static void Ensure()
+    {
+        if (_w != null) return;
+        _pg = new EpaPropGrid();
+        _pg.Grid.Margin = new Thickness(0);
+        _w = new Window
+        {
+            Title = "Property Editor", Width = 270, SizeToContent = SizeToContent.Height, MaxHeight = 640, MinWidth = 200,
+            WindowStyle = WindowStyle.ToolWindow, ResizeMode = ResizeMode.CanResize, ShowInTaskbar = false, FontSize = 12,
+            Background = new SolidColorBrush(Color.FromRgb(0xF0, 0xF0, 0xF0)), WindowStartupLocation = WindowStartupLocation.Manual,
+            Content = new ScrollViewer { Content = _pg.Grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
+        };
+        // 닫기 = 숨기기(자리 · 크기를 기억한다)
+        _w.Closing += (_, e) => { e.Cancel = true; _w.Hide(); };
+        _w.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { _w.Hide(); e.Handled = true; } };
+        // 처음 자리 = 마우스 곁
+        try
+        {
+            if (GetCursorPos(out var p))
+            {
+                double k = 96.0 / Math.Max(96, GetDpiForSystem());
+                _w.Left = Math.Max(0, p.X * k + 24); _w.Top = Math.Max(0, p.Y * k - 60);
+            }
+        }
+        catch { }
+    }
+
+    private static bool Fill(string tag)
+    {
+        if (_w == null || _pg == null) return false;
+        _pg.Fill(tag);
+        if (_pg.Title.Text.Length == 0) return false;
+        _w.Title = _pg.Title.Text;
+        return true;
+    }
+
+    /// <summary>이 객체의 속성 창을 띄운다(이미 떠 있으면 내용만 바꾼다).</summary>
+    internal static void Show(string tag)
+    {
+        if (PipeLog.Headless || string.IsNullOrEmpty(tag) || tag.StartsWith("X:", StringComparison.Ordinal)) return;
+        try
+        {
+            Ensure();
+            if (!Fill(tag)) { _w!.Hide(); return; }
+            if (!_w!.IsVisible) AcadApp.ShowModelessWindow(_w);
+            _w.Activate();
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 속성 창 — " + ex.Message); }
+    }
+
+    /// <summary>떠 있을 때만 — 고른 객체가 바뀌었다.</summary>
+    internal static void Update(string tag)
+    {
+        try { if (_w is { IsVisible: true } && !string.IsNullOrEmpty(tag) && !Fill(tag)) _w.Hide(); }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 속성 창 — " + ex.Message); }
+    }
+
+    /// <summary>떠 있을 때만 — 관망이 다시 만들어졌다(해석 결과 줄이 바뀐다).</summary>
+    internal static void Refresh()
+    {
+        try { if (_w is { IsVisible: true } && _pg != null && !Fill(_pg.Sel)) _w.Hide(); }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 속성 창 — " + ex.Message); }
+    }
+
+    internal static void Close() { try { _w?.Hide(); } catch { } }
+
+    [StructLayout(LayoutKind.Sequential)] private struct Pt { public int X, Y; }
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out Pt p);
+    [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
+}
+
+/// <summary>EPANET 풍의 펼침 메뉴(마우스 자리에 뜬다) — 리본의 File · Edit … 와 모형의 오른쪽 단추 메뉴가 같이 쓴다.</summary>
+internal static class EpaMenu
+{
+    /// <param name="items">이름이 null 이면 구분선 · 할 일이 null 이면 흐린 줄.</param>
+    internal static void Show(IEnumerable<(string? Text, Action? Run)> items)
+    {
+        if (PipeLog.Headless) return;
+        try
+        {
+            var m = new ContextMenu { Placement = PlacementMode.MousePoint, FontSize = 12, StaysOpen = false };
+            foreach (var (text, run) in items)
+            {
+                if (text == null) { m.Items.Add(new Separator()); continue; }
+                var it = new MenuItem { Header = text.Replace("_", "__"), IsEnabled = run != null };
+                if (run != null) it.Click += (_, _) => { try { run(); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 메뉴 — " + ex.Message); } };
+                m.Items.Add(it);
+            }
+            m.IsOpen = true;
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 메뉴 — " + ex.Message); }
+    }
+}
+
+/// <summary>
+/// ★[JACK 1203 «더블클릭하면 EPANET처럼 팝업 · 마우스 오른쪽 하면 EPANET과 같은 옵션 창»] EPANET 모드의 모형 탭에서
+/// 두 번 누르기 = 속성 창(캐드의 폴리선 편집 대신) · 오른쪽 단추 = EPANET 의 메뉴(캐드의 메뉴 대신).
+/// 어느 객체인지는 캐드에 묻지 않고 우리가 그려 둔 자리(절점 · 관의 좌표)에서 직접 찾는다.
+/// 명령이 도는 중 · Shift / Ctrl 을 누른 채 · 배치 탭에서는 끼어들지 않는다(캐드가 하던 대로).
+/// </summary>
+internal static class EpaInput
+{
+    private const int WmLDbl = 0x0203, WmRDown = 0x0204, WmRUp = 0x0205;
+    private static bool _hooked;
+    private static int _logged;
+
+    internal static void Hook()
+    {
+        if (_hooked || PipeLog.Headless) return;
+        _hooked = true;
+        try { AcadApp.PreTranslateMessage += OnMessage; }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 마우스 걸기 — " + ex.Message); }
+    }
+
+    private static void OnMessage(object sender, PreTranslateMessageEventArgs e)
+    {
+        try
+        {
+            int msg = e.Message.message;
+            if (msg != WmLDbl && msg != WmRDown && msg != WmRUp) return;
+            var doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null || EpaMode.Of(doc) is not { } s) return;
+            if (Keyboard.Modifiers != ModifierKeys.None) return;
+            if (Convert.ToInt32(AcadApp.GetSystemVariable("CMDACTIVE")) != 0) return;
+            if (Convert.ToInt32(AcadApp.GetSystemVariable("TILEMODE")) != 1) return;
+            IntPtr hwnd = e.Message.hwnd, dw = doc.Window.Handle;
+            if (hwnd != dw && !IsChild(dw, hwnd)) return;
+            // 화면 점 → 도면 좌표(평면 보기 · 한 화면): 화면 가운데 = VIEWCTR · 화면 높이 = VIEWSIZE
+            var p = new Pt { X = e.Message.pt_x, Y = e.Message.pt_y };
+            if (!ScreenToClient(hwnd, ref p) || !GetClientRect(hwnd, out var rc)) return;
+            double w = rc.Right - rc.Left, h = rc.Bottom - rc.Top;
+            if (w < 10 || h < 10) return;
+            double view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE"), System.Globalization.CultureInfo.InvariantCulture);
+            var ctr = ((Point3d)AcadApp.GetSystemVariable("VIEWCTR")).TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+            double upp = view / h;
+            var at = new P2(ctr.X + (p.X - w / 2) * upp, ctr.Y - (p.Y - h / 2) * upp);
+            string? tag = Hit(s, at, upp);
+            if (_logged < 6) { _logged++; PipeLog.Line($"[EPANET] 마우스 {(msg == WmLDbl ? "두 번" : "오른쪽")} — 화면 {p.X},{p.Y} / {w:0}×{h:0} · 도면 {at.X:0.0},{at.Y:0.0} · 잡힌 것 {tag ?? "없음"}"); }
+            var disp = System.Windows.Threading.Dispatcher.CurrentDispatcher;
+            if (msg == WmLDbl)
+            {
+                if (tag == null) return;                       // 빈 곳 · 다른 객체 = 캐드가 하던 대로
+                e.Handled = true;
+                disp.BeginInvoke(new Action(() => { EpaMode.SelectInBrowser(tag); EpaProps.Show(tag); }));
+            }
+            else
+            {
+                e.Handled = true;                               // 누름 · 뗌 둘 다 삼킨다(캐드의 오른쪽 메뉴가 안 뜨게)
+                if (msg == WmRUp) disp.BeginInvoke(new Action(() => Menu(s, tag)));
+            }
+        }
+        catch (System.Exception ex) { if (_logged < 12) { _logged++; PipeLog.Line("[EPANET] 마우스 — " + ex.Message); } }
+    }
+
+    /// <summary>그 자리의 객체(절점 먼저 · 다음 관). 없으면 null.</summary>
+    private static string? Hit(EpaMode.State s, P2 at, double upp)
+    {
+        double px = 6 * upp;
+        string? best = null; double bd = double.MaxValue;
+        foreach (var (tag, v) in s.NodeAt)
+        {
+            double d = RawPipe.DistPublic(v.At, at), reach = Math.Max(px, s.NodeR * (v.Res ? 2.8 : 1.3));
+            if (d <= reach && d < bd) { bd = d; best = tag; }
+        }
+        if (best != null) return best;
+        foreach (var (tag, pts) in s.LinkAt)
+            for (int k = 0; k + 1 < pts.Count; k++)
+            {
+                double vx = pts[k + 1].X - pts[k].X, vy = pts[k + 1].Y - pts[k].Y, l2 = vx * vx + vy * vy;
+                double t = l2 < 1e-12 ? 0 : Math.Clamp(((at.X - pts[k].X) * vx + (at.Y - pts[k].Y) * vy) / l2, 0, 1);
+                double dx = at.X - (pts[k].X + vx * t), dy = at.Y - (pts[k].Y + vy * t), d = Math.Sqrt(dx * dx + dy * dy);
+                if (d <= px && d < bd) { bd = d; best = tag; }
+            }
+        return best;
+    }
+
+    private static Action Soon(string what) => () => EpaMode.Send("DHEPASOON", new() { ["what"] = what });
+
+    /// <summary>EPANET 의 오른쪽 단추 메뉴 — 객체 위(Copy · Paste · Delete · Reverse · Vertices · Properties) / 빈 곳(범례 · Backdrop · Options).</summary>
+    private static void Menu(EpaMode.State s, string? tag)
+    {
+        if (tag == null)
+        {
+            EpaMenu.Show(new (string?, Action?)[]
+            {
+                ("Node Legend", Soon("Node Legend — 범례는 Browser 의 Map 탭에(모형 위 범례는 4단계)")),
+                ("Link Legend", Soon("Link Legend — 범례는 Browser 의 Map 탭에(모형 위 범례는 4단계)")),
+                ("Time Legend", Soon("Time Legend — 시간 모의는 3단계")),
+                ("Backdrop", Soon("Backdrop — 배경은 도면이 대신함")),
+                (null, null),
+                ("Options...", EpaMapOptionsWindow.ShowIt),
+            });
+            return;
+        }
+        EpaMode.SelectInBrowser(tag);
+        bool link = tag.StartsWith("L:", StringComparison.Ordinal);
+        EpaMenu.Show(new (string?, Action?)[]
+        {
+            ("Copy", Soon("Copy — 속성 복사 · 붙여넣기는 3단계")),
+            ("Paste", Soon("Paste — 속성 복사 · 붙여넣기는 3단계")),
+            ("Delete", () => EpaMode.Send("DHEPADEL", new() { ["tag"] = tag })),
+            ("Reverse", link ? () => EpaMode.Send("DHEPAREVERSE", new() { ["tag"] = tag }) : null),
+            (null, null),
+            ("Vertices", link ? Soon("Vertices — 굽은 점은 캐드의 그립으로 고친 뒤 [다시 읽기](3단계에서 EPANET 식으로)") : null),
+            ("Properties", () => EpaProps.Show(tag)),
+        });
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct Pt { public int X, Y; }
+    [StructLayout(LayoutKind.Sequential)] private struct Rc { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr h, ref Pt p);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr h, out Rc r);
+    [DllImport("user32.dll")] private static extern bool IsChild(IntPtr parent, IntPtr child);
+}
