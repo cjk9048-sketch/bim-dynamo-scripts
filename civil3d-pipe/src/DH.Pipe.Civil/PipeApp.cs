@@ -300,13 +300,13 @@ public sealed class PipeApp : IExtensionApplication
     private static RibbonButton GroundSplit()
     {
         var get = Btn("원지반\n가져오기", "DHGROUNDPANEL", "원지반 가져오기 창을 엽니다: 수치지도 DXF · 서버에서 가져오기 · 등고선으로 작성 · 측량도 보정.", "ground");
-        var cut = Btn("원지반\n수정", "DHPIPEGROUNDTRIM", "선(폴리선 · 선 · 선형)을 여러 개 고르고 Enter → 폭을 넣으면 그 띠만 남기고 원지반을 지웁니다. 가리는 것이 아니라 자료를 실제로 줄입니다(노선을 만들기 전에).", "groundcut");
+        var cut = Btn("노선으로\n자르기", "DHPIPEGROUNDTRIM", "선(폴리선 · 선 · 선형)을 여러 개 고르고 Enter → 폭을 넣으면 그 띠만 남기고 원지반을 지웁니다. 가리는 것이 아니라 자료를 실제로 줄입니다(노선을 만들기 전에).", "groundcut");
         var sp = new RibbonSplitButton
         {
             Text = "원지반\n작성", ShowText = true, ShowImage = true, LargeImage = PipeIcons.Glyph("ground", 32), Image = PipeIcons.Glyph("ground", 16),
             Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical,
             IsSplit = true, IsSynchronizedWithCurrentItem = false, ListStyle = RibbonSplitButtonListStyle.List,
-            ToolTip = new RibbonToolTip { Title = "원지반 작성", Content = "원지반 가져오기 — 지형을 불러와 원지반을 만듭니다.\n원지반 수정 — 노선 둘레의 띠만 남기고 줄입니다.\n아래 화살표를 눌러 고릅니다.", IsHelpEnabled = false },
+            ToolTip = new RibbonToolTip { Title = "원지반 작성", Content = "원지반 가져오기 — 지형을 불러와 원지반을 만듭니다.\n노선으로 자르기 — 노선 둘레의 띠만 남기고 줄입니다.\n아래 화살표를 눌러 고릅니다.", IsHelpEnabled = false },
         };
         sp.Items.Add(get); sp.Items.Add(cut);
         sp.Current = get;

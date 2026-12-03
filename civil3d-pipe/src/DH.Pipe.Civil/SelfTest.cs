@@ -1539,8 +1539,60 @@ public sealed class SelfTest
                 try { tin.FindElevationAtXY(800500, 800380); } catch { outGone = true; }
                 tr.Commit();
             }
-            Check("㉕ 띠 안의 점만 남음 · 이름 그대로 · 옛 면은 지워짐", r.After < r.Before && r.After > 50 && nm == "DHP줄임시험" && oldGone, $"점 {r.Before} → {r.After} · 삼각형 {r.TrisBefore} → {r.TrisAfter} · 이름 {nm} · 옛 면 지워짐 {oldGone}");
+            Check("㉕ 띠 안의 점만 남음 · 이름 그대로 · 옛 면은 지워짐", r.Kept < r.Before && r.Kept > 50 && r.After > r.Kept && nm == "DHP줄임시험" && oldGone, $"점 {r.Before} → 옛 점 {r.Kept} + 읽은 점 {r.After - r.Kept} · 삼각형 {r.TrisBefore} → {r.TrisAfter} · 이름 {nm} · 옛 면 지워짐 {oldGone}");
             Check("㉕ 띠 안의 높이는 그대로 · 띠 밖은 없음", Math.Abs(zIn - 50) < 0.01 && outGone, $"띠 안 {zIn:0.00}(50) · 띠 밖 없음 {outGone}");
+            // 위성지도 오리기: 작은 그림 한 장을 깔고 원지반 테두리대로 오려지는지
+            try
+            {
+                string png = System.IO.Path.Combine(dir, "sat_test.png");
+                var bmp = new System.Windows.Media.Imaging.WriteableBitmap(64, 32, 96, 96, System.Windows.Media.PixelFormats.Bgr24, null);
+                var enc = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bmp));
+                using (var fs = System.IO.File.Create(png)) enc.Save(fs);
+                ObjectId imgId, defId;
+                using (var tr = db.TransactionManager.StartTransaction())
+                {
+                    ObjectId dictId = RasterImageDef.GetImageDictionary(db);
+                    if (dictId.IsNull) dictId = RasterImageDef.CreateImageDictionary(db);
+                    var dict = (DBDictionary)tr.GetObject(dictId, OpenMode.ForWrite);
+                    var def = new RasterImageDef { SourceFileName = png };
+                    def.Load();
+                    defId = dict.SetAt("DHP_SAT_TEST", def);
+                    tr.AddNewlyCreatedDBObject(def, true);
+                    var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForWrite);
+                    if (!lt.Has(BasemapClip.Layer)) { var lr = new LayerTableRecord { Name = BasemapClip.Layer }; lt.Add(lr); tr.AddNewlyCreatedDBObject(lr, true); }
+                    var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                    var ri = new RasterImage();
+                    ri.SetDatabaseDefaults();
+                    ri.ImageDefId = defId;
+                    ri.Orientation = new CoordinateSystem3d(new Point3d(800000, 800000, 0), new Vector3d(1000, 0, 0), new Vector3d(0, 400, 0));
+                    ri.Layer = BasemapClip.Layer;
+                    imgId = ms.AppendEntity(ri);
+                    tr.AddNewlyCreatedDBObject(ri, true);
+                    RasterImage.EnableReactors(true);
+                    ri.AssociateRasterDef(def);
+                    tr.Commit();
+                }
+                int cut = BasemapClip.Apply(db);
+                bool clipped = false; int nClip = 0; double w = 0, h = 0;
+                using (var tr = db.TransactionManager.StartTransaction())
+                {
+                    var ri = (RasterImage)tr.GetObject(imgId, OpenMode.ForRead);
+                    clipped = ri.IsClipped; var cb = ri.GetClipBoundary(); nClip = cb.Count;
+                    var m = ri.PixelToModelTransform;
+                    var ps = cb.Cast<Point2d>().Select(p => new Point3d(p.X, p.Y, 0).TransformBy(m)).ToList();
+                    w = ps.Max(p => p.X) - ps.Min(p => p.X); h = ps.Max(p => p.Y) - ps.Min(p => p.Y);
+                    tr.Commit();
+                }
+                Check("㉕ 위성지도를 원지반 테두리대로 오림", cut == 1 && clipped && nClip > 4 && Math.Abs(w - 900) < 30 && Math.Abs(h - 100) < 30, $"오린 것 {cut} · 오려짐 {clipped} · 꼭짓점 {nClip} · 오린 크기 {w:0} × {h:0} m(띠 약 900 × 100)");
+                using (var tr = db.TransactionManager.StartTransaction())
+                {
+                    tr.GetObject(imgId, OpenMode.ForWrite).Erase();
+                    tr.GetObject(defId, OpenMode.ForWrite).Erase();
+                    tr.Commit();
+                }
+            }
+            catch (System.Exception ex) { Check("㉕ 위성지도를 원지반 테두리대로 오림", false, ex.GetType().Name + " " + ex.Message); }
             using (var tr = db.TransactionManager.StartTransaction()) { tr.GetObject(neo, OpenMode.ForWrite).Erase(); tr.Commit(); }
             PipeStore.SetText(db, "SURFACE", keepSurf);
         });

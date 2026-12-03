@@ -99,6 +99,8 @@ public sealed partial class PipeCommands
         return false;
     }
 
+    private static bool HasBasemapSafe(Database db) { try { return HasBasemap(db); } catch { return false; } }
+
     /// <summary>
     /// ★[JACK 1203 «위성지도 켜기(불러와져 있으면 끄기로 이름 바뀜) — 켜면 원지반에서 불러온 경계대로 위성지도가 매핑되고 다시 끄기를 누르면 없어지게»]
     /// 위성지도 켜기 / 끄기 — 깔려 있으면 지우고(부지정지의 DHMAPOFF), 없으면 원지반(지표면)의 범위에 깐다(DHMAP 에 두 구석을 넘김).
@@ -133,7 +135,13 @@ public sealed partial class PipeCommands
         DH.Grading.Civil.BusyPopup.Show("원지반 경계로 위성지도 다운로드 중…");
         CommandEventHandler? done = null;
         void Off() { try { doc.CommandEnded -= done; doc.CommandCancelled -= done; doc.CommandFailed -= done; } catch { } try { DH.Grading.Civil.BusyPopup.Close(); } catch { } }
-        done = (_, e) => { if (string.Equals(e.GlobalCommandName, "DHMAP", StringComparison.OrdinalIgnoreCase)) Off(); };
+        // ★[JACK 1203 «위성지도도 안 잘려»] 깔린 뒤에 원지반의 테두리 모양대로 오려 낸다(네모로 깔고 → 오림)
+        void Clip()
+        {
+            try { using (doc.LockDocument()) { int n = BasemapClip.Apply(db); if (n > 0) { try { doc.Editor.Regen(); } catch { } } } }
+            catch (System.Exception ex) { PipeLog.Line("[위성지도] 오리기 — " + ex.Message); }
+        }
+        done = (_, e) => { if (string.Equals(e.GlobalCommandName, "DHMAP", StringComparison.OrdinalIgnoreCase)) { bool ok = HasBasemapSafe(db); Off(); if (ok) Clip(); } };
         doc.CommandEnded += done; doc.CommandCancelled += done; doc.CommandFailed += done;
         try { doc.SendStringToExecute(string.Format(inv, "DHMAP {0:0.###},{1:0.###} {2:0.###},{3:0.###} ", x0, y0, x1, y1), true, false, true); }
         catch { Off(); throw; }
@@ -145,13 +153,13 @@ public sealed partial class PipeCommands
     /// 인자(시험): ids 대신 미리 골라 둔 것 · width.
     /// </summary>
     [CommandMethod("DH_PIPE", "DHPIPEGROUNDTRIM", CommandFlags.Modal | CommandFlags.UsePickSet)]
-    public void GroundTrimCmd() => Run("원지반 수정", doc =>
+    public void GroundTrimCmd() => Run("노선으로 자르기", doc =>
     {
         var db = doc.Database;
         var ed = doc.Editor;
         var surfs = RouteBuilder.Surfaces(db);
         if (surfs.Count == 0) throw new InvalidOperationException("원지반 없음 → 먼저 [원지반 가져오기]");
-        if (PipeStore.All(db).Count > 0) throw new InvalidOperationException("노선이 이미 있음 — 원지반 수정은 노선을 만들기 전에(지표면이 새로 지어져 노선의 지반선이 끊김)");
+        if (PipeStore.All(db).Count > 0) throw new InvalidOperationException("노선이 이미 있음 — 노선으로 자르기는 노선을 만들기 전에(지표면이 새로 지어져 노선의 지반선이 끊김)");
         // 원지반: 적어 둔 것 → 하나뿐이면 그것 → 여럿이면 고르게
         ObjectId surf = CivilUtil.FromHandle(db, PipeStore.GetText(db, "SURFACE"));
         if (surf.IsNull || surfs.All(s => s.Id != surf))
@@ -159,7 +167,7 @@ public sealed partial class PipeCommands
             if (surfs.Count == 1) surf = surfs[0].Id;
             else
             {
-                var pe = new PromptEntityOptions("\n줄일 원지반(지표면) 누르기: ");
+                var pe = new PromptEntityOptions("\n자를 원지반(지표면) 누르기: ");
                 pe.SetRejectMessage("\n지표면 아님");
                 pe.AddAllowedClass(typeof(CivilDb.TinSurface), true);
                 var pr = ed.GetEntity(pe);
@@ -216,7 +224,7 @@ public sealed partial class PipeCommands
         _trimWidth = width;
         var r = GroundTrim.Run(doc, surf, lines, width);
         try { ed.Regen(); } catch { }
-        Say($"원지반 수정 — «{r.Name}» 점 {r.Before:N0} → {r.After:N0}개 · 삼각형 {r.TrisBefore:N0} → {r.TrisAfter:N0}개" + (r.Sources > 0 ? $" · 원본 등고선 · 표고점 {r.Sources:N0}개 지움" : "") + $" · 선 {lines.Count}개 · 폭 {width:0.#} m");
+        Say($"노선으로 자르기 — «{r.Name}» 점 {r.Before:N0} → {r.After:N0}개 · 삼각형 {r.TrisBefore:N0} → {r.TrisAfter:N0}개" + (r.Sources > 0 ? $" · 원본 등고선 · 표고점 {r.Sources:N0}개 지움" : "") + $" · 선 {lines.Count}개 · 폭 {width:0.#} m");
     });
     private static double _trimWidth = 200;
 
