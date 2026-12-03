@@ -45,7 +45,7 @@ internal static class EpaMore
     private static bool HasRun(EpaMode.State? s)
     {
         if (s?.Built != null && s.Res != null && s.Res.Ok && s.Res.Out != null) return true;
-        EpaMode.Send("DHEPASOON", new() { ["what"] = "해석 결과 없음 → 먼저 Run" });
+        MessageBox.Show("해석 결과 없음 → 먼저 Run(번개 단추)", "EPANET");
         return false;
     }
 
@@ -56,7 +56,7 @@ internal static class EpaMore
         var s = EpaMode.Current;
         if (!HasRun(s)) return;
         var o = s!.Res!.Out!;
-        if (o.QualityKind != 1) { EpaMode.Send("DHEPASOON", new() { ["what"] = "Reaction Report — 화학 물질의 수질 해석 결과가 없음(Options › Quality › Parameter = Chemical)" }); return; }
+        if (o.QualityKind != 1) { MessageBox.Show("Reaction Report — 화학 물질의 수질 해석 결과가 없음(Options › Quality › Parameter = Chemical)", "EPANET"); return; }
         double[] v = { Math.Abs(o.Reaction[0]), Math.Abs(o.Reaction[1]), Math.Abs(o.Reaction[2]) };
         double sum = v.Sum(), inflow = Math.Abs(o.Reaction[3]);
         string[] names = { "Bulk", "Wall", "Tanks" };

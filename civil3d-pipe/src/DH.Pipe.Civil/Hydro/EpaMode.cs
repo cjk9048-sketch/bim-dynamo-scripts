@@ -1009,7 +1009,7 @@ internal static class EpaMode
     {
         public event EventHandler? CanExecuteChanged { add { } remove { } }
         public bool CanExecute(object? parameter) => true;
-        public void Execute(object? parameter) { try { run(); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 메뉴 — " + ex.Message); } }
+        public void Execute(object? parameter) { try { run(); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 메뉴 — " + ex); try { System.Windows.MessageBox.Show("못 엶 — " + ex.Message, "EPANET"); } catch { } } }
     }
 
     private sealed class Pop(List<(string? Text, Action? Run)> items) : ICommand

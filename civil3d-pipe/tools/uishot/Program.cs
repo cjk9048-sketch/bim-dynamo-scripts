@@ -354,6 +354,12 @@ internal static class Program
             Save(dv, cw, ch, 2.0, Path.Combine(outDir, name));
             w.Close();
         }
+        // 보고서 표: 칸 제목에 «/» · «.» · 줄바꿈이 들어도 값이 보이는지
+        var dt = new System.Data.DataTable();
+        foreach (string c in new[] { "Link ID", "Flow\nCMD", "Velocity\nm/s", "Unit Headloss\nm/km", "Bulk Coeff." }) dt.Columns.Add(c);
+        dt.Rows.Add("Pipe 1", "117.74", "0.52", "1.21", "0.00"); dt.Rows.Add("Pump P02", "-30.00", "0.00", "-26.67", "0.00");
+        var tg = (System.Windows.Controls.DataGrid)asm.GetType("DH.Pipe.Civil.EpaReports")!.GetMethod("TableGrid", flags)!.Invoke(null, new object[] { dt })!;
+        Shot(new Window { Width = 520, Height = 160, Background = Brushes.White, Content = tg }, "epa_table.png");
         var pat = new DH.Pipe.Core.Hydro.HydroPattern { Id = "1", Mult = { 1, 1.23, 1.845 } };
         var pats = new List<DH.Pipe.Core.Hydro.HydroPattern> { pat };
         var pw = (Window)asm.GetType("DH.Pipe.Civil.EpaPatternWindow")!.GetConstructors(flags)[0].Invoke(new object?[] { pats, pat, "1:00" });

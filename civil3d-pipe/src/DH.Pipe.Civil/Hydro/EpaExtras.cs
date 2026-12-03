@@ -138,7 +138,7 @@ internal static class EpaExtras
     {
         var pts = new List<(double X, double Y, double V)>();
         foreach (var n in s.Built!.Net.Nodes) if (EpaReports.NodeAt(s, n, col, period) is double v) pts.Add((n.X, n.Y, v));
-        if (pts.Count < 3) { EpaMode.Send("DHEPASOON", new() { ["what"] = "Contour Plot — 값이 있는 절점이 3개 이상 있어야 함" }); return; }
+        if (pts.Count < 3) { MessageBox.Show("Contour Plot — 값이 있는 절점이 3개 이상 있어야 함", "EPANET"); return; }
         double x0 = pts.Min(p => p.X), x1 = pts.Max(p => p.X), y0 = pts.Min(p => p.Y), y1 = pts.Max(p => p.Y);
         double mx = Math.Max(1, (x1 - x0) * 0.04), my = Math.Max(1, (y1 - y0) * 0.04);
         x0 -= mx; x1 += mx; y0 -= my; y1 += my;
@@ -311,8 +311,8 @@ internal static class EpaExtras
     {
         var s = EpaMode.Current;
         if (s?.Built == null || PipeLog.Headless) return;
-        if (s.Res == null || !s.Res.Ok || s.Res.Out == null) { EpaMode.Send("DHEPASOON", new() { ["what"] = "해석 결과 없음 → 먼저 Run" }); return; }
-        if (s.P.Calib.Count == 0) { EpaMode.Send("DHEPASOON", new() { ["what"] = "Calibration Report — 측정값 파일 없음 → Project › Calibration Data" }); return; }
+        if (s.Res == null || !s.Res.Ok || s.Res.Out == null) { MessageBox.Show("해석 결과 없음 → 먼저 Run", "EPANET"); return; }
+        if (s.P.Calib.Count == 0) { MessageBox.Show("Calibration Report — 측정값 파일 없음 → Project › Calibration Data", "EPANET"); return; }
         var sb = new System.Text.StringBuilder();
         foreach (var (param, file) in s.P.Calib)
         {

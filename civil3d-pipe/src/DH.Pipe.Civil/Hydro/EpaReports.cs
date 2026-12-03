@@ -81,7 +81,7 @@ internal static class EpaReports
         if (s?.Built == null) return false;
         if (needRun && (s.Res == null || !s.Res.Ok || s.Res.Out == null))
         {
-            EpaMode.Send("DHEPASOON", new() { ["what"] = "해석 결과 없음 → 먼저 Run" });
+            MessageBox.Show("해석 결과 없음 → 먼저 Run(번개 단추)", "EPANET");      // 명령줄 한 줄로는 «눌러도 아무 일 없음»으로 보였다
             return false;
         }
         return true;
@@ -108,6 +108,28 @@ internal static class EpaReports
         var t = new TextBlock { Text = name, Width = label, VerticalAlignment = VerticalAlignment.Center, Foreground = EpaBrowser.Ink };
         DockPanel.SetDock(t, Dock.Left); p.Children.Add(t); p.Children.Add(v);
         return p;
+    }
+
+    /// <summary>
+    /// 보고서 표 — 칸을 «자리 번호»로 묶는다.
+    /// ★[JACK 1203 «리포트 기능은 하나도 구현이 안 됐어»] 칸을 저절로 만들게 두면 칸 제목이 값 찾는 길로 쓰이는데, 제목에 «/» · «.» · 줄바꿈(«m/s» · «L/s» · «Coeff.» · 단위 줄)이 들면
+    ///   길이 깨져 값이 빈 칸으로 나왔다(표 · 에너지 보고서 모두).
+    /// </summary>
+    private static DataGrid TableGrid(DataTable dt)
+    {
+        var grid = new DataGrid
+        {
+            ItemsSource = dt.DefaultView, IsReadOnly = true, AutoGenerateColumns = false, CanUserAddRows = false, Foreground = EpaBrowser.Ink, Background = Brushes.White,
+            GridLinesVisibility = DataGridGridLinesVisibility.All, HeadersVisibility = DataGridHeadersVisibility.Column, SelectionUnit = DataGridSelectionUnit.CellOrRowHeader,
+            HorizontalGridLinesBrush = new SolidColorBrush(Color.FromRgb(0xD8, 0xD8, 0xD8)), VerticalGridLinesBrush = new SolidColorBrush(Color.FromRgb(0xD8, 0xD8, 0xD8)), BorderThickness = new Thickness(0),
+        };
+        for (int i = 0; i < dt.Columns.Count; i++)
+        {
+            var col = new DataGridTextColumn { Header = dt.Columns[i].ColumnName, Binding = new System.Windows.Data.Binding("[" + i.ToString(CultureInfo.InvariantCulture) + "]"), MinWidth = 70 };
+            if (i > 0) col.ElementStyle = new Style(typeof(TextBlock)) { Setters = { new Setter(TextBlock.TextAlignmentProperty, TextAlignment.Right), new Setter(FrameworkElement.MarginProperty, new Thickness(6, 1, 6, 1)) } };
+            grid.Columns.Add(col);
+        }
+        return grid;
     }
 
     private static ComboBox Combo(IEnumerable<string> items, string? pick = null)
@@ -187,14 +209,14 @@ internal static class EpaReports
             string id = who.Text.Trim();
             var n = node ? s.Built!.Net.Node(id) : null;
             var p = node ? null : s.Built!.Net.Pipes.FirstOrDefault(q => q.Id == id);
-            if (n == null && p == null) { EpaMode.Send("DHEPASOON", new() { ["what"] = (node ? "절점" : "관") + $" «{id}» 없음" }); return; }
+            if (n == null && p == null) { MessageBox.Show((node ? "절점" : "관") + $" «{id}» 없음", "EPANET"); return; }
             title = $"Time Series Table - {(node ? "Node" : "Link")} {id}";
             dt.Columns.Add("Time\nHours");
             foreach (string c in cols2) dt.Columns.Add(U(c));
             for (int t = 0; t < o.Periods; t++)
                 dt.Rows.Add(new object[] { EpaOutFile.Clock(o.TimeOf(t)) }.Concat(cols2.Select(c => (object)Fmt(node ? NodeAt(s, n!, c, t) : LinkAt(s, p!, c, t), c))).ToArray());
         }
-        var grid = new DataGrid { ItemsSource = dt.DefaultView, IsReadOnly = true, AutoGenerateColumns = true, CanUserAddRows = false, Foreground = EpaBrowser.Ink, GridLinesVisibility = DataGridGridLinesVisibility.All, HeadersVisibility = DataGridHeadersVisibility.Column, SelectionUnit = DataGridSelectionUnit.CellOrRowHeader };
+        var grid = TableGrid(dt);
         var win = new Window { Title = title, Width = 640, Height = 480, ShowInTaskbar = false, FontSize = 12, Content = grid, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         EpaStyle.ShowModeless(win);
     }
@@ -244,7 +266,7 @@ internal static class EpaReports
         switch (type.SelectedIndex)
         {
             case 0:
-                if (ids.Count == 0) { EpaMode.Send("DHEPASOON", new() { ["what"] = "그릴 객체의 이름(ID)을 넣을 것" }); return; }
+                if (ids.Count == 0) { MessageBox.Show("그릴 객체의 이름(ID)을 넣을 것", "EPANET"); return; }
                 foreach (string id in ids)
                 {
                     var n = nodes ? s.Built!.Net.Node(id) : null;
@@ -258,7 +280,7 @@ internal static class EpaReports
                 break;
             case 1:
             {
-                if (ids.Count < 2) { EpaMode.Send("DHEPASOON", new() { ["what"] = "Profile Plot — 절점 이름을 지나는 차례대로 2개 이상" }); return; }
+                if (ids.Count < 2) { MessageBox.Show("Profile Plot — 절점 이름을 지나는 차례대로 2개 이상", "EPANET"); return; }
                 var pts = new List<Point>();
                 double dist = 0; HydroNode? prev = null;
                 foreach (string id in ids)
@@ -312,7 +334,7 @@ internal static class EpaReports
                 break;
             }
         }
-        if (chart.Series.All(q => q.Points.Count == 0)) { EpaMode.Send("DHEPASOON", new() { ["what"] = "그릴 값 없음(이름 · 값 종류를 확인할 것)" }); return; }
+        if (chart.Series.All(q => q.Points.Count == 0)) { MessageBox.Show("그릴 값 없음(이름 · 값 종류를 확인할 것)", "EPANET"); return; }
         var win = new Window { Title = chart.Title, Width = 640, Height = 440, ShowInTaskbar = false, FontSize = 12, Content = chart, Background = Brushes.White, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         EpaStyle.ShowModeless(win);
     }
@@ -335,7 +357,7 @@ internal static class EpaReports
         }
         dt.Rows.Add("Total Cost", "", "", "", "", "", total.ToString("0.00", CultureInfo.InvariantCulture));
         dt.Rows.Add("Demand Charge", "", "", "", "", "", o.DemandCharge.ToString("0.00", CultureInfo.InvariantCulture));
-        var grid = new DataGrid { ItemsSource = dt.DefaultView, IsReadOnly = true, CanUserAddRows = false, Foreground = EpaBrowser.Ink, GridLinesVisibility = DataGridGridLinesVisibility.All, HeadersVisibility = DataGridHeadersVisibility.Column };
+        var grid = TableGrid(dt);
         var win = new Window { Title = "Energy Report", Width = 620, Height = 300, ShowInTaskbar = false, FontSize = 12, Content = grid, WindowStartupLocation = WindowStartupLocation.CenterOwner };
         EpaStyle.ShowModeless(win);
     }
