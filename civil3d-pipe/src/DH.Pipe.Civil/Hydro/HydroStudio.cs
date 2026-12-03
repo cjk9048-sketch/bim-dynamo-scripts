@@ -46,6 +46,13 @@ internal sealed class HydroStudio : Window
     private List<RawPipe>? _undo;                  // 마지막 자동 보정 전의 관(되돌리기)
     private bool _roadTried;
     private int _step;
+    // ★[JACK 1203] ③ 토피고 반영 · ④ 사용량 설정(수요점 번호 마커) / 자료조인(엑셀 시트 · 조인 요약)
+    private const string DemLayer = "수요점", DemDwgLayer = "DH-수요점";
+    private readonly CheckBox _cover = Chk("토피고 반영", "켜면 절점 표고 = 지반고 − 토피 · 끄면 절점 표고 = 지반고");
+    private readonly DbfGrid _dem = new();
+    private string _demPick = "", _usageFile = "";
+    private readonly TextBlock _joinNote = new() { Foreground = PipeUi.Ink, FontSize = 12, TextWrapping = TextWrapping.Wrap };
+    private Border? _joinBox;
     // ★[JACK 1203 «목록 부분 이름을 DBF 속성편집기로 · 엑셀 형태 DBF 편집기를 여기에 · 작업 부분도 없애고 편집기에서 작업»] ① 불러오기의 오른쪽 = 편집기 하나
     private const string DbfKey = "DBF:", MatCol = "관재질", DiaCol = "구경";
     private readonly DbfGrid _dbf = new();
@@ -116,7 +123,7 @@ internal sealed class HydroStudio : Window
 
         // ════ 위: 작업 단계 띠
         var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        string[] names = { "① 불러오기", "② 검증 · 보정", "③ 지반고", "④ 자료조인", "⑤ INP 생성", "⑥ EPANET 해석" };
+        string[] names = { "① 불러오기", "② 검증 · 보정", "③ 지반고", EpaMode.Standalone ? "④ 자료조인" : "④ 사용량 설정", "⑤ INP 생성", "⑥ EPANET 해석" };
         string[] tips = { "관로 SHP · 계량기 SHP · 도면의 선 — 속성 칸 맞추기", "관망도 검증 — 오류를 찾아 자동 보정", "절점 지반고 — 지표면이 있으면 지표면 · 없는 자리는 서버 등고선에서 저절로", "사용량 엑셀을 수용가번호로 잇기 · 수요점 · 도로(급수관)", "공급 점 · 옵션 · 절점 / 관 값 → EPANET 입력(INP)", "EPANET 으로 풀고 기준과 견줌" };
         for (int i = 0; i < names.Length; i++)
         {
@@ -161,6 +168,8 @@ internal sealed class HydroStudio : Window
         stepCard.Children.Add(_stepBody);
         var listBody = new DockPanel();
         DockPanel.SetDock(_listTitle, Dock.Top); listBody.Children.Add(_listTitle);
+        _joinBox = new Border { Child = _joinNote, Background = PipeUi.Field, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 8, 0, 0), Visibility = System.Windows.Visibility.Collapsed };
+        DockPanel.SetDock(_joinBox, Dock.Bottom); listBody.Children.Add(_joinBox);
         listBody.Children.Add(new ScrollViewer { Content = _rows, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto });
         var right = new Grid();
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -201,6 +210,20 @@ internal sealed class HydroStudio : Window
         _pMin.Text = _p.Criteria.MinPressure.ToString("0.##", CultureInfo.InvariantCulture); _pMax.Text = _p.Criteria.MaxPressure.ToString("0.##", CultureInfo.InvariantCulture);
         _vMax.Text = _p.Criteria.MaxVelocity.ToString("0.##", CultureInfo.InvariantCulture); _grad.Text = _p.Criteria.MaxGradient.ToString("0.##", CultureInfo.InvariantCulture);
         _depth.Text = _p.Depth.ToString("0.##", CultureInfo.InvariantCulture);
+        _cover.IsChecked = _p.UseCover; _depth.IsEnabled = _p.UseCover;
+        _cover.Click += (_, _) => Safe(() => { _p.UseCover = _cover.IsChecked == true; _depth.IsEnabled = _p.UseCover; _built = null; Go(2); });
+        _dem.Tell = (m, w) => Say(m, w);
+        _dem.RowPicked += key => { _demPick = key; var m = _p.Meters.FirstOrDefault(q => q.Layer == DemLayer && q.Key == key); if (m != null) _view.Focus(m.At, 60); };
+        _dem.Changed += () => Safe(() =>
+        {
+            foreach (System.Data.DataRow dr in _dem.Table.Rows)
+            {
+                var m = _p.Meters.FirstOrDefault(q => q.Layer == DemLayer && q.Key == (dr[0] as string ?? ""));
+                if (m != null) { m.Demand = Math.Max(0, NetImport.Number(dr[1] as string ?? "")); m.NoUsage = false; }
+            }
+            Rebuild();
+            _listTitle.Text = DemTitle();
+        });
         _mult.Text = _p.Hydro.DemandMultiplier.ToString("0.###", CultureInfo.InvariantCulture); _rough.Text = _p.Hydro.RoughAll.ToString("0.###", CultureInfo.InvariantCulture);
         _trials.Text = _p.Hydro.Trials.ToString(CultureInfo.InvariantCulture); _acc.Text = _p.Hydro.Accuracy.ToString("0.#######", CultureInfo.InvariantCulture);
         foreach (string u in new[] { "㎥/월", "㎥/일", "L/s" }) _useUnit.Items.Add(u);
@@ -237,6 +260,7 @@ internal sealed class HydroStudio : Window
         _p.Criteria.MinPressure = Num(_pMin, 15); _p.Criteria.MaxPressure = Num(_pMax, 70);
         _p.Criteria.MaxVelocity = Num(_vMax, 3); _p.Criteria.MaxGradient = Math.Max(0, Num(_grad, 0));
         _p.Depth = Math.Clamp(Num(_depth, 1.5), 0, 20);
+        _p.UseCover = _cover.IsChecked == true;
         _p.Hydro.Headloss = _headloss.SelectedItem as string ?? "H-W";
         _p.Hydro.DemandMultiplier = Math.Max(0, Num(_mult, 1)); _p.Hydro.RoughAll = Math.Max(0, Num(_rough, 0));
         _p.Hydro.Trials = (int)Math.Clamp(Num(_trials, 100), 1, 10000); _p.Hydro.Accuracy = Math.Clamp(Num(_acc, 0.0001), 1e-8, 0.1);
@@ -448,6 +472,7 @@ internal sealed class HydroStudio : Window
         //   앞 단계의 틀에서 먼저 떼어 내야 새 틀에 넣을 수 있다(안 떼면 같은 단계를 두 번째 열 때 이 오류가 났다)
         if (_stepBody.Content is Panel old) Detach(old);
         _stepBody.Content = null;
+        if (_joinBox != null) _joinBox.Visibility = step == 3 && EpaMode.Standalone && _joinNote.Text.Length > 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         var picked0 = _p.Layers.FirstOrDefault(q => q.Name == _pickLayer);
         bool dbfOn = step == 0 && !(picked0 != null && picked0.Path.Length > 0);     // SHP 묶음을 골랐을 때만 옛 칸(속성 칸 맞추기)
         if (_dbfCard != null && _workCard != null && _listCard != null)
@@ -493,10 +518,16 @@ internal sealed class HydroStudio : Window
             case 2:
                 _stepTitle.Text = "③ 지반고(GL)";
                 Sums();
-                p.Children.Add(_sumSurf);
-                p.Children.Add(Row(PipeUi.Lab("쓸 지표면"), _surf));
-                _surf.SelectionChanged -= SurfChanged; _surf.SelectionChanged += SurfChanged;
-                p.Children.Add(Row(PipeUi.Lab("관 중심 깊이(m)"), _depth));
+                // ★[JACK 1203 «가져온 원지반 있다고 표시해 주고 선택 · 없으면 GL 가져오기 · 쓸 지표면 옵션은 없애 · 관 중심 깊이 → 토피고 반영(체크 · 디폴트 꺼짐)»]
+                var glSurfs = RouteBuilder.Surfaces(_doc.Database);
+                p.Children.Add(new TextBlock
+                {
+                    Text = glSurfs.Count > 0 ? "가져온 원지반 있음 — " + string.Join(" · ", glSurfs.Select(q => "«" + q.Name + "»")) : "원지반 없음 → [GL 가져오기]",
+                    Foreground = glSurfs.Count > 0 ? PipeUi.Accent : PipeUi.Warn, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 8),
+                });
+                _depth.IsEnabled = _cover.IsChecked == true;
+                _cover.VerticalAlignment = VerticalAlignment.Center; _cover.Margin = new Thickness(0, 0, 8, 6);
+                p.Children.Add(Row(_cover, _depth, PipeUi.Lab("m")));
                 p.Children.Add(Row(B("좌표계…", "좌표계 — ① 도면 좌표계(기준) ② 불러온 자료의 좌표계. 절점 GL 이 엉뚱하게 높거나 낮으면 여기서", () =>
                 {
                     var r = EpaGlWindow.ShowIt(_doc.Database, _p, new List<(P2, double)>(), _p.Pipes.Count > 0);
@@ -512,15 +543,29 @@ internal sealed class HydroStudio : Window
                     HydroOps.ClearField(_doc.Database);
                     Rebuild(fit: true); Build(); Go(2);
                 })));
-                p.Children.Add(Row(B("GL 다시 받기", "받아 둔 서버 등고선을 버리고 관망 자리에 맞게 다시 받음(평소에는 저절로 — 모자란 자리만 더 받음)", () => { HydroOps.ClearField(_doc.Database); Build(); Go(2); })));
+                p.Children.Add(Row(B("GL 가져오기", "절점 자리의 지반고를 가져옴 — 원지반이 있는 자리는 원지반 · 없는 자리는 서버 등고선(받아 둔 것은 버리고 다시)", () => { HydroOps.ClearField(_doc.Database); Build(); Go(2); }, glSurfs.Count == 0)));
+                if (_built == null && glSurfs.Count > 0 && _raw.Pipes.Count > 0) Build();
+                ShowGl();
                 break;
             case 3:
-                _stepTitle.Text = "④ 자료조인 — 수요";
-                p.Children.Add(Row(B("사용량 엑셀", "수용가번호 · 사용량이 든 엑셀(.xls · .xlsx) 또는 CSV", PickUsage, true), PipeUi.Lab("번호 칸"), _useKey, PipeUi.Lab("사용량 칸"), _useVal));
-                p.Children.Add(Row(PipeUi.Lab("단위"), _useUnit, PipeUi.Lab("시간계수"), _factor, B("적용", "계량기마다 수용가번호로 사용량을 찾아 수요량(L/s)으로", ApplyUsage, true)));
-                p.Children.Add(Row(PipeUi.Lab("수요량(L/s)"), _demand, B("수요점 찍기", "신설 관 — 자리를 찍고 그 자리에 수요량을 넣음(여러 번 · Enter 로 끝)", PickDemand), B("도로 받기", "관망 범위의 도로를 받음 — 급수관이 도로를 따라 나뭇가지처럼", FetchRoads)));
-                p.Children.Add(_sumJoin);
-                ShowMeters();
+                if (EpaMode.Standalone)
+                {
+                    // 홈의 EPANET: 기존 관망 — 사용량 엑셀을 수용가번호로 잇는다
+                    _stepTitle.Text = "④ 자료조인 — 수요";
+                    p.Children.Add(Row(B("사용량 가져오기", "수용가번호 · 사용량이 든 엑셀(.xls · .xlsx) 또는 CSV — 부른 시트가 목록에 뜸", PickUsage, true), PipeUi.Lab("번호 칸"), _useKey, PipeUi.Lab("사용량 칸"), _useVal));
+                    p.Children.Add(Row(PipeUi.Lab("단위"), _useUnit, PipeUi.Lab("시간계수"), _factor, B("적용", "계량기마다 수용가번호로 사용량을 찾아 수요량(L/s)으로", ApplyUsage, true)));
+                    p.Children.Add(Row(PipeUi.Lab("수요량(L/s)"), _demand, B("수요점 찍기", "자리를 찍고 그 자리에 수요량을 넣음(여러 번 · Enter 로 끝)", PickDemand), B("도로 받기", "관망 범위의 도로를 받음 — 급수관이 도로를 따라 나뭇가지처럼", FetchRoads)));
+                    p.Children.Add(_sumJoin);
+                    if (_usageRows.Count > 0) ShowUsageSheet(); else ShowMeters();
+                }
+                else
+                {
+                    // ★[JACK 1203 «설계 시에는 신설이라 엑셀로 불러올 게 없으니 사용량 설정 · 수요점 생성 — 마커 안에 번호 · 목록 · 뷰에 번호 · 값은 목록에서»]
+                    _stepTitle.Text = "④ 사용량 설정";
+                    p.Children.Add(Row(B("수요점 생성", "모형에서 자리를 찍으면 번호가 든 마커가 생김(여러 번 · Enter 로 끝) — 수요량은 목록에서", PickDemandMarks, true),
+                        B("고른 수요점 삭제", "목록에서 고른 번호의 수요점을 지움", DeleteDemand)));
+                    ShowDemandGrid();
+                }
                 break;
             case 4:
                 _stepTitle.Text = "⑤ INP 생성 — 공급 점 · 옵션 · 절점 / 관 값";
@@ -582,6 +627,9 @@ internal sealed class HydroStudio : Window
         if (_raw.Meters.Count <= 8000) foreach (var m in _raw.Meters) dots.Add((m.At, m.NoUsage ? Color.FromRgb(0xFF, 0x6A, 0x5E) : Color.FromRgb(0x9A, 0xA6, 0xAE), 1.2));
         if (_step == 1) foreach (var iss in _issues.Take(4000)) dots.Add((iss.At, iss.Fixable ? Color.FromRgb(0xFF, 0xD8, 0x4A) : Color.FromRgb(0xE0, 0x6A, 0xFF), 3));
         foreach (var s2 in _raw.Sources) dots.Add((s2.At, Color.FromRgb(0x4F, 0x8C, 0xFF), 6));
+        var labels = new List<(P2, string)>();
+        foreach (var m in _raw.Meters) if (m.Layer == DemLayer) { dots.Add((m.At, Color.FromRgb(0x27, 0xC8, 0xE6), 4.5)); labels.Add((m.At, m.Key)); }
+        _view.Labels = labels;
         // 보정 미리보기(검증 목록의 [미리보기]에 마우스를 올린 동안) — 지워질 관 = 분홍 · 보정 뒤 = 초록
         if (_preview != null)
         {
@@ -707,6 +755,8 @@ internal sealed class HydroStudio : Window
             box.SelectedItem = Guess(names, words);
             if (box.SelectedIndex < 0 && box.Items.Count > 0) box.SelectedIndex = 0;
         }
+        _usageFile = System.IO.Path.GetFileName(path); _joinNote.Text = "";
+        Go(3);
         Say($"{System.IO.Path.GetFileName(path)} — {_usageRows.Count:N0}줄 · 번호 칸 · 사용량 칸 · 단위를 확인하고 [적용]");
     }
 
@@ -717,6 +767,8 @@ internal sealed class HydroStudio : Window
         if (keyed.Count == 0) { Say("수용가번호가 있는 계량기 없음 → ① 에서 계량기 SHP 의 수용가번호 칸 맞추기", true); return; }
         var unit = _useUnit.SelectedIndex switch { 1 => UsageUnit.M3PerDay, 2 => UsageUnit.Lps, _ => UsageUnit.M3PerMonth };
         var (found, missing) = NetImport.ApplyUsage(keyed, _usageRows, _useKey.SelectedItem as string ?? "", _useVal.SelectedItem as string ?? "", unit, Math.Max(0, Num(_factor, 1)));
+        // ★[JACK 1203 «적용하면 목록 밑에 설명 칸 — 몇 건이 조인되었고 사용량이 총 몇인지»]
+        _joinNote.Text = $"조인 {found:N0}건" + (missing > 0 ? $" · 못 찾음 {missing:N0}건" : "") + $" · 사용량 합 {_p.Meters.Sum(m => m.Demand):0.###} L/s";
         Rebuild(); Go(3);
         Say($"사용량 적용 — 찾음 {found:N0} · 못 찾음 {missing:N0} · 수요 합 {_p.Meters.Sum(m => m.Demand):0.###} L/s", missing > 0);
         AutoRoads();
@@ -787,7 +839,7 @@ internal sealed class HydroStudio : Window
         foreach (var rp in _raw.Pipes) if (rp.Pts.Count >= 2) { need.Add(rp.Pts[0]); need.Add(rp.Pts[^1]); }
         var glNotes = new List<string>();
         var elev = HydroOps.ElevFunc(_doc.Database, tr, _p, need, glNotes);
-        _built = NetRepair.Build(_raw, _p.Options, elev, _p.Depth, _p.Book);
+        _built = NetRepair.Build(_raw, _p.Options, elev, _p.EffDepth, _p.Book);
         _built.Notes.AddRange(glNotes);
         tr.Commit();
         _built.Net.Options = _p.Hydro;
@@ -853,7 +905,7 @@ internal sealed class HydroStudio : Window
             var row = new Border { Child = Line(cells, bad ? PipeUi.Warn : PipeUi.Ink, false), Padding = new Thickness(0, 5, 0, 5), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(0, 0, 0, 0.5), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             row.MouseEnter += (_, _) => row.Background = PipeUi.Tint;
             row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-            row.MouseLeftButtonUp += (_, _) => _view.Focus(at, span);
+            row.MouseLeftButtonUp += (_, _) => { if (span > 0) _view.Focus(at, span); };
             if (tail?.Invoke(shown - 1) is UIElement extra && row.Child is Grid rg) { Grid.SetColumn(extra, widths.Length - 1); rg.Children.Add(extra); }
             _rows.Children.Add(row);
         }
@@ -990,6 +1042,124 @@ internal sealed class HydroStudio : Window
         catch { }
         _banner.Text = $"선 객체 {ln:N0}개 · 폴리선 객체 {pl:N0}개" + (shp > 0 ? $" · SHP 관 {shp:N0}개" : "");
         _banner.Foreground = PipeUi.Ink;
+    }
+
+    // ───────────────────────────────────────────────────────── ③ 반영된 지반고 · ④ 사용량
+    /// <summary>③ 목록 — 절점마다 어떤 지반고가 반영됐는지(원지반 · 서버 등고선 · 없음). 보기만.</summary>
+    private void ShowGl()
+    {
+        var rows = new List<(string[], P2, bool)>();
+        int nSurf = 0, nServer = 0, nNone = 0;
+        if (_built != null)
+        {
+            var field = HydroOps.Field(_doc.Database);
+            using var tr = _doc.Database.TransactionManager.StartTransaction();
+            var surfs = HydroOps.GlSurfaces(_doc.Database, tr, _p);
+            double dep = _p.EffDepth;
+            foreach (var n in _built.Net.Nodes)
+            {
+                var at = new P2(n.X, n.Y);
+                string from = "";
+                foreach (var sf in surfs) { try { sf.FindElevationAtXY(n.X, n.Y); from = "원지반 «" + sf.Name + "»"; break; } catch { } }
+                if (from.Length == 0) from = field.Covers(at) ? "서버 등고선" : "없음";
+                if (from == "없음") nNone++; else if (from == "서버 등고선") nServer++; else nSurf++;
+                rows.Add((new[] { n.Id, from, from == "없음" ? "-" : (n.Elev + dep).ToString("0.00", CultureInfo.InvariantCulture), n.Elev.ToString("0.00", CultureInfo.InvariantCulture) }, at, from == "없음"));
+            }
+            tr.Commit();
+        }
+        ListRows(_built == null ? "반영된 지반고 — [GL 가져오기]를 누르면 나옴" : $"반영된 지반고 — 원지반 {nSurf:N0} · 서버 등고선 {nServer:N0}" + (nNone > 0 ? $" · 없음 {nNone:N0}" : "") + (_p.UseCover ? $" · 토피 {_p.Depth:0.##} m 반영" : ""),
+            new[] { "절점", "반영된 지반고", "지반고 m", "절점 표고 m" }, new[] { 70.0, 170, 90, 100 }, rows.OrderByDescending(r => r.Item3), rows.Count);
+    }
+
+    /// <summary>④(홈) 목록 — 부른 사용량 엑셀의 시트 그대로.</summary>
+    private void ShowUsageSheet()
+    {
+        var (hr, names) = NetImport.Header(_usageRows);
+        int nc = Math.Min(names.Length, 8);
+        var rows = _usageRows.Skip(hr + 1).Select(r => (Enumerable.Range(0, nc).Select(c => c < r.Length ? r[c] : "").ToArray(), new P2(0, 0), false)).ToList();
+        ListRows($"{_usageFile} — {rows.Count:N0}줄", names.Take(nc).ToArray(), Enumerable.Repeat(110.0, nc).ToArray(), rows, rows.Count, span: 0);
+    }
+
+    private IEnumerable<RawMeter> DemPoints() => _p.Meters.Where(m => m.Layer == DemLayer).OrderBy(m => NetImport.Number(m.Key));
+    private string DemTitle() { var d = DemPoints().ToList(); return $"수요점 — {d.Count:N0}개 · 수요 합 {d.Sum(m => m.Demand):0.###} L/s"; }
+
+    /// <summary>④(관로설계) 목록 — 수요점 번호 · 수요량(칸에서 바로 고침).</summary>
+    private void ShowDemandGrid()
+    {
+        _rows.Children.Clear();
+        var d = DemPoints().ToList();
+        _listTitle.Text = DemTitle();
+        _dem.Load(new[] { "번호", "수요 L/s" }, 1, d.Select(m => new[] { m.Key, m.Demand.ToString("0.####", CultureInfo.InvariantCulture) }));
+        _dem.Height = Math.Clamp(70 + d.Count * 24, 140, 560); _dem.MinWidth = 300;
+        _rows.Children.Add(_dem);
+        if (d.Count == 0) _rows.Children.Add(PipeUi.Note("[수요점 생성]으로 자리를 찍기"));
+    }
+
+    /// <summary>수요점 생성 — 자리를 찍을 때마다 번호가 든 마커를 모형에 그린다.</summary>
+    private void PickDemandMarks()
+    {
+        int next = (int)DemPoints().Select(m => NetImport.Number(m.Key)).DefaultIfEmpty(0).Max() + 1, n = 0;
+        using (_doc.Editor.StartUserInteraction(this))
+            while (true)
+            {
+                var r = _doc.Editor.GetPoint(new PromptPointOptions($"\n수요점 {next}번 자리 <Enter = 끝>: ") { AllowNone = true });
+                if (r.Status != PromptStatus.OK) break;
+                var w = r.Value.TransformBy(_doc.Editor.CurrentUserCoordinateSystem);
+                _p.Meters.Add(new RawMeter { At = new P2(w.X, w.Y), Key = next.ToString(CultureInfo.InvariantCulture), Layer = DemLayer, Demand = 0 });
+                next++; n++;
+                DrawDemandMarks();
+            }
+        if (n > 0) { Rebuild(); Go(3); Say($"수요점 {n}개 — 수요량은 목록에서"); }
+    }
+
+    private void DeleteDemand()
+    {
+        var m = _p.Meters.FirstOrDefault(q => q.Layer == DemLayer && q.Key == _demPick);
+        if (m == null) { Say("지울 수요점을 목록에서 먼저 고르기", true); return; }
+        _p.Meters.Remove(m); _demPick = "";
+        DrawDemandMarks(); Rebuild(); Go(3);
+        Say($"수요점 {m.Key}번 삭제");
+    }
+
+    /// <summary>모형의 수요점 마커(동그라미 + 안에 번호)를 지금 자료대로 다시 그린다 — 레이어 «DH-수요점».</summary>
+    private void DrawDemandMarks()
+    {
+        try
+        {
+            var db = _doc.Database;
+            using var lk = _doc.LockDocument();
+            using var tr = db.TransactionManager.StartTransaction();
+            var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+            ObjectId layerId;
+            if (lt.Has(DemDwgLayer)) layerId = lt[DemDwgLayer];
+            else
+            {
+                lt.UpgradeOpen();
+                var lr = new LayerTableRecord { Name = DemDwgLayer, Color = Autodesk.AutoCAD.Colors.Color.FromColorIndex(Autodesk.AutoCAD.Colors.ColorMethod.ByAci, 4) };
+                layerId = lt.Add(lr); tr.AddNewlyCreatedDBObject(lr, true);
+            }
+            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+            var old = new List<ObjectId>();
+            foreach (ObjectId id in ms)
+                if (id.ObjectClass.DxfName is "CIRCLE" or "TEXT" && tr.GetObject(id, OpenMode.ForRead) is Entity e && e.LayerId == layerId) old.Add(id);
+            foreach (ObjectId id in old) tr.GetObject(id, OpenMode.ForWrite).Erase();
+            // 마커 크기: 관망 범위의 1/150(1 ~ 15 m)
+            double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+            foreach (var q in _p.Pipes) foreach (var pt in q.Pts) { x0 = Math.Min(x0, pt.X); y0 = Math.Min(y0, pt.Y); x1 = Math.Max(x1, pt.X); y1 = Math.Max(y1, pt.Y); }
+            double rad = x1 > x0 ? Math.Clamp(Math.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) / 150, 1, 15) : 3;
+            foreach (var m in DemPoints())
+            {
+                var c = new Autodesk.AutoCAD.Geometry.Point3d(m.At.X, m.At.Y, 0);
+                var circle = new Circle(c, Autodesk.AutoCAD.Geometry.Vector3d.ZAxis, rad) { LayerId = layerId };
+                ms.AppendEntity(circle); tr.AddNewlyCreatedDBObject(circle, true);
+                var text = new DBText { TextString = m.Key, Height = rad * (m.Key.Length >= 3 ? 0.7 : 1.0), LayerId = layerId, Position = c, HorizontalMode = TextHorizontalMode.TextCenter, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = c };
+                ms.AppendEntity(text); tr.AddNewlyCreatedDBObject(text, true);
+                try { text.AdjustAlignment(db); } catch { }
+            }
+            tr.Commit();
+            try { _doc.Editor.UpdateScreen(); } catch { }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 수요점 마커 — " + ex.Message); }
     }
 
     private void ShowLayerTable()

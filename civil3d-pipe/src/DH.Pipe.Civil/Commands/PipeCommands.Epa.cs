@@ -156,7 +156,7 @@ public sealed partial class PipeCommands
             {
                 // 배수지 · 탱크 쪽 끝은 수두가 아니라 그 자리의 지반고와 견준다
                 //   견주는 높이 = 지반고 − 관 깊이(절점의 자동 표고와 같은 기준 — NetRepair.Build 가 그렇게 넣는다)
-                double dep = s.P.Depth;
+                double dep = s.P.EffDepth;
                 double za = j.ResA ? (elev(j.Pts[0]) - dep) ?? j.Za : j.Za, zb = j.ResB ? (elev(j.Pts[1]) - dep) ?? j.Zb : j.Zb;
                 double hi = Math.Max(za, zb) + tol, lo = Math.Min(za, zb) - tol;
                 P2? top = null, bot = null; double topZ = hi, botZ = lo;
@@ -299,7 +299,10 @@ public sealed partial class PipeCommands
         HydroOps.Save(doc.Database, s.P);
         var w = HydroStudio.ShowIt(doc);
         s.P = HydroOps.Load(doc.Database);
-        EpaAgain(doc, s);
+        // ★[JACK 1203 «만들지도 않았는데 작성기 닫으면 골격화가 돼 버림»] [관망 만들기]로 닫았을 때만 모형에 관망을 그린다.
+        //   그냥 닫았으면 자료만 다시 읽고(브라우저는 맞춤) 모형의 그림은 그대로 둔다
+        if (w.After == "DHEPANET") EpaAgain(doc, s);
+        else { s.SaveDirty = false; EpaMode.Rebuild(doc, s); EpaMode.ReloadBrowser(); }
         // [원지반 가져오기]로 닫았으면 서버 지도를 연다([관망 만들기]로 닫았으면 위에서 이미 모형에 다시 그렸다)
         if (w.After.Length > 0 && w.After != "DHEPANET")
         {

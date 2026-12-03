@@ -1193,7 +1193,7 @@ public sealed class SelfTest
                 HydroOps.ClearField(db);
                 EpaMode.On(doc);
                 var st = EpaMode.Of(doc)!;
-                st.P.Pipes.Clear(); st.P.Meters.Clear(); st.P.Sources.Clear(); st.P.Loose.Clear(); st.P.Edits = new(); st.P.IncludeRoutes = false; st.P.Depth = 1.5; st.P.SurfaceHandle = "";
+                st.P.Pipes.Clear(); st.P.Meters.Clear(); st.P.Sources.Clear(); st.P.Loose.Clear(); st.P.Edits = new(); st.P.IncludeRoutes = false; st.P.Depth = 1.5; st.P.UseCover = true; st.P.SurfaceHandle = "";
                 HydroOps.ClearField(db); calls = 0; cellsAsked = 0;      // 켤 때 앞 시험의 관으로 받은 것은 버린다
                 st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(900100, 900000), Q(900220, 900000) }, DiaMm = 200, Rough = 100 });
                 EpaMode.Rebuild(doc, st);
@@ -1494,7 +1494,7 @@ public sealed class SelfTest
                 HydroOps.ClearField(db);
                 EpaMode.On(doc);
                 var st = EpaMode.Of(doc)!;
-                EpaFiles.Clear(st); st.P.IncludeRoutes = false; st.P.Depth = 1.5; st.P.SurfaceHandle = "";
+                EpaFiles.Clear(st); st.P.IncludeRoutes = false; st.P.Depth = 1.5; st.P.UseCover = true; st.P.SurfaceHandle = "";
                 st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(900100, 900000), Q(900700, 900000) }, DiaMm = 200, Rough = 100 });      // 600 m · 가운데가 고개
                 st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(900200, 900100), Q(900600, 900100) }, DiaMm = 200, Rough = 100 });      // 400 m · 고개를 넘지만 짧아서 안 봄
                 EpaMode.Rebuild(doc, st); EpaMode.Draw(doc, st);

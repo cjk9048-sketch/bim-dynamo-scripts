@@ -92,6 +92,10 @@ internal sealed class HydroProject
     public bool Held(RawPipe p) => !IncludeService && p.Layer.Length > 0 && Layers.Any(l => l.Service && l.Name == p.Layer);
     /// <summary>기존 관의 관 중심 깊이(m) — 절점 표고 = 지반 − 이 값.</summary>
     public double Depth { get; set; } = 1.5;
+    /// <summary>★[JACK 1203 «관 중심 깊이 → 토피고 반영 · 체크박스 · 디폴트는 비활성화»] 토피고를 절점 표고에 반영하나. 끄면 절점 표고 = 지반고.</summary>
+    public bool UseCover { get; set; }
+    /// <summary>절점 표고에 실제로 빼는 깊이(반영을 껐으면 0).</summary>
+    [JsonIgnore] public double EffDepth => UseCover ? Depth : 0;
     /// <summary>
     /// ★[JACK 1202 «관망해석 모드 — 켜면 해석 결과가 모형탭에 뜨고, 끄면 관련 객체는 삭제»] 관망해석 모드(모형에도 표시).
     /// </summary>
@@ -424,7 +428,7 @@ internal static class HydroOps
         return best == null ? null : (best.Value.Item1, best.Value.Item2, first.Med);
     }
 
-    private static List<CivilDb.TinSurface> GlSurfaces(Database db, Transaction tr, HydroProject p)
+    internal static List<CivilDb.TinSurface> GlSurfaces(Database db, Transaction tr, HydroProject p)
     {
         var res = new List<CivilDb.TinSurface>();
         var seen = new HashSet<ObjectId>();

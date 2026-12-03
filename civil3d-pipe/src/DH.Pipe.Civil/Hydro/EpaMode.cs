@@ -316,7 +316,7 @@ internal static class EpaMode
             need.AddRange(s.P.Loose);
             var glNotes = new List<string>();
             var elev = HydroOps.ElevFunc(db, tr, s.P, need, glNotes);
-            s.Built = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.Depth, s.P.Book);
+            s.Built = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.EffDepth, s.P.Book);
             s.Built.Notes.AddRange(glNotes);
             // 관에 안 붙은 절점(먼저 찍어 둔 것) — 관이 붙으면 같은 자리라 같은 이름을 받는다
             s.LooseIds.Clear(); s.LooseRes.Clear();
@@ -366,7 +366,7 @@ internal static class EpaMode
         using (var tr = db.TransactionManager.StartTransaction())
         {
             var elev = HydroOps.ElevFunc(db, tr, s.P);
-            b = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.Depth, s.P.Book, keepCut: true);
+            b = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.EffDepth, s.P.Book, keepCut: true);
             tr.Commit();
         }
         s.P.Names.Apply(b.Net, s.LooseIds.Keys);      // 여기서의 LooseIds 는 이미 보이는 이름이다

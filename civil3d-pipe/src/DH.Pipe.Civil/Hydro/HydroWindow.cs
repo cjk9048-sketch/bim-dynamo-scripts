@@ -19,6 +19,8 @@ internal sealed class HydroNetView : FrameworkElement
 {
     internal List<(List<P2> Pts, Color C, double W)> Lines = new();
     internal List<(P2 At, Color C, double R)> Dots = new();
+    /// <summary>점 옆에 쓰는 글(수요점 번호).</summary>
+    internal List<(P2 At, string Text)> Labels = new();
     // 보는 자리: 확대(1 = 창에 맞춤) · 옮김(화면 점) · 표시 고리
     private double _zoom = 1, _px, _py;
     private P2? _mark;
@@ -109,6 +111,19 @@ internal sealed class HydroNetView : FrameworkElement
         }
         double dotK = Math.Clamp(Math.Sqrt(_zoom), 1, 3);
         foreach (var d in Dots) dc.DrawEllipse(new SolidColorBrush(d.C), null, T(d.At), d.R * dotK, d.R * dotK);
+        if (Labels.Count > 0)
+        {
+            double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            var face = new Typeface("Malgun Gothic");
+            foreach (var (at, text) in Labels)
+            {
+                var c = T(at);
+                if (c.X < -40 || c.Y < -40 || c.X > ActualWidth + 40 || c.Y > ActualHeight + 40) continue;
+                var ft = new FormattedText(text, System.Globalization.CultureInfo.CurrentUICulture, System.Windows.FlowDirection.LeftToRight, face, 12, Brushes.White, dip);
+                ft.SetFontWeight(FontWeights.SemiBold);
+                dc.DrawText(ft, new Point(c.X + 8, c.Y - 16));
+            }
+        }
         if (_mark is { } mk) { var c = T(mk); dc.DrawEllipse(null, new Pen(Brushes.White, 2), c, 14, 14); dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromRgb(0x27, 0xC8, 0xE6)), 2), c, 18, 18); }
     }
 }
