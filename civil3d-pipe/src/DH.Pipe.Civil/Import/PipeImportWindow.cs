@@ -199,6 +199,15 @@ internal sealed class PipeImportWindow : Window
     private readonly TextBox _odName = new() { Width = 110, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 6), Text = "DH_PIPE", ToolTip = "저장할 때 표의 칸들이 이 이름의 객체 자료(OD) 표로 객체에 들어감" },
         _newCol = new() { Width = 90, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6), ToolTip = "더할 열의 이름" };
     private bool _editing, _fillBusy;
+    // ★[JACK 1203 «엑셀처럼 한 칸 쓰고 셀 귀퉁이의 + 표시를 드래그해서 채워 넣기 · 테이블에 필터 기능도»]
+    //   채우기 손잡이: 고른 칸들의 오른쪽 아래 귀퉁이의 작은 네모 — 위 · 아래로 끌면 그 줄들에 같은 값(여러 줄을 골랐으면 그 차례를 되풀이)
+    //   필터: 열 제목의 오른쪽 단추 → 그 열의 값들 가운데 보일 것을 고름(여러 열을 함께 걸 수 있음) · 위의 [필터 지우기]
+    private readonly Canvas _overlay = new() { IsHitTestVisible = true, Background = null, ClipToBounds = true };
+    private readonly Border _handle = new() { Width = 8, Height = 8, Background = PipeUi.Ink, BorderBrush = PipeUi.View, BorderThickness = new Thickness(1), Cursor = System.Windows.Input.Cursors.Cross, Visibility = System.Windows.Visibility.Collapsed, ToolTip = "끌어서 채우기" };
+    private readonly System.Windows.Shapes.Rectangle _dragBox = new() { Stroke = PipeUi.Ink, StrokeThickness = 1, StrokeDashArray = new System.Windows.Media.DoubleCollection { 3, 2 }, Visibility = System.Windows.Visibility.Collapsed, IsHitTestVisible = false };
+    private bool _dragging; private int _dragTo = -1;
+    private readonly Dictionary<string, HashSet<string>> _filters = new();      // 열 이름 → 보일 값들
+    private Button? _clearFilter;
     /// <summary>못 고치는 열(객체에서 나오는 값).</summary>
     private static bool Fixed(string col) => col is "번호" or "연장" or "레이어";
     /// <summary>이름을 못 바꾸고 못 지우는 열.</summary>
@@ -240,6 +249,9 @@ internal sealed class PipeImportWindow : Window
         bulk.Children.Add(PipeUi.Lab("OD 표 이름")); bulk.Children.Add(_odName);
         bulk.Children.Add(PipeUi.Lab("열")); bulk.Children.Add(_newCol);
         bulk.Children.Add(B("열 더하기", "그 이름의 열을 표 끝에 더함 — 열 제목을 오른쪽 단추로 누르면 이름 바꾸기 · 지우기", AddColumn));
+        _clearFilter = B("필터 지우기", "걸어 둔 필터를 모두 풂 — 필터는 열 제목을 오른쪽 단추로 눌러 건다", () => { _filters.Clear(); ApplyFilter(); });
+        _clearFilter.Visibility = System.Windows.Visibility.Collapsed;
+        bulk.Children.Add(_clearFilter);
         _newCol.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { e.Handled = true; Safe(AddColumn); } };
 
         _grid.AutoGenerateColumns = false; _grid.CanUserAddRows = false; _grid.CanUserDeleteRows = false; _grid.CanUserSortColumns = false; _grid.CanUserReorderColumns = false;
@@ -294,7 +306,17 @@ internal sealed class PipeImportWindow : Window
         var left = new DockPanel();
         DockPanel.SetDock(bulk, Dock.Top); left.Children.Add(bulk);
         DockPanel.SetDock(_sum, Dock.Bottom); left.Children.Add(_sum);
-        left.Children.Add(PipeUi.Frame(_grid));
+        _overlay.Children.Add(_dragBox); _overlay.Children.Add(_handle);
+        var gridHost = new Grid();
+        gridHost.Children.Add(PipeUi.Frame(_grid));
+        gridHost.Children.Add(_overlay);
+        left.Children.Add(gridHost);
+        _grid.SelectedCellsChanged += (_, _) => PlaceHandle();
+        _grid.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => PlaceHandle()));
+        _grid.SizeChanged += (_, _) => PlaceHandle();
+        _handle.MouseLeftButtonDown += (_, e) => { if (SelBlock() == null) return; _dragging = true; _dragTo = -1; _handle.CaptureMouse(); e.Handled = true; };
+        _handle.MouseMove += (_, e) => { if (_dragging) DragMove(e.GetPosition(_grid)); };
+        _handle.MouseLeftButtonUp += (_, e) => { if (!_dragging) return; _dragging = false; _handle.ReleaseMouseCapture(); _dragBox.Visibility = System.Windows.Visibility.Collapsed; e.Handled = true; Safe(DragFill); };
 
         var rightBody = new DockPanel();
         DockPanel.SetDock(_legend, Dock.Bottom);
@@ -465,8 +487,159 @@ internal sealed class PipeImportWindow : Window
             _grid.Columns.Add(col);
         }
         _grid.ItemsSource = t.DefaultView;
+        foreach (string gone in _filters.Keys.Where(k => !heads.Contains(k)).ToList()) _filters.Remove(gone);
+        ApplyFilter(false);
         Summary();
         Redraw();
+    }
+
+    // ───────────────────────────────────────────────────────── 보이는 줄의 차례(필터가 걸려 있으면 표의 차례와 다르다)
+    private int ViewIndex(DataRowView rv) { var v = _table.DefaultView; for (int i = 0; i < v.Count; i++) if (ReferenceEquals(v[i].Row, rv.Row)) return i; return -1; }
+
+    /// <summary>고른 칸들이 이루는 네모(보이는 줄 차례 · 열 차례) — 없으면 null.</summary>
+    private (int R0, int R1, int C0, int C1)? SelBlock()
+    {
+        int r0 = int.MaxValue, r1 = -1, c0 = int.MaxValue, c1 = -1;
+        foreach (var cell in _grid.SelectedCells)
+        {
+            if (cell.Item is not DataRowView rv || cell.Column == null) continue;
+            int r = ViewIndex(rv), c = cell.Column.DisplayIndex;
+            if (r < 0) continue;
+            r0 = Math.Min(r0, r); r1 = Math.Max(r1, r); c0 = Math.Min(c0, c); c1 = Math.Max(c1, c);
+        }
+        return r1 < 0 ? null : (r0, r1, c0, c1);
+    }
+
+    /// <summary>그 칸의 자리(표 안의 좌표) — 화면에 안 보이면 null.</summary>
+    private Rect? CellRect(int viewRow, int col)
+    {
+        try
+        {
+            if (viewRow < 0 || viewRow >= _table.DefaultView.Count || col < 0 || col >= _grid.Columns.Count) return null;
+            if (_grid.ItemContainerGenerator.ContainerFromItem(_table.DefaultView[viewRow]) is not DataGridRow row) return null;
+            if (_grid.Columns[col].GetCellContent(row)?.Parent is not FrameworkElement cell) return null;
+            var p = cell.TransformToVisual(_overlay).Transform(new Point(0, 0));      // 손잡이를 얹은 판(표와 같은 자리) 기준
+            return new Rect(p.X, p.Y, cell.ActualWidth, cell.ActualHeight);
+        }
+        catch { return null; }
+    }
+
+    /// <summary>채우기 손잡이를 고른 칸들의 오른쪽 아래 귀퉁이에 둔다.</summary>
+    private void PlaceHandle()
+    {
+        if (_dragging) return;
+        var b = SelBlock();
+        var rc = b == null ? null : CellRect(b.Value.R1, b.Value.C1);
+        bool editable = b != null && Enumerable.Range(b.Value.C0, b.Value.C1 - b.Value.C0 + 1).Any(c => !_grid.Columns[c].IsReadOnly);
+        if (rc == null || !editable) { _handle.Visibility = System.Windows.Visibility.Collapsed; return; }
+        Canvas.SetLeft(_handle, rc.Value.Right - 5); Canvas.SetTop(_handle, rc.Value.Bottom - 5);
+        _handle.Visibility = System.Windows.Visibility.Visible;
+    }
+
+    private void DragMove(Point at)
+    {
+        var b = SelBlock();
+        if (b == null) return;
+        // 마우스 아래의 줄
+        int row = -1;
+        if (System.Windows.Media.VisualTreeHelper.HitTest(_grid, at)?.VisualHit is DependencyObject hit)
+        {
+            DependencyObject? d = hit;
+            while (d != null && d is not DataGridRow) d = System.Windows.Media.VisualTreeHelper.GetParent(d);
+            if (d is DataGridRow dr && dr.Item is DataRowView rv) row = ViewIndex(rv);
+        }
+        if (row < 0) return;
+        _dragTo = row;
+        int top = Math.Min(row, b.Value.R0), bottom = Math.Max(row, b.Value.R1);
+        var a = CellRect(top, b.Value.C0); var z = CellRect(bottom, b.Value.C1);
+        if (a == null || z == null) { _dragBox.Visibility = System.Windows.Visibility.Collapsed; return; }
+        Canvas.SetLeft(_dragBox, a.Value.Left); Canvas.SetTop(_dragBox, a.Value.Top);
+        _dragBox.Width = Math.Max(0, z.Value.Right - a.Value.Left); _dragBox.Height = Math.Max(0, z.Value.Bottom - a.Value.Top);
+        _dragBox.Visibility = System.Windows.Visibility.Visible;
+    }
+
+    /// <summary>끌어다 놓은 줄까지 채운다 — 고른 줄들의 값을 차례로 되풀이(위로 끌면 위쪽으로).</summary>
+    private void DragFill()
+    {
+        var b = SelBlock();
+        if (b == null || _dragTo < 0) { PlaceHandle(); return; }
+        var (r0, r1, c0, c1) = b.Value;
+        int n = r1 - r0 + 1, put = 0;
+        var view = _table.DefaultView;
+        IEnumerable<int> targets = _dragTo > r1 ? Enumerable.Range(r1 + 1, _dragTo - r1) : _dragTo < r0 ? Enumerable.Range(_dragTo, r0 - _dragTo) : Enumerable.Empty<int>();
+        foreach (int r in targets)
+        {
+            int src = _dragTo > r1 ? r0 + (r - r0) % n : r1 - (r1 - r) % n;
+            for (int c = c0; c <= c1; c++)
+            {
+                if (_grid.Columns[c].IsReadOnly) continue;
+                view[r].Row[c] = view[src].Row[c]; put++;
+            }
+        }
+        if (put > 0)
+        {
+            // 채운 범위까지 골라 둔다(엑셀처럼)
+            int top = Math.Min(_dragTo, r0), bottom = Math.Max(_dragTo, r1);
+            _grid.SelectedCells.Clear();
+            for (int r = top; r <= bottom; r++) for (int c = c0; c <= c1; c++) _grid.SelectedCells.Add(new DataGridCellInfo(view[r], _grid.Columns[c]));
+            FromTable(); Summary(); Redraw();
+            Say($"{put:N0}칸 채움");
+        }
+        _dragTo = -1;
+        PlaceHandle();
+    }
+
+    // ───────────────────────────────────────────────────────── 필터
+    private static string ColRef(string name) => "[" + name.Replace("\\", "\\\\").Replace("]", "\\]") + "]";
+
+    /// <summary>걸어 둔 필터를 표에 건다(여러 열 = 모두 맞는 줄만).</summary>
+    private void ApplyFilter(bool tell = true)
+    {
+        var parts = new List<string>();
+        foreach (var (col, vals) in _filters)
+        {
+            if (!_table.Columns.Contains(col) || vals.Count == 0) continue;
+            var ors = new List<string>();
+            var named = vals.Where(v => v.Length > 0).Select(v => "'" + v.Replace("'", "''") + "'").ToList();
+            if (named.Count > 0) ors.Add($"{ColRef(col)} IN ({string.Join(",", named)})");
+            if (vals.Contains("")) ors.Add($"({ColRef(col)} IS NULL OR {ColRef(col)} = '')");
+            parts.Add("(" + string.Join(" OR ", ors) + ")");
+        }
+        try { _table.DefaultView.RowFilter = string.Join(" AND ", parts); }
+        catch (System.Exception ex) { _table.DefaultView.RowFilter = ""; _filters.Clear(); Say("필터를 못 검 — " + ex.Message, true); }
+        if (_clearFilter != null) _clearFilter.Visibility = _filters.Count > 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+        if (tell) Say(_filters.Count == 0 ? "필터 없음 — 모든 줄" : $"필터: {string.Join(" · ", _filters.Select(f => f.Key + " = " + string.Join("/", f.Value.Select(v => v.Length == 0 ? "(빈 칸)" : v).Take(4)) + (f.Value.Count > 4 ? "…" : "")))} — {_table.DefaultView.Count:N0}줄 보임");
+        Dispatcher.BeginInvoke(new Action(PlaceHandle), System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    /// <summary>열 제목의 메뉴에 그 열의 필터 항목을 넣는다 — 값마다 켜고 끄기.</summary>
+    private void FilterItems(ContextMenu m, string name)
+    {
+        if (!_table.Columns.Contains(name)) return;
+        int ci = _table.Columns.IndexOf(name);
+        var values = _table.Rows.Cast<DataRow>().Select(r => (r[ci] as string ?? "").Trim()).GroupBy(v => v).OrderBy(g => g.Key.Length == 0 ? 0 : 1).ThenBy(g => NetImport.Number(g.Key)).ThenBy(g => g.Key).ToList();
+        m.Items.Add(new MenuItem { Header = $"필터 — «{name}»의 값", IsEnabled = false });
+        _filters.TryGetValue(name, out var on);
+        foreach (var g in values.Take(40))
+        {
+            string v = g.Key;
+            var it = new MenuItem { Header = (v.Length == 0 ? "(빈 칸)" : v) + $"  · {g.Count():N0}", IsCheckable = true, IsChecked = on != null && on.Contains(v), StaysOpenOnClick = true };
+            it.Click += (_, _) =>
+            {
+                if (!_filters.TryGetValue(name, out var set)) _filters[name] = set = new HashSet<string>();
+                if (it.IsChecked) set.Add(v); else set.Remove(v);
+                if (set.Count == 0) _filters.Remove(name);
+                ApplyFilter();
+            };
+            m.Items.Add(it);
+        }
+        if (values.Count > 40) m.Items.Add(new MenuItem { Header = $"… 값이 {values.Count - 40:N0}가지 더 있음", IsEnabled = false });
+        if (on != null)
+        {
+            var off = new MenuItem { Header = "이 열의 필터 풀기" };
+            off.Click += (_, _) => { _filters.Remove(name); ApplyFilter(); };
+            m.Items.Add(off);
+        }
     }
 
     /// <summary>표의 값을 자료로 옮긴다(칸을 고친 뒤 · 붙여 넣은 뒤) — 구경 · 관재질은 손으로 고친 것으로 적고, 나머지 열은 속성으로.</summary>
@@ -489,7 +662,7 @@ internal sealed class PipeImportWindow : Window
     {
         var cur = _grid.CurrentCell;
         if (cur.Item is not DataRowView rv || cur.Column == null) return;
-        int r = Math.Clamp(_table.Rows.IndexOf(rv.Row) + dr, 0, _table.Rows.Count - 1), c = Math.Clamp(cur.Column.DisplayIndex + dc, 0, _grid.Columns.Count - 1);
+        int r = Math.Clamp(ViewIndex(rv) + dr, 0, _table.DefaultView.Count - 1), c = Math.Clamp(cur.Column.DisplayIndex + dc, 0, _grid.Columns.Count - 1);
         var item = _table.DefaultView[r];
         var info = new DataGridCellInfo(item, _grid.Columns[c]);
         _grid.SelectedCells.Clear();
@@ -528,15 +701,17 @@ internal sealed class PipeImportWindow : Window
             foreach (var cell in _grid.SelectedCells)
             {
                 if (cell.Item is not DataRowView rv || cell.Column == null) continue;
-                r0 = Math.Min(r0, _table.Rows.IndexOf(rv.Row)); c0 = Math.Min(c0, cell.Column.DisplayIndex);
+                int vi = ViewIndex(rv);
+                if (vi < 0) continue;
+                r0 = Math.Min(r0, vi); c0 = Math.Min(c0, cell.Column.DisplayIndex);
             }
             if (r0 == int.MaxValue) return;
             int put = 0;
-            for (int i = 0; i < lines.Count && r0 + i < _table.Rows.Count; i++)
+            for (int i = 0; i < lines.Count && r0 + i < _table.DefaultView.Count; i++)
                 for (int j = 0; j < lines[i].Length && c0 + j < _grid.Columns.Count; j++)
                 {
                     if (_grid.Columns[c0 + j].IsReadOnly) continue;
-                    _table.Rows[r0 + i][c0 + j] = lines[i][j]; put++;
+                    _table.DefaultView[r0 + i].Row[c0 + j] = lines[i][j]; put++;
                 }
             Say($"{put:N0}칸에 붙여 넣음");
         }
@@ -562,8 +737,10 @@ internal sealed class PipeImportWindow : Window
     {
         if (sender is not System.Windows.Controls.Primitives.DataGridColumnHeader h || h.Column == null) return;
         string name = h.Column.Header as string ?? "";
-        if (Core(name)) { Say($"«{name}» 열은 이름을 못 바꾸고 못 지움"); return; }
         var m = new ContextMenu();
+        FilterItems(m, name);
+        if (Core(name)) { m.PlacementTarget = h; m.IsOpen = true; e.Handled = true; return; }
+        m.Items.Add(new Separator());
         var ren = new MenuItem { Header = "이름 바꾸기…" };
         ren.Click += (_, _) => Safe(() =>
         {
@@ -704,6 +881,9 @@ internal sealed class PipeImportWindow : Window
         //   → 줄을 둘 이상 골랐을 때만 그 줄들 · 아니면 전부(표는 늘 칸 하나가 골라져 있다)
         var sel = Selected();
         if (sel.Count < 2) sel.Clear();
+        // 필터가 걸려 있으면 «전부» = 보이는 줄
+        if (sel.Count == 0 && _filters.Count > 0)
+            foreach (DataRowView rv in _table.DefaultView) if (int.TryParse(rv.Row[0] as string, NumberStyles.Integer, CultureInfo.InvariantCulture, out int no)) sel.Add(no);
         foreach (var r in _rows) if ((sel.Count == 0 || sel.Contains(r.No)) && !r.Id.IsNull) ToRoutes.Add(r.Id);
         if (ToRoutes.Count > 60 && MessageBox.Show(this, $"관 {ToRoutes.Count:N0}개를 노선으로 만듭니다(맞닿은 선은 이어서). 많으면 오래 걸립니다. 계속할까요?", "노선으로 만들기", MessageBoxButton.OKCancel) != MessageBoxResult.OK) { ToRoutes.Clear(); return; }
         Close();
