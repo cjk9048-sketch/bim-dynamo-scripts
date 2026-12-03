@@ -71,34 +71,44 @@ public static class JointLayout
             first.Add((v, unit));
         }
         // 둘째 판정: 앞뒤 직선 — 다른 굽은 점 · 분기 · 노선의 끝과 자리가 겹치는가
+        //   ★[JACK 1203 스샷 «왜 2.9° 는 빨간색으로 판정되는 거야»] 처음에는 이웃의 «첫 판정» 자리를 그대로 더했다 →
+        //   이음이 많이 필요한 큰 꺾임(예 8.9° = 이음 8곳 · 앞뒤 21 m)이 결국 곡관이 되는데도 그 넓은 자리로 둘레의 작은 꺾임까지 밀어내
+        //   1 ~ 3° 짜리가 «11¼° 곡관 · 남는 각 큼(빨강)»이 됐다. → 자리가 겹치면 «꺾인 각이 큰 쪽부터» 곡관으로 돌리고(곡관은 자리를 안 차지한다)
+        //   남은 것끼리 다시 본다. 작은 꺾임이 이음으로 남는다.
         double end = plan.Length;
         var tees = route.Tees.Select(t => t.Sta).ToList();
-        var res = new List<JointVerdict>();
-        for (int i = 0; i < first.Count; i++)
+        var vs = first.Select(x => x.V).ToList();
+        var why = new string[vs.Count];
+        string Blocked(int i)
         {
-            var v = first[i].V;
-            if (!v.ByJoints || v.Joints == 0) { res.Add(v); continue; }
-            string why = "";
-            void Block(double gap, double need, string what)
-            {
-                if (why.Length > 0 || gap >= need - 1e-6) return;
-                why = $"이음 {v.Joints}곳 필요 · {what} {gap:0.0} m(필요 {need:0.0} m)";
-            }
-            // 노선의 끝: 이음이 노선 안에 있어야 한다
-            Block(v.Sta, v.NeedEach, "시점까지");
-            Block(end - v.Sta, v.NeedEach, "종점까지");
-            foreach (double t in tees) Block(Math.Abs(t - v.Sta), v.NeedEach + MinShort, "분기까지");
-            for (int j = 0; j < first.Count && why.Length == 0; j++)
+            var v = vs[i];
+            if (v.Sta < v.NeedEach - 1e-6) return $"이음 {v.Joints}곳 필요 · 시점까지 {v.Sta:0.0} m(필요 {v.NeedEach:0.0} m)";
+            if (end - v.Sta < v.NeedEach - 1e-6) return $"이음 {v.Joints}곳 필요 · 종점까지 {end - v.Sta:0.0} m(필요 {v.NeedEach:0.0} m)";
+            foreach (double t in tees) if (Math.Abs(t - v.Sta) < v.NeedEach + MinShort - 1e-6) return $"이음 {v.Joints}곳 필요 · 분기까지 {Math.Abs(t - v.Sta):0.0} m(필요 {v.NeedEach + MinShort:0.0} m)";
+            for (int j = 0; j < vs.Count; j++)
             {
                 if (j == i) continue;
-                var o = first[j].V;
+                var o = vs[j];
                 double gap = Math.Abs(o.Sta - v.Sta);
-                // 이웃도 이음으로 받는 굽은 점이면 그쪽의 자리까지 더한다(곡관이면 곡관 자리까지만)
-                double need = v.NeedEach + (o.ByJoints ? o.NeedEach : 0) + MinShort;
-                Block(gap, need, (o.Vertical ? "수직" : "수평") + " 굽은 점까지");
+                // 이웃이 (지금도) 이음으로 받는 굽은 점이면 그쪽의 자리까지 더한다 · 곡관이면 곡관 자리까지만
+                double need = v.NeedEach + (o.ByJoints && o.Joints > 0 ? o.NeedEach : 0) + MinShort;
+                if (gap < need - 1e-6) return $"이음 {v.Joints}곳 필요 · {(o.Vertical ? "수직" : "수평")} 굽은 점까지 {gap:0.0} m(필요 {need:0.0} m)";
             }
-            res.Add(why.Length == 0 ? v : v with { ByJoints = false, Why = why });
+            return "";
         }
+        for (int guard = 0; guard <= vs.Count; guard++)
+        {
+            int worst = -1; string worstWhy = "";
+            for (int i = 0; i < vs.Count; i++)
+            {
+                if (!vs[i].ByJoints || vs[i].Joints == 0) continue;
+                string w = Blocked(i);
+                if (w.Length > 0 && (worst < 0 || vs[i].Deg > vs[worst].Deg)) { worst = i; worstWhy = w; }
+            }
+            if (worst < 0) break;
+            vs[worst] = vs[worst] with { ByJoints = false, Why = worstWhy };
+        }
+        var res = vs;
         return res;
     }
 }

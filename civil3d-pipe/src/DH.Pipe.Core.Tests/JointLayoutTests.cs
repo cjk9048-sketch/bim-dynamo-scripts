@@ -80,6 +80,19 @@ public class JointLayoutTests
         Assert.Contains("시점까지", nearStart.Why);
     }
 
+    // ★[JACK 1203 «왜 2.9° 는 빨간색»] 큰 꺾임이 곡관으로 돌아가면 그 둘레의 작은 꺾임은 이음으로 남아야 한다(서로 밀어내 둘 다 곡관이 되면 안 됨)
+    [Fact]
+    public void 자리가_겹치면_큰_쪽만_곡관이_되고_작은_쪽은_이음으로_남는다()
+    {
+        var r = Route();
+        double use = Lim(r) * JointLayout.Use;
+        double big = use * 6.5, small = use * 0.9;                          // 큰 것 = 이음 7곳(앞뒤 18 m) · 작은 것 = 이음 1곳
+        if (big >= JointLayout.FittingFrom) return;
+        var vs = JointLayout.Judge(r, Plan(300, (150, big), (160, small)), null);      // 10 m 떨어짐 — 큰 것의 자리 안
+        Assert.False(vs[0].ByJoints);                                        // 큰 쪽이 곡관
+        Assert.True(vs[1].ByJoints, vs[1].Why);                              // 작은 쪽은 이음(곡관과 1 m 넘게 떨어져 있다)
+    }
+
     [Fact]
     public void 아주_작은_꺾임은_이음_한_곳_직선이_없어도_된다()
     {
