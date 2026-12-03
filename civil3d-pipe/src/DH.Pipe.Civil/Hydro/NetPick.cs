@@ -88,6 +88,50 @@ internal static class NetPick
         catch { }
     }
 
+    /// <summary>
+    /// ★[JACK 1203 «선과 폴리선이 섞여 있으면 다 폴리선으로 자동 변환»] 고른 것에 선(LINE)과 폴리선이 함께 있으면 선을 폴리선으로 바꾼다
+    /// (레이어 · 색 · 선 종류 · 확장 자료 · 객체 자료(OD)는 물려받고 옛 선은 지운다). 한 가지뿐이면 그대로.
+    /// </summary>
+    internal static List<ObjectId> Unify(Database db, List<ObjectId> ids, out int turned)
+    {
+        turned = 0;
+        var lines = ids.Where(i => i.ObjectClass.DxfName == "LINE").ToList();
+        if (lines.Count == 0 || lines.Count == ids.Count) return ids;
+        var map = new Dictionary<ObjectId, ObjectId>();
+        var od = new List<(ObjectId Neo, string Table, Dictionary<string, string> Vals)>();
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+            foreach (ObjectId id in lines)
+            {
+                if (tr.GetObject(id, OpenMode.ForWrite) is not Line ln) continue;
+                string table = ""; Dictionary<string, string> vals = new();
+                try { table = MapOd.TableOf(id); if (table.Length > 0) vals = MapOd.Read(id); } catch { }
+                var pl = new Polyline();
+                pl.AddVertexAt(0, new Point2d(ln.StartPoint.X, ln.StartPoint.Y), 0, 0, 0);
+                pl.AddVertexAt(1, new Point2d(ln.EndPoint.X, ln.EndPoint.Y), 0, 0, 0);
+                pl.Elevation = ln.StartPoint.Z;
+                pl.SetPropertiesFrom(ln);
+                ObjectId neo = ms.AppendEntity(pl);
+                tr.AddNewlyCreatedDBObject(pl, true);
+                try { using var xd = ln.XData; if (xd != null) pl.XData = xd; } catch { }
+                ln.Erase();
+                map[id] = neo; turned++;
+                if (table.Length > 0 && vals.Count > 0) od.Add((neo, table, vals));
+            }
+            tr.Commit();
+        }
+        // 객체 자료(OD)는 표마다 한 번에 옮긴다
+        foreach (var g in od.GroupBy(o => o.Table))
+            try
+            {
+                var fields = g.SelectMany(o => o.Vals.Keys).Distinct().ToList();
+                MapOd.Write(db, g.Key, fields, g.Select(o => (o.Neo, fields.Select(f => o.Vals.TryGetValue(f, out string? v) ? v : "").ToArray())).ToList());
+            }
+            catch (System.Exception ex) { PipeLog.Line("[도면에서 고르기] 객체 자료 옮기기 — " + ex.Message); }
+        return ids.Select(i => map.TryGetValue(i, out ObjectId n) ? n : i).ToList();
+    }
+
     private static bool IsLine(ObjectId id) => id.ObjectClass.DxfName is "LWPOLYLINE" or "LINE" or "POLYLINE";
 
     /// <summary>그 객체의 레이어에 있는 모형의 선 · 폴리선.</summary>

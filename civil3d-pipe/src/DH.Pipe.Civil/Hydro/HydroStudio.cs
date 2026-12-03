@@ -46,6 +46,14 @@ internal sealed class HydroStudio : Window
     private List<RawPipe>? _undo;                  // 마지막 자동 보정 전의 관(되돌리기)
     private bool _roadTried;
     private int _step;
+    // ★[JACK 1203 «목록 부분 이름을 DBF 속성편집기로 · 엑셀 형태 DBF 편집기를 여기에 · 작업 부분도 없애고 편집기에서 작업»] ① 불러오기의 오른쪽 = 편집기 하나
+    private const string DbfKey = "DBF:", MatCol = "관재질", DiaCol = "구경";
+    private readonly DbfGrid _dbf = new();
+    private Border? _workCard, _listCard, _dbfCard;
+    private readonly TextBox _newCol = new() { Width = 96, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6), ToolTip = "더할 열의 이름" };
+    private Button? _clearFilter;
+    private readonly WrapPanel _viewLegend = new() { Orientation = Orientation.Vertical };
+    private static readonly SolidColorBrush NoDiaBrush = new(Color.FromArgb(0x78, 0xE5, 0x3A, 0x3A)), NoMatBrush = new(Color.FromArgb(0x60, 0xE8, 0xC5, 0x2A));
     private string _pickLayer = "";
     private List<string[]> _usageRows = new();
 
@@ -140,7 +148,11 @@ internal sealed class HydroStudio : Window
         _bannerBox = new Border { Child = _banner, Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 9, 14, 9) };
         var center = new DockPanel();
         DockPanel.SetDock(_bannerBox, Dock.Top); center.Children.Add(_bannerBox);
-        var viewCard = PipeUi.CardFill("뷰 — 휠 확대 · 끌어 옮기기 · 두 번 눌러 전체 | 구경별 색 · 해석 뒤 적합 초록 / 부적합 빨강 / 뺀 관 주황 · 하늘색 = 급수관", PipeUi.Frame(_view), new Thickness(0, 8, 0, 0));
+        // ★[JACK 1203 «뷰 - 뒤에 붙은 긴 글씨 다 빼고 뷰 창 안 상부 우측에 색상별 범례»]
+        var viewHost = new Grid();
+        viewHost.Children.Add(PipeUi.Frame(_view));
+        viewHost.Children.Add(new Border { Child = _viewLegend, Background = new SolidColorBrush(Color.FromArgb(0xC8, 0x13, 0x15, 0x17)), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(8, 6, 10, 3), Margin = new Thickness(0, 10, 10, 0), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, IsHitTestVisible = false });
+        var viewCard = PipeUi.CardFill("뷰", viewHost, new Thickness(0, 8, 0, 0));
         center.Children.Add(viewCard);
 
         // ════ 오른쪽: 단계 칸 + 목록
@@ -153,9 +165,13 @@ internal sealed class HydroStudio : Window
         var right = new Grid();
         right.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         right.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star), MinHeight = 140 });
-        right.Children.Add(PipeUi.CardOf("작업", new ScrollViewer { Content = stepCard, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 380 }));
+        _workCard = PipeUi.CardOf("작업", new ScrollViewer { Content = stepCard, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 380 });
+        right.Children.Add(_workCard);
         var listCard = PipeUi.CardFill("목록 — 줄을 누르면 뷰가 그 자리로", listBody, new Thickness(0, 8, 0, 0));
         Grid.SetRow(listCard, 1); right.Children.Add(listCard);
+        _listCard = listCard;
+        _dbfCard = BuildDbfCard();
+        Grid.SetRowSpan(_dbfCard, 2); right.Children.Add(_dbfCard);
 
         var mid = new Grid();
         mid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(230), MinWidth = 170 });
@@ -179,7 +195,7 @@ internal sealed class HydroStudio : Window
         // 칸의 처음 값
         _routes.IsChecked = _p.IncludeRoutes; _routes.Click += (_, _) => { _p.IncludeRoutes = _routes.IsChecked == true; Rebuild(); };
         _service.IsChecked = _p.IncludeService; _service.Click += (_, _) => { _p.IncludeService = _service.IsChecked == true; Rebuild(fit: true); Go(_step); };
-        _join.IsChecked = _p.Options.JoinCross;
+        _join.IsChecked = false; _p.Options.JoinCross = false;
         _mode.IsChecked = _p.ShowInModel; _mode.Click += (_, _) => Safe(() => SetMode(_mode.IsChecked == true));
         _tol.Text = _p.Options.Tol.ToString("0.###", CultureInfo.InvariantCulture); _gap.Text = _p.Options.Gap.ToString("0.###", CultureInfo.InvariantCulture); _iso.Text = _p.Options.IsolatedMax.ToString(CultureInfo.InvariantCulture);
         _pMin.Text = _p.Criteria.MinPressure.ToString("0.##", CultureInfo.InvariantCulture); _pMax.Text = _p.Criteria.MaxPressure.ToString("0.##", CultureInfo.InvariantCulture);
@@ -193,22 +209,20 @@ internal sealed class HydroStudio : Window
         _headloss.SelectedItem = _p.Hydro.Headloss; if (_headloss.SelectedIndex < 0) _headloss.SelectedIndex = 0;
         _headloss.ToolTip = "손실 수두 공식 — H-W(Hazen-Williams · 조도 C) · D-W(Darcy-Weisbach · 조도 mm) · C-M(Chezy-Manning · n)";
         _checkKind.Items.Add("전체");
-        foreach (NetCheck k in Enum.GetValues<NetCheck>()) _checkKind.Items.Add(NameOf(k));
+        foreach (NetCheck k in Kinds) _checkKind.Items.Add(NameOf(k));
         _checkKind.SelectedIndex = 0;
         _checkKind.ToolTip = "검사 종류 — 고른 것만 찾고 고침";
 
         if (!_p.ShowInModel) try { using var trE = _doc.Database.TransactionManager.StartTransaction(); CivilUtil.EraseGroup(_doc.Database, trE, HydroOps.Group); trE.Commit(); } catch { }
         Rebuild(fit: true);
         Go(0);
-        _banner.Text = _raw.Pipes.Count == 0 ? "왼쪽의 [객체 가져오기] 로 시작 — 위 단계를 차례로" : "불러온 자료를 이어서 씀 — 위 단계를 차례로";
+        UpdateBanner();
     }
 
     // ───────────────────────────────────────────────────────── 공통
     private void Say(string msg, bool warn = false)
     {
         _state.Text = msg; _state.Foreground = warn ? PipeUi.Warn : PipeUi.Sub;
-        _banner.Text = msg; _banner.Foreground = warn ? PipeUi.Warn : PipeUi.Ink;
-        _bannerBox.BorderBrush = warn ? PipeUi.Warn : PipeUi.Line;
         PipeLog.Line("[관망] " + msg);
     }
 
@@ -237,12 +251,13 @@ internal sealed class HydroStudio : Window
         var rp = _p.IncludeRoutes ? HydroOps.RoutePipes(_doc.Database) : new List<RawPipe>();
         int nRoute = rp.Count;
         _raw = NetRepair.Join(stored, rp, _p.Options);
-        _built = null; _res = null; _verdicts = null; _links = null;
+        _built = null; _res = null; _verdicts = null; _links = null; _fixCache.Clear();
         FillLayers(nRoute);
         Sums();
         Picture();
         if (fit) _view.Fit();
         if (_p.ShowInModel) DrawToModel(true);
+        UpdateBanner();
     }
 
     private void Sums()
@@ -385,12 +400,15 @@ internal sealed class HydroStudio : Window
             // ★[JACK 1203] Ctrl = 연결된 것 모두 · Alt = 같은 레이어의 선 · 폴리선 모두 · 커서 옆 두 줄 라벨(NetPick)
             var ids = NetPick.Pick(_doc);
             if (ids == null || ids.Count == 0) return;
-            var list = HydroOps.FromEntities(_doc.Database, ids, Num(_defDia, 150));
+            // ★[JACK 1203 «선과 폴리선이 섞여 있으면 다 폴리선으로 자동 변환»]
+            int turned = 0;
+            try { using (_doc.LockDocument()) ids = NetPick.Unify(_doc.Database, ids, out turned); } catch (System.Exception ex) { PipeLog.Line("[관망] 폴리선으로 — " + ex.Message); }
+            var list = HydroOps.FromEntities(_doc.Database, ids, 0);
             var layer = new HydroLayer { Name = UniqueLayer("도면"), Kind = "도면" };
             foreach (var q in list) q.Layer = layer.Name;
             _p.Layers.Add(layer);
             _p.Pipes.AddRange(list);
-            Say($"도면에서 관 {list.Count:N0}개 넣음(관경: 객체 속성 → 레이어 이름의 숫자 → 기본 {Num(_defDia, 150):0})");
+            Say($"관 {list.Count:N0}개" + (turned > 0 ? $" · 선 {turned:N0}개 → 폴리선" : ""));
         }
         Rebuild(fit: true); Go(0);
     }
@@ -430,34 +448,42 @@ internal sealed class HydroStudio : Window
         //   앞 단계의 틀에서 먼저 떼어 내야 새 틀에 넣을 수 있다(안 떼면 같은 단계를 두 번째 열 때 이 오류가 났다)
         if (_stepBody.Content is Panel old) Detach(old);
         _stepBody.Content = null;
+        var picked0 = _p.Layers.FirstOrDefault(q => q.Name == _pickLayer);
+        bool dbfOn = step == 0 && !(picked0 != null && picked0.Path.Length > 0);     // SHP 묶음을 골랐을 때만 옛 칸(속성 칸 맞추기)
+        if (_dbfCard != null && _workCard != null && _listCard != null)
+        {
+            _dbfCard.Visibility = dbfOn ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+            _workCard.Visibility = _listCard.Visibility = dbfOn ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
+        }
         for (int i = 0; i < _stepBtns.Count; i++) { if (i == step) PipeUi.Primary(_stepBtns[i]); else _stepBtns[i].ClearValue(StyleProperty); }
         var p = new StackPanel();
         switch (step)
         {
             case 0:
+                if (dbfOn) { _stepTitle.Text = ""; LoadDbf(); break; }
                 _stepTitle.Text = "① 불러오기 · 속성 맞추기";
-                p.Children.Add(PipeUi.Note("왼쪽 단추로 관로 SHP · 계량기 SHP 를 부르거나 도면의 선을 고름. 목록의 묶음을 누르면 그 묶음의 속성 칸을 맞춤"));
-                var l = _p.Layers.FirstOrDefault(q => q.Name == _pickLayer);
-                if (l != null && l.Path.Length > 0)
                 {
+                    var l = picked0!;
                     _mapField.Items.Clear(); _mapField.Items.Add("(없음)");
                     try { foreach (string f in ShapeFile.ReadFields(l.Path)) _mapField.Items.Add(f); } catch { }
                     string cur = l.Kind == "계량기" ? l.KeyField : l.DiaField;
                     _mapField.SelectedIndex = Math.Max(0, _mapField.Items.IndexOf(cur));
-                    p.Children.Add(Row(PipeUi.Lab($"«{l.Name}» 의 {(l.Kind == "계량기" ? "수용가번호" : "관경")} 칸"), _mapField, B("적용", "고른 칸으로 다시 읽음", Remap, true)));
+                    p.Children.Add(Row(PipeUi.Lab($"«{l.Name}» 의 {(l.Kind == "계량기" ? "수용가번호" : "관경")} 칸"), _mapField, B("적용", "고른 칸으로 다시 읽음", Remap, true),
+                        B("전체 보기", "묶음 고르기를 풀고 DBF 속성편집기로", () => { _pickLayer = ""; Go(0); })));
+                    if (_p.Layers.Any(q => q.Service)) p.Children.Add(_service);
+                    p.Children.Add(_sumLoad);
+                    if (l.Kind == "계량기") ShowMeters(_pickLayer); else ShowLayerTable();
                 }
-                else p.Children.Add(PipeUi.Note(_p.Layers.Count == 0 ? "" : "목록에서 SHP 묶음을 누르면 여기에 속성 칸이 나옴"));
-                p.Children.Add(Row(PipeUi.Lab("[도면에서 고르기] 때만 — 관경을 못 읽은 선의 관경"), _defDia));
-                p.Children.Add(_routes);
-                if (_p.Layers.Any(q => q.Service)) p.Children.Add(_service);
-                p.Children.Add(_sumLoad);
-                if (_p.Layers.FirstOrDefault(q => q.Name == _pickLayer)?.Kind == "계량기") ShowMeters(_pickLayer); else ShowLayerTable();
                 break;
             case 1:
                 _stepTitle.Text = "② 관망도 검증 · 보정";
-                p.Children.Add(Row(PipeUi.Lab("검사 종류"), _checkKind));
-                p.Children.Add(Row(PipeUi.Lab("오차범위(m)"), _tol, PipeUi.Lab("보정범위(m)"), _gap, PipeUi.Lab("독립 관로"), _iso));
-                p.Children.Add(_join);
+                // ★[JACK 1203 «검사 종류 옆에 오차범위 · 보정범위 등을 박스 테두리로 묶어서 한 줄에»]
+                {
+                    var opts = Row(PipeUi.Lab("오차범위(m)"), _tol, PipeUi.Lab("보정범위(m)"), _gap, PipeUi.Lab("독립 관로"), _iso);
+                    foreach (FrameworkElement fe in opts.Children) fe.Margin = new Thickness(fe.Margin.Left, 0, fe.Margin.Right, 0);
+                    var box = new Border { Child = opts, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 5, 4, 5), Margin = new Thickness(8, 0, 0, 6), VerticalAlignment = VerticalAlignment.Center };
+                    p.Children.Add(Row(PipeUi.Lab("검사 종류"), _checkKind, box));
+                }
                 p.Children.Add(Row(B("검색", "고른 종류의 오류를 찾아 목록에 — 줄을 누르면 뷰가 그 자리로", () => { Check(); ShowIssues(); }, true),
                     B("자동 보정", "고른 종류(전체면 모두)를 고침 — 겹침 지우기 → 길이 0 지우기 → 벌어진 끝 붙이기 → 연결 자리에서 나누기 → 독립 관로 지우기", AutoFix),
                     B("마지막 작업 되돌리기", "마지막 자동 보정 전으로", Undo), B("CSV 저장", "검증 목록을 CSV 로(엑셀에서 열림)", SaveIssues)));
@@ -520,7 +546,11 @@ internal sealed class HydroStudio : Window
 
     private static void Detach(Panel panel)
     {
-        foreach (UIElement c in panel.Children) if (c is Panel inner) Detach(inner);
+        foreach (UIElement c in panel.Children)
+        {
+            if (c is Panel inner) Detach(inner);
+            else if (c is Border bd && bd.Child is Panel bp) { Detach(bp); bd.Child = null; }
+        }
         panel.Children.Clear();
     }
 
@@ -552,6 +582,31 @@ internal sealed class HydroStudio : Window
         if (_raw.Meters.Count <= 8000) foreach (var m in _raw.Meters) dots.Add((m.At, m.NoUsage ? Color.FromRgb(0xFF, 0x6A, 0x5E) : Color.FromRgb(0x9A, 0xA6, 0xAE), 1.2));
         if (_step == 1) foreach (var iss in _issues.Take(4000)) dots.Add((iss.At, iss.Fixable ? Color.FromRgb(0xFF, 0xD8, 0x4A) : Color.FromRgb(0xE0, 0x6A, 0xFF), 3));
         foreach (var s2 in _raw.Sources) dots.Add((s2.At, Color.FromRgb(0x4F, 0x8C, 0xFF), 6));
+        // 보정 미리보기(검증 목록의 [미리보기]에 마우스를 올린 동안) — 지워질 관 = 분홍 · 보정 뒤 = 초록
+        if (_preview != null)
+        {
+            foreach (var q in _preview.Gone) lines.Add((q.Pts, Color.FromRgb(0xFF, 0x4F, 0xC8), 4.5));
+            foreach (var (_, pts) in _preview.Moved) lines.Add((pts, Color.FromRgb(0x4D, 0xFF, 0x9A), 3.2));
+            foreach (var q in _preview.Neo) lines.Add((q.Pts, Color.FromRgb(0x4D, 0xFF, 0x9A), 3.2));
+            foreach (var q in _preview.Neo) { dots.Add((q.Pts[0], Color.FromRgb(0xFF, 0xFF, 0xFF), 3.5)); dots.Add((q.Pts[^1], Color.FromRgb(0xFF, 0xFF, 0xFF), 3.5)); }
+        }
+        // 색 범례(뷰 오른쪽 위)
+        var leg = new List<(Color, string)>();
+        if (_preview != null) { leg.Add((Color.FromRgb(0x4D, 0xFF, 0x9A), "보정 뒤")); leg.Add((Color.FromRgb(0xFF, 0x4F, 0xC8), "지워질 관")); }
+        foreach (double d in _raw.Pipes.Where(q => q.DiaMm >= 1).Select(q => q.DiaMm).Distinct().OrderBy(d => d).Take(8)) leg.Add((PipeAttr.RgbOf(d), "D" + d.ToString("0", CultureInfo.InvariantCulture)));
+        if (_verdicts != null) { leg.Add((Color.FromRgb(0x3F, 0xD0, 0x7A), "적합")); leg.Add((Color.FromRgb(0xFF, 0x4A, 0x40), "부적합")); }
+        else if (_raw.Pipes.Any(q => q.DiaMm < 1)) leg.Add((Color.FromRgb(0xFF, 0x4A, 0x40), "구경 없음"));
+        if (cut.Count > 0) leg.Add((Color.FromRgb(0xFF, 0x9A, 0x2E), "뺀 관"));
+        if (trunks.Count > 0) leg.Add((Color.FromRgb(0x3F, 0xB8, 0xE8), "급수관"));
+        _viewLegend.Children.Clear();
+        foreach (var (c, t) in leg)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 3) };
+            row.Children.Add(new Border { Width = 18, Height = 4, Background = new SolidColorBrush(c), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+            row.Children.Add(new TextBlock { Text = t, Foreground = PipeUi.Ink, FontSize = 11 });
+            _viewLegend.Children.Add(row);
+        }
+        if (_viewLegend.Parent is Border lb) lb.Visibility = leg.Count > 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         _view.Lines = lines; _view.Dots = dots;
         _view.InvalidateVisual();
     }
@@ -585,14 +640,17 @@ internal sealed class HydroStudio : Window
         NetCheck.Cross => "엇갈림", NetCheck.Isolated => "독립 관로", NetCheck.NoDia => "관경 없음", NetCheck.MeterFar => "먼 계량기", _ => k.ToString(),
     };
 
-    private NetCheck? KindNow() => _checkKind.SelectedIndex > 0 ? Enum.GetValues<NetCheck>()[_checkKind.SelectedIndex - 1] : null;
+    // ★[JACK 1203 «엇갈림은 빼 — 보통 엇갈림은 상월이나 하월»] 엇갈림(절점 없는 교차)은 검사하지도 잇지도 않는다
+    private static readonly NetCheck[] Kinds = Enum.GetValues<NetCheck>().Where(k => k != NetCheck.Cross).ToArray();
+    private NetCheck? KindNow() => _checkKind.SelectedIndex > 0 ? Kinds[_checkKind.SelectedIndex - 1] : null;
 
     private void Check()
     {
         ReadOptions();
-        var all = NetRepair.Check(_raw, _p.Options);
+        var all = NetRepair.Check(_raw, _p.Options).Where(i => i.Kind != NetCheck.Cross).ToList();
         var kind = KindNow();
         _issues = kind == null ? all : all.Where(i => i.Kind == kind).ToList();
+        _fixCache.Clear(); _preview = null;
         _sumCheck.Text = all.Count == 0 ? "오류 없음" : "전체: " + string.Join(" · ", all.GroupBy(i => i.Kind).OrderBy(g => g.Key).Select(g => $"{NameOf(g.Key)} {g.Count():N0}"));
         Say(_issues.Count == 0 ? "검증 — 오류 없음" : $"검증 — {_issues.Count:N0}건(자동으로 고칠 수 있는 것 {_issues.Count(i => i.Fixable):N0})", _issues.Count > 0);
         Picture();
@@ -601,7 +659,7 @@ internal sealed class HydroStudio : Window
     private void AutoFix()
     {
         ReadOptions();
-        _undo = _p.Pipes.Select(q => new RawPipe { Pts = q.Pts.ToList(), DiaMm = q.DiaMm, Rough = q.Rough, Existing = q.Existing, Source = q.Source, Label = q.Label, FromMulti = q.FromMulti, Layer = q.Layer }).ToList();
+        _undo = _p.Pipes.Select(CloneP).ToList();
         var kind = KindNow();
         // 자동 보정은 저장된 기존 관만 넣고 돌린다(그때의 노선 모양에 맞춰 기존 관이 영구히 잘리지 않게)
         var stored = _p.ToRaw();
@@ -772,7 +830,7 @@ internal sealed class HydroStudio : Window
     }
 
     // ───────────────────────────────────────────────────────── 목록
-    private void ListRows(string title, string[] heads, double[] widths, IEnumerable<(string[] Cells, P2 At, bool Bad)> rows, int total)
+    private void ListRows(string title, string[] heads, double[] widths, IEnumerable<(string[] Cells, P2 At, bool Bad)> rows, int total, double span = 120, Func<int, UIElement?>? tail = null)
     {
         _rows.Children.Clear();
         _listTitle.Text = title;
@@ -795,7 +853,8 @@ internal sealed class HydroStudio : Window
             var row = new Border { Child = Line(cells, bad ? PipeUi.Warn : PipeUi.Ink, false), Padding = new Thickness(0, 5, 0, 5), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(0, 0, 0, 0.5), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             row.MouseEnter += (_, _) => row.Background = PipeUi.Tint;
             row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-            row.MouseLeftButtonUp += (_, _) => _view.Focus(at, 120);
+            row.MouseLeftButtonUp += (_, _) => _view.Focus(at, span);
+            if (tail?.Invoke(shown - 1) is UIElement extra && row.Child is Grid rg) { Grid.SetColumn(extra, widths.Length - 1); rg.Children.Add(extra); }
             _rows.Children.Add(row);
         }
         if (total > 600) _rows.Children.Add(PipeUi.Note($"… {total - 600:N0}줄 더 있음(처음 600줄만 보임)"));
@@ -807,6 +866,130 @@ internal sealed class HydroStudio : Window
         var p = _raw.Pipes[rawIndex];
         var a = p.Pts[(p.Pts.Count - 1) / 2]; var b = p.Pts[(p.Pts.Count - 1) / 2 + 1];
         return new P2((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+    }
+
+    // ───────────────────────────────────────────────────────── DBF 속성편집기(① 불러오기)
+    private Border BuildDbfCard()
+    {
+        var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 2) };
+        bar.Children.Add(PipeUi.Lab("열")); bar.Children.Add(_newCol);
+        var add = B("열 추가", "적은 이름의 열을 표 끝에 더함", AddDbfColumn);
+        var del = B("열 삭제", "지금 칸이 있는 열(여러 열을 골랐으면 그 열들)을 지움 — 구경 · 관재질은 못 지움", () => DeleteDbfColumns(_dbf.SelectedHeads()));
+        _clearFilter = B("필터 지우기", "걸어 둔 필터를 모두 풂 — 필터는 열 제목을 오른쪽 단추로 눌러 건다", _dbf.ClearFilter);
+        _clearFilter.Visibility = System.Windows.Visibility.Collapsed;
+        foreach (var b in new[] { add, del, _clearFilter }) { b.Margin = new Thickness(0, 0, 6, 6); bar.Children.Add(b); }
+        _routes.Margin = new Thickness(8, 0, 0, 6); _routes.VerticalAlignment = VerticalAlignment.Center;
+        bar.Children.Add(_routes);
+        _newCol.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Safe(AddDbfColumn); } };
+        // 설명 한 줄: 줄 색의 뜻
+        var note = new StackPanel { Orientation = Orientation.Horizontal };
+        void Sw(Brush b, string t)
+        {
+            note.Children.Add(new Border { Width = 14, Height = 12, Background = b, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center });
+            note.Children.Add(new TextBlock { Text = t, Foreground = PipeUi.Sub, FontSize = 11.5, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center });
+        }
+        Sw(NoDiaBrush, "구경 없음"); Sw(NoMatBrush, "관재질 없음");
+        var noteBox = new Border { Child = note, Background = PipeUi.Field, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 8, 0, 0) };
+        var body = new DockPanel();
+        DockPanel.SetDock(bar, Dock.Top); body.Children.Add(bar);
+        DockPanel.SetDock(noteBox, Dock.Bottom); body.Children.Add(noteBox);
+        body.Children.Add(_dbf);
+        _dbf.Tell = (m, w) => Say(m, w);
+        _dbf.RowTint = dr => (dr[3] as string ?? "").Trim().Length == 0 ? NoDiaBrush : (dr[4] as string ?? "").Trim().Length == 0 ? NoMatBrush : null;
+        _dbf.Changed += () => Safe(DbfChanged);
+        _dbf.DeleteAsked += names => Safe(() => DeleteDbfColumns(names));
+        _dbf.FilterChanged += () => { if (_clearFilter != null) _clearFilter.Visibility = _dbf.HasFilter ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed; };
+        _dbf.RowPicked += key =>
+        {
+            if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int no) && no >= 1 && no <= _p.Pipes.Count && _p.Pipes[no - 1].Pts.Count > 0)
+            { var pts = _p.Pipes[no - 1].Pts; _view.Focus(pts[pts.Count / 2], 120); }
+        };
+        return PipeUi.CardFill("DBF 속성편집기", body);
+    }
+
+    /// <summary>편집기의 더한 열들(관마다 Props 의 «DBF:이름»에 든다 · 관재질 제외).</summary>
+    private List<string> DbfExtraCols()
+    {
+        var extra = new List<string>();
+        foreach (var q in _p.Pipes)
+            foreach (string k in q.Props.Keys)
+                if (k.StartsWith(DbfKey, StringComparison.Ordinal)) { string n = k[DbfKey.Length..]; if (n != MatCol && !extra.Contains(n)) extra.Add(n); }
+        return extra;
+    }
+
+    private void LoadDbf()
+    {
+        var extra = DbfExtraCols();
+        var heads = new List<string> { "번호", "묶음", "길이 m", DiaCol, MatCol };
+        heads.AddRange(extra);
+        var rows = new List<string[]>();
+        for (int i = 0; i < _p.Pipes.Count; i++)
+        {
+            var p = _p.Pipes[i];
+            if (p.Kind.Length > 0 || (_pickLayer.Length > 0 && p.Layer != _pickLayer)) continue;
+            var cells = new string[heads.Count];
+            cells[0] = (i + 1).ToString(CultureInfo.InvariantCulture); cells[1] = p.Layer; cells[2] = p.Length.ToString("0.0", CultureInfo.InvariantCulture);
+            cells[3] = p.DiaMm >= 1 ? p.DiaMm.ToString("0.###", CultureInfo.InvariantCulture) : "";
+            for (int c = 4; c < heads.Count; c++) cells[c] = p.Props.TryGetValue(DbfKey + heads[c], out string? v) ? v : "";
+            rows.Add(cells);
+        }
+        _dbf.Load(heads, 3, rows);
+    }
+
+    /// <summary>편집기의 값을 관 자료로(구경 · 관재질 · 더한 열) — 뷰와 합계를 다시.</summary>
+    private void DbfChanged()
+    {
+        var heads = _dbf.Heads;
+        foreach (System.Data.DataRow dr in _dbf.Table.Rows)
+        {
+            if (!int.TryParse(dr[0] as string, NumberStyles.Integer, CultureInfo.InvariantCulture, out int no) || no < 1 || no > _p.Pipes.Count) continue;
+            var p = _p.Pipes[no - 1];
+            double d = NetImport.Number(dr[3] as string ?? "");
+            p.DiaMm = d >= 1 ? d : 0;
+            for (int c = 4; c < heads.Count; c++) p.Props[DbfKey + heads[c]] = (dr[c] as string ?? "").Trim();
+        }
+        Rebuild();
+    }
+
+    private void AddDbfColumn()
+    {
+        string name = (_newCol.Text ?? "").Trim();
+        if (name.Length == 0) { Say("더할 열의 이름 적기", true); return; }
+        if (DH.Pipe.Core.Model.PipeWords.IsDia(name) || DH.Pipe.Core.Model.PipeWords.IsMat(name) || _dbf.Heads.Contains(name, StringComparer.OrdinalIgnoreCase)) { Say($"«{name}» 열이 이미 있음", true); return; }
+        foreach (var p in _p.Pipes) if (p.Kind.Length == 0) p.Props[DbfKey + name] = "";
+        _newCol.Text = "";
+        LoadDbf();
+        Say($"열 «{name}» 추가");
+    }
+
+    private void DeleteDbfColumns(List<string> names)
+    {
+        names = names.Where(n => n != DiaCol && n != MatCol).ToList();
+        if (names.Count == 0) { Say("지울 열의 칸을 먼저 고르기(구경 · 관재질은 못 지움)", true); return; }
+        if (MessageBox.Show(this, $"열 {string.Join(" · ", names.Select(n => "«" + n + "»"))} — 지울까요?", "열 삭제", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        foreach (var p in _p.Pipes) foreach (string n in names) p.Props.Remove(DbfKey + n);
+        LoadDbf();
+        Say($"열 {string.Join(" · ", names)} 삭제");
+    }
+
+    /// <summary>★[JACK 1203 «뷰 창 위 설명 창에 뭐뭐 했음 그런 말투 다 빼고 선 객체 몇 개 · 폴리선 객체 몇 개 이것만»] 뷰 위의 띠 = 불러온 객체 수.</summary>
+    private void UpdateBanner()
+    {
+        int ln = 0, pl = 0, shp = 0;
+        try
+        {
+            var db = _doc.Database;
+            foreach (var p in _p.Pipes)
+            {
+                if (p.Kind.Length > 0) continue;
+                if (!p.Source.StartsWith("DWG:", StringComparison.Ordinal)) { shp++; continue; }
+                ObjectId id = CivilUtil.FromHandle(db, p.Source[4..]);
+                if (!id.IsNull && id.ObjectClass.DxfName == "LINE") ln++; else pl++;
+            }
+        }
+        catch { }
+        _banner.Text = $"선 객체 {ln:N0}개 · 폴리선 객체 {pl:N0}개" + (shp > 0 ? $" · SHP 관 {shp:N0}개" : "");
+        _banner.Foreground = PipeUi.Ink;
     }
 
     private void ShowLayerTable()
@@ -826,8 +1009,100 @@ internal sealed class HydroStudio : Window
     private void ShowIssues()
     {
         var list = _issues.OrderBy(i => i.Kind).ToList();
-        ListRows($"검증 목록 — {list.Count:N0}건", new[] { "No.", "종류", "관", "묶음", "설명", "보정" }, new[] { 44.0, 76, 50, 90, 260, 50 },
-            list.Select((i, k) => (new[] { (k + 1).ToString(CultureInfo.InvariantCulture), NameOf(i.Kind), i.Pipe >= 0 ? (i.Pipe + 1).ToString(CultureInfo.InvariantCulture) : "-", i.Pipe >= 0 && i.Pipe < _raw.Pipes.Count ? _raw.Pipes[i.Pipe].Layer : "", i.Text, i.Fixable ? "자동" : "확인" }, i.At, !i.Fixable)), list.Count);
+        // ★[JACK 1203 «목록에서 눌렀을 때 뷰에서 확대가 아주 많이 · 보정하기 · 보정 미리보기 버튼을 목록에 각각 — 미리보기에 놓으면 뷰 창에서 어떻게 보정되는지»]
+        ListRows($"검증 목록 — {list.Count:N0}건", new[] { "No.", "종류", "관", "묶음", "설명", "보정" }, new[] { 40.0, 70, 44, 80, 190, 128 },
+            list.Select((i, k) => (new[] { (k + 1).ToString(CultureInfo.InvariantCulture), NameOf(i.Kind), i.Pipe >= 0 ? (i.Pipe + 1).ToString(CultureInfo.InvariantCulture) : "-", i.Pipe >= 0 && i.Pipe < _raw.Pipes.Count ? _raw.Pipes[i.Pipe].Layer : "", i.Text, OneByOne(i) ? "" : i.Fixable ? "자동" : "확인" }, i.At, !i.Fixable)), list.Count,
+            span: IssueSpan,
+            tail: k =>
+            {
+                if (k < 0 || k >= list.Count || !OneByOne(list[k])) return null;
+                var iss = list[k];
+                var pre = new Button { Content = "미리보기", Height = 22, Padding = new Thickness(7, 0, 7, 0), Margin = new Thickness(4, 0, 4, 0), FontSize = 11, ToolTip = "마우스를 올리면 뷰에 보정 뒤 모양(초록) · 지워질 관(분홍)" };
+                var fix = new Button { Content = "보정", Height = 22, Padding = new Thickness(7, 0, 7, 0), FontSize = 11, ToolTip = "이 줄만 고침" };
+                pre.MouseEnter += (_, _) => Safe(() => { _preview = DiffNear(iss); Picture(); _view.Focus(iss.At, IssueSpan); });
+                pre.MouseLeave += (_, _) => { if (_preview != null) { _preview = null; Picture(); } };
+                fix.Click += (_, e) => { e.Handled = true; Safe(() => FixOne(iss)); };
+                var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                sp.Children.Add(pre); sp.Children.Add(fix);
+                return sp;
+            });
+    }
+
+    // ───────────────────────────────────────────────────────── 줄마다 보정(미리보기 · 보정)
+    /// <summary>검증 목록의 줄을 눌렀을 때 뷰에 보이는 폭(m) — 작은 틈 · 겹침이 보이게 아주 가깝게.</summary>
+    private const double IssueSpan = 4;
+    private sealed record FixDiff(List<RawPipe> Gone, List<RawPipe> Neo, List<(string Uid, List<P2> Pts)> Moved, int NextUid);
+    private FixDiff? _preview;
+    private readonly Dictionary<NetCheck, (Dictionary<string, RawPipe> Before, RawNet After)> _fixCache = new();
+
+    private static RawPipe CloneP(RawPipe q) => new()
+    {
+        Pts = q.Pts.ToList(), Kind = q.Kind, Props = new Dictionary<string, string>(q.Props), DiaMm = q.DiaMm, Rough = q.Rough, Existing = q.Existing,
+        Source = q.Source, Label = q.Label, FromMulti = q.FromMulti, Layer = q.Layer, Uid = q.Uid, Parent = q.Parent,
+    };
+
+    /// <summary>줄마다 고칠 수 있는 종류(자리 하나로 끝나는 보정) — 길이 0 · 겹침 · 안 나뉨 · 벌어진 끝.</summary>
+    private static bool OneByOne(NetIssue i) => i.Fixable && i.Kind is NetCheck.ShortPipe or NetCheck.Duplicate or NetCheck.Unsplit or NetCheck.Gap && i.Fixable;
+
+    private static double DistTo(RawPipe p, P2 at)
+    {
+        double best = double.MaxValue;
+        for (int i = 0; i + 1 < p.Pts.Count; i++)
+        {
+            var a = p.Pts[i]; var b = p.Pts[i + 1];
+            double dx = b.X - a.X, dy = b.Y - a.Y, l2 = dx * dx + dy * dy;
+            double t = l2 < 1e-12 ? 0 : Math.Clamp(((at.X - a.X) * dx + (at.Y - a.Y) * dy) / l2, 0, 1);
+            double ex = at.X - a.X - t * dx, ey = at.Y - a.Y - t * dy;
+            best = Math.Min(best, Math.Sqrt(ex * ex + ey * ey));
+        }
+        return best;
+    }
+
+    /// <summary>
+    /// 그 종류의 자동 보정을 사본에서 돌려 보고, 이 줄의 자리 가까이에서 달라지는 것만 고른다(지워질 관 · 새로 생길 관 · 모양이 바뀔 관).
+    /// 사본의 보정 결과는 종류마다 한 번만 만든다([검색]을 다시 하면 버림).
+    /// </summary>
+    private FixDiff DiffNear(NetIssue iss)
+    {
+        ReadOptions();
+        if (!_fixCache.TryGetValue(iss.Kind, out var c))
+        {
+            var stored = _p.ToRaw();
+            var before = stored.Pipes.ToDictionary(q => q.Uid, q => q);
+            var copy = new RawNet { NextUid = stored.NextUid };
+            copy.Pipes.AddRange(stored.Pipes.Select(CloneP)); copy.Meters.AddRange(stored.Meters); copy.Roads.AddRange(stored.Roads); copy.Sources.AddRange(stored.Sources);
+            NetRepair.Fix(copy, _p.Options, new[] { iss.Kind });
+            _fixCache[iss.Kind] = c = (before, copy);
+        }
+        double r = Math.Max(_p.Options.Gap, _p.Options.Tol) + 0.5;
+        var after = c.After.Pipes.ToDictionary(q => q.Uid, q => q);
+        var gone = c.Before.Values.Where(q => !after.ContainsKey(q.Uid) && DistTo(q, iss.At) <= r).ToList();
+        var neo = c.After.Pipes.Where(q => !c.Before.ContainsKey(q.Uid) && DistTo(q, iss.At) <= r).ToList();
+        var moved = new List<(string, List<P2>)>();
+        foreach (var q in c.After.Pipes)
+        {
+            if (!c.Before.TryGetValue(q.Uid, out var old) || DistTo(old, iss.At) > r && DistTo(q, iss.At) > r) continue;
+            bool same = old.Pts.Count == q.Pts.Count;
+            for (int k = 0; same && k < q.Pts.Count; k++) same = Math.Abs(old.Pts[k].X - q.Pts[k].X) < 1e-9 && Math.Abs(old.Pts[k].Y - q.Pts[k].Y) < 1e-9;
+            if (!same) moved.Add((q.Uid, q.Pts.ToList()));
+        }
+        return new FixDiff(gone, neo, moved, c.After.NextUid);
+    }
+
+    /// <summary>이 줄만 고친다 — 미리보기에서 보인 그대로.</summary>
+    private void FixOne(NetIssue iss)
+    {
+        var d = DiffNear(iss);
+        if (d.Gone.Count + d.Neo.Count + d.Moved.Count == 0) { Say("이 줄은 고칠 것 없음", true); return; }
+        _undo = _p.Pipes.Select(CloneP).ToList();
+        var goneIds = new HashSet<string>(d.Gone.Select(q => q.Uid));
+        _p.Pipes.RemoveAll(q => q.Uid.Length > 0 && goneIds.Contains(q.Uid));
+        foreach (var (uid, pts) in d.Moved) { var q = _p.Pipes.FirstOrDefault(x => x.Uid == uid); if (q != null) q.Pts = pts.ToList(); }
+        _p.Pipes.AddRange(d.Neo.Select(CloneP));
+        _p.NextUid = Math.Max(_p.NextUid, d.NextUid);
+        _preview = null;
+        Rebuild(); Check(); ShowIssues();
+        Say($"보정 — {NameOf(iss.Kind)} 1건" + (_issues.Count > 0 ? $" · 남은 것 {_issues.Count:N0}건" : " · 남은 오류 없음"));
     }
 
     private void ShowMeters(string layer = "")

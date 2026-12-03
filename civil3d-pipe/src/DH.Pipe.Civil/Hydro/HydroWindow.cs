@@ -74,7 +74,7 @@ internal sealed class HydroNetView : FrameworkElement
     {
         if (Lines.Count == 0 || ActualWidth < 20) return;
         var b = Base();
-        _zoom = Math.Clamp(Math.Min(ActualWidth, ActualHeight) / Math.Max(span * b.K, 1e-6), 1, 400);
+        _zoom = Math.Clamp(Math.Min(ActualWidth, ActualHeight) / Math.Max(span * b.K, 1e-6), 1, 200000);
         double bx = b.Ox + (at.X - b.X0) * b.K, by = ActualHeight - (b.Oy + (at.Y - b.Y0) * b.K);
         double cx = ActualWidth / 2, cy = ActualHeight / 2;
         _px = -(bx - cx) * _zoom; _py = -(by - cy) * _zoom;
