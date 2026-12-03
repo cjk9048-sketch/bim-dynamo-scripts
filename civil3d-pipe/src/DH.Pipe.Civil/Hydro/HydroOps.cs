@@ -344,6 +344,7 @@ internal static class HydroOps
         foreach (var q in p.Pipes) all.AddRange(q.Pts);
         all.AddRange(p.Sources.Select(q => q.At)); all.AddRange(p.Loose); all.AddRange(p.Meters.Select(q => q.At));
         foreach (var q in p.Roads) all.AddRange(q.Pts);
+        all.AddRange(p.Labels.Select(lb => new P2(lb.X, lb.Y)));
         all.AddRange(p.Book.Marks.Select(m => new P2(m.X, m.Y)));
         var (moved, note) = GlServer.Transform(all, from, to);
         if (moved == null) return note;
@@ -353,6 +354,7 @@ internal static class HydroOps
         for (int k = 0; k < p.Loose.Count; k++) p.Loose[k] = moved[i++];
         foreach (var q in p.Meters) q.At = moved[i++];
         foreach (var q in p.Roads) for (int k = 0; k < q.Pts.Count; k++) q.Pts[k] = moved[i++];
+        foreach (var lb in p.Labels) { lb.X = moved[i].X; lb.Y = moved[i].Y; i++; }
         var marks = p.Book.Marks.ToList();
         p.Book.SetAll(marks.Select((m, k) => (m.N, moved[i + k].X, moved[i + k].Y)));
         ClearField(db);
@@ -368,6 +370,7 @@ internal static class HydroOps
         for (int i = 0; i < p.Loose.Count; i++) p.Loose[i] = new P2(p.Loose[i].X + dx, p.Loose[i].Y + dy);
         foreach (var q in p.Meters) q.At = new P2(q.At.X + dx, q.At.Y + dy);
         foreach (var q in p.Roads) for (int i = 0; i < q.Pts.Count; i++) q.Pts[i] = new P2(q.Pts[i].X + dx, q.Pts[i].Y + dy);
+        foreach (var lb in p.Labels) { lb.X += dx; lb.Y += dy; }
         p.Book.ShiftAll(dx, dy);
     }
 

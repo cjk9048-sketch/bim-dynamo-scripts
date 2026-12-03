@@ -107,6 +107,7 @@ LIMIT @max";
                     if (pts != null && pts.Length >= 2) lines.Add((z, pts));
                 }
             }
+            if (lines.Count >= MaxRows) return (false, $"서버 등고선이 너무 많음({lines.Count:N0}가닥 — 범위가 너무 넓음) → 지반고를 못 읽음");      // 잘린 채 «받음»으로 적지 않는다
             field.Add(cells, lines);
             return (true, $"서버 등고선 {lines.Count}가닥 · 칸 {cells.Count}개 · {sw.ElapsedMilliseconds} ms" + (lines.Count >= MaxRows ? " · 상한에 닿음(범위가 너무 넓음)" : ""));
         }

@@ -1450,6 +1450,31 @@ public sealed class SelfTest
             EpaMode.Off(doc);
         });
 
+        // 검토 1203: 저장하면 끊긴 덩어리 · 외톨이 절점이 파일에서 빠지던 것 — 파일에는 있는 것 전부가 들어가야 한다
+        Step("㉓ 끊긴 관 · 외톨이 절점까지 저장", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            EpaMode.On(doc);
+            var st = EpaMode.Of(doc)!;
+            EpaFiles.Clear(st);
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(7000, 7000), Q(7100, 7000) }, DiaMm = 200, Rough = 100 });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(7500, 7500), Q(7600, 7500) }, DiaMm = 150, Rough = 100 });      // 공급 점과 안 이어진 관
+            st.P.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(7000, 7000), Head = 30, Label = "R1" });
+            st.P.Loose.Add(Q(7300, 7300));                                                                                                  // 관이 안 붙은 절점
+            EpaMode.Rebuild(doc, st);
+            int solved = st.Built!.Net.Pipes.Count;
+            string path = System.IO.Path.Combine(dir, "끊긴것.net");
+            EpaFiles.Save(doc, st, path);
+            var back = DH.Pipe.Core.Hydro.EpaNetFile.Read(System.IO.File.ReadAllBytes(path));
+            Check("㉓ 해석에서는 1개 · 파일에는 관 2개 · 절점 4개 · 배수지 1개", solved == 1 && back.Pipes.Count == 2 && back.Junctions.Count == 4 && back.Reservoirs.Count == 1,
+                $"해석용 관 {solved} · 파일의 관 {back.Pipes.Count} · 절점 {back.Junctions.Count} · 배수지 {back.Reservoirs.Count}");
+            EpaFiles.Clear(st);
+            EpaFiles.Open(doc, st, path);
+            Check("㉓ 다시 열면 끊긴 관 · 외톨이 절점이 그대로", st.P.Pipes.Count == 2 && st.P.Loose.Count == 1 && st.Built!.Cut.Count == 1, $"관 {st.P.Pipes.Count} · 외톨이 {st.P.Loose.Count} · 빠진 관 {st.Built!.Cut.Count}");
+            EpaFiles.Clear(st); HydroOps.Save(db, st.P);
+            EpaMode.Off(doc);
+        });
+
         Finish(dir);
     }
 

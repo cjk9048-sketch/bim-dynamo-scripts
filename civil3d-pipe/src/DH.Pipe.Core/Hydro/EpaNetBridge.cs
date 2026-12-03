@@ -153,7 +153,11 @@ public static class EpaNetBridge
     {
         var im = new Imported();
         var (us, qk) = Unit(f.Options[0]);
-        double lenK = us ? 0.3048 : 1, diaK = us ? 25.4 : 1, presK = us ? 0.70325 : 1;       // ft → m · in → mm · psi → m
+        double sg = N(f.Options[2], 1); if (sg <= 0) sg = 1;
+        double lenK = us ? 0.3048 : 1, diaK = us ? 25.4 : 1, presK = us ? 0.3048 / (0.4333 * sg) : 1;       // ft → m · in → mm · psi → m(엔진: 0.4333 psi/ft × 비중)
+        // 벽 반응 계수: 1차 = 길이/일(ft → m) · 0차 = 질량/넓이/일(1/ft² → 1/m²)
+        bool wallZero = f.Options[18].Trim().Equals("Zero", StringComparison.OrdinalIgnoreCase) || f.Options[18].Trim() == "0";
+        double wallK = !us ? 1 : wallZero ? 1 / (0.3048 * 0.3048) : 0.3048;
         string hl = f.Options[1].Trim().ToUpperInvariant();
         var o = im.Options;
         string fu = f.Options[0].Trim().ToUpperInvariant();
@@ -169,6 +173,7 @@ public static class EpaNetBridge
         if (us) im.Notes.Add($"미국 단위 파일({fu}) → 미터계로 바꿔 읽음(m · mm · L/s)");
         // 옵션 창의 나머지 줄 · 수질
         foreach (var (key, ix) in OptionSlots) if (ix < f.Options.Length && f.Options[ix].Trim().Length > 0) o.Extra[key] = f.Options[ix].Trim();
+        if (us && o.Extra.TryGetValue("R:GlobalWall", out var gw) && gw.Length > 0) o.Extra["R:GlobalWall"] = F(N(gw) * wallK);
         string qparam = f.Options[11].Trim();
         if (qparam.Length > 0 && !qparam.Equals("None", StringComparison.OrdinalIgnoreCase))
         {
@@ -180,7 +185,20 @@ public static class EpaNetBridge
 
         var at = new Dictionary<string, P2>();
         var used = new HashSet<string>();
-        foreach (var n in f.Junctions.Concat(f.Reservoirs).Concat(f.Tanks)) at[n.Id] = new P2(n.X, n.Y);
+        // ★검토 1203: 같은 자리의 절점은 하나로 합쳐져 버린다(우리 쪽은 자리로 절점을 가린다) → 조금 떼어 놓고 알린다. 좌표가 아예 없으면(모두 한 점) 못 읽는다
+        var allNodes = f.Junctions.Concat(f.Reservoirs).Concat(f.Tanks).ToList();
+        if (allNodes.Count > 1 && allNodes.All(n => Math.Abs(n.X - allNodes[0].X) < 1e-9 && Math.Abs(n.Y - allNodes[0].Y) < 1e-9))
+            throw new System.IO.InvalidDataException("절점의 자리(좌표)가 없는 파일 — [COORDINATES] 가 있어야 함");
+        var place = new Dictionary<(long, long), int>();
+        int nudged = 0;
+        foreach (var n in allNodes)
+        {
+            var key = ((long)Math.Round(n.X * 20), (long)Math.Round(n.Y * 20));      // 5 cm 칸
+            double x = n.X, y = n.Y;
+            if (place.TryGetValue(key, out int cnt)) { x += 0.1 * cnt; nudged++; place[key] = cnt + 1; } else place[key] = 1;
+            at[n.Id] = new P2(x, y);
+        }
+        if (nudged > 0) im.Notes.Add($"같은 자리에 겹친 절점 {nudged}개 → 10 cm 씩 떼어 놓음");
         double RoughOf(string s) => hl == "D-W" && us ? N(s) * 0.3048 : N(s);       // D-W: 천분의 피트 → mm
         void AddLink(EpaNetFile.Link l, string kind)
         {
@@ -216,7 +234,7 @@ public static class EpaNetBridge
                 status = st.Equals("Closed", StringComparison.OrdinalIgnoreCase) ? "Closed" : st.Equals("CV", StringComparison.OrdinalIgnoreCase) ? "CV" : "Open";
                 if (rp.Len is double ln && ln <= 0) rp.Len = null;
                 if (l.Data[7].Trim().Length > 0) rp.Props["Kbulk"] = l.Data[7].Trim();
-                if (l.Data[8].Trim().Length > 0) rp.Props["Kwall"] = us ? F(N(l.Data[8]) * 0.3048) : l.Data[8].Trim();
+                if (l.Data[8].Trim().Length > 0) rp.Props["Kwall"] = us ? F(N(l.Data[8]) * wallK) : l.Data[8].Trim();
             }
             im.Pipes.Add(rp);
             im.PipeVals.Add((loss, status, l.Data[0], l.Data[1]));
@@ -224,13 +242,18 @@ public static class EpaNetBridge
         foreach (var l in f.Pipes) AddLink(l, "");
         foreach (var l in f.Pumps) AddLink(l, "Pump");
         foreach (var l in f.Valves) AddLink(l, "Valve");
+        int multiCat = 0;
         foreach (var n in f.Junctions)
         {
             var p = at[n.Id];
-            im.Junctions.Add((p, N(n.Data[2]) * lenK, N(n.Data[3]) * qk, n.Data[0], n.Data[1], n.Id));
+            // 수요 범주가 여럿이면(생활 · 상업 …) 합계로 읽는다 — 범주마다의 패턴은 첫 범주의 것만 남는다(★검토 1203 높음: 첫 범주만 읽어 수요가 모자랐다)
+            double baseDemand = N(n.Data[3]);
+            if (n.Demands.Count > 1) { baseDemand = n.Demands.Sum(dm => N(dm.Split('\r')[0])); multiCat++; }
+            im.Junctions.Add((p, N(n.Data[2]) * lenK, baseDemand * qk, n.Data[0], n.Data[1], n.Id));
             var ex = new Dictionary<string, string>();
             void Keep(string key, string v) { if (v.Trim().Length > 0) ex[key] = v.Trim(); }
             Keep("Pattern", n.Data[4]); Keep("InitQual", n.Data[7]); Keep("SrcQual", n.Data[8]); Keep("SrcPattern", n.Data[9]);
+            if (n.Data[10].Trim().Length > 0 && !n.Data[10].Trim().Equals("CONCEN", StringComparison.OrdinalIgnoreCase)) ex["SrcType"] = n.Data[10].Trim().ToUpperInvariant();
             // 방출 계수: 유량 / 압력^지수 — 미국 단위(gpm · psi)면 L/s · m 로
             if (n.Data[6].Trim().Length > 0) ex["Emitter"] = us ? F(N(n.Data[6]) * qk / Math.Pow(presK, N(f.Options[9], 0.5))) : n.Data[6].Trim();
             im.JunctionExtra.Add(ex);
@@ -242,6 +265,8 @@ public static class EpaNetBridge
             if (n.Data[3].Trim().Length > 0) rs.Props["Pattern"] = n.Data[3].Trim();
             if (n.Data[4].Trim().Length > 0) rs.Props["InitQual"] = n.Data[4].Trim();
             if (n.Data[5].Trim().Length > 0) rs.Props["SrcQual"] = n.Data[5].Trim();
+            if (n.Data[6].Trim().Length > 0) rs.Props["SrcPattern"] = n.Data[6].Trim();
+            if (n.Data[7].Trim().Length > 0 && !n.Data[7].Trim().Equals("CONCEN", StringComparison.OrdinalIgnoreCase)) rs.Props["SrcType"] = n.Data[7].Trim().ToUpperInvariant();
             im.Sources.Add(rs);
             if (!used.Contains(n.Id)) im.Loose.Add(at[n.Id]);
         }
@@ -259,6 +284,8 @@ public static class EpaNetBridge
             if (n.Data[11].Trim().Length > 0) src.Props["Kbulk"] = n.Data[11].Trim();
             if (n.Data[12].Trim().Length > 0) src.Props["InitQual"] = n.Data[12].Trim();
             if (n.Data[13].Trim().Length > 0) src.Props["SrcQual"] = n.Data[13].Trim();
+            if (n.Data[14].Trim().Length > 0) src.Props["SrcPattern"] = n.Data[14].Trim();
+            if (n.Data[15].Trim().Length > 0 && !n.Data[15].Trim().Equals("CONCEN", StringComparison.OrdinalIgnoreCase)) src.Props["SrcType"] = n.Data[15].Trim().ToUpperInvariant();
             src.Head = src.Level;
             im.Sources.Add(src);
             if (!used.Contains(n.Id)) im.Loose.Add(at[n.Id]);
@@ -266,11 +293,17 @@ public static class EpaNetBridge
         foreach (var c in f.Curves)
         {
             var hc = new HydroCurve { Id = c.Id, Description = c.Comment, Type = c.Type.Trim().Length > 0 ? c.Type.Trim().ToUpperInvariant() : "PUMP" };
-            bool pump = hc.Type == "PUMP";
+            // 종류마다의 축: PUMP = 유량 · 양정 / EFFICIENCY = 유량 · % / VOLUME = 높이 · 부피 / HEADLOSS = 유량 · 손실(★검토 1203 높음: 펌프 곡선만 바꿨다)
+            double flowK = qk * HydroOptions.PerLps(o.FlowUnits);
+            (double kx, double ky) = hc.Type switch
+            {
+                "EFFICIENCY" => (flowK, 1.0), "VOLUME" => (lenK, lenK * lenK * lenK), "HEADLOSS" => (flowK, lenK), _ => (flowK, lenK),
+            };
             for (int i = 0; i < Math.Min(c.X.Count, c.Y.Count); i++)
-                hc.Pts.Add(new[] { N(c.X[i]) * (pump ? qk * HydroOptions.PerLps(o.FlowUnits) : 1), N(c.Y[i]) * (pump ? lenK : 1) });
+                hc.Pts.Add(new[] { N(c.X[i]) * kx, N(c.Y[i]) * ky });
             im.Curves.Add(hc);
         }
+        if (multiCat > 0) im.Notes.Add($"수요 범주가 여럿인 절점 {multiCat}곳 → 합계로 읽음(범주마다의 패턴은 첫 범주의 것)");
         // 제어: 탱크 수위 · 절점 압력의 문턱 값을 미터계로(«… IF NODE 2 BELOW 110» — 탱크면 ft → m · 절점이면 psi → m)
         var tankIds = new HashSet<string>(f.Tanks.Select(t => t.Id));
         var ctl = new List<string>();
@@ -287,6 +320,8 @@ public static class EpaNetBridge
         im.Controls = string.Join("\n", ctl);
         im.Rules = string.Join("\n", f.Rules);
         if (us && f.Rules.Any(r => r.Trim().Length > 0)) im.Notes.Add("규칙(Rule-Based Controls)의 값은 미국 단위 그대로 — 손으로 미터계로 고칠 것");
+        if (us && f.SimpleControls.Any(c => System.Text.RegularExpressions.Regex.IsMatch(c, @"^\s*LINK\s+\S+\s+[-+0-9.]", System.Text.RegularExpressions.RegexOptions.IgnoreCase)))
+            im.Notes.Add("제어에서 밸브 · 펌프의 설정값(«LINK 이름 값 …»)은 미국 단위 그대로 — 손으로 고칠 것");
         return im;
     }
 
@@ -300,6 +335,9 @@ public static class EpaNetBridge
         var links = new Dictionary<string, EpaNetFile.Link>();
         var curves = new Dictionary<string, EpaNetFile.Curve>();
         var pats = new Dictionary<string, EpaNetFile.Pattern>();
+        var overflow = new HashSet<string>();
+        var demandLines = new Dictionary<string, List<(string Base, string Pat)>>();
+        var effCurves = new HashSet<string>();
         string sec = "";
         foreach (string raw in text.Replace("\r", "").Split('\n'))
         {
@@ -329,6 +367,32 @@ public static class EpaNetBridge
                     else if (k2 == "REPORT START") f.Options[29] = Rest(2);
                     else if (k2 == "START CLOCKTIME") f.Options[30] = Rest(2);
                     else if (k1 == "STATISTIC") f.Options[31] = T(1).Length > 0 ? char.ToUpperInvariant(T(1)[0]) + T(1)[1..].ToLowerInvariant() : "None";
+                    break;
+                }
+                case "DEMANDS":
+                    if (nodes.ContainsKey(T(0)) && T(1).Length > 0) { if (!demandLines.TryGetValue(T(0), out var dl)) demandLines[T(0)] = dl = new(); dl.Add((T(1), T(2))); }
+                    break;
+                case "MIXING":
+                    if (nodes.TryGetValue(T(0), out var mxn) && f.Tanks.Contains(mxn))
+                    {
+                        string mm = T(1).ToUpperInvariant();
+                        mxn.Data[9] = mm == "2COMP" ? "2Comp" : mm is "FIFO" or "LIFO" ? mm : "Mixed"; mxn.Data[10] = T(2);
+                    }
+                    break;
+                case "ENERGY":
+                {
+                    string e1 = T(0).ToUpperInvariant(), e2 = (T(0) + " " + T(1)).ToUpperInvariant();
+                    if (e2 == "GLOBAL EFFICIENCY") f.Options[32] = T(2);
+                    else if (e2 == "GLOBAL PRICE") f.Options[33] = T(2);
+                    else if (e2 == "GLOBAL PATTERN") f.Options[34] = T(2);
+                    else if (e2 == "DEMAND CHARGE") f.Options[35] = T(2);
+                    else if (e1 == "PUMP" && links.TryGetValue(T(1), out var epl))
+                    {
+                        string what = T(2).ToUpperInvariant();
+                        if (what.StartsWith("EFFIC", StringComparison.Ordinal)) { epl.Data[7] = T(3); effCurves.Add(T(3)); }
+                        else if (what == "PRICE") epl.Data[8] = T(3);
+                        else if (what == "PATTERN") epl.Data[9] = T(3);
+                    }
                     break;
                 }
                 case "QUALITY":
@@ -377,8 +441,9 @@ public static class EpaNetBridge
                 case "TANKS":
                 {
                     var n = new EpaNetFile.Node { Id = T(0) };
-                    for (int k = 1; k <= 7; k++) n.Data[k + 1] = T(k);
-                    n.Data[9] = "Mixed"; n.Data[15] = "CONCEN"; n.Data[16] = "No";
+                    for (int k = 1; k <= 7; k++) n.Data[k + 1] = T(k) == "*" ? "" : T(k);
+                    if (T(8).Equals("YES", StringComparison.OrdinalIgnoreCase)) overflow.Add(n.Id);
+                    n.Data[9] = "Mixed"; n.Data[15] = "CONCEN"; n.Data[16] = overflow.Contains(n.Id) ? "Yes" : "No";
                     nodes[n.Id] = n; f.Tanks.Add(n);
                     break;
                 }
@@ -466,8 +531,17 @@ public static class EpaNetBridge
                 }
             }
         }
-        // 펌프 곡선으로 쓰인 곡선은 PUMP
-        foreach (var c in f.Curves) c.Type = "PUMP";
+        // [DEMANDS] 가 있으면 [JUNCTIONS] 의 수요를 갈음한다(EPANET 의 규칙) — 범주마다 한 줄
+        foreach (var (nid, dls) in demandLines)
+        {
+            var n = nodes[nid];
+            n.Data[3] = dls[0].Base; if (dls[0].Pat.Length > 0) n.Data[4] = dls[0].Pat;
+            n.Demands = dls.Select(d => d.Base + "\r" + (d.Pat.Length > 0 ? d.Pat : " ") + "\r ").ToList();
+        }
+        // 곡선의 종류는 쓰임새로: 탱크의 부피 곡선 = VOLUME · 펌프의 효율 곡선 = EFFICIENCY · GPV 의 설정 = HEADLOSS · 그 밖 = PUMP
+        var volCurves = new HashSet<string>(f.Tanks.Select(t2 => t2.Data[8]).Where(v => v.Length > 0));
+        var lossCurves = new HashSet<string>(f.Valves.Where(v => v.Data[3] == "GPV").Select(v => v.Data[4]));
+        foreach (var c in f.Curves) c.Type = volCurves.Contains(c.Id) ? "VOLUME" : effCurves.Contains(c.Id) ? "EFFICIENCY" : lossCurves.Contains(c.Id) ? "HEADLOSS" : "PUMP";
         return f;
     }
 }

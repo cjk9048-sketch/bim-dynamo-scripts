@@ -14,11 +14,13 @@ namespace DH.Pipe.Civil;
 internal static class EpaFiles
 {
     /// <summary>지금 관망 → .net 그릇(표시 옵션 포함).</summary>
-    internal static EpaNetFile ToFile(EpaMode.State s, string title)
+    internal static EpaNetFile ToFile(Document doc, EpaMode.State s, string title)
     {
+        // 파일에는 있는 것 전부(끊긴 관 · 외톨이 절점 포함) — 해석용 관망이 아니라 온전한 관망으로 쓴다
+        var (full, linkPts) = EpaMode.FullNet(doc, s);
         var verts = new Dictionary<string, IReadOnlyList<P2>>();
-        foreach (var (tag, pts) in s.LinkAt) if (pts.Count > 2) verts[tag[2..]] = pts.GetRange(1, pts.Count - 2);
-        var f = EpaNetBridge.FromNet(s.Built!.Net, id => verts.TryGetValue(id, out var v) ? v : null, s.P.Edits, s.P.Title.Length > 0 ? s.P.Title : title);
+        foreach (var (id, pts) in linkPts) if (pts.Count > 2) verts[id] = pts.GetRange(1, pts.Count - 2);
+        var f = EpaNetBridge.FromNet(full, id => verts.TryGetValue(id, out var v) ? v : null, s.P.Edits, s.P.Title.Length > 0 ? s.P.Title : title);
         f.Notes = s.P.Notes.Replace("\r", "").Split('\n').Where(l => l.Length > 0).ToList();
         f.IdIncrement = s.P.Names.Increment;
         foreach (var lb in s.P.Labels) f.Labels.Add(new EpaNetFile.Label { Text = lb.Text, X = lb.X, Y = lb.Y, Anchor = lb.Anchor, FontSize = lb.FontSize, MeterType = lb.MeterType == "Node" ? 1 : lb.MeterType == "Link" ? 2 : 0, MeterId = lb.MeterId });
@@ -33,7 +35,7 @@ internal static class EpaFiles
     internal static string Save(Document doc, EpaMode.State s, string path)
     {
         EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);
-        var f = ToFile(s, Path.GetFileNameWithoutExtension(path));
+        var f = ToFile(doc, s, Path.GetFileNameWithoutExtension(path));
         File.WriteAllBytes(path, f.Write());
         s.P.NetPath = path;
         HydroOps.Save(doc.Database, s.P);
@@ -47,6 +49,7 @@ internal static class EpaFiles
         s.P.Edits = new HydroEdits(); s.P.Book = new NodeBook(); s.P.NextUid = 1; s.P.NetPath = "";
         s.P.Patterns.Clear(); s.P.Controls = ""; s.P.Rules = ""; s.P.Title = ""; s.P.Notes = ""; s.P.Labels.Clear();
         s.P.Names = new HydroNames { Epanet = true };      // 새 관망 = EPANET 의 이름 규칙
+        s.P.Epsg = 0;                                        // ★[검토 1203] 앞 관망의 좌표 원점을 물려받지 않는다(부르는 쪽이 받아 둔 등고선도 버린다)
         s.P.IncludeRoutes = false;
     }
 
@@ -66,6 +69,7 @@ internal static class EpaFiles
         }
         var im = EpaNetBridge.ToImport(f);
         Clear(s);
+        HydroOps.ClearField(doc.Database);
         string layer = Path.GetFileNameWithoutExtension(path);
         s.P.Layers.Add(new HydroLayer { Name = layer, Path = path, Kind = "도면" });
         foreach (var p in im.Pipes) p.Layer = layer;
@@ -83,10 +87,15 @@ internal static class EpaFiles
         }
         // 이름(ID): 파일의 이름을 그대로 — 관 = 고유 번호에 · 절점 = 그 자리의 이름표에 얹는다
         s.P.ToRaw();
+        var usedLinks = new HashSet<string>(); var usedNodes = new HashSet<string>();
+        var renamed = new Dictionary<string, string>();
         for (int i = 0; i < im.Pipes.Count; i++)
         {
-            if (HydroNames.Valid(im.Pipes[i].Label)) s.P.Names.Set("P" + im.Pipes[i].Uid, im.Pipes[i].Label);
-            string pid = s.P.Names.Of("P" + im.Pipes[i].Uid);
+            // ★[검토 1203 높음] 파일의 이름이 쓸 수 없는 꼴(한글 · 공백 …)이면 쓸 수 있게 고쳐서라도 «그 이름»으로 값을 넣는다(예전에는 값을 잃었다)
+            string fileLink = im.Pipes[i].Label, safeLink = HydroNames.Safe(fileLink, usedLinks);
+            if (safeLink != fileLink) renamed[fileLink] = safeLink;
+            s.P.Names.Set("P" + im.Pipes[i].Uid, safeLink);
+            string pid = safeLink;
             im.Pipes[i].Label = "";
             var (loss, status, desc, tag) = im.PipeVals[i];
             if (loss == 0 && status == "Open" && desc.Length == 0 && tag.Length == 0) continue;
@@ -95,7 +104,12 @@ internal static class EpaFiles
         string NodeName(P2 at, string fileId)
         {
             string inner = "N" + s.P.Book.At(at, s.P.Options.Tol);
-            if (HydroNames.Valid(fileId) && !s.P.Names.Map.ContainsKey(inner)) s.P.Names.Set(inner, fileId);
+            if (!s.P.Names.Map.ContainsKey(inner))
+            {
+                string safe = HydroNames.Safe(fileId, usedNodes);
+                if (safe != fileId) renamed[fileId] = safe;
+                s.P.Names.Set(inner, safe);
+            }
             return s.P.Names.Of(inner);
         }
         foreach (var src in im.Sources) NodeName(src.At, src.Label);
@@ -104,10 +118,21 @@ internal static class EpaFiles
         {
             var (at, elev, demand, desc, tag, fid) = im.Junctions[ji];
             string id = NodeName(at, fid);
-            if (id != fid) lostNodes++;
+            if (id != fid && !(renamed.TryGetValue(fid, out var rn) && rn == id)) lostNodes++;
             s.P.Edits.Nodes[id] = new HydroEdits.NodeEdit { Elev = elev, Demand = demand, Description = desc, Tag = tag, Extra = ji < im.JunctionExtra.Count ? im.JunctionExtra[ji] : new() };
         }
         if (lostNodes > 0) im.Notes.Add($"자리가 겹쳐 제 이름을 못 받은 절점 {lostNodes}개");
+        if (renamed.Count > 0)
+        {
+            // 고친 이름은 제어 · 규칙의 글에서도 같이 고친다(낱말 단위)
+            string Fix(string text)
+            {
+                foreach (var (old, neo) in renamed) text = System.Text.RegularExpressions.Regex.Replace(text, @"(?<=^|\s)" + System.Text.RegularExpressions.Regex.Escape(old) + @"(?=\s|$)", neo, System.Text.RegularExpressions.RegexOptions.Multiline);
+                return text;
+            }
+            s.P.Controls = Fix(s.P.Controls); s.P.Rules = Fix(s.P.Rules);
+            im.Notes.Add($"쓸 수 없는 글자가 든 이름 {renamed.Count}개를 고침(예: «{renamed.First().Key}» → «{renamed.First().Value}»)");
+        }
         // (관망을 만들기 전에 — 틀린 원점으로 등고선을 헛받지 않게) 좌표 원점: 파일의 표고와 서버 지반고를 견줘 가장 맞는 원점으로(새로 그리는 절점의 GL 이 엉뚱한 곳에서 읽히지 않게)
         try
         {
@@ -116,7 +141,8 @@ internal static class EpaFiles
             {
                 int now = HydroOps.EpsgFor(doc.Database, s.P, out _);
                 PipeLog.Line($"[지반고] 원점 맞추기 — 가장 맞는 것 EPSG {g.Epsg}(어긋남 {g.Off:0.0} m) · 지금 EPSG {now}(어긋남 {(g.NowOff is double d ? d.ToString("0.0") : "못 읽음")} m)");
-                if (g.Epsg != now && g.Off < 25 && (g.NowOff == null || g.NowOff > g.Off * 2 + 10))
+                // 지금 원점에서 높이를 못 읽었을 때(견줄 것이 없을 때)는 훨씬 잘 맞아야 바꾼다 — 100 km 떨어진 곳이 우연히 비슷할 수 있다(★검토 1203)
+                if (g.Epsg != now && (g.NowOff == null ? g.Off < 8 : g.Off < 25 && g.NowOff > g.Off * 2 + 10))
                 {
                     HydroOps.SetEpsg(doc.Database, s.P, g.Epsg);
                     im.Notes.Add($"좌표 원점 = {HydroOps.EpsgChoices.First(c => c.Epsg == g.Epsg).Name} 로 맞춤(파일의 표고와 서버 지반고를 견줌)");

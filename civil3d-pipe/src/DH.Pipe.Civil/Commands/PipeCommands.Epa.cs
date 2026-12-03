@@ -58,6 +58,7 @@ public sealed partial class PipeCommands
         string tag = Arg("tag") ?? "";
         if (!tag.StartsWith("L:", StringComparison.Ordinal)) { Say("관을 고를 것"); return; }
         var rp = s.P.RawOf(tag[2..]);
+        if (rp != null && "P" + rp.Uid != s.P.Names.InnerOf(tag[2..], false)) { Say("신설 노선과 닿아 나뉜 토막 — 여기서 못 뒤집음"); return; }
         if (rp == null) { Say("신설 노선의 관 — 노선의 방향을 따름"); return; }
         rp.Pts.Reverse();
         (rp.ZFrom, rp.ZTo) = (rp.ZTo, rp.ZFrom);
@@ -184,13 +185,35 @@ public sealed partial class PipeCommands
         return best;
     }
 
+    /// <summary>
+    /// ★[검토 1203 높음] 관을 나누되 «넣은 값»을 지킨다 — 앞 토막은 원래 이름이라 넣은 길이가 통째로 남고 뒤 토막은 새 이름이라 넣은 값이 하나도 없던 것.
+    /// 넣은 길이는 수리 길이(Len)로 옮겨 자리 비율로 나누고(합이 그대로), 관경 · 조도 · 부손실 · 상태 · 설명 · 꼬리표는 뒤 토막도 물려받는다.
+    /// </summary>
+    private static bool SplitKeep(EpaMode.State s, RawNet stored, int index, P2 at)
+    {
+        var pipe = stored.Pipes[index];
+        int before = stored.Pipes.Count;
+        string id = s.P.Names.Of("P" + pipe.Uid);
+        s.P.Edits.Pipes.TryGetValue(id, out var e);
+        if (pipe.Kind.Length == 0 && e?.Length is double len && len > 0) { pipe.Len = len; e.Length = null; }      // 나누기가 Len 을 자리 비율로 나눈다
+        if (!NetRepair.SplitAt(stored, index, at, s.P.Options.Tol)) return false;
+        if (stored.Pipes.Count > before && e != null)
+        {
+            var tail = stored.Pipes[^1];
+            var used = new HashSet<string>(s.P.Names.Map.Values);
+            if (s.Built != null) foreach (var q in s.Built.Net.Pipes) used.Add(q.Id);
+            s.P.Edits.Pipes[s.P.Names.Ensure("P" + tail.Uid, 3, used)] = new HydroEdits.PipeEdit { DiaMm = e.DiaMm, Rough = e.Rough, Loss = e.Loss, Status = e.Status, Description = e.Description, Tag = e.Tag, Extra = new(e.Extra) };
+        }
+        return true;
+    }
+
     /// <summary>찍은 점을 절점 → 저장된 관(그 자리에서 나눔) → 빈 자리 차례로 붙인다.</summary>
     private static P2 EpaAttach(EpaMode.State s, RawNet stored, P2 at, double r)
     {
         if (EpaSnapNode(s, at, r) is P2 n) return n;
         var near = NetRepair.Nearest(stored, at, r);
         if (near.Index < 0) return at;
-        NetRepair.SplitAt(stored, near.Index, near.Q, s.P.Options.Tol);
+        SplitKeep(s, stored, near.Index, near.Q);
         return near.Q;
     }
 
@@ -221,7 +244,7 @@ public sealed partial class PipeCommands
             {
                 if (EpaSnapNode(s, at, r) != null) { Say("그 자리에 이미 절점 있음"); continue; }
                 var near = NetRepair.Nearest(stored, at, r);
-                if (near.Index >= 0) NetRepair.SplitAt(stored, near.Index, near.Q, s.P.Options.Tol);
+                if (near.Index >= 0) SplitKeep(s, stored, near.Index, near.Q);
                 else s.P.Loose.Add(at);
                 n++;
                 s.P.TakePipes(stored);
@@ -270,7 +293,7 @@ public sealed partial class PipeCommands
             // ★[JACK 1203 «밸브나 펌프 버튼을 눌러서 관로 위에 추가하면 자동으로 관이 앞뒤로 잘리면서 추가 · 이 길이 때문에 원래 관 길이가 공제되면 안 돼»]
             //   찍은 자리에서 관을 둘로 나누고 그 사이에 밸브 · 펌프(선 꼴 · 10 cm — 두 절점을 구분하려는 것일 뿐)를 넣는다.
             //   양쪽 관의 수리 길이 = 넣기 전 길이를 자리 비율로 나눈 값(합이 넣기 전과 같다). 화면에서는 두 절점이 겹쳐 보이고 그 위에 기호가 뜬다.
-            const double gap = 0.1;
+            double gap = Math.Max(0.1, 4 * s.P.Options.Tol);      // ★[검토 1203] 오차범위가 크면 벌림도 키운다 — 둘째 나누기가 실패해 반쯤 나뉜 채 저장되지 않게
             string what = kind == "V" ? "Valve" : "Pump";
             while (Pick(what + " 자리(관 위) <Enter = 끝>: ") is P2 at)
             {
@@ -501,7 +524,7 @@ public sealed partial class PipeCommands
                     if (EpaSnapNode(s, pts[k], tol) is P2 nn) { pts[k] = nn; cuts.Add(k); continue; }
                     var near = NetRepair.Nearest(stored, pts[k], tol);
                     if (near.Index < 0) continue;
-                    NetRepair.SplitAt(stored, near.Index, near.Q, s.P.Options.Tol);
+                    SplitKeep(s, stored, near.Index, near.Q);
                     pts[k] = near.Q; cuts.Add(k);
                 }
                 cuts.Add(pts.Count - 1);
@@ -668,6 +691,7 @@ public sealed partial class PipeCommands
         if (Arg("yes") != "1" && s.P.Pipes.Count + s.P.Sources.Count > 0
             && System.Windows.MessageBox.Show("이 도면의 관망(관 · 절점 · 넣은 값)을 모두 비움.\n계속?", "New", System.Windows.MessageBoxButton.OKCancel) != System.Windows.MessageBoxResult.OK) return;
         EpaFiles.Clear(s);
+        HydroOps.ClearField(doc.Database);
         HydroOps.Save(doc.Database, s.P);
         EpaAgain(doc, s);
         Say("새 관망 — 비움");
@@ -709,6 +733,7 @@ public sealed partial class PipeCommands
         s.P.CsAsked = true;
         if (r == null) { HydroOps.Save(db, s.P); return; }
         var notes = new List<string>();
+        int before = HydroOps.EpsgFor(db, s.P, out _);      // ★[검토 1203 높음] 도면 좌표계를 바꾸기 전의 원점 — 바뀌면 받아 둔 등고선을 버린다
         // ① 도면 좌표계
         if (r.DrawingEpsg != 0)
         {
@@ -718,7 +743,6 @@ public sealed partial class PipeCommands
         }
         int drawEpsg = HydroOps.DrawingEpsg(db);
         // ② 자료의 좌표계 — 다르면 도면 좌표계로 바꿔 넣는다(고른 경우)
-        int before = HydroOps.EpsgFor(db, s.P, out _);
         if (r.DataEpsg != 0 && r.Convert && drawEpsg != 0)
         {
             string err = HydroOps.Reproject(db, s.P, r.DataEpsg, drawEpsg);
@@ -787,7 +811,12 @@ public sealed partial class PipeCommands
             && System.Windows.MessageBox.Show(tags.Distinct().Count() == 1 ? "Delete selected object?" : $"Delete {tags.Distinct().Count()} selected objects?", "Confirm", System.Windows.MessageBoxButton.YesNo) != System.Windows.MessageBoxResult.Yes) return;
         int done = 0;
         var notes = new List<string>();
-        foreach (string tag in tags.Distinct())
+        // ★[검토 1203 높음] 글(«B:순번») · 해석에서 빠진 관(«X:P번호»)은 따로 — 예전에는 «B:3»이 관 «3»을 지웠다
+        foreach (int li in tags.Distinct().Where(t => t.StartsWith("B:", StringComparison.Ordinal)).Select(t => int.TryParse(t[2..], out int v) ? v : -1).Where(v => v >= 0).OrderByDescending(v => v))
+            if (li < s.P.Labels.Count) { s.P.Labels.RemoveAt(li); done++; }
+        foreach (string xt in tags.Distinct().Where(t => t.StartsWith("X:P", StringComparison.Ordinal)))
+            if (s.P.Pipes.RemoveAll(q => q.Uid == xt[3..]) > 0) done++;
+        foreach (string tag in tags.Distinct().Where(t => t.StartsWith("N:", StringComparison.Ordinal) || t.StartsWith("L:", StringComparison.Ordinal)))
         {
             string id = tag[2..];
             if (tag.StartsWith("N:", StringComparison.Ordinal))
@@ -808,6 +837,7 @@ public sealed partial class PipeCommands
             var raw = s.Raw.Pipes.FirstOrDefault(q => q.Uid == uid);
             if (raw != null && raw.Source == HydroProject.RouteSource) { notes.Add($"{id}: 신설 노선의 관 — 평면도에서 노선을 고침"); continue; }
             var rootPipe = s.P.RawOf(id);
+            if (rootPipe != null && rootPipe.Uid != uid) { notes.Add($"{id}: 신설 노선과 닿아 나뉜 토막 — 통째로는 못 지움(노선을 옮기거나 원래 관을 고를 것)"); continue; }
             if (rootPipe != null) { s.P.Pipes.Remove(rootPipe); s.P.Edits.Pipes.Remove(id); s.P.Names.Forget(inner); done++; }
         }
         if (done > 0) EpaAgain(doc, s);

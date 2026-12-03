@@ -297,7 +297,8 @@ internal static class EpaMode
                 if (freeSrc.FirstOrDefault(f => RawPipe.DistPublic(f.At, q) <= reach) is { } fs) s.LooseRes[id] = fs;
             }
             // 안쪽 이름(N번호 · P번호) → 보이는 이름(ID). 옛 자료는 그대로 · EPANET 식 관망은 EPANET 의 번호 규칙 · 파일에서 온 이름은 그 이름
-            s.P.Names.Apply(s.Built.Net);
+            // 관이 안 붙은 절점이 이미 받은 이름은 비켜 간다(★시험 ㉓: 새 절점이 외톨이 절점의 이름을 가져가 겹쳤다)
+            s.P.Names.Apply(s.Built.Net, s.LooseIds.Keys.Where(k => s.P.Names.Map.ContainsKey(k)).Select(k => s.P.Names.Map[k]));
             var nodeNames = new HashSet<string>(s.Built.Net.Nodes.Select(n => n.Id));
             var looseInner = s.LooseIds.ToList(); var looseRes = new Dictionary<string, RawSource>(s.LooseRes);
             s.LooseIds.Clear(); s.LooseRes.Clear();
@@ -315,9 +316,43 @@ internal static class EpaMode
         s.Built.Net.Curves = s.P.Curves;
         s.Built.Net.Title = s.P.Title;
         s.Built.Net.Patterns = s.P.Patterns; s.Built.Net.Controls = Renamed(s, s.P.Controls); s.Built.Net.Rules = Renamed(s, s.P.Rules);
+        s.P.Edits.Inherit = !s.P.Names.Epanet;      // «_» 앞 이름의 값 물려받기는 안쪽 이름(P12_3)을 그대로 쓸 때만
         s.Lost = s.P.Edits.Apply(s.Built.Net);
         s.Res = null;
         s.Status = "";
+    }
+
+    /// <summary>
+    /// ★[검토 1203 높음 «Save(.net)를 하면 끊긴 덩어리와 외톨이 절점이 파일에서 빠진다»] 파일로 쓸 온전한 관망 —
+    /// 해석용(공급 점과 안 이어진 관을 뺀 것)이 아니라 있는 것 전부: 끊긴 관 · 관이 안 붙은 절점 · 배수지까지. 반환 = (관망 · 관 이름 → 굽은 점들).
+    /// 명령 안에서 부른다. Rebuild 바로 뒤여야 한다(s.Raw · LooseIds 가 지금 것).
+    /// </summary>
+    internal static (HydroNet Net, Dictionary<string, List<P2>> Pts) FullNet(Document doc, State s)
+    {
+        var db = doc.Database;
+        NetRepair.Built b;
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            var elev = HydroOps.ElevFunc(db, tr, s.P);
+            b = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.Depth, s.P.Book, keepCut: true);
+            tr.Commit();
+        }
+        s.P.Names.Apply(b.Net, s.LooseIds.Keys);      // 여기서의 LooseIds 는 이미 보이는 이름이다
+        b.Net.Options = s.P.Hydro; b.Net.Curves = s.P.Curves; b.Net.Patterns = s.P.Patterns; b.Net.Controls = s.P.Controls; b.Net.Rules = s.P.Rules; b.Net.Title = s.P.Title;
+        s.P.Edits.Apply(b.Net);
+        foreach (var (id, q) in s.LooseIds)
+        {
+            if (b.Net.Node(id) != null) continue;
+            s.LooseRes.TryGetValue(id, out var lr);
+            var ed = s.P.Edits.Node(id);
+            var n = new HydroNode { Id = id, X = q.X, Y = q.Y, Kind = lr != null ? HydroNodeKind.Reservoir : HydroNodeKind.Junction, Head = lr?.Level ?? 0, Tank = lr?.Tank == true };
+            if (lr != null) n.Props = lr.Tank ? lr.Props : new Dictionary<string, string>(lr.Props);
+            else { n.Elev = ed?.Elev ?? 0; n.Demand = ed?.Demand ?? 0; if (ed != null) foreach (var kv in ed.Extra) n.Props[kv.Key] = kv.Value; }
+            b.Net.Nodes.Add(n);
+        }
+        var pts = new Dictionary<string, List<P2>>();
+        for (int k = 0; k < b.Net.Pipes.Count; k++) { int ri = b.PipeOf[k]; if (ri >= 0 && ri < s.Raw.Pipes.Count) pts[b.Net.Pipes[k].Id] = s.Raw.Pipes[ri].Pts; }
+        return (b.Net, pts);
     }
 
     // ───────────────────────────────────────────────────────── 모형에 그리기

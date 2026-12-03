@@ -148,7 +148,22 @@ internal static class EpaInput
             var doc = AcadApp.DocumentManager.MdiActiveDocument;
             if (doc == null || EpaMode.Of(doc) is not { } s) return;
             if (Keyboard.Modifiers != ModifierKeys.None) return;
-            if (Convert.ToInt32(AcadApp.GetSystemVariable("CMDACTIVE")) != 0) return;
+            if (msg == WmLDown) _eatUp = false;      // 앞 누름에서 삼키기로 한 «뗌»이 창 밖에서 떼어져 남았을 수 있다
+            if (Convert.ToInt32(AcadApp.GetSystemVariable("CMDACTIVE")) != 0)
+            {
+                // 골라 둔 절점을 두 번 누르면 첫 누름이 그립 끌기를 시작해 있다 → 그것은 그만두고 속성 창을 연다. 다른 명령 중이면 끼어들지 않는다
+                string names = Convert.ToString(AcadApp.GetSystemVariable("CMDNAMES")) ?? "";
+                if (msg != WmLDbl || !names.StartsWith("GRIP_", StringComparison.OrdinalIgnoreCase)) return;
+                doc.SendStringToExecute("\u001b\u001b", true, false, false);
+            }
+            // 화면 점 → 도면 좌표 계산은 «돌리지 않은 평면 보기»에서만 맞는다 — 궤도 보기 · 돌린 화면에서는 캐드가 하던 대로 둔다
+            try
+            {
+                var dir = (Autodesk.AutoCAD.Geometry.Vector3d)AcadApp.GetSystemVariable("VIEWDIR");
+                if (Math.Abs(dir.X) > 1e-6 * Math.Abs(dir.Z) || Math.Abs(dir.Y) > 1e-6 * Math.Abs(dir.Z) || dir.Z <= 0) return;
+                if (Math.Abs(Convert.ToDouble(AcadApp.GetSystemVariable("VIEWTWIST"), System.Globalization.CultureInfo.InvariantCulture)) > 1e-6) return;
+            }
+            catch { return; }
             if (Convert.ToInt32(AcadApp.GetSystemVariable("TILEMODE")) != 1) return;
             IntPtr hwnd = e.Message.hwnd, dw = doc.Window.Handle;
             if (hwnd != dw && !IsChild(dw, hwnd)) return;
@@ -170,7 +185,7 @@ internal static class EpaInput
                 try
                 {
                     var cur = doc.Editor.SelectImplied();
-                    if (cur.Status == Autodesk.AutoCAD.EditorInput.PromptStatus.OK && cur.Value != null && cur.Value.Count == 1 && cur.Value[0].ObjectId == pid) return;
+                    if (cur.Status == Autodesk.AutoCAD.EditorInput.PromptStatus.OK && cur.Value != null && cur.Value.GetObjectIds().Contains(pid)) return;      // 골라 둔 것 안에 있으면 캐드에 넘긴다(그립 끌기 · 여러 개 편집)
                 }
                 catch { }
                 e.Handled = true; _eatUp = true;

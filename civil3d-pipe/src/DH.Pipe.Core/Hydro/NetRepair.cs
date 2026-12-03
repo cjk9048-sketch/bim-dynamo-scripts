@@ -861,7 +861,7 @@ public static class NetRepair
     ///   · 수요 = 계량기의 수요량을 붙은 관의 양 끝 절점에 나눔(가까운 쪽에 더 많이 — 관 위의 자리 비율)
     ///   · 공급 점 = 가장 가까운 절점을 수두 고정 점으로
     /// </summary>
-    public static Built Build(RawNet raw, RepairOptions o, Func<P2, double?>? elevAt = null, double depth = 1.5, NodeBook? book = null)
+    public static Built Build(RawNet raw, RepairOptions o, Func<P2, double?>? elevAt = null, double depth = 1.5, NodeBook? book = null, bool keepCut = false)
     {
         var b = new Built();
         var (ends, nodes) = Nodes(raw, o.Tol);
@@ -934,7 +934,8 @@ public static class NetRepair
         }
         // ★[JACK 1202 스샷 «해석을 눌러도 결과를 볼 수 없어» — 끊긴 관이 몇 개만 있어도 해석 전체가 거절됐다]
         //   공급 점과 이어지지 않은 덩어리는 빼고 나머지를 해석한다(뺀 관 · 빠진 수요는 알림 — 고치려면 [검증] · [자동 보정]).
-        if (raw.Sources.Count > 0 && b.Net.Pipes.Count > 0)
+        // keepCut = 파일(.net)로 쓸 관망 — 끊긴 덩어리도 빼지 않는다(★검토 1203 높음: 저장하면 끊긴 부분이 파일에서 사라졌다)
+        if (!keepCut && raw.Sources.Count > 0 && b.Net.Pipes.Count > 0)
         {
             var adj = new Dictionary<string, List<string>>();
             foreach (var p in b.Net.Pipes)

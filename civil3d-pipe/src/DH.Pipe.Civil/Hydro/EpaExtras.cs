@@ -255,7 +255,7 @@ internal static class EpaExtras
             int sc = line.IndexOf(';'); if (sc >= 0) line = line[..sc];
             if (line.Trim().Length == 0) continue;
             var t = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            bool named = !char.IsWhiteSpace(line[0]) && t.Length >= 3;
+            bool named = t.Length >= 3;      // 낱말 셋 = 이름 · 시각 · 값 / 둘 = 시각 · 값(앞 줄의 이름) — 들여쓰기에 기대지 않는다(★검토 1203)
             if (named) last = t[0];
             int o = named ? 1 : 0;
             if (last.Length == 0 || t.Length < o + 2) continue;
@@ -284,7 +284,7 @@ internal static class EpaExtras
             {
                 // 가장 가까운 보고 시각의 계산값
                 int period = o.ReportStep > 0 ? (int)Math.Round((double)(time - o.ReportStart) / o.ReportStep) : 0;
-                period = Math.Clamp(period, 0, o.Periods - 1);
+                if (period < 0 || period >= o.Periods) continue;      // 보고 범위 밖의 측정값은 견주지 않는다
                 double? c = node ? EpaReports.NodeAt(s, n!, param, period) : EpaReports.LinkAt(s, p!, param, period);
                 if (c == null) continue;
                 os.Add(value); cs.Add(!node && param == "Flow" ? Math.Abs(c.Value) : c.Value);

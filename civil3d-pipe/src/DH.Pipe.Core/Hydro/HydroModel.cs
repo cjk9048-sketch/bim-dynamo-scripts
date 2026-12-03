@@ -97,9 +97,16 @@ public sealed class HydroEdits
     public PipeEdit? Pipe(string id)
     {
         if (Pipes.TryGetValue(id, out var e)) return e;
+        if (!Inherit) return null;
         int k = id.LastIndexOf('_');
         return k > 1 && Pipes.TryGetValue(id[..k], out e) ? e : null;
     }
+
+    /// <summary>
+    /// «_» 앞 이름의 값을 물려받는가 — 안쪽 이름(P12_3 = 관 12 의 셋째 토막)을 그대로 쓸 때만. EPANET 식 이름 · 파일에서 온 이름(«MAIN_2»)에는 끈다
+    /// (★검토 1203: MAIN_2 가 MAIN 의 값을 물려받았다).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool Inherit { get; set; } = true;
 
     /// <summary>만든 관망에 넣은 값을 덮어쓴다. 돌려줌 = 주인을 못 찾은 값의 이름(노선이 옮겨져 그 절점 · 관이 사라짐).</summary>
     public List<string> Apply(HydroNet net)
@@ -118,7 +125,8 @@ public sealed class HydroEdits
         foreach (var p in net.Pipes)
         {
             var e = Pipe(p.Id);
-            if (e == null || p.Kind.Length > 0) continue;
+            if (e == null) continue;
+            if (p.Kind.Length > 0) { if (e.Loss is double vk) p.Loss = vk; seen.Add(p.Id); continue; }      // 밸브의 부손실(★검토 1203: 다시 만들면 사라졌다)
             // 관의 나머지 줄(Bulk · Wall Coeff.) — 관 자료의 묶음을 더럽히지 않게 새 묶음에
             if (e.Extra.Count > 0) { p.Props = new Dictionary<string, string>(p.Props); foreach (var kv in e.Extra) p.Props[kv.Key] = kv.Value; }
             seen.Add(Pipes.ContainsKey(p.Id) ? p.Id : p.Id[..p.Id.LastIndexOf('_')]);
@@ -233,7 +241,7 @@ public sealed class HydroNet
         return res;
     }
 
-    private static bool ValidId(string id) => id.Length is > 0 and <= 31 && id.All(c => c < 128 && (char.IsLetterOrDigit(c) || c is '_' or '-'));
+    private static bool ValidId(string id) => HydroNames.Valid(id);
 
     /// <summary>EPANET 입력 글(INP) — 정상 상태 한 번(Duration 0) · L/s · Hazen-Williams.</summary>
     public string ToInp()
@@ -256,7 +264,10 @@ public sealed class HydroNet
             {
                 string P(string k, string d) => n.Props.TryGetValue(k, out var v) && (v ?? "").Trim().Length > 0 ? v.Trim() : d;
                 string line = $"{n.Id}\t{P("Elev", "0")}\t{P("InitLevel", "10")}\t{P("MinLevel", "0")}\t{P("MaxLevel", "20")}\t{P("Diameter", "50")}\t{P("MinVol", "0")}";
+                bool over = P("Overflow", "No").Equals("Yes", StringComparison.OrdinalIgnoreCase);
                 if (P("VolCurve", "").Length > 0) line += "\t" + P("VolCurve", "");
+                else if (over) line += "\t*";
+                if (over) line += "\tYES";      // ★검토 1203: 넘침(Overflow) 설정이 빠졌다
                 sb.AppendLine(line);
             }
         }

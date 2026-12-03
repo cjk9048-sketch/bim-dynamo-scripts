@@ -42,7 +42,21 @@ public sealed class HydroNames
     public void Set(string inner, string id) { Map[inner] = id; _backNode = _backLink = null; }
     public void Forget(string inner) { if (Map.Remove(inner)) _backNode = _backLink = null; }
 
-    public static bool Valid(string id) => id.Length is > 0 and <= 31 && id.All(c => c < 128 && (char.IsLetterOrDigit(c) || c is '_' or '-'));
+    /// <summary>EPANET 이 받는 이름: 31자 안 · 공백 · «;» · 따옴표 없음. 한글 따위(영문 숫자 기호가 아닌 글)는 엔진의 글자 수 셈이 달라져 받지 않는다.</summary>
+    public static bool Valid(string id) => id.Length is > 0 and <= 31 && id.All(c => c > 32 && c < 127 && c != ';' && c != '"');
+
+    /// <summary>파일에서 온 이름을 쓸 수 있는 꼴로 — 못 쓰는 글자는 «_» · 31자로 자름 · 겹치면 끝에 번호(★검토 1203 높음: 못 쓰는 이름이면 넣은 값을 잃었다).</summary>
+    public static string Safe(string id, ISet<string> used)
+    {
+        var chars = (id ?? "").Trim().Select(c => c > 32 && c < 127 && c != ';' && c != '"' ? c : '_').ToArray();
+        string s = new string(chars);
+        if (s.Length == 0) s = "_";
+        if (s.Length > 31) s = s[..31];
+        string pick = s;
+        for (int k = 2; used.Contains(pick); k++) { string tail = "_" + k.ToString(System.Globalization.CultureInfo.InvariantCulture); pick = (s.Length + tail.Length > 31 ? s[..(31 - tail.Length)] : s) + tail; }
+        used.Add(pick);
+        return pick;
+    }
 
     /// <summary>다음 이름 — 머리글 + 숫자(늘림 간격의 배수) 가운데 안 쓰인 가장 작은 것.</summary>
     public string Next(int kind, ISet<string> used)
@@ -70,9 +84,11 @@ public sealed class HydroNames
     /// 만든 관망의 안쪽 이름을 보이는 이름으로 바꾼다(절점 · 관 · 관의 양 끝). 반환 = 절점의 안쪽 이름 → ID.
     /// 종류 번호: 0 Junction · 1 Reservoir · 2 Tank · 3 Pipe · 4 Pump · 5 Valve.
     /// </summary>
-    public Dictionary<string, string> Apply(HydroNet net)
+    /// <param name="reservedNodes">관망에는 없지만 이미 쓰고 있는 절점 이름(관이 안 붙은 절점) — 새 번호가 이것과 겹치지 않게.</param>
+    public Dictionary<string, string> Apply(HydroNet net, IEnumerable<string>? reservedNodes = null)
     {
         var nodeUsed = new HashSet<string>();
+        if (reservedNodes != null) foreach (string r in reservedNodes) nodeUsed.Add(r);
         var nmap = new Dictionary<string, string>();
         // 이미 이름이 있는 것부터 자리를 잡는다(새 번호가 그것과 겹치지 않게)
         foreach (var n in net.Nodes) if (Map.TryGetValue(n.Id, out var v) && v.Length > 0) nodeUsed.Add(v);

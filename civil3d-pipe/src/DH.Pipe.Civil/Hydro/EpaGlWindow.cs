@@ -95,7 +95,8 @@ internal sealed class EpaGlWindow : Window
                 ? $"자료({HydroOps.EpsgName(d)})가 도면 좌표계({HydroOps.EpsgName(dr)})와 다름. 그대로 두면 관로의 지반고는 맞지만 위성지도 · 다른 도면 객체와는 자리가 어긋남."
                 : "자료와 도면 좌표계가 같음 — 위성지도 · 서버 지반고 · 관망이 같은 자리를 봄.";
         }
-        draw.SelectionChanged += (_, _) => Sync();
+        bool drawTouched = false;
+        draw.SelectionChanged += (_, _) => { drawTouched = true; Sync(); };
         data.SelectionChanged += (_, _) => Sync();
         guess.Click += (_, _) =>
         {
@@ -117,7 +118,8 @@ internal sealed class EpaGlWindow : Window
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         buttons.Children.Add(B("확인", () =>
         {
-            _result.DrawingEpsg = DrawSel() != drawNow ? DrawSel() : 0;
+            // ★[검토 1203] 좌표계가 없는 도면이거나 사용자가 직접 바꿨을 때만 도면 좌표계를 지정한다(확인만 눌러도 바뀌던 것)
+            _result.DrawingEpsg = DrawSel() != drawNow && (drawNow == 0 || drawTouched) ? DrawSel() : 0;
             _result.DataEpsg = DataSel() == DrawSel() ? 0 : DataSel();
             _result.Convert = hasData && convert.Visibility == System.Windows.Visibility.Visible && convert.IsChecked == true;
             DialogResult = true;

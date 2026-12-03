@@ -36,7 +36,8 @@ internal static class EpaOd
     };
     private const int FDesc = 2, FTag = 3, FElev = 4, FDemand = 5, FHead = 6, FLen = 12, FDia = 13, FRough = 14, FLoss = 15, FStatus = 16;
     private static readonly int[] Editable = { FDesc, FTag, FElev, FDemand, FHead, FLen, FDia, FRough, FLoss, FStatus };
-    private static bool _broken, _grown;
+    private static bool _broken;
+    private static readonly HashSet<IntPtr> _grownDb = new();
     /// <summary>지도 부품(객체 자료)을 못 쓰는 환경인가 — 화면 없는 Civil 에는 지도 프로젝트가 없다.</summary>
     internal static bool Unavailable => _broken;
 
@@ -103,9 +104,8 @@ internal static class EpaOd
                 tables.Add(Table, defs, "EPANET 속성(DH 관로 — EPANET 모드)", true);
             }
             var table = tables[Table];
-            if (table.FieldDefinitions.Count < Fields.Length && !_grown)
+            if (table.FieldDefinitions.Count < Fields.Length && _grownDb.Add(db.UnmanagedObject))
             {
-                _grown = true;
                 try
                 {
                     var defs = project.MapUtility.NewODFieldDefinitions();
@@ -235,7 +235,7 @@ internal static class EpaOd
                 case FElev: Ed().Elev = num; if (n != null && num is double z) n.Elev = z; return true;
                 case FDemand: Ed().Demand = num / qf; if (n != null && num is double d) n.Demand = d / qf; return true;
                 case FHead:
-                    if (num is not double h) return false;
+                    if (num is not double h || (free == null && n?.Kind != HydroNodeKind.Reservoir)) return false;      // ★[검토 1203] 배수지 · 탱크일 때만
                     var at = n != null ? new P2(n.X, n.Y) : s.LooseIds.TryGetValue(id, out var lq) ? lq : (P2?)null;
                     var src = free ?? (at is P2 a ? s.P.Sources.OrderBy(q => RawPipe.DistPublic(q.At, a)).FirstOrDefault() : null);
                     if (src == null) return false;
