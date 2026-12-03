@@ -11,7 +11,11 @@ namespace DH.Pipe.Core.Fitting;
 /// <param name="Pieces">고른 규격 곡관 각(한 개 또는 두 개).</param>
 /// <param name="Title">«수평곡관» · «수직곡관».</param>
 /// <param name="Text">«D=150x22+1/2°» 꼴.</param>
-public sealed record BendMark(double Sta, bool Vertical, double Deg, double[] Pieces, string Title, string Text, int Dn);
+public sealed record BendMark(double Sta, bool Vertical, double Deg, double[] Pieces, string Title, string Text, int Dn)
+{
+    /// <summary>이음으로 받지 못해 곡관이 된 까닭(작은 꺾임인데 앞뒤 직선이 모자람 …) — 없으면 빈 글.</summary>
+    public string Why { get; init; } = "";
+}
 
 /// <summary>
 /// 종단의 곡관 라벨(JACK 1130 «2D 처럼 노선은 자유롭게 잡고 종단에서 알맞은 곡관 수량 · 라벨만»).
@@ -28,14 +32,6 @@ public static class BendLabel
 
     /// <summary>샘플 도면의 각 표기 — 11¼ = «11+1/4» · 22½ = «22+1/2».</summary>
     public static string Name(double deg) => deg switch { 45 => "45", 22.5 => "22+1/2", 11.25 => "11+1/4", 5.625 => "5+5/8", 90 => "90", _ => deg.ToString("0.##") };
-
-    /// <summary>이 각보다 작은 꺾임은 곡관을 안 적는다.</summary>
-    public static double NoneBelow(RouteData route, PipeSpec pipe)
-    {
-        var joint = BendPlan.JointOf(route, pipe);
-        double lim = FittingCatalog.MaxDeflection(joint, pipe.Dn) ?? 0;
-        return lim > 0 ? lim * (route.Std.SmallBendByJoints ? 2 : 1) : 5.625;
-    }
 
     /// <summary>꺾인 각에 가장 가까운 규격 곡관(하나 또는 둘). 곡관이 필요 없으면 null.</summary>
     public static double[]? Pick(double absDeg, double noneBelow)
@@ -73,25 +69,13 @@ public static class BendLabel
     /// <summary>노선의 수평곡관(평면 꺾임) · 수직곡관(종단 PVI 꺾임)을 측점 차례로.</summary>
     public static List<BendMark> List(RouteData route, PlanLine plan, ProfileLine? profile)
     {
+        // ★[JACK 1203 «관을 한 본 6 m 로 보고»] 곡관이 필요한가는 굽은 점마다의 «이음 배치»가 정한다(JointLayout) — 이음들이 나눠 받을 수 있으면 곡관을 안 적는다
         var res = new List<BendMark>();
-        foreach (var (s, deg) in plan.Deflections())
+        foreach (var v in JointLayout.Judge(route, plan, profile))
         {
-            var pipe = route.PipeAt(s);
-            var pcs = Pick(Math.Abs(deg), NoneBelow(route, pipe));
-            if (pcs != null) res.Add(new BendMark(s, false, Math.Abs(deg), pcs, "수평곡관", Text(pipe.Dn, pcs), pipe.Dn));
-        }
-        if (profile != null && !profile.IsEmpty)
-        {
-            var p = profile.Pvi;
-            for (int i = 1; i + 1 < p.Count; i++)
-            {
-                double d1 = p[i].S - p[i - 1].S, d2 = p[i + 1].S - p[i].S;
-                if (d1 < 1e-6 || d2 < 1e-6) continue;
-                double deg = Math.Abs(Math.Atan((p[i + 1].Z - p[i].Z) / d2) - Math.Atan((p[i].Z - p[i - 1].Z) / d1)) * 180 / Math.PI;
-                var pipe = route.PipeAt(p[i].S);
-                var pcs = Pick(deg, NoneBelow(route, pipe));
-                if (pcs != null) res.Add(new BendMark(p[i].S, true, deg, pcs, "수직곡관", Text(pipe.Dn, pcs), pipe.Dn));
-            }
+            if (v.ByJoints) continue;
+            var pcs = Pick(v.Deg, -1) ?? Combos[0];
+            res.Add(new BendMark(v.Sta, v.Vertical, v.Deg, pcs, v.Vertical ? "수직곡관" : "수평곡관", Text(v.Dn, pcs), v.Dn) { Why = v.Why });
         }
         return res.OrderBy(m => m.Sta).ThenBy(m => m.Vertical ? 1 : 0).ToList();
     }

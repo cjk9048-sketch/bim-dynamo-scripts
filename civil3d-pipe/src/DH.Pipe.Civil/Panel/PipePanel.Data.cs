@@ -134,6 +134,8 @@ internal sealed partial class PipePanel : UserControl
                     d.ProfBends.Add(line);
                     var (ok, res, lim) = BendLabel.Check(route, m);
                     d.ProfBendRows.Add(new ProfBendRow { Sta = m.Sta, Vertical = m.Vertical, Text = line, Ok = ok, Note = ok ? $"남는 각 {res:0.0}°" : $"남는 각 {res:0.0}° > 이음 허용 {lim * 2:0.0}°(양쪽 {lim:0.0}°씩)" });
+                    // 작은 꺾임인데 이음으로 못 받아 곡관이 된 것은 그 까닭을 먼저 보인다(JointLayout)
+                    if (m.Why.Length > 0) d.ProfBendRows[^1].Note = m.Why + " → 곡관 · " + d.ProfBendRows[^1].Note;
                 }
                 d.ProfBendSum = pm.Count == 0 ? "" : "수량: " + string.Join(" · ", BendLabel.Count(pm).GroupBy(x => (x.Dn, x.Deg)).Select(g => $"D{g.Key.Dn} {BendLabel.Name(g.Key.Deg)}° {g.Sum(x => x.Count)}개"));
             }

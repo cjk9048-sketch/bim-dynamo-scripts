@@ -461,7 +461,7 @@ internal sealed partial class PipePanel : UserControl
         if (!PipeStage.BendInPlan)
         {
             b3b.Children.Add(Row(Lab("허용각 설정"), _joint));
-            b3b.Children.Add(_smallBend);
+            // (옵션 «작은 꺾임은 곡관 없이 이음 2곳으로»는 없앰 — 1203 부터 6 m 관의 이음 배치로 판정한다: JointLayout)
         }
         b3b.Children.Add(Scroll(_pBends, 196));
         b3b.Children.Add(_pBendState);
