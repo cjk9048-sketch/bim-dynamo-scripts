@@ -240,7 +240,8 @@ public sealed class HydroNet
     {
         string F(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
         var sb = new System.Text.StringBuilder();
-        sb.AppendLine("[TITLE]").AppendLine("DH Pipe").AppendLine();
+        // 제목: 영문 · 숫자가 아닌 글은 엔진이 못 읽을 수 있어 물음표로(파일의 글 꼴은 UTF-8)
+        sb.AppendLine("[TITLE]").AppendLine(Title.Trim().Length > 0 ? new string(Title.Trim().Select(c => c < 128 ? c : '?').ToArray()) : "DH Pipe").AppendLine();
         sb.AppendLine("[JUNCTIONS]");
         // 수요는 안에서 늘 L/s 로 들고, 고른 흐름 단위(Flow Units)로 바꿔 쓴다 — 결과의 유량 · 수요도 그 단위로 돌아온다
         double qf = HydroOptions.PerLps(Options.FlowUnits);

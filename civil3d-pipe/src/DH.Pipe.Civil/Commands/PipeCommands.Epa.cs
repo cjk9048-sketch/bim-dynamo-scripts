@@ -234,7 +234,7 @@ public sealed partial class PipeCommands
                     // EPANET 의 처음 값(미터계): 처음 수위 10 · 최저 0 · 최고 20 · 지름 50. 바닥 표고 = 그 자리의 지반고(읽히면)
                     double gl = 0;
                     try { using var trG = doc.Database.TransactionManager.StartTransaction(); gl = HydroOps.ElevFunc(doc.Database, trG, s.P, new[] { to })?.Invoke(to) ?? 0; trG.Commit(); } catch { }
-                    src.Props = new() { ["Elev"] = gl.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), ["InitLevel"] = "10", ["MinLevel"] = "0", ["MaxLevel"] = "20", ["Diameter"] = "50", ["Overflow"] = "No", ["MixModel"] = "Mixed" };
+                    src.Props = new() { ["Elev"] = gl.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), ["InitLevel"] = (s.P.Defaults.TankHeight / 2).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), ["MinLevel"] = "0", ["MaxLevel"] = s.P.Defaults.TankHeight.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), ["Diameter"] = s.P.Defaults.TankDia.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), ["Overflow"] = "No", ["MixModel"] = "Mixed" };
                     src.Head = src.Level;
                 }
                 s.P.Sources.Add(src);
@@ -317,7 +317,7 @@ public sealed partial class PipeCommands
                 if (RawPipe.DistPublic(pts[0], pts[^1]) <= s.P.Options.Tol && pts.Count == 2) { Say("시작과 끝이 같은 절점"); continue; }
                 s.P.TakePipes(stored);
                 // EPANET 의 처음 값: 조도 100. 관경은 미터계라 300 mm(EPANET 의 12 in 자리)
-                s.P.Pipes.Add(new RawPipe { Pts = pts, DiaMm = 300, Rough = 100, Existing = true, Source = "EPA", Layer = "EPANET" });
+                s.P.Pipes.Add(new RawPipe { Pts = pts, DiaMm = s.P.Defaults.PipeDia, Rough = s.P.Defaults.PipeRough, Existing = true, Source = "EPA", Layer = "EPANET" });
                 stored = s.P.ToRaw();
                 n++;
                 EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);
@@ -460,7 +460,7 @@ public sealed partial class PipeCommands
                     var seg = pts.GetRange(cuts[c], cuts[c + 1] - cuts[c] + 1);
                     if (seg.Count == 2 && RawPipe.DistPublic(seg[0], seg[1]) <= s.P.Options.Tol) continue;
                     // EPANET 의 처음 값: 조도 100 · 관경은 미터계라 300 mm(EPANET 의 12 in 자리)
-                    s.P.Pipes.Add(new RawPipe { Pts = seg, DiaMm = 300, Rough = 100, Existing = true, Source = "EPA", Layer = "EPANET" });
+                    s.P.Pipes.Add(new RawPipe { Pts = seg, DiaMm = s.P.Defaults.PipeDia, Rough = s.P.Defaults.PipeRough, Existing = true, Source = "EPA", Layer = "EPANET" });
                     made++;
                 }
                 stored = s.P.ToRaw();

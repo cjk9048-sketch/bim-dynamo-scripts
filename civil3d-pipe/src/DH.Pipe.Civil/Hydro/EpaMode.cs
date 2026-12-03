@@ -290,6 +290,7 @@ internal static class EpaMode
         PipeLog.Line($"[EPANET] 관망 다시 만듦 — OD 읽기 {tPull} ms · 노선 읽기 {tRoutes} ms · 잇기 {tJoin} ms · 지반고 + 관망 {sw.ElapsedMilliseconds} ms · 절점 {s.Built.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}");
         s.Built.Net.Options = s.P.Hydro;
         s.Built.Net.Curves = s.P.Curves;
+        s.Built.Net.Title = s.P.Title;
         s.Built.Net.Patterns = s.P.Patterns; s.Built.Net.Controls = Renamed(s, s.P.Controls); s.Built.Net.Rules = Renamed(s, s.P.Rules);
         s.Lost = s.P.Edits.Apply(s.Built.Net);
         s.Res = null;
@@ -939,7 +940,7 @@ internal static class EpaMode
             ("Select Region", new Raw("\u0003\u0003")),
             ("Select All", new Raw("\u0003\u0003_.AI_SELALL ")),
             (null, null),
-            ("Group Edit...", Soon("Group Edit — 3단계에서(영역을 잡아 한꺼번에 고치기)"))));
+            ("Group Edit...", new Act(EpaDialogs.GroupEdit))));
         rows.Items.Add(Menu("View",
             ("Dimensions...", Soon("Dimensions — 지도 치수는 도면 좌표가 대신함")),
             ("Backdrop", Soon("Backdrop — 배경은 도면이 대신함(위성지도는 DH 관로의 배경)")),
@@ -949,7 +950,7 @@ internal static class EpaMode
             ("Zoom Out", new Raw("'_.ZOOM .5X ")),
             ("Full Extent", new Raw("'_.ZOOM _E ")),
             (null, null),
-            ("Find...", C("DHEPAFIND")),
+            ("Find...", new Act(EpaDialogs.Find)),
             ("Query...", new Act(EpaReports.Query)),
             (null, null),
             ("Overview Map", Soon("Overview Map — 캐드의 화면이 대신함")),
@@ -961,8 +962,8 @@ internal static class EpaMode
             (null, null),
             ("Options...", new Act(EpaMapOptionsWindow.ShowIt))));
         rows.Items.Add(Menu("Project",
-            ("Summary...", C("DHEPAINFO", new() { ["what"] = "summary" })),
-            ("Defaults...", Soon("Defaults — 3단계에서(이름 머리글 · 처음 값)")),
+            ("Summary...", new Act(EpaDialogs.Summary)),
+            ("Defaults...", new Act(EpaDialogs.Defaults)),
             ("Calibration Data...", Soon("Calibration Data — 5단계에서")),
             (null, null),
             ("Analysis Options...", C("DHEPAOPT")),
@@ -997,7 +998,7 @@ internal static class EpaMode
             Sep(),
             Tool("std_04", "Copy", "Copy To — 고른 객체를 클립보드로(캐드의 복사)", new Raw("_.COPYCLIP ")),
             Tool("std_05", "Delete", "Delete — 고른 객체를 지움", C("DHEPADEL")),
-            Tool("std_06", "Find", "Find — 이름(ID)으로 절점 · 관을 찾아 그 자리로", C("DHEPAFIND")),
+            Tool("std_06", "Find", "Find — 이름(ID)으로 절점 · 관을 찾아 그 자리로(곁의 객체로 이어 가기)", new Act(EpaDialogs.Find)),
             Sep(),
             Tool("std_07", "Run", "Run Analysis — 지금의 노선 · 종단 · 넣은 값으로 해석", C("DHEPARUN")),
             Sep(),
@@ -1208,6 +1209,23 @@ internal static class EpaMode
     internal static void ReloadBrowser() { if (!PipeLog.Headless) { _browser?.Reload(); EpaProps.Refresh(); EpaLegend.Refresh(); } }
     internal static void ShowOptions() { _browser?.SelectTag("O:Hydraulics"); EpaProps.Show("O:Hydraulics"); }
     internal static void SelectInBrowser(string tag) { EpaProps.Selected = tag; if (!PipeLog.Headless) _browser?.SelectTag(tag); }
+
+    /// <summary>지금 모형에서 골라 둔 관망 객체의 이름표들(Group Edit 의 «고른 것만»).</summary>
+    internal static List<string> SelectedTags()
+    {
+        var res = new List<string>();
+        var doc = AcadApp.DocumentManager.MdiActiveDocument;
+        var s = Of(doc);
+        if (doc == null || s == null) return res;
+        try
+        {
+            var r = doc.Editor.SelectImplied();
+            if (r.Status != PromptStatus.OK || r.Value == null) return res;
+            foreach (ObjectId id in r.Value.GetObjectIds()) if (s.TagOf.TryGetValue(id, out string? tag) && !res.Contains(tag)) res.Add(tag);
+        }
+        catch { }
+        return res;
+    }
 
     /// <summary>모형에서 여러 객체를 한꺼번에 고른다(Query 의 결과).</summary>
     internal static void PickMany(IEnumerable<string> tags)

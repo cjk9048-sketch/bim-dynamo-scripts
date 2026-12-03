@@ -53,6 +53,10 @@ internal sealed class HydroProject
     public string NetPath { get; set; } = "";
     /// <summary>이름(ID) — 안쪽 이름(N번호 · P번호) 위에 얹는 EPANET 식 이름.</summary>
     public HydroNames Names { get; set; } = new();
+    /// <summary>EPANET 의 Defaults(새 객체의 처음 값) · Project Summary 의 제목 · 메모.</summary>
+    public EpaDefaults Defaults { get; set; } = new();
+    public string Title { get; set; } = "";
+    public string Notes { get; set; } = "";
     /// <summary>보이는 이름(ID)의 관 → 저장된 관(나뉜 토막이면 그 뿌리). 신설 노선의 관이면 null.</summary>
     public RawPipe? RawOf(string id)
     {

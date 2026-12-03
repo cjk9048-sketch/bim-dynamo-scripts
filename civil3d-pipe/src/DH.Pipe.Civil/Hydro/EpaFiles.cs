@@ -18,7 +18,10 @@ internal static class EpaFiles
     {
         var verts = new Dictionary<string, IReadOnlyList<P2>>();
         foreach (var (tag, pts) in s.LinkAt) if (pts.Count > 2) verts[tag[2..]] = pts.GetRange(1, pts.Count - 2);
-        var f = EpaNetBridge.FromNet(s.Built!.Net, id => verts.TryGetValue(id, out var v) ? v : null, s.P.Edits, title);
+        var f = EpaNetBridge.FromNet(s.Built!.Net, id => verts.TryGetValue(id, out var v) ? v : null, s.P.Edits, s.P.Title.Length > 0 ? s.P.Title : title);
+        f.Notes = s.P.Notes.Replace("\r", "").Split('\n').Where(l => l.Length > 0).ToList();
+        f.IdIncrement = s.P.Names.Increment;
+        for (int i = 0; i < 6 && i < s.P.Names.Prefix.Length; i++) f.IdPrefix[i] = s.P.Names.Prefix[i] ?? "";
         var m = s.P.Map;
         f.MapFlags[0] = m.NodeIds; f.MapFlags[1] = m.NodeValues; f.MapFlags[4] = m.LinkIds; f.MapFlags[5] = m.LinkValues;
         f.MapInts[0] = m.NodeSize; f.MapInts[1] = m.LinkSize; f.MapInts[2] = m.Arrows == "None" ? 0 : 2; f.MapInts[3] = m.ArrowSize;
@@ -41,7 +44,7 @@ internal static class EpaFiles
     {
         s.P.Pipes.Clear(); s.P.Meters.Clear(); s.P.Roads.Clear(); s.P.Sources.Clear(); s.P.Loose.Clear(); s.P.Layers.Clear(); s.P.Curves.Clear();
         s.P.Edits = new HydroEdits(); s.P.Book = new NodeBook(); s.P.NextUid = 1; s.P.NetPath = "";
-        s.P.Patterns.Clear(); s.P.Controls = ""; s.P.Rules = "";
+        s.P.Patterns.Clear(); s.P.Controls = ""; s.P.Rules = ""; s.P.Title = ""; s.P.Notes = "";
         s.P.Names = new HydroNames { Epanet = true };      // 새 관망 = EPANET 의 이름 규칙
         s.P.IncludeRoutes = false;
     }
@@ -68,6 +71,7 @@ internal static class EpaFiles
         s.P.Pipes.AddRange(im.Pipes); s.P.Sources.AddRange(im.Sources); s.P.Loose.AddRange(im.Loose); s.P.Curves.AddRange(im.Curves);
         s.P.Hydro = im.Options;
         s.P.Patterns.AddRange(im.Patterns); s.P.Controls = im.Controls; s.P.Rules = im.Rules;
+        s.P.Title = f.Title.Trim(); s.P.Notes = string.Join("\n", f.Notes);
         if (net)
         {
             s.P.Map.NodeIds = f.MapFlags[0]; s.P.Map.NodeValues = f.MapFlags[1]; s.P.Map.LinkIds = f.MapFlags[4]; s.P.Map.LinkValues = f.MapFlags[5];
