@@ -341,7 +341,7 @@ internal sealed class HydroStudio : Window
             }
         }
         catch { }
-        var layer = new HydroLayer { Name = UniqueLayer(System.IO.Path.GetFileNameWithoutExtension(path)), Path = path, Kind = "관", DiaField = Guess(shp.Fields, "구경", "관경", "DIA", "PIPE_D", "SIZE") };
+        var layer = new HydroLayer { Name = UniqueLayer(System.IO.Path.GetFileNameWithoutExtension(path)), Path = path, Kind = "관", DiaField = DH.Pipe.Core.Model.PipeWords.FindDia(shp.Fields) };
         // 급수관로(표준 이름 SAA005 · 이름에 «급수»)는 급수관 묶음 — 해석에 넣을지는 [급수관 포함] 체크(처음 값 = 제외)
         string fn = System.IO.Path.GetFileNameWithoutExtension(path);
         layer.Service = fn.Contains("SAA005", StringComparison.OrdinalIgnoreCase) || fn.Contains("급수");

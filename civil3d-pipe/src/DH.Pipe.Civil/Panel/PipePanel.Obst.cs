@@ -33,7 +33,7 @@ internal sealed partial class PipePanel : UserControl
     {
         _shpPath = path;
         _shpName.Text = System.IO.Path.GetFileName(path) + $" · 칸 {fields.Count}개";
-        foreach (var (combo, hints) in new[] { (_shpDia, new[] { "관경", "구경", "DIA", "DIP", "PIP_DIP", "SIZE" }), (_shpDep, new[] { "심도", "깊이", "토피", "DEP", "PIP_DEP", "DEPTH" }) })
+        foreach (var (combo, hints) in new[] { (_shpDia, new[] { "관경", "구경", "관구경", "DIA", "DIP", "PIP_DIP", "SIZE" }), (_shpDep, new[] { "심도", "깊이", "토피", "DEP", "PIP_DEP", "DEPTH" }) })
         {
             combo.Items.Clear();
             combo.Items.Add("(없음 — 위 제원)");

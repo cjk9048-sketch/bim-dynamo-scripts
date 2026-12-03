@@ -11,6 +11,7 @@ using Autodesk.AutoCAD.EditorInput;
 using Autodesk.AutoCAD.Geometry;
 using DH.Pipe.Core.Export;
 using DH.Pipe.Core.Hydro;
+using DH.Pipe.Core.Model;
 using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
 using DataTable = System.Data.DataTable;
 
@@ -53,7 +54,7 @@ internal static class MapOd
     /// ★[JACK 1203 «열을 추가해서 테이블명도 쳐서 넣으면 객체의 OD 에도 그대로 업데이트»] 표의 칸들을 그 이름의 객체 자료 표에 쓴다.
     /// 표가 없으면 만들고, 칸이 다르면 표의 칸을 이 칸들로 맞춘다(모두 글 칸). 돌려줌 = (쓴 객체 수 · 알림).
     /// </summary>
-    internal static (int Done, string Note) Write(string tableName, IReadOnlyList<string> fields, IReadOnlyList<(ObjectId Id, string[] Vals)> rows)
+    internal static (int Done, string Note) Write(Database db, string tableName, IReadOnlyList<string> fields, IReadOnlyList<(ObjectId Id, string[] Vals)> rows)
     {
         try
         {
@@ -82,25 +83,31 @@ internal static class MapOd
             }
             int done = 0;
             using var table = tables[name];
-            foreach (var (id, vals) in rows)
+            // ★[JACK 1203 «속성 저장을 누르고 폴리선을 눌러도 OD 값이 없는데» · 기록: AddRecord(record, ObjectId) 에서 MapException]
+            //   객체를 열지 않은 채 Id 로 붙이면 지도 부품이 거절했다 → 객체를 쓰기용으로 연 채 붙인다(EPANET 쪽에서 되는 방식)
+            using (var tr = db.TransactionManager.StartTransaction())
             {
-                if (id.IsNull || id.IsErased) continue;
-                using var recs = table.GetObjectTableRecords(0, id, Autodesk.Gis.Map.Constants.OpenMode.OpenForWrite, false);
-                if (recs.Count == 0)
+                foreach (var (id, vals) in rows)
                 {
-                    using var rec = Autodesk.Gis.Map.ObjectData.Record.Create();
-                    table.InitRecord(rec);
-                    for (int i = 0; i < vals.Length && i < rec.Count; i++) rec[i].Assign(vals[i] ?? "");
-                    table.AddRecord(rec, id);
-                }
-                else
-                    foreach (Autodesk.Gis.Map.ObjectData.Record rec in recs)
+                    if (id.IsNull || id.IsErased || tr.GetObject(id, OpenMode.ForWrite) is not Entity ent) continue;
+                    using var recs = table.GetObjectTableRecords(0, ent, Autodesk.Gis.Map.Constants.OpenMode.OpenForWrite, false);
+                    if (recs.Count == 0)
                     {
+                        using var rec = Autodesk.Gis.Map.ObjectData.Record.Create();
+                        table.InitRecord(rec);
                         for (int i = 0; i < vals.Length && i < rec.Count; i++) rec[i].Assign(vals[i] ?? "");
-                        recs.UpdateRecord(rec);
-                        break;
+                        table.AddRecord(rec, ent);
                     }
-                done++;
+                    else
+                        foreach (Autodesk.Gis.Map.ObjectData.Record rec in recs)
+                        {
+                            for (int i = 0; i < vals.Length && i < rec.Count; i++) rec[i].Assign(vals[i] ?? "");
+                            recs.UpdateRecord(rec);
+                            break;
+                        }
+                    done++;
+                }
+                tr.Commit();
             }
             return (done, $"객체 자료(OD) «{name}» 칸 {names.Count}개");
         }
@@ -196,8 +203,9 @@ internal sealed class PipeImportWindow : Window
     // ★[JACK 1203 «모양만 엑셀처럼 보이지 기능이 그렇지 않아 — 셀 단위로 눌러 작성 · 편집 · 여러 셀 드래그로 한 번에 · 열 추가 · 테이블명을 쳐 넣으면 객체의 OD 에도» · «한마디로 DBF 편집기»]
     //   표가 곧 편집기다: 칸을 눌러 바로 치고(여러 칸을 끌어 고른 채 치면 모두에) · Delete = 지움 · Ctrl+C / Ctrl+V · 열 더하기 / 이름 바꾸기 / 지우기(열 제목의 오른쪽 단추).
     //   줄(객체)은 못 더하고 못 지운다. 위의 «고른 줄에 넣기 · 빈 곳 모두에 넣기»는 없앴다.
-    private readonly TextBox _odName = new() { Width = 110, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 6), Text = "DH_PIPE", ToolTip = "저장할 때 표의 칸들이 이 이름의 객체 자료(OD) 표로 객체에 들어감" },
-        _newCol = new() { Width = 90, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6), ToolTip = "더할 열의 이름" };
+    private readonly TextBox _odName = new() { Width = 110, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 6), Text = "DH_PIPE", ToolTip = "저장할 때 표의 칸들이 이 이름의 객체 자료(OD) 표로 객체에 들어감" };
+    // ★[JACK 1203 «열 추가 시 쳐 넣는 것보단 어차피 필요한 건 관재질 · 구경 — 드롭박스에서 고르게»] 더할 열은 고른다(다른 이름은 쳐도 됨)
+    private readonly ComboBox _newCol = new() { Width = 100, Height = 26, IsEditable = true, Margin = new Thickness(0, 0, 6, 6), ToolTip = "더할 열 — 구경 · 관재질(다른 이름은 직접 치기)" };
     private bool _editing, _fillBusy;
     // ★[JACK 1203 «엑셀처럼 한 칸 쓰고 셀 귀퉁이의 + 표시를 드래그해서 채워 넣기 · 테이블에 필터 기능도»]
     //   채우기 손잡이: 고른 칸들의 오른쪽 아래 귀퉁이의 작은 네모 — 위 · 아래로 끌면 그 줄들에 같은 값(여러 줄을 골랐으면 그 차례를 되풀이)
@@ -211,7 +219,7 @@ internal sealed class PipeImportWindow : Window
     /// <summary>못 고치는 열(객체에서 나오는 값).</summary>
     private static bool Fixed(string col) => col is "번호" or "연장" or "레이어";
     /// <summary>이름을 못 바꾸고 못 지우는 열.</summary>
-    private static bool Core(string col) => col is "번호" or "구경" or "관재질" or "연장" or "레이어";
+    private static bool Core(string col) => col is "번호" or "연장" or "레이어";
     private readonly TextBlock _state = new() { Foreground = PipeUi.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock _sum = PipeUi.Note("");
     private readonly WrapPanel _legend = new();
@@ -240,15 +248,17 @@ internal sealed class PipeImportWindow : Window
         top.Children.Add(B("기존관 고르기", "모형에서 관 객체 하나를 누르면 그 레이어의 모든 선 · 폴리선이 잡힘", PickLayer, true));
         var l1 = PipeUi.Lab("구경 칸"); l1.Margin = new Thickness(14, 0, 5, 6); top.Children.Add(l1); top.Children.Add(_diaCol);
         top.Children.Add(PipeUi.Lab("재질 칸")); top.Children.Add(_matCol);
-        _diaCol.ToolTip = "속성 가운데 구경이 든 칸 — 고르면 그 칸의 값으로 구경을 채움(손으로 고친 줄은 그대로)";
-        _matCol.ToolTip = "속성 가운데 관재질이 든 칸";
+        _diaCol.ToolTip = "구경으로 쓸 열 — 구경 · 관경 · 관구경 이름의 열은 저절로 잡힘";
+        _matCol.ToolTip = "관재질로 쓸 열 — 관재질 · 관종 이름의 열은 저절로 잡힘";
         _diaCol.SelectionChanged += (_, _) => { if (!_sync) { Map(); Fill(); } };
         _matCol.SelectionChanged += (_, _) => { if (!_sync) { Map(); Fill(); } };
 
         var bulk = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         bulk.Children.Add(PipeUi.Lab("OD 표 이름")); bulk.Children.Add(_odName);
         bulk.Children.Add(PipeUi.Lab("열")); bulk.Children.Add(_newCol);
-        bulk.Children.Add(B("열 더하기", "그 이름의 열을 표 끝에 더함 — 열 제목을 오른쪽 단추로 누르면 이름 바꾸기 · 지우기", AddColumn));
+        _newCol.Items.Add("구경"); _newCol.Items.Add("관재질"); _newCol.SelectedIndex = 0;
+        bulk.Children.Add(B("열 추가", "고른 이름의 열을 표 끝에 더함(구경 = 관경 = 관구경 · 관재질 = 관종 — 어느 이름이든 같은 것으로 알아봄)", AddColumn));
+        bulk.Children.Add(B("열 삭제", "지금 칸이 있는 열(여러 열을 골랐으면 그 열들)을 지움 — 번호 · 연장 · 레이어는 못 지움", DeleteColumns));
         _clearFilter = B("필터 지우기", "걸어 둔 필터를 모두 풂 — 필터는 열 제목을 오른쪽 단추로 눌러 건다", () => { _filters.Clear(); ApplyFilter(); });
         _clearFilter.Visibility = System.Windows.Visibility.Collapsed;
         bulk.Children.Add(_clearFilter);
@@ -415,7 +425,12 @@ internal sealed class PipeImportWindow : Window
                 if (odTable.Length == 0) odTable = MapOd.TableOf(id);
                 // 전에 저장한 우리 속성이 있으면 그 값부터
                 var mine = PipeAttr.Read(e);
-                if (mine != null) { row.Dia = mine.Dn; row.Mat = mine.Mat; row.DiaEdited = mine.Dn >= 1; row.MatEdited = mine.Mat.Length > 0; if (mine.Dn >= 1) haveAttr++; }
+                if (mine != null)
+                {
+                    // 구경 · 관재질 열이 없는 객체면 전에 저장한 값을 그 이름의 열로 보인다(있으면 열의 값이 먼저)
+                    if (mine.Dn >= 1 && PipeWords.FindDia(row.Attr.Keys).Length == 0) { row.Attr["구경"] = mine.Dn.ToString("0.###", CultureInfo.InvariantCulture); haveAttr++; }
+                    if (mine.Mat.Length > 0 && PipeWords.FindMat(row.Attr.Keys).Length == 0) row.Attr["관재질"] = mine.Mat;
+                }
                 foreach (string k in row.Attr.Keys) if (!cols.Contains(k)) cols.Add(k);
                 _rows.Add(row);
             }
@@ -431,14 +446,12 @@ internal sealed class PipeImportWindow : Window
     private void Loaded2(string msg)
     {
         _sync = true;
-        foreach (var (box, guess) in new[] { (_diaCol, new[] { "구경", "관경", "DIA", "PIPE_D", "SIZE", "D_" }), (_matCol, new[] { "재질", "관종", "MAT", "MOP", "PIPE_T", "KIND" }) })
+        foreach (var (box, pick) in new[] { (_diaCol, PipeWords.FindDia(_cols)), (_matCol, PipeWords.FindMat(_cols)) })
         {
             box.Items.Clear();
             box.Items.Add("(없음)");
             foreach (string c in _cols) box.Items.Add(c);
-            int pick = 0;
-            foreach (string g in guess) { for (int i = 1; i < box.Items.Count && pick == 0; i++) if (((string)box.Items[i]).Contains(g, StringComparison.OrdinalIgnoreCase)) pick = i; }
-            box.SelectedIndex = pick;
+            box.SelectedIndex = Math.Max(0, box.Items.IndexOf(pick));
         }
         _sync = false;
         if (_apply != null) _apply.Content = _fromShp ? "도면에 넣기" : "속성 저장";
@@ -453,8 +466,8 @@ internal sealed class PipeImportWindow : Window
         string dc = _diaCol.SelectedIndex > 0 ? (string)_diaCol.SelectedItem : "", mc = _matCol.SelectedIndex > 0 ? (string)_matCol.SelectedItem : "";
         foreach (var r in _rows)
         {
-            if (!r.DiaEdited) r.Dia = dc.Length > 0 && r.Attr.TryGetValue(dc, out string? dv) ? NetImport.Number(dv) : 0;
-            if (!r.MatEdited) r.Mat = mc.Length > 0 && r.Attr.TryGetValue(mc, out string? mv) ? mv.Trim() : "";
+            r.Dia = dc.Length > 0 && r.Attr.TryGetValue(dc, out string? dv) ? NetImport.Number(dv) : 0;
+            r.Mat = mc.Length > 0 && r.Attr.TryGetValue(mc, out string? mv) ? mv.Trim() : "";
         }
     }
 
@@ -462,19 +475,19 @@ internal sealed class PipeImportWindow : Window
     private void Fill()
     {
         var t = new DataTable();
-        t.Columns.Add("번호", typeof(string)); t.Columns.Add("구경", typeof(string)); t.Columns.Add("관재질", typeof(string)); t.Columns.Add("연장", typeof(string));
+        t.Columns.Add("번호", typeof(string)); t.Columns.Add("연장", typeof(string));
         foreach (string c in _cols) { string n = c; while (t.Columns.Contains(n)) n += "_"; t.Columns.Add(n, typeof(string)); }
         foreach (var r in _rows.Take(20000))
         {
             var dr = t.NewRow();
-            dr[0] = r.No.ToString(CultureInfo.InvariantCulture); dr[1] = r.Dia >= 1 ? r.Dia.ToString("0.###", CultureInfo.InvariantCulture) : ""; dr[2] = r.Mat; dr[3] = r.Len.ToString("0.00", CultureInfo.InvariantCulture);
-            for (int i = 0; i < _cols.Count; i++) dr[4 + i] = r.Attr.TryGetValue(_cols[i], out string? v) ? v : "";
+            dr[0] = r.No.ToString(CultureInfo.InvariantCulture); dr[1] = r.Len.ToString("0.00", CultureInfo.InvariantCulture);
+            for (int i = 0; i < _cols.Count; i++) dr[2 + i] = r.Attr.TryGetValue(_cols[i], out string? v) ? v : "";
             t.Rows.Add(dr);
         }
         _table = t;
         // 열은 «자리 번호»로 묶는다 — 열 이름에 «.» · «/» · 빈칸이 있어도 값이 보이고 고쳐지게
         _grid.Columns.Clear();
-        string[] heads = new[] { "번호", "구경", "관재질", "연장" }.Concat(_cols).ToArray();
+        string[] heads = new[] { "번호", "연장" }.Concat(_cols).ToArray();
         for (int i = 0; i < heads.Length; i++)
         {
             bool ro = Fixed(heads[i]);
@@ -649,12 +662,9 @@ internal sealed class PipeImportWindow : Window
         foreach (DataRow dr in _table.Rows)
         {
             if (!int.TryParse(dr[0] as string, NumberStyles.Integer, CultureInfo.InvariantCulture, out int no) || !byNo.TryGetValue(no, out var r)) continue;
-            double dia = NetImport.Number(dr[1] as string ?? "");
-            if (Math.Abs(dia - r.Dia) > 1e-9) { r.Dia = dia; r.DiaEdited = true; }
-            string mat = (dr[2] as string ?? "").Trim();
-            if (mat != r.Mat) { r.Mat = mat; r.MatEdited = true; }
-            for (int i = 0; i < _cols.Count; i++) if (!Fixed(_cols[i])) r.Attr[_cols[i]] = dr[4 + i] as string ?? "";
+            for (int i = 0; i < _cols.Count; i++) if (!Fixed(_cols[i])) r.Attr[_cols[i]] = dr[2 + i] as string ?? "";
         }
+        Map();      // 구경 · 관재질은 그 열의 값에서
     }
 
     /// <summary>지금 칸에서 줄 · 열을 그만큼 옮긴 칸을 고른다(표 밖으로는 안 나간다).</summary>
@@ -721,16 +731,33 @@ internal sealed class PipeImportWindow : Window
     // ───────────────────────────────────────────────────────── 열 더하기 · 이름 바꾸기 · 지우기
     private void AddColumn()
     {
-        string name = _newCol.Text.Trim();
-        if (name.Length == 0) { Say("더할 열의 이름을 적기", true); return; }
+        string name = (_newCol.Text ?? "").Trim();
+        if (name.Length == 0) { Say("더할 열을 고르기", true); return; }
+        // 구경 = 관경 = 관구경 · 관재질 = 관종 — 같은 뜻의 열이 이미 있으면 또 만들지 않는다
+        string same = PipeWords.IsDia(name) ? _cols.FirstOrDefault(PipeWords.IsDia) ?? "" : PipeWords.IsMat(name) ? _cols.FirstOrDefault(PipeWords.IsMat) ?? "" : "";
+        if (same.Length > 0) { Say($"«{same}» 열이 이미 있음({name} 과 같은 뜻)", true); return; }
         if (Core(name) || _cols.Contains(name, StringComparer.OrdinalIgnoreCase)) { Say($"«{name}» 열이 이미 있음", true); return; }
         FromTable();
         _cols.Add(name);
         foreach (var r in _rows) r.Attr[name] = "";
-        _newCol.Text = "";
         RefreshCombos();
+        Map();
         Fill();
-        Say($"열 «{name}» 더함 — 칸을 눌러 값을 넣기");
+        Say($"열 «{name}» 추가 — 칸을 눌러 값을 넣기");
+    }
+
+    /// <summary>지금 칸이 있는 열(여러 열을 골랐으면 그 열들)을 지운다.</summary>
+    private void DeleteColumns()
+    {
+        var names = new List<string>();
+        foreach (var cell in _grid.SelectedCells)
+            if (cell.Column?.Header is string n && !Core(n) && !names.Contains(n)) names.Add(n);
+        if (names.Count == 0) { Say("지울 열의 칸을 먼저 고르기(번호 · 연장 · 레이어는 못 지움)", true); return; }
+        if (MessageBox.Show(this, $"열 {string.Join(" · ", names.Select(n => "«" + n + "»"))} — 지울까요?\n저장하면 객체 자료(OD)에서도 빠집니다.", "열 삭제", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        FromTable();
+        foreach (string n in names) { _cols.Remove(n); foreach (var r in _rows) r.Attr.Remove(n); _filters.Remove(n); }
+        RefreshCombos(); Map(); Fill();
+        Say($"열 {string.Join(" · ", names)} 삭제");
     }
 
     private void HeaderMenu(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -791,6 +818,7 @@ internal sealed class PipeImportWindow : Window
             box.Items.Clear();
             box.Items.Add("(없음)");
             foreach (string c in _cols) box.Items.Add(c);
+            if (keep.Length == 0 || !_cols.Contains(keep)) keep = ReferenceEquals(box, _diaCol) ? PipeWords.FindDia(_cols) : PipeWords.FindMat(_cols);
             box.SelectedIndex = Math.Max(0, box.Items.IndexOf(keep));
         }
         _sync = false;
@@ -867,10 +895,9 @@ internal sealed class PipeImportWindow : Window
         if (_odName.Text.Trim().Length > 0)
         {
             var extra = _cols.Where(c => !Fixed(c)).ToList();
-            var fields = new List<string> { "구경", "관재질", "연장" }; fields.AddRange(extra);
-            var odRows = _rows.Where(r => !r.Id.IsNull).Select(r => (r.Id, new[] { r.Dia >= 1 ? r.Dia.ToString("0.###", CultureInfo.InvariantCulture) : "", r.Mat, r.Len.ToString("0.00", CultureInfo.InvariantCulture) }
-                .Concat(extra.Select(c => r.Attr.TryGetValue(c, out string? v) ? v : "")).ToArray())).ToList();
-            var (odDone, note) = MapOd.Write(_odName.Text, fields, odRows);
+            var fields = new List<string>(extra) { "연장" };
+            var odRows = _rows.Where(r => !r.Id.IsNull).Select(r => (r.Id, extra.Select(c => r.Attr.TryGetValue(c, out string? v) ? v : "").Append(r.Len.ToString("0.00", CultureInfo.InvariantCulture)).ToArray())).ToList();
+            var (odDone, note) = MapOd.Write(db, _odName.Text, fields, odRows);
             odNote = " · " + note + (odDone > 0 ? $" {odDone:N0}개" : "");
         }
         try { _doc.Editor.UpdateScreen(); } catch { }
