@@ -213,8 +213,8 @@ internal static class EpaInput
         {
             EpaMenu.Show(new (string?, Action?)[]
             {
-                ("Node Legend", Soon("Node Legend — 범례는 Browser 의 Map 탭에(모형 위 범례는 4단계)")),
-                ("Link Legend", Soon("Link Legend — 범례는 Browser 의 Map 탭에(모형 위 범례는 4단계)")),
+                ((s.P.Map.NodeLegend ? "✓ " : "    ") + "Node Legend", () => EpaLegend.Toggle(true)),
+                ((s.P.Map.LinkLegend ? "✓ " : "    ") + "Link Legend", () => EpaLegend.Toggle(false)),
                 ("Time Legend", Soon("Time Legend — 시간 모의는 3단계")),
                 ("Backdrop", Soon("Backdrop — 배경은 도면이 대신함")),
                 (null, null),

@@ -25,6 +25,9 @@ internal sealed class EpaMapOptions
     public int FontSize { get; set; } = 7;          // 4 ~ 20
     public string Arrows { get; set; } = "None";    // None · Filled
     public int ArrowSize { get; set; } = 5;         // 1 ~ 9
+    /// <summary>모형 위의 범례 창(EPANET 의 Node Legend · Link Legend) — 처음 값 켬.</summary>
+    public bool NodeLegend { get; set; } = true;
+    public bool LinkLegend { get; set; } = true;
 }
 
 /// <summary>도면에 저장하는 관망해석 자료 한 벌(불러온 관 · 계량기 · 도로 · 공급 점 + 설정).</summary>

@@ -1,0 +1,156 @@
+using System.Globalization;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using DH.Pipe.Core.Hydro;
+using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
+
+namespace DH.Pipe.Civil;
+
+/// <summary>
+/// ★[JACK 1203 «범례 기능 작동 안 돼 — 도킹 팝업의 범례는 살려 두되 EPANET처럼 범례 창 띄워줘»]
+/// EPANET 의 Node Legend · Link Legend — 모형 위에 떠 있는 작은 창(제목 = 보는 값 · 5색 + 경계 4개).
+/// 끌어서 옮기고, 두 번 누르면 경계 값을 고친다(Legend Editor). 보기가 «No View»면 숨는다(EPANET 과 같다).
+/// 켜고 끄기: 모형 빈 곳의 오른쪽 단추 › Node Legend · Link Legend / View › Legends.
+/// </summary>
+internal static class EpaLegend
+{
+    private static readonly Color[] Ramp = { Color.FromRgb(0, 0, 255), Color.FromRgb(0, 255, 255), Color.FromRgb(0, 255, 0), Color.FromRgb(255, 255, 0), Color.FromRgb(255, 0, 0) };
+    private static Window? _node, _link;
+
+    private static string Unit(EpaMode.State s, bool node, string view) => view switch
+    {
+        "Elevation" or "Head" or "Pressure" or "Length" => "m",
+        "Base Demand" or "Demand" or "Flow" => s.P.Hydro.FlowUnits,
+        "Diameter" => "mm", "Velocity" => "m/s", "Unit Headloss" => "m/km", _ => "",
+    };
+
+    private static Window Make(bool node)
+    {
+        var w = new Window
+        {
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, SizeToContent = SizeToContent.WidthAndHeight,
+            Background = Brushes.White, BorderBrush = Brushes.Black, BorderThickness = new Thickness(1), FontSize = 11.5,
+            WindowStartupLocation = WindowStartupLocation.Manual, ToolTip = "끌어서 옮김 · 두 번 누르면 경계 값 고치기",
+        };
+        try
+        {
+            var at = AcadApp.MainWindow.DeviceIndependentLocation;
+            w.Left = at.X + 60; w.Top = at.Y + (node ? 230 : 400);
+        }
+        catch { }
+        w.MouseLeftButtonDown += (_, e) =>
+        {
+            if (e.ClickCount >= 2) { Edit(node); e.Handled = true; return; }
+            try { w.DragMove(); } catch { }
+        };
+        w.Closing += (_, e) => { e.Cancel = true; w.Hide(); };
+        return w;
+    }
+
+    private static void Fill(Window w, EpaMode.State s, bool node)
+    {
+        string view = node ? s.P.NodeView : s.P.LinkView;
+        var br = s.P.LegendOf(node, view);
+        var ink = new SolidColorBrush(Color.FromRgb(0x20, 0x24, 0x28));
+        var p = new StackPanel { Margin = new Thickness(6, 4, 8, 6) };
+        p.Children.Add(new TextBlock { Text = view, FontWeight = FontWeights.SemiBold, Foreground = ink, Margin = new Thickness(0, 0, 0, 3) });
+        var g = new Grid();
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        const double box = 18;
+        var bar = new StackPanel();
+        foreach (var c in Ramp) bar.Children.Add(new Rectangle { Width = 14, Height = box, Fill = new SolidColorBrush(c), Stroke = Brushes.Black, StrokeThickness = 0.5 });
+        Grid.SetColumn(bar, 0); g.Children.Add(bar);
+        // 경계 값은 색 칸 사이의 금 높이에
+        var vals = new Canvas { Width = 62, Height = box * Ramp.Length };
+        for (int i = 0; i < 4 && i < br.Length; i++)
+        {
+            var t = new TextBlock { Text = br[i].ToString("0.00", CultureInfo.InvariantCulture), Foreground = ink };
+            Canvas.SetLeft(t, 5); Canvas.SetTop(t, box * (i + 1) - 8);
+            vals.Children.Add(t);
+        }
+        Grid.SetColumn(vals, 1); g.Children.Add(vals);
+        p.Children.Add(g);
+        string u = Unit(s, node, view);
+        if (u.Length > 0) p.Children.Add(new TextBlock { Text = u, Foreground = ink, Margin = new Thickness(0, 3, 0, 0) });
+        w.Content = p;
+    }
+
+    /// <summary>지금 상태(보기 · 켬 여부 · 경계 값)에 맞춘다 — 보일 것은 띄우고 아닌 것은 숨긴다.</summary>
+    internal static void Refresh()
+    {
+        if (PipeLog.Headless) return;
+        try
+        {
+            var s = EpaMode.Current;
+            One(ref _node, s, true); One(ref _link, s, false);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 범례 — " + ex.Message); }
+    }
+
+    private static void One(ref Window? w, EpaMode.State? s, bool node)
+    {
+        bool show = s != null && (node ? s.P.Map.NodeLegend : s.P.Map.LinkLegend) && (node ? s.P.NodeView : s.P.LinkView) != "No View";
+        if (!show) { w?.Hide(); return; }
+        w ??= Make(node);
+        Fill(w, s!, node);
+        if (!w.IsVisible) AcadApp.ShowModelessWindow(w);
+    }
+
+    /// <summary>범례를 켜고 끈다(오른쪽 단추 메뉴 · View › Legends).</summary>
+    internal static void Toggle(bool node)
+    {
+        var s = EpaMode.Current;
+        if (s == null) return;
+        if (node) s.P.Map.NodeLegend = !s.P.Map.NodeLegend; else s.P.Map.LinkLegend = !s.P.Map.LinkLegend;
+        s.SaveDirty = true;
+        Refresh();
+        string view = node ? s.P.NodeView : s.P.LinkView;
+        if ((node ? s.P.Map.NodeLegend : s.P.Map.LinkLegend) && view == "No View")
+            EpaMode.Send("DHEPASOON", new() { ["what"] = (node ? "Node" : "Link") + " Legend — 켜짐. Browser 의 Map 탭에서 볼 값(Pressure · Flow …)을 고르면 범례가 뜸" });
+    }
+
+    internal static void CloseAll() { try { _node?.Hide(); _link?.Hide(); } catch { } }
+
+    /// <summary>EPANET 의 Legend Editor — 경계 값 4개.</summary>
+    internal static void Edit(bool node)
+    {
+        var s = EpaMode.Current;
+        if (s == null) return;
+        string view = node ? s.P.NodeView : s.P.LinkView;
+        if (view == "No View") return;
+        var br = s.P.LegendOf(node, view);
+        var boxes = new TextBox[4];
+        var p = new StackPanel { Margin = new Thickness(12) };
+        p.Children.Add(new TextBlock { Text = view + (Unit(s, node, view).Length > 0 ? "  (" + Unit(s, node, view) + ")" : ""), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6), Foreground = EpaBrowser.Ink });
+        for (int i = 0; i < 4; i++)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 2) };
+            row.Children.Add(new Rectangle { Width = 16, Height = 16, Fill = new SolidColorBrush(Ramp[i]), Stroke = Brushes.Black, StrokeThickness = 0.5, Margin = new Thickness(0, 0, 8, 0) });
+            boxes[i] = new TextBox { Text = br[i].ToString("0.####", CultureInfo.InvariantCulture), Width = 90, Height = 24, Foreground = EpaBrowser.Ink };
+            row.Children.Add(boxes[i]);
+            p.Children.Add(row);
+        }
+        p.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 2, 0, 8), Children = { new Rectangle { Width = 16, Height = 16, Fill = new SolidColorBrush(Ramp[4]), Stroke = Brushes.Black, StrokeThickness = 0.5 } } });
+        var w = new Window
+        {
+            Title = "Legend Editor", SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, FontSize = 12,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = new SolidColorBrush(Color.FromRgb(0xF0, 0xF0, 0xF0)),
+        };
+        var ok = new Button { Content = "OK", Width = 70, Height = 24, IsDefault = true, Margin = new Thickness(0, 0, 6, 0) };
+        var cancel = new Button { Content = "Cancel", Width = 70, Height = 24, IsCancel = true };
+        ok.Click += (_, _) => w.DialogResult = true;
+        p.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Children = { ok, cancel } });
+        w.Content = p;
+        if (AcadApp.ShowModalWindow(w) != true) return;
+        var nv = new double[4];
+        for (int i = 0; i < 4; i++) nv[i] = double.TryParse(boxes[i].Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : br[i];
+        Array.Sort(nv);
+        s.P.Legends[(node ? "N:" : "L:") + view] = nv;
+        s.SaveDirty = true; s.DrawDirty = true;
+        EpaMode.ReloadBrowser();
+    }
+}

@@ -65,6 +65,8 @@ internal static class EpaMode
         /// <summary>우리가 그리는 중(이때의 객체 변화는 사용자가 끈 것이 아니다).</summary>
         public bool Drawing;
         public Dictionary<ObjectId, string> TagOf = new();
+        /// <summary>절점 위에 얹은 기호(채운 동그라미 · 배수지 네모) → 이름표.</summary>
+        public Dictionary<ObjectId, string> DecoOf = new();
         public string Cmd = "";
         /// <summary>화면 배율을 따라 크기를 다시 맞출 것들(글 · 화살표 · 굵은 관) — (객체 · 종류 T/A/L · 기준 자리 · 값 둘).</summary>
         public List<(ObjectId Id, char Kind, P2 At, double A, double B)> Scaled = new();
@@ -192,7 +194,7 @@ internal static class EpaMode
             PipeStore.SetText(doc.Database, PdKey, "");
         }
         catch { }
-        if (!PipeLog.Headless) EpaProps.Close();
+        if (!PipeLog.Headless) { EpaProps.Close(); EpaLegend.CloseAll(); }
         Sweep(doc.Database);
         if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
         if (!PipeLog.Headless) ShowUi(false);
@@ -326,6 +328,7 @@ internal static class EpaMode
         finally { s.Drawing = false; }
         s.TagOf.Clear();
         foreach (var (tag, id) in s.Ent) s.TagOf[id] = tag;
+        foreach (var (id, tag) in s.DecoOf) s.TagOf[id] = tag;
         s.Moved.Clear(); s.Reverted = false;
     }
 
@@ -359,12 +362,13 @@ internal static class EpaMode
         double basis = view > 0 ? view : r / NodeRatio;       // 글 · 화살표 · 관 굵기의 기준(화면 높이)
         double lw = LinkWidth(mo, basis), th = TextHeight(mo, basis), ah = ArrowLen(mo, basis);
         ObjectId lt = CivilUtil.EnsureLayer(db, tr, LLabel, 7);
-        s.NodeR = r; s.DrawnView = view; s.NodeAt.Clear(); s.LinkAt.Clear(); s.Scaled.Clear(); s.SpecialAt.Clear();
+        s.NodeR = r; s.DrawnView = view; s.NodeAt.Clear(); s.LinkAt.Clear(); s.Scaled.Clear(); s.SpecialAt.Clear(); s.DecoOf.Clear();
         void Extra(Entity e, char kind, P2 at, double a, double b, short color = 256, string tag = "")
         {
             e.LayerId = lt; e.ColorIndex = color;
             var id = ms.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true);
             if (tag.Length > 0) using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, IdApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
+            if (tag.StartsWith("N:", StringComparison.Ordinal)) s.DecoOf[id] = tag;
             ids.Add(id);
             s.Scaled.Add((id, kind, at, a, b));
         }
@@ -444,9 +448,14 @@ internal static class EpaMode
                     var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                     box.AddVertexAt(0, new Point2d(n.X - 2.2 * r, n.Y), 0, 2.6 * r, 2.6 * r);
                     box.AddVertexAt(1, new Point2d(n.X + 2.2 * r, n.Y), 0, 2.6 * r, 2.6 * r);
-                    Put(box, ln, c, "N:" + n.Id);
+                    Put(Dot(n.X, n.Y, r), ln, c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
+                    Extra(box, 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? (short)5 : c, "N:" + n.Id);
                 }
-                else Put(Dot(n.X, n.Y, r), ln, c, "N:" + n.Id);
+                else
+                {
+                    Put(Dot(n.X, n.Y, r), ln, c, "N:" + n.Id);
+                    Extra(Disc(new P2(n.X, n.Y), r), 'D', new P2(n.X, n.Y), 0, 0, c, "N:" + n.Id);
+                }
                 s.NodeAt["N:" + n.Id] = (new P2(n.X, n.Y), n.Kind == HydroNodeKind.Reservoir);
                 if (mo.NodeIds) Label(n.Id, new P2(n.X, n.Y), 1.5, 0.4);
                 if (mo.NodeValues && s.P.NodeView != "No View" && NodeValue(s, n, s.P.NodeView) is double nv) Label(nv.ToString("0.00", CultureInfo.InvariantCulture), new P2(n.X, n.Y), 1.5, -1.3);
@@ -459,9 +468,14 @@ internal static class EpaMode
                 var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                 box.AddVertexAt(0, new Point2d(q.X - 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
                 box.AddVertexAt(1, new Point2d(q.X + 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
-                Put(box, ln, 8, "N:" + id);
+                Put(Dot(q.X, q.Y, r), ln, 8, "N:" + id);
+                Extra(box, 'R', q, 0, 0, 8, "N:" + id);
             }
-            else Put(Dot(q.X, q.Y, r), ln, 8, "N:" + id);
+            else
+            {
+                Put(Dot(q.X, q.Y, r), ln, 8, "N:" + id);
+                Extra(Disc(q, r), 'D', q, 0, 0, 8, "N:" + id);
+            }
             s.NodeAt["N:" + id] = (q, isRes);
         }
         CivilUtil.MakeGroup(db, tr, Group, ids, "DH 관로 — EPANET 모드");
@@ -494,6 +508,22 @@ internal static class EpaMode
         double cx = Math.Cos(dir) * len, cy = Math.Sin(dir) * len;
         pl.SetPointAt(0, new Point2d(at.X - cx, at.Y - cy)); pl.SetPointAt(1, new Point2d(at.X + cx, at.Y + cy));
         pl.SetStartWidthAt(0, len * 1.3); pl.SetEndWidthAt(0, 0);
+    }
+
+    /// <summary>속을 채운 동그라미(폭이 있는 닫힌 폴리선) — 절점(점 객체) 위에 얹는 기호. 반지름 = r.</summary>
+    private static Autodesk.AutoCAD.DatabaseServices.Polyline Disc(P2 at, double r)
+    {
+        var d = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+        d.AddVertexAt(0, Point2d.Origin, 1, 0, 0); d.AddVertexAt(1, Point2d.Origin, 1, 0, 0);
+        d.Closed = true;
+        ShapeDisc(d, at, r);
+        return d;
+    }
+
+    private static void ShapeDisc(Autodesk.AutoCAD.DatabaseServices.Polyline d, P2 at, double r)
+    {
+        d.SetPointAt(0, new Point2d(at.X - r / 2, at.Y)); d.SetPointAt(1, new Point2d(at.X + r / 2, at.Y));
+        d.SetStartWidthAt(0, r); d.SetEndWidthAt(0, r); d.SetStartWidthAt(1, r); d.SetEndWidthAt(1, r);
     }
 
     /// <summary>밸브(나비 꼴 — 두 세모가 꼭짓점을 맞댐) · 펌프(네모 몸 + 세모 토출) 기호. 크기 = 절점 기호의 배수(화면 비례).</summary>
@@ -567,6 +597,12 @@ internal static class EpaMode
                 if (kind == 'T' && obj is DBText t) ShapeText(t, at, a, b, r, th);
                 else if (kind == 'A' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline ap) ShapeArrow(ap, at, a, ah);
                 else if (kind == 'L' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline lp) lp.ConstantWidth = lw;
+                else if (kind == 'D' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline dp2 && dp2.NumberOfVertices == 2) ShapeDisc(dp2, at, r);
+                else if (kind == 'R' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline rp && rp.NumberOfVertices == 2)
+                {
+                    rp.SetPointAt(0, new Point2d(at.X - 2.2 * r, at.Y)); rp.SetPointAt(1, new Point2d(at.X + 2.2 * r, at.Y));
+                    rp.SetStartWidthAt(0, 2.6 * r); rp.SetEndWidthAt(0, 2.6 * r); rp.SetStartWidthAt(1, 2.6 * r); rp.SetEndWidthAt(1, 2.6 * r);
+                }
                 else if (kind is 'V' or 'U' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline sp && sp.NumberOfVertices == 3) ShapeSymbol(sp, kind, at, a, r);
             }
             tr.Commit();
@@ -823,7 +859,10 @@ internal static class EpaMode
             ("Query...", Soon("Query — 4단계에서")),
             (null, null),
             ("Overview Map", Soon("Overview Map — 캐드의 화면이 대신함")),
-            ("Legends", Soon("Legends — 브라우저의 Map 탭에서 구간을 고침")),
+            ("Legends  Node", new Act(() => EpaLegend.Toggle(true))),
+            ("Legends  Link", new Act(() => EpaLegend.Toggle(false))),
+            ("Legends  Modify Node...", new Act(() => EpaLegend.Edit(true))),
+            ("Legends  Modify Link...", new Act(() => EpaLegend.Edit(false))),
             ("Toolbars", Soon("Toolbars — 이 탭이 도구줄")),
             (null, null),
             ("Options...", new Act(EpaMapOptionsWindow.ShowIt))));
@@ -957,6 +996,7 @@ internal static class EpaMode
                 _shownFor = doc;
                 ShowUi(s != null);
                 if (s != null) _browser?.Reload();
+                EpaLegend.Refresh();      // 다른 도면으로 가면 범례 창도 그 도면 것으로(모드가 꺼진 도면이면 숨김)
             }
             if (s == null) return;
             // 확대 · 축소 뒤: 절점 기호를 지금 화면에 맞는 크기로
@@ -1045,7 +1085,7 @@ internal static class EpaMode
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체로 가기 — " + ex.Message); }
     }
 
-    internal static void ReloadBrowser() { if (!PipeLog.Headless) { _browser?.Reload(); EpaProps.Refresh(); } }
+    internal static void ReloadBrowser() { if (!PipeLog.Headless) { _browser?.Reload(); EpaProps.Refresh(); EpaLegend.Refresh(); } }
     internal static void ShowOptions() { _browser?.SelectTag("O:Hydraulics"); EpaProps.Show("O:Hydraulics"); }
     internal static void SelectInBrowser(string tag) { if (!PipeLog.Headless) _browser?.SelectTag(tag); }
 }

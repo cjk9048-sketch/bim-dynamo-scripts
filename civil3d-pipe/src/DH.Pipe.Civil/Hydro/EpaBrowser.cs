@@ -182,6 +182,7 @@ internal sealed class EpaBrowser : UserControl
 
     private void FillLegends()
     {
+        EpaLegend.Refresh();      // 모형 위의 범례 창도 같은 값으로
         var s = EpaMode.Current;
         foreach (var (panel, node) in new[] { (_nodeLegend, true), (_linkLegend, false) })
         {

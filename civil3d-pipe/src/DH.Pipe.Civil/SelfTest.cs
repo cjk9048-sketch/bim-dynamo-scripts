@@ -1166,7 +1166,7 @@ public sealed class SelfTest
             EpaMode.Run(doc, st);
             int objs = CountOnLayerPrefix(db, "DHP-EPA-");
             string inp = EpaMode.Inp(doc, st);
-            Check("⑮ 모형에 관망도 · INP 생성", objs == 9 && inp.Contains("[PIPES]") && inp.Contains("[RESERVOIRS]") && inp.Contains("Units\tLPS"), $"객체 {objs}(관 4 + 절점 5) · INP {inp.Length}자");
+            Check("⑮ 모형에 관망도 · INP 생성", objs == 14 && inp.Contains("[PIPES]") && inp.Contains("[RESERVOIRS]") && inp.Contains("Units\tLPS"), $"객체 {objs}(관 4 + 절점 5 + 절점 기호 4 + 배수지 기호 1) · INP {inp.Length}자");
             EpaMode.Off(doc);
             Check("⑮ 끄면 관망 객체 0개 · 자료는 도면에 남음", CountOnLayerPrefix(db, "DHP-EPA-") == 0 && EpaMode.Of(doc) == null && HydroOps.Load(db).Pipes.Count == 4 && HydroOps.Load(db).Edits.Nodes.Count == 2,
                 $"남은 객체 {CountOnLayerPrefix(db, "DHP-EPA-")} · 저장된 관 {HydroOps.Load(db).Pipes.Count} · 넣은 값 {HydroOps.Load(db).Edits.Nodes.Count}");
@@ -1235,7 +1235,10 @@ public sealed class SelfTest
                 $"따로 선 배수지 {st.LooseRes.Count} · 가까운 절점 {near.Kind} · 배수지 기호 {st.NodeAt.Count(q => q.Value.Res)}");
             bool point;
             using (var trP = db.TransactionManager.StartTransaction()) { point = trP.GetObject(st.Ent["N:" + near.Id], OpenMode.ForRead) is DBPoint; trP.Commit(); }
-            Check("⑰ 절점 = 점 객체", point, "");
+            string resTag = st.NodeAt.First(q => q.Value.Res).Key;
+            bool resPoint;
+            using (var trP = db.TransactionManager.StartTransaction()) { resPoint = trP.GetObject(st.Ent[resTag], OpenMode.ForRead) is DBPoint; trP.Commit(); }
+            Check("⑰ 절점 · 배수지 = 점 객체", point && resPoint, $"절점 {point} · 배수지 {resPoint}");
             // OD: 그릴 때 적고 → OD 쪽 값이 다르면 받아들인다(적어 둔 값을 일부러 바꿔 «OD 에서 고친 것»처럼)
             string ltag = st.Ent.Keys.First(k => k.StartsWith("L:", StringComparison.Ordinal));
             bool wrote = st.OdWritten.ContainsKey(ltag) && st.OdWritten[ltag][13] == "200";
