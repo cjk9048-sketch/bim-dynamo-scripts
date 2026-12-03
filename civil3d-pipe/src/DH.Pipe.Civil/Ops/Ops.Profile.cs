@@ -746,12 +746,24 @@ internal static partial class Ops
         {
             var pr = (CivilDb.Profile)tr.GetObject(pid, OpenMode.ForWrite);
             bool done = false;
+            // ★[JACK 1203 «각 맞춤으로 직관이 되어 곡관이 사라졌다면 측점에서도 빼야 — 그래야 종단 밴드도 업데이트되고 구배도 수정»]
+            //   곧게 맞춘 PVI 는 더는 꺾인 점이 아니다 → 종단에서 그 PVI 를 지운다(양쪽 구간이 한 구배의 한 구간이 되고, 띠 표의 그 측점 줄도 빠진다)
+            bool straight = bestT < 1e-9;
+            int at = 0;
             foreach (CivilDb.ProfilePVI v in pr.PVIs)
-                if (Math.Abs(v.RawStation - (b.StaBase + p[i].S)) < 0.05) { v.Elevation = best + route.Std.RefDrop(pipe); done = true; break; }
+            {
+                if (Math.Abs(v.RawStation - (b.StaBase + p[i].S)) < 0.05)
+                {
+                    if (straight) pr.PVIs.RemoveAt(at);
+                    else v.Elevation = best + route.Std.RefDrop(pipe);
+                    done = true; break;
+                }
+                at++;
+            }
             if (!done) throw new InvalidOperationException("Civil 종단에서 그 PVI 를 못 찾음");
             tr.Commit();
         }
-        return $"PVI {(best - z0 >= 0 ? "+" : "")}{best - z0:0.000} m → 꺾인 각 {Ang(z0):0.0}° → {(bestT < 1e-9 ? "곧게(곡관 없음)" : DH.Pipe.Core.Fitting.BendLabel.Name(bestT) + "°")}"
+        return $"PVI {(best - z0 >= 0 ? "+" : "")}{best - z0:0.000} m → 꺾인 각 {Ang(z0):0.0}° → {(bestT < 1e-9 ? "곧게(곡관 없음) · 그 PVI 를 종단에서 뺌" : DH.Pipe.Core.Fitting.BendLabel.Name(bestT) + "°")}"
             + (thin ? $" · ⚠ 토피 {ground - (best + pipe.Od):0.00} m(최소 {cover:0.00} m 보다 얕음)" : "");
     }
 
