@@ -80,19 +80,7 @@ internal static class EpaFiles
             if (loss == 0 && status == "Open" && desc.Length == 0 && tag.Length == 0) continue;
             s.P.Edits.Pipes["P" + im.Pipes[i].Uid] = new HydroEdits.PipeEdit { Loss = loss != 0 ? loss : null, Status = status == "Open" ? "" : status, Description = desc, Tag = tag };
         }
-        // 절점의 값(표고 · 수요 · 설명 · 꼬리표) — 관망을 한 번 만들어 자리로 이름을 찾는다
-        EpaMode.Rebuild(doc, s);
-        var byPlace = new Dictionary<(long, long), string>();
-        foreach (var n in s.Built!.Net.Nodes) byPlace[((long)Math.Round(n.X * 1000), (long)Math.Round(n.Y * 1000))] = n.Id;
-        foreach (var (id, q) in s.LooseIds) byPlace[((long)Math.Round(q.X * 1000), (long)Math.Round(q.Y * 1000))] = id;
-        int lostNodes = 0;
-        foreach (var (at, elev, demand, desc, tag) in im.Junctions)
-        {
-            if (!byPlace.TryGetValue(((long)Math.Round(at.X * 1000), (long)Math.Round(at.Y * 1000)), out string? id)) { lostNodes++; continue; }
-            s.P.Edits.Nodes[id] = new HydroEdits.NodeEdit { Elev = elev, Demand = demand, Description = desc, Tag = tag };
-        }
-        if (lostNodes > 0) im.Notes.Add($"자리가 겹쳐 값을 못 넣은 절점 {lostNodes}개");
-        // 좌표 원점: 파일의 표고와 서버 지반고를 견줘 가장 맞는 원점으로(새로 그리는 절점의 GL 이 엉뚱한 곳에서 읽히지 않게)
+        // (관망을 만들기 전에 — 틀린 원점으로 등고선을 헛받지 않게) 좌표 원점: 파일의 표고와 서버 지반고를 견줘 가장 맞는 원점으로(새로 그리는 절점의 GL 이 엉뚱한 곳에서 읽히지 않게)
         try
         {
             var known = im.Junctions.Where(q => Math.Abs(q.Elev) > 0.5).Select(q => (q.At, q.Elev)).ToList();
@@ -108,6 +96,18 @@ internal static class EpaFiles
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[지반고] 원점 맞추기 — " + ex.Message); }
+        // 절점의 값(표고 · 수요 · 설명 · 꼬리표) — 관망을 한 번 만들어 자리로 이름을 찾는다
+        EpaMode.Rebuild(doc, s);
+        var byPlace = new Dictionary<(long, long), string>();
+        foreach (var n in s.Built!.Net.Nodes) byPlace[((long)Math.Round(n.X * 1000), (long)Math.Round(n.Y * 1000))] = n.Id;
+        foreach (var (id, q) in s.LooseIds) byPlace[((long)Math.Round(q.X * 1000), (long)Math.Round(q.Y * 1000))] = id;
+        int lostNodes = 0;
+        foreach (var (at, elev, demand, desc, tag) in im.Junctions)
+        {
+            if (!byPlace.TryGetValue(((long)Math.Round(at.X * 1000), (long)Math.Round(at.Y * 1000)), out string? id)) { lostNodes++; continue; }
+            s.P.Edits.Nodes[id] = new HydroEdits.NodeEdit { Elev = elev, Demand = demand, Description = desc, Tag = tag };
+        }
+        if (lostNodes > 0) im.Notes.Add($"자리가 겹쳐 값을 못 넣은 절점 {lostNodes}개");
         im.Notes.Add("이름(ID)은 우리 규칙(N번호 · P번호)으로 다시 붙음 — 파일의 이름은 관의 설명 줄기(Label)에 남김");
         HydroOps.Save(doc.Database, s.P);
         EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);

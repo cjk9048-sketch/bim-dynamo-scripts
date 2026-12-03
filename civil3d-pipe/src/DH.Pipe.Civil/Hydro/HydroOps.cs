@@ -265,25 +265,34 @@ internal static class HydroOps
     internal static (int Epsg, double Off, double? NowOff)? GuessEpsg(Database db, HydroProject p, IReadOnlyList<(P2 At, double Z)> known)
     {
         if (PipeLog.Headless || known.Count < 3) return null;
-        var sample = known.Count <= 12 ? known.ToList() : Enumerable.Range(0, 12).Select(i => known[i * known.Count / 12]).ToList();
-        int now = EpsgFor(db, p, out _);
-        (int, double)? best = null; double? nowOff = null;
-        foreach (var (epsg, _) in EpsgChoices)
+        // ★[JACK 1203 «불러오기 … 너무 오래 걸려» — 진단 기록: 원점 12가지를 차례로 물어 21 초] 빠르게:
+        //   ① 절점 6개만 ② 지금 원점이 맞으면(어긋남 5 m 안) 거기서 끝 ③ 나머지는 한꺼번에(동시에) 묻는다
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var sample = known.Count <= 6 ? known.ToList() : Enumerable.Range(0, 6).Select(i => known[i * known.Count / 6]).ToList();
+        var cells = new HashSet<(int, int)>();
+        foreach (var (at, _) in sample) foreach (var c in ContourField.CellsFor(at)) cells.Add(c);
+        (bool Ok, double? Med) Try(int epsg)
         {
             var f = new ContourField();
-            var cells = new HashSet<(int, int)>();
-            foreach (var (at, _) in sample) foreach (var c in ContourField.CellsFor(at)) cells.Add(c);
             var (ok, _) = GlServer.Fill(f, cells, epsg);
-            if (!ok) return null;
+            if (!ok) return (false, null);
             var diffs = new List<double>();
             foreach (var (at, z) in sample) if (f.At(at) is double g) diffs.Add(Math.Abs(g - z));
-            if (diffs.Count < Math.Max(3, sample.Count / 2)) continue;
+            if (diffs.Count < Math.Max(3, sample.Count / 2)) return (true, null);
             diffs.Sort();
-            double med = diffs[diffs.Count / 2];
-            if (epsg == now) nowOff = med;
-            if (best == null || med < best.Value.Item2) best = (epsg, med);
+            return (true, diffs[diffs.Count / 2]);
         }
-        return best == null ? null : (best.Value.Item1, best.Value.Item2, nowOff);
+        int now = EpsgFor(db, p, out _);
+        var first = Try(now);
+        if (!first.Ok) return null;
+        if (first.Med is double m0 && m0 < 5) { PipeLog.Line($"[지반고] 원점 맞추기 {sw.ElapsedMilliseconds} ms — 지금 원점이 맞음"); return (now, m0, m0); }
+        var rest = EpsgChoices.Select(c => c.Epsg).Where(e => e != now).ToArray();
+        var res = new (bool Ok, double? Med)[rest.Length];
+        System.Threading.Tasks.Parallel.For(0, rest.Length, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 6 }, i => { try { res[i] = Try(rest[i]); } catch { res[i] = (false, null); } });
+        (int, double)? best = first.Med is double mm ? (now, mm) : null;
+        for (int i = 0; i < rest.Length; i++) if (res[i].Med is double md && (best == null || md < best.Value.Item2)) best = (rest[i], md);
+        PipeLog.Line($"[지반고] 원점 맞추기 {sw.ElapsedMilliseconds} ms — 원점 {rest.Length + 1}가지 · 절점 {sample.Count}개");
+        return best == null ? null : (best.Value.Item1, best.Value.Item2, first.Med);
     }
 
     private static List<CivilDb.TinSurface> GlSurfaces(Database db, Transaction tr, HydroProject p)
