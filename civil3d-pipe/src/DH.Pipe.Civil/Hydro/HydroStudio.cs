@@ -23,6 +23,8 @@ internal sealed class HydroLayer
     public string Kind { get; set; } = "관";
     public string DiaField { get; set; } = "";
     public string KeyField { get; set; } = "";
+    /// <summary>★[JACK 1203 «급수관로 SAA005 SHP 를 불러올 경우 — 포함해서 해석할지 제외할지 · 기본값은 제외»] 급수관 묶음인가.</summary>
+    public bool Service { get; set; }
 }
 
 /// <summary>
@@ -64,7 +66,7 @@ internal sealed class HydroStudio : Window
         _head = Box("60", "공급 점의 수두(m · 수위 표고)"), _tol = Box("0.01", "오차범위(m)"), _gap = Box("1", "보정범위(m)"), _iso = Box("5", "독립 관로로 보는 덩어리의 관 수(이하)"),
         _pMin = Box("15", "최소 압력(m)"), _pMax = Box("70", "최대 압력(m)"), _vMax = Box("3.0", "최대 유속(m/s)"), _grad = Box("0", "허용 동수경사(m/km) — 0 = 안 봄"), _depth = Box("1.5", "관 중심 깊이(m) — 절점 표고 = 지반 − 이 값"),
         _mult = Box("1.0", "수요 배수 — 모든 절점의 수요에 곱함"), _rough = Box("0", "조도를 한꺼번에(0 = 관마다의 값 · H-W 는 C)"), _trials = Box("100", "최대 반복 횟수"), _acc = Box("0.0001", "수렴 정확도");
-    private readonly CheckBox _routes = Chk("신설 노선 포함", "이 도면의 DH 관로 노선(신설)도 관망에 넣음"), _join = Chk("엇갈린 곳도 잇기", "가운데끼리 엇갈린 관을 이어진 것으로 봄 — 위아래로 지나가는 관일 수 있으니 확인 뒤에"),
+    private readonly CheckBox _routes = Chk("신설 노선 포함", "이 도면의 DH 관로 노선(신설)도 관망에 넣음"), _service = Chk("급수관 포함", "급수관로 SHP(SAA005)의 관도 관망해석에 넣음 — 끄면 급수관은 빼고 배수관만 해석(처음 값)"), _join = Chk("엇갈린 곳도 잇기", "가운데끼리 엇갈린 관을 이어진 것으로 봄 — 위아래로 지나가는 관일 수 있으니 확인 뒤에"),
         _mode = Chk("관망해석 모드 — 모형에도 표시", "켜면 관망 · 해석 결과가 모형에도 그려짐 · 끄면 그 객체들을 지움");
 
     private static ComboBox Combo(double w) => new() { MinWidth = w, Height = 26, Margin = new Thickness(0, 0, 6, 6) };
@@ -169,6 +171,7 @@ internal sealed class HydroStudio : Window
 
         // 칸의 처음 값
         _routes.IsChecked = _p.IncludeRoutes; _routes.Click += (_, _) => { _p.IncludeRoutes = _routes.IsChecked == true; Rebuild(); };
+        _service.IsChecked = _p.IncludeService; _service.Click += (_, _) => { _p.IncludeService = _service.IsChecked == true; Rebuild(fit: true); Go(_step); };
         _join.IsChecked = _p.Options.JoinCross;
         _mode.IsChecked = _p.ShowInModel; _mode.Click += (_, _) => Safe(() => SetMode(_mode.IsChecked == true));
         _tol.Text = _p.Options.Tol.ToString("0.###", CultureInfo.InvariantCulture); _gap.Text = _p.Options.Gap.ToString("0.###", CultureInfo.InvariantCulture); _iso.Text = _p.Options.IsolatedMax.ToString(CultureInfo.InvariantCulture);
@@ -282,7 +285,7 @@ internal sealed class HydroStudio : Window
         foreach (var l in _p.Layers)
         {
             if (l.Kind == "계량기") Line(l.Name, $"계량기 {_p.Meters.Count(m => m.Layer == l.Name):N0}개" + (l.KeyField.Length > 0 ? " · " + l.KeyField : ""), Color.FromRgb(0x9A, 0xA6, 0xAE), l.Name);
-            else { var ps = _p.Pipes.Where(q => q.Layer == l.Name).ToList(); Line(l.Name, $"{l.Kind} {ps.Count:N0}개 · {ps.Sum(q => q.Length):N0} m" + (l.DiaField.Length > 0 ? " · " + l.DiaField : ""), Color.FromRgb(0x3F, 0xD0, 0x7A), l.Name); }
+            else { var ps = _p.Pipes.Where(q => q.Layer == l.Name).ToList(); Line(l.Name, $"{(l.Service ? "급수관" : l.Kind)} {ps.Count:N0}개{(l.Service && !_p.IncludeService ? "(해석 제외)" : "")} · {ps.Sum(q => q.Length):N0} m" + (l.DiaField.Length > 0 ? " · " + l.DiaField : ""), Color.FromRgb(0x3F, 0xD0, 0x7A), l.Name); }
         }
         int loose = _p.Pipes.Count(q => _p.Layers.All(l => l.Name != q.Layer));
         if (loose > 0) Line("(전에 넣은 관)", $"관 {loose:N0}개", Color.FromRgb(0x80, 0x88, 0x90), "");
@@ -325,11 +328,15 @@ internal sealed class HydroStudio : Window
         var shp = ShapeFile.Read(path, 2000000);
         if (!shp.IsLine) { Say("선 SHP 아님 → 관로 선 SHP", true); return; }
         var layer = new HydroLayer { Name = UniqueLayer(System.IO.Path.GetFileNameWithoutExtension(path)), Path = path, Kind = "관", DiaField = Guess(shp.Fields, "구경", "관경", "DIA", "PIPE_D", "SIZE") };
+        // 급수관로(표준 이름 SAA005 · 이름에 «급수»)는 급수관 묶음 — 해석에 넣을지는 [급수관 포함] 체크(처음 값 = 제외)
+        string fn = System.IO.Path.GetFileNameWithoutExtension(path);
+        layer.Service = fn.Contains("SAA005", StringComparison.OrdinalIgnoreCase) || fn.Contains("급수");
         _p.Layers.Add(layer);
         var list = NetImport.Pipes(shp, layer.DiaField, "", layer.Name);
         _p.Pipes.AddRange(list);
         _pickLayer = layer.Name;
         Rebuild(fit: true); Go(0);
+        if (layer.Service && !_p.IncludeService) { Say($"«{layer.Name}» — 급수관 {list.Count:N0}개 · 해석에서 제외(넣으려면 [급수관 포함] 체크)"); return; }
         Say($"«{layer.Name}» — 관 {list.Count:N0}개 · 관경 칸 «{(layer.DiaField.Length > 0 ? layer.DiaField : "없음")}» · 관경 없음 {list.Count(q => q.DiaMm < 1):N0}개", list.Any(q => q.DiaMm < 1));
     }
 
@@ -420,6 +427,7 @@ internal sealed class HydroStudio : Window
                 else p.Children.Add(PipeUi.Note(_p.Layers.Count == 0 ? "" : "목록에서 SHP 묶음을 누르면 여기에 속성 칸이 나옴"));
                 p.Children.Add(Row(PipeUi.Lab("[도면에서 고르기] 때만 — 관경을 못 읽은 선의 관경"), _defDia));
                 p.Children.Add(_routes);
+                if (_p.Layers.Any(q => q.Service)) p.Children.Add(_service);
                 p.Children.Add(_sumLoad);
                 if (_p.Layers.FirstOrDefault(q => q.Name == _pickLayer)?.Kind == "계량기") ShowMeters(_pickLayer); else ShowLayerTable();
                 break;

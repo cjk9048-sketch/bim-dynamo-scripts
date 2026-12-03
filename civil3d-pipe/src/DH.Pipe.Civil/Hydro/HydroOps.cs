@@ -43,6 +43,10 @@ internal sealed class HydroProject
     public HydroOptions Hydro { get; set; } = new();
     /// <summary>신설 노선(이 도면의 DH 관로 노선)도 관망에 넣는다.</summary>
     public bool IncludeRoutes { get; set; } = true;
+    /// <summary>★[JACK 1203 «급수관을 포함해서 관망해석 할지 제외할지 — 기본값은 제외»] 급수관 묶음(HydroLayer.Service)의 관도 해석에 넣는다.</summary>
+    public bool IncludeService { get; set; }
+    /// <summary>지금 해석에서 빼 두는 급수관인가.</summary>
+    public bool Held(RawPipe p) => !IncludeService && p.Layer.Length > 0 && Layers.Any(l => l.Service && l.Name == p.Layer);
     /// <summary>기존 관의 관 중심 깊이(m) — 절점 표고 = 지반 − 이 값.</summary>
     public double Depth { get; set; } = 1.5;
     /// <summary>
@@ -87,13 +91,14 @@ internal sealed class HydroProject
     public RawNet ToRaw()
     {
         var n = new RawNet { NextUid = NextUid };
-        n.Pipes.AddRange(Pipes); n.Meters.AddRange(Meters); n.Roads.AddRange(Roads); n.Sources.AddRange(Sources);
+        n.Pipes.AddRange(Pipes.Where(p => !Held(p))); n.Meters.AddRange(Meters); n.Roads.AddRange(Roads); n.Sources.AddRange(Sources);
         n.EnsureUids();
         NextUid = n.NextUid;
         return n;
     }
 
-    public void TakePipes(RawNet n) { Pipes = n.Pipes.Where(p => p.Source != RouteSource).ToList(); NextUid = Math.Max(NextUid, n.NextUid); }
+    /// <summary>고친 관을 되받는다 — 해석에서 빼 둔 급수관은 그대로 지닌다.</summary>
+    public void TakePipes(RawNet n) { Pipes = n.Pipes.Where(p => p.Source != RouteSource).Concat(Pipes.Where(Held)).ToList(); NextUid = Math.Max(NextUid, n.NextUid); }
 
     /// <summary>신설 노선에서 온 관의 표시(저장하지 않고 해석할 때마다 다시 만든다).</summary>
     internal const string RouteSource = "ROUTE";
