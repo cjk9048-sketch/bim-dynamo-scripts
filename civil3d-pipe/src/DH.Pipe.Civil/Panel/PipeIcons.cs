@@ -22,7 +22,7 @@ internal static class PipeIcons
         "ground", "groundin", "dxf", "shp", "obstdraw", "obstsel", "obst", "route", "routedraw", "pl2route",
         "pipe", "station", "ipmove", "ipadd", "ipdel", "branch", "valve", "pave", "zone", "profsheet",
         "xsec", "epanet", "info", "panel", "refresh", "toplan", "coord", "inp", "off", "check",
-        "del", "pick", "sheet", "surf", "profile", "guide", "method", "strata", "xlsx", "cube", "crit", "sat",
+        "del", "pick", "sheet", "surf", "profile", "guide", "method", "strata", "xlsx", "cube", "crit", "sat", "groundcut",
     };
 
     private static readonly Dictionary<(string, int), ImageSource> _cache = new();
@@ -512,6 +512,16 @@ internal static class PipeIcons
             k.Halo("M2 17 C6 17 8 5 13 5 C18 5 18 21 23 21 C27 21 28 15 30 14", Blue, BlueE, 2.2);
             k.Shape(Circle(13, 5, 3.4), Red, RedE);
             k.Shape(Circle(23, 21, 3.4), StarC, StarE);
+        },
+
+        // 원지반 수정: 노선 둘레의 띠만 남은 땅 + 지우기
+        ["groundcut"] = k =>
+        {
+            k.Shape("M1.5 22 C6 13 10 11 14 16 C18 21 22 9 30.5 13 V29.5 H1.5 Z", EarthL, EarthE);
+            k.Shape("M9 15.5 C11 13 12.5 14 14 16 C16 18.5 18 17.5 20 14 V29.5 H9 Z", Earth, EarthE);
+            k.Line("M9 15.5 C11 13 12.5 14 14 16 C16 18.5 18 17.5 20 14", GrassD, 2.2);
+            k.Halo("M14.5 9 V28", Blue, BlueE, 1.8);
+            Erase(k, 25, 7, 5.6);
         },
 
         // 위성지도: 위에서 내려다본 사진 한 장(밭 · 숲 · 길 · 물)

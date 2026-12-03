@@ -128,7 +128,7 @@ public sealed class PipeApp : IExtensionApplication
             // ★[JACK 1130 «드롭박스 다 없애 · 심플하게 · 단추 하나에 도킹 창 하나»] 원지반 · 평면도 · 종평면도 — 기능 · 매개변수는 각 창 안에 있다
             // ★[JACK 1203 «노선계획 카테고리(원지반 작성 · 위성지도 켜기/끄기 · 관망해석) · 실시설계 카테고리(평면도 · 종평면도 · 현황 · 횡단면도)»]
             Panel(tab, "노선계획",
-                Btn("원지반\n작성", "DHGROUNDPANEL", "원지반 가져오기 창을 엽니다: 수치지도 DXF · 서버에서 가져오기 · 등고선으로 작성 · 측량도 보정.", "ground"),
+                GroundSplit(),
                 _bSat = Btn("위성지도\n켜기", "DHPIPESAT", "원지반의 범위에 위성지도를 깔고, 다시 누르면 지웁니다.", "sat"),
                 Btn("관망해석", "DHEPANET", "EPANET 모드를 켜고 끕니다: 켜면 리본 «EPANET» 탭 · 브라우저 · 모형의 관망도가 생기고, 언제든 지금의 노선 · 종단 상태로 수리해석을 합니다. 끄면 모두 사라집니다.", "epanet"));
             Panel(tab, "실시설계",
@@ -291,6 +291,26 @@ public sealed class PipeApp : IExtensionApplication
             }
             catch (System.Exception ex) { PipeLog.Line("[리본] " + fire + " — " + ex.Message); }
         }
+    }
+
+    /// <summary>
+    /// ★[JACK 1203 «원지반을 스플릿 버튼으로 — 하나는 원지반 가져오기 · 하나는 원지반 수정»] 위쪽을 누르면 가져오기, 아래 화살표로 수정을 고른다.
+    /// 스플릿 단추는 제 그림을 따로 줘야 한다(목록 항목의 그림을 물려받지 않는다 — 부지정지에서 데인 자리).
+    /// </summary>
+    private static RibbonButton GroundSplit()
+    {
+        var get = Btn("원지반\n가져오기", "DHGROUNDPANEL", "원지반 가져오기 창을 엽니다: 수치지도 DXF · 서버에서 가져오기 · 등고선으로 작성 · 측량도 보정.", "ground");
+        var cut = Btn("원지반\n수정", "DHPIPEGROUNDTRIM", "선(폴리선 · 선 · 선형)을 여러 개 고르고 Enter → 폭을 넣으면 그 띠만 남기고 원지반을 지웁니다. 가리는 것이 아니라 자료를 실제로 줄입니다(노선을 만들기 전에).", "groundcut");
+        var sp = new RibbonSplitButton
+        {
+            Text = "원지반\n작성", ShowText = true, ShowImage = true, LargeImage = PipeIcons.Glyph("ground", 32), Image = PipeIcons.Glyph("ground", 16),
+            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical,
+            IsSplit = true, IsSynchronizedWithCurrentItem = false, ListStyle = RibbonSplitButtonListStyle.List,
+            ToolTip = new RibbonToolTip { Title = "원지반 작성", Content = "원지반 가져오기 — 지형을 불러와 원지반을 만듭니다.\n원지반 수정 — 노선 둘레의 띠만 남기고 줄입니다.\n아래 화살표를 눌러 고릅니다.", IsHelpEnabled = false },
+        };
+        sp.Items.Add(get); sp.Items.Add(cut);
+        sp.Current = get;
+        return sp;
     }
 
     private static RibbonButton Btn(string text, string command, string tip, string glyph)

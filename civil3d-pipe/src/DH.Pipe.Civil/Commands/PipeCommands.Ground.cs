@@ -131,6 +131,87 @@ public sealed partial class PipeCommands
         doc.SendStringToExecute(string.Format(inv, "DHMAP {0:0.###},{1:0.###} {2:0.###},{3:0.###} ", x0, y0, x1, y1), true, false, true);
     });
 
+    /// <summary>
+    /// ★[JACK 1203 «원지반 수정 — 선형을 다중 선택하고 엔터 · 폭 입력하면 원지반이 그 폭만큼 남기고 삭제 · 숨기기가 아니고 정말 삭제»]
+    /// 원지반 수정: 선(폴리선 · 선 · 선형) 여러 개 → Enter → 띠 전체 폭 → 띠 밖의 원지반을 진짜로 지운다(GroundTrim).
+    /// 인자(시험): ids 대신 미리 골라 둔 것 · width.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHPIPEGROUNDTRIM", CommandFlags.Modal | CommandFlags.UsePickSet)]
+    public void GroundTrimCmd() => Run("원지반 수정", doc =>
+    {
+        var db = doc.Database;
+        var ed = doc.Editor;
+        var surfs = RouteBuilder.Surfaces(db);
+        if (surfs.Count == 0) throw new InvalidOperationException("원지반 없음 → 먼저 [원지반 가져오기]");
+        if (PipeStore.All(db).Count > 0) throw new InvalidOperationException("노선이 이미 있음 — 원지반 수정은 노선을 만들기 전에(지표면이 새로 지어져 노선의 지반선이 끊김)");
+        // 원지반: 적어 둔 것 → 하나뿐이면 그것 → 여럿이면 고르게
+        ObjectId surf = CivilUtil.FromHandle(db, PipeStore.GetText(db, "SURFACE"));
+        if (surf.IsNull || surfs.All(s => s.Id != surf))
+        {
+            if (surfs.Count == 1) surf = surfs[0].Id;
+            else
+            {
+                var pe = new PromptEntityOptions("\n줄일 원지반(지표면) 누르기: ");
+                pe.SetRejectMessage("\n지표면 아님");
+                pe.AddAllowedClass(typeof(CivilDb.TinSurface), true);
+                var pr = ed.GetEntity(pe);
+                if (pr.Status != PromptStatus.OK) return;
+                surf = pr.ObjectId;
+            }
+        }
+        var sel = ed.SelectImplied();
+        if (sel.Status != PromptStatus.OK || sel.Value == null || sel.Value.Count == 0)
+            sel = ed.GetSelection(new PromptSelectionOptions { MessageForAdding = "\n남길 자리의 선 고르기(폴리선 · 선 · 선형 — 여러 개 · Enter 로 끝): " });
+        if (sel.Status != PromptStatus.OK || sel.Value == null) return;
+        try { ed.SetImpliedSelection(Array.Empty<ObjectId>()); } catch { }
+        var lines = new List<List<Point2d>>();
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            foreach (ObjectId id in sel.Value.GetObjectIds())
+            {
+                var pts = new List<Point2d>();
+                switch (tr.GetObject(id, OpenMode.ForRead))
+                {
+                    case Polyline pl:
+                        // 호가 든 폴리선은 5 m 마다 잘게
+                        if (pl.HasBulges) { double len = pl.Length; for (double d = 0; d < len; d += 5) { var q = pl.GetPointAtDist(d); pts.Add(new Point2d(q.X, q.Y)); } var e2 = pl.GetPointAtDist(len); pts.Add(new Point2d(e2.X, e2.Y)); }
+                        else for (int i = 0; i < pl.NumberOfVertices; i++) { var q = pl.GetPoint3dAt(i); pts.Add(new Point2d(q.X, q.Y)); }
+                        if (pl.Closed && pts.Count > 2) pts.Add(pts[0]);
+                        break;
+                    case Line ln: pts.Add(new Point2d(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new Point2d(ln.EndPoint.X, ln.EndPoint.Y)); break;
+                    case Polyline3d p3: foreach (ObjectId vid in p3) if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v) pts.Add(new Point2d(v.Position.X, v.Position.Y)); break;
+                    case Polyline2d p2: foreach (ObjectId vid in p2) if (tr.GetObject(vid, OpenMode.ForRead) is Vertex2d v) pts.Add(new Point2d(v.Position.X, v.Position.Y)); break;
+                    case CivilDb.Alignment al:
+                        for (double st = al.StartingStation; ; st += 5)
+                        {
+                            double sv = Math.Min(st, al.EndingStation), x = 0, y = 0;
+                            al.PointLocation(sv, 0, ref x, ref y); pts.Add(new Point2d(x, y));
+                            if (sv >= al.EndingStation - 1e-9) break;
+                        }
+                        break;
+                }
+                if (pts.Count >= 2) lines.Add(pts);
+            }
+            tr.Commit();
+        }
+        if (lines.Count == 0) throw new InvalidOperationException("선이 없음 → 폴리선 · 선 · 선형 고르기");
+        double width;
+        if (ArgNum("width") is double w0) width = w0;
+        else
+        {
+            var pw = new PromptDoubleOptions("\n남길 띠의 전체 폭(m · 선 양쪽 반씩)") { DefaultValue = _trimWidth, UseDefaultValue = true, AllowNegative = false, AllowZero = false };
+            var wr = ed.GetDouble(pw);
+            if (wr.Status != PromptStatus.OK) return;
+            width = wr.Value;
+        }
+        if (width < 2) throw new InvalidOperationException("폭 2 m 미만 → 다시");
+        _trimWidth = width;
+        var r = GroundTrim.Run(doc, surf, lines, width);
+        try { ed.Regen(); } catch { }
+        Say($"원지반 수정 — «{r.Name}» 점 {r.Before:N0} → {r.After:N0}개 · 삼각형 {r.TrisBefore:N0} → {r.TrisAfter:N0}개" + (r.Sources > 0 ? $" · 원본 등고선 · 표고점 {r.Sources:N0}개 지움" : "") + $" · 선 {lines.Count}개 · 폭 {width:0.#} m");
+    });
+    private static double _trimWidth = 200;
+
     /// <summary>부지정지 애드인의 명령을 부른다(원지반 만들기 · 지층 · 로드뷰).</summary>
     [CommandMethod("DH_PIPE", "DHPIPEGRADING", CommandFlags.Modal)]
     public void CallGrading() => Run("부지정지 부르기", doc =>

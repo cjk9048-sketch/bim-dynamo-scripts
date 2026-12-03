@@ -1514,6 +1514,37 @@ public sealed class SelfTest
             finally { HydroOps._glFillForTest = null; HydroOps.ClearField(db); }
         });
 
+        // 원지반 수정: 선 둘레의 띠만 남기고 진짜로 줄인다(새로 짓고 → 확인하고 → 옛 것을 지운다)
+        Step("㉕ 원지반 수정(띠만 남기고 줄임)", () =>
+        {
+            string keepSurf = PipeStore.GetText(db, "SURFACE");
+            ObjectId sid = CivilDb.TinSurface.Create(db, "DHP줄임시험");
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var tin = (CivilDb.TinSurface)tr.GetObject(sid, OpenMode.ForWrite);
+                var pc = new Point3dCollection();
+                for (double x = 0; x <= 1000; x += 20) for (double y = 0; y <= 400; y += 20) pc.Add(new Point3d(800000 + x, 800000 + y, x / 10));
+                tin.AddVertices(pc);
+                tr.Commit();
+            }
+            var line = new List<Point2d> { new(800100, 800200), new(800900, 800200) };
+            var r = GroundTrim.Run(doc, sid, new[] { line }, 100);
+            double zIn = double.NaN; bool outGone = false, oldGone = sid.IsErased; string nm = "";
+            ObjectId neo = CivilUtil.FromHandle(db, PipeStore.GetText(db, "SURFACE"));
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var tin = (CivilDb.TinSurface)tr.GetObject(neo, OpenMode.ForRead);
+                nm = tin.Name;
+                try { zIn = tin.FindElevationAtXY(800500, 800200); } catch { }
+                try { tin.FindElevationAtXY(800500, 800380); } catch { outGone = true; }
+                tr.Commit();
+            }
+            Check("㉕ 띠 안의 점만 남음 · 이름 그대로 · 옛 면은 지워짐", r.After < r.Before && r.After > 50 && nm == "DHP줄임시험" && oldGone, $"점 {r.Before} → {r.After} · 삼각형 {r.TrisBefore} → {r.TrisAfter} · 이름 {nm} · 옛 면 지워짐 {oldGone}");
+            Check("㉕ 띠 안의 높이는 그대로 · 띠 밖은 없음", Math.Abs(zIn - 50) < 0.01 && outGone, $"띠 안 {zIn:0.00}(50) · 띠 밖 없음 {outGone}");
+            using (var tr = db.TransactionManager.StartTransaction()) { tr.GetObject(neo, OpenMode.ForWrite).Erase(); tr.Commit(); }
+            PipeStore.SetText(db, "SURFACE", keepSurf);
+        });
+
         Finish(dir);
     }
 
