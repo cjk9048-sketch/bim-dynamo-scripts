@@ -128,7 +128,15 @@ public sealed partial class PipeCommands
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         Say($"위성지도 — 원지반 범위 {x1 - x0:N0} × {y1 - y0:N0} m");
         // 부지정지의 «위성지도 추가»에 두 구석을 그대로 넘긴다(그 명령이 좌표계 · 화질 · 그림 붙이기를 다 한다)
-        doc.SendStringToExecute(string.Format(inv, "DHMAP {0:0.###},{1:0.###} {2:0.###},{3:0.###} ", x0, y0, x1, y1), true, false, true);
+        // ★[JACK 1203 «위성지도 켜기 시 불러오는 시간이 걸리니 부지정지 때처럼 로딩 팝업 — 원지반 경계로 위성지도 다운로드 중»]
+        //   DHMAP 은 이 명령이 끝난 뒤에 돈다 → 지금 띄우고, 그 명령이 끝나면(끝 · 취소 · 실패) 닫는다. 알림 창이 뜨면 팝업이 저절로 숨는다(BusyPopup).
+        DH.Grading.Civil.BusyPopup.Show("원지반 경계로 위성지도 다운로드 중…");
+        CommandEventHandler? done = null;
+        void Off() { try { doc.CommandEnded -= done; doc.CommandCancelled -= done; doc.CommandFailed -= done; } catch { } try { DH.Grading.Civil.BusyPopup.Close(); } catch { } }
+        done = (_, e) => { if (string.Equals(e.GlobalCommandName, "DHMAP", StringComparison.OrdinalIgnoreCase)) Off(); };
+        doc.CommandEnded += done; doc.CommandCancelled += done; doc.CommandFailed += done;
+        try { doc.SendStringToExecute(string.Format(inv, "DHMAP {0:0.###},{1:0.###} {2:0.###},{3:0.###} ", x0, y0, x1, y1), true, false, true); }
+        catch { Off(); throw; }
     });
 
     /// <summary>
