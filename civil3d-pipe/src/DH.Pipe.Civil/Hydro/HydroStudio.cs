@@ -102,7 +102,7 @@ internal sealed class HydroStudio : Window
     {
         _doc = doc;
         _p = HydroOps.Load(doc.Database);
-        Title = "관망해석";
+        Title = "관망해석 작성기";
         Width = 1400; Height = 860; MinWidth = 980; MinHeight = 560;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
@@ -118,16 +118,19 @@ internal sealed class HydroStudio : Window
             _stepBtns.Add(b); bar.Children.Add(b);
         }
 
-        // ════ 왼쪽: 불러온 목록
-        var leftBody = new DockPanel();
+        // ════ 왼쪽: 객체 가져오기(단추) + 불러온 목록
+        // ★[JACK 1203 «불러온 목록에 SHP 가져오기 버튼이 있는 게 이상해 — 객체 가져오기 칸을 따로 만들고 가장 먼저 도면에서 고르기 버튼»]
         var leftBtns = new StackPanel();
-        leftBtns.Children.Add(B("관로 SHP", "기존 관의 선 SHP 를 불러옴", LoadPipeShp, true));
-        leftBtns.Children.Add(B("계량기 SHP", "급수 계량기의 점 SHP 를 불러옴", LoadMeterShp, true));
-        leftBtns.Children.Add(B("도면에서 고르기", "도면의 선 · 폴리선을 골라 관으로(속성 · 레이어 이름의 숫자 · 기본 관경)", PickEntities));
+        leftBtns.Children.Add(B("도면에서 고르기", "도면의 선 · 폴리선을 골라 관으로 — Ctrl = 연결된 것 모두 · Alt = 같은 레이어의 선 · 폴리선 모두", PickEntities, true));
+        leftBtns.Children.Add(B("관로 SHP", "기존 관의 선 SHP 를 불러옴", LoadPipeShp));
+        leftBtns.Children.Add(B("계량기 SHP", "급수 계량기의 점 SHP 를 불러옴", LoadMeterShp));
         foreach (Button b in leftBtns.Children) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Margin = new Thickness(0, 0, 0, 5); }
-        DockPanel.SetDock(leftBtns, Dock.Top); leftBody.Children.Add(leftBtns);
-        leftBody.Children.Add(new ScrollViewer { Content = _layers, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Margin = new Thickness(0, 6, 0, 0) });
-        var left = PipeUi.CardFill("불러온 목록", leftBody);
+        var left = new Grid();
+        left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        left.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        left.Children.Add(PipeUi.CardFill("객체 가져오기", leftBtns));
+        var layerCard = PipeUi.CardFill("불러온 목록", new ScrollViewer { Content = _layers, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }, new Thickness(0, 8, 0, 0));
+        Grid.SetRow(layerCard, 1); left.Children.Add(layerCard);
 
         // ════ 가운데: 알림 띠 + 뷰
         _bannerBox = new Border { Child = _banner, Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(10), Padding = new Thickness(14, 9, 14, 9) };
@@ -193,7 +196,7 @@ internal sealed class HydroStudio : Window
         if (!_p.ShowInModel) try { using var trE = _doc.Database.TransactionManager.StartTransaction(); CivilUtil.EraseGroup(_doc.Database, trE, HydroOps.Group); trE.Commit(); } catch { }
         Rebuild(fit: true);
         Go(0);
-        _banner.Text = _raw.Pipes.Count == 0 ? "왼쪽의 [관로 SHP] 로 시작 — 위 단계를 차례로" : "불러온 자료를 이어서 씀 — 위 단계를 차례로";
+        _banner.Text = _raw.Pipes.Count == 0 ? "왼쪽의 [객체 가져오기] 로 시작 — 위 단계를 차례로" : "불러온 자료를 이어서 씀 — 위 단계를 차례로";
     }
 
     // ───────────────────────────────────────────────────────── 공통
@@ -375,9 +378,10 @@ internal sealed class HydroStudio : Window
     {
         using (_doc.Editor.StartUserInteraction(this))
         {
-            var r = _doc.Editor.GetSelection(new PromptSelectionOptions { MessageForAdding = "\n관으로 넣을 선 · 폴리선 고르기: " }, new SelectionFilter(new[] { new TypedValue((int)DxfCode.Start, "LWPOLYLINE,LINE,POLYLINE") }));
-            if (r.Status != PromptStatus.OK) return;
-            var list = HydroOps.FromEntities(_doc.Database, r.Value.GetObjectIds(), Num(_defDia, 150));
+            // ★[JACK 1203] Ctrl = 연결된 것 모두 · Alt = 같은 레이어의 선 · 폴리선 모두 · 커서 옆 두 줄 라벨(NetPick)
+            var ids = NetPick.Pick(_doc);
+            if (ids == null || ids.Count == 0) return;
+            var list = HydroOps.FromEntities(_doc.Database, ids, Num(_defDia, 150));
             var layer = new HydroLayer { Name = UniqueLayer("도면"), Kind = "도면" };
             foreach (var q in list) q.Layer = layer.Name;
             _p.Layers.Add(layer);

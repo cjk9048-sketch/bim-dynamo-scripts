@@ -1184,7 +1184,7 @@ internal static class EpaMode
         rows.Items.Add(new RibbonRowBreak());
         foreach (var it in new RibbonItem[]
         {
-            Tool("std_00", "New", "New — 이 도면의 관망을 비움(신설 노선은 그대로)", C("DHEPANEW")),
+            Tool("std_00", "New", "New — 이 도면의 관망을 비우고 관망해석 작성기를 엶(신설 노선은 그대로)", C("DHEPANEW")),
             Tool("std_01", "Open", "Open — EPANET 파일(.net · .inp)을 읽어 이 도면의 관망으로. SHP · 도면의 선은 File › Import SHP", C("DHEPAOPEN")),
             Tool("std_02", "Save", "Save — EPANET 프로젝트 파일(.net)로 저장(관망 자료는 도면 안에도 남음)", C("DHEPASAVE")),
             Tool("std_03", "Print", "인쇄 — 캐드의 플롯", new Raw("\u0003\u0003_.PLOT ")),

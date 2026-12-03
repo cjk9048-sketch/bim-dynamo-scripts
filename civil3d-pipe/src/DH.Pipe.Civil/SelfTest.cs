@@ -1597,6 +1597,34 @@ public sealed class SelfTest
             PipeStore.SetText(db, "SURFACE", keepSurf);
         });
 
+        // 도면에서 고르기: Ctrl = 이어진 것 모두 · Alt = 같은 레이어의 선 · 폴리선
+        Step("㉖ 도면에서 고르기(연결 · 레이어)", () =>
+        {
+            var made = new List<ObjectId>();
+            ObjectId a, b, c, d;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForWrite);
+                foreach (string ln in new[] { "DHP고르기X", "DHP고르기Y" })
+                    if (!lt.Has(ln)) { var lr = new LayerTableRecord { Name = ln }; lt.Add(lr); tr.AddNewlyCreatedDBObject(lr, true); }
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                ObjectId Add(Entity e, string layer) { e.Layer = layer; var id = ms.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true); made.Add(id); return id; }
+                a = Add(new Line(new Point3d(700000, 700000, 0), new Point3d(700010, 700000, 0)), "DHP고르기X");
+                var pl = new Polyline(); pl.AddVertexAt(0, new Point2d(700010, 700000), 0, 0, 0); pl.AddVertexAt(1, new Point2d(700010, 700010), 0, 0, 0); pl.AddVertexAt(2, new Point2d(700020, 700010), 0, 0, 0);
+                b = Add(pl, "DHP고르기X");
+                c = Add(new Line(new Point3d(700100, 700100, 0), new Point3d(700110, 700100, 0)), "DHP고르기X");
+                // 다른 레이어 · b 의 가운데 꼭짓점에 끝이 닿음
+                d = Add(new Line(new Point3d(700010, 700010, 0), new Point3d(700010, 700030, 0)), "DHP고르기Y");
+                Add(new Circle(new Point3d(700000, 700000, 0), Vector3d.ZAxis, 3), "DHP고르기X");
+                tr.Commit();
+            }
+            var con = new NetPick.Graph(db).Connected(a);
+            var lay = NetPick.SameLayer(db, a);
+            Check("㉖ Ctrl = 이어진 것 모두(다른 레이어 포함 · 떨어진 것 제외)", con.Count == 3 && con.Contains(b) && con.Contains(d) && !con.Contains(c), $"{con.Count}개(3)");
+            Check("㉖ Alt = 같은 레이어의 선 · 폴리선만(원 제외)", lay.Count == 3 && lay.Contains(c) && !lay.Contains(d), $"{lay.Count}개(3)");
+            using (var tr = db.TransactionManager.StartTransaction()) { foreach (ObjectId id in made) tr.GetObject(id, OpenMode.ForWrite).Erase(); tr.Commit(); }
+        });
+
         Finish(dir);
     }
 

@@ -824,6 +824,8 @@ public sealed partial class PipeCommands
         HydroOps.Save(doc.Database, s.P);
         EpaAgain(doc, s);
         Say("새 관망 — 비움");
+        // ★[JACK 1203 «새 파일 누르면 관망해석 작성기가 뜨게»] 비운 뒤 바로 작성기(자료 불러오기부터)
+        if (!PipeLog.Headless && Arg("yes") != "1") EpaMode.Send("DHEPAPREP");
     });
 
     /// <summary>
