@@ -31,7 +31,23 @@ internal static class DhDock
     const string Keep3D = "3D 보기";
 
     /// <summary>지금까지 연 DH 도킹창(이름 · 팔레트) — 이웃을 셀 때 쓴다.</summary>
-    static readonly List<(PaletteSet Ps, string Name)> _all = new();
+    //   ★[v117.45.3 · JACK 1203 «DH 관로에서 평면도 · 종평면도 · 현황을 눌렀을 때 전에 열렸던 도킹 창은 닫혀야 — 지금은 원지반 가져오기가 안 닫혀»]
+    //   이 파일은 부지정지와 관로가 함께 빌드해 DLL 마다 한 벌이다 → 목록이 따로라 서로의 창을 몰랐다(관로 창을 열어도 부지정지의 원지반 창이 남음).
+    //   목록을 프로세스에 하나만 두고 두 DLL 이 같이 쓴다.
+    static readonly List<(PaletteSet Ps, string Name)> _all = SharedList();
+
+    static List<(PaletteSet Ps, string Name)> SharedList()
+    {
+        const string key = "DH.Dock.All";
+        try
+        {
+            if (AppDomain.CurrentDomain.GetData(key) is List<(PaletteSet Ps, string Name)> have) return have;
+            var made = new List<(PaletteSet Ps, string Name)>();
+            AppDomain.CurrentDomain.SetData(key, made);
+            return made;
+        }
+        catch { return new List<(PaletteSet Ps, string Name)>(); }
+    }
 
     /// <summary>창을 보이고 오른쪽에 붙인다 — 다른 DH 창이 오른쪽에 붙어 있으면 그 왼쪽 옆에 나란히.
     /// <para>이미 오른쪽에 붙어 있고 이웃과 안 겹치면 <b>건드리지 않는다</b>(사람이 옮긴 칸 · 폭 그대로).</para></summary>
