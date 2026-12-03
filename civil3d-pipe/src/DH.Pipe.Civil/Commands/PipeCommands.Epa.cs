@@ -384,7 +384,7 @@ public sealed partial class PipeCommands
         if (Epa(doc) is not { } s || s.Built == null) return;
         var db = doc.Database;
         var r = doc.Editor.SelectImplied();
-        if (r.Status != PromptStatus.OK) r = doc.Editor.GetSelection(new PromptSelectionOptions { MessageForAdding = "\nCAD 에 반영할 관망 객체 고르기: " });
+        if (r.Status != PromptStatus.OK) r = doc.Editor.GetSelection(new PromptSelectionOptions { MessageForAdding = "\n평면도에 가져올 관로 고르기(절점 · 기호가 섞여도 관로만 가져옴): " });
         if (r.Status != PromptStatus.OK) return;
         var tags = new List<string>();
         using var tr = db.TransactionManager.StartTransaction();
@@ -395,8 +395,9 @@ public sealed partial class PipeCommands
             if (xd == null) continue;
             foreach (TypedValue tv in xd) if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && !t.StartsWith("X:", StringComparison.Ordinal)) tags.Add(t);
         }
-        tags = tags.Distinct().ToList();
-        if (tags.Count == 0) { tr.Commit(); Say("고른 것 가운데 관망 객체 없음"); return; }
+        // ★[JACK 1203 «캐드에 반영 시에도 사용자가 어떻게 선택해도 관로만 가져오게»] 절점 · 배수지 · 탱크 · 펌프 · 밸브는 골라도 뺀다 — 관만
+        tags = tags.Distinct().Where(t => t.StartsWith("L:", StringComparison.Ordinal) && s.Built.Net.Pipes.Any(q => "L:" + q.Id == t && q.Kind.Length == 0)).ToList();
+        if (tags.Count == 0) { tr.Commit(); Say("고른 것 가운데 관로 없음"); return; }
         // ★[JACK 1203 «관로 설계할 때 절점까지 보이면 평면도만 지저분 — 캐드에 반영은 관로만 하고 싶어»]
         //   절점은 딸려 보내지 않는다(고른 것만). 동수경사선에 필요한 양 끝 절점의 표고 · 수두 · 압력은 관의 OD 에 같이 적는다(EpaOd 의 Start… · End… 칸)
         // 앞서 보낸 같은 이름의 객체(표식 DH_EPA_CAD)는 갈아 끼운다
@@ -453,7 +454,7 @@ public sealed partial class PipeCommands
         }
         tr.Commit();
         bool solved = s.Res != null && s.Res.Ok;
-        Say($"CAD 에 반영(EPANET 모드를 끄면 보임) — 관 {nPipe} · 절점 {nNode} · 배수지 {nRes}" + (replaced > 0 ? $" · 갈아 끼움 {replaced}" : "") + (od < nPipe + nNode + nRes ? " · 객체 자료(OD) 못 적음" : " · OD «EPANET»")
+        Say($"평면도에 관로 가져오기(EPANET 모드를 끄면 보임) — 관 {nPipe}개" + (replaced > 0 ? $" · 갈아 끼움 {replaced}" : "") + (od < nPipe + nNode + nRes ? " · 객체 자료(OD) 못 적음" : " · OD «EPANET»")
             + (solved ? "" : " · 해석 결과 없음(Run 뒤에 다시 보내면 결과도 들어감)"));
     });
 
