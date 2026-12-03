@@ -108,7 +108,7 @@ internal static class EpaMenu
             {
                 if (text == null) { m.Items.Add(new Separator()); continue; }
                 var it = new MenuItem { Header = text.Replace("_", "__"), IsEnabled = run != null };
-                if (run != null) it.Click += (_, _) => { try { run(); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 메뉴 — " + ex.Message); } };
+                if (run != null) it.Click += (_, _) => { PipeLog.Line("[EPANET] 메뉴 누름 — " + text); try { run(); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 메뉴 — " + ex); } };
                 m.Items.Add(it);
             }
             m.IsOpen = true;

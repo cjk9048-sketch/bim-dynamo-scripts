@@ -78,7 +78,8 @@ internal static class EpaReports
 
     private static bool Ready(EpaMode.State? s, bool needRun = true)
     {
-        if (s?.Built == null) return false;
+        if (s?.Built == null) { MessageBox.Show("관망 없음 — EPANET 모드에서 관망을 만든 뒤에", "EPANET"); return false; }      // 말없이 돌아가지 않는다
+        PipeLog.Line($"[EPANET] 보고서 — 결과 {(s.Res == null ? "없음" : s.Res.Ok ? "있음" : "실패")} · 이진 {(s.Res?.Out == null ? "없음" : s.Res.Out.Periods + "개 시각")}");
         if (needRun && (s.Res == null || !s.Res.Ok || s.Res.Out == null))
         {
             MessageBox.Show("해석 결과 없음 → 먼저 Run(번개 단추)", "EPANET");      // 명령줄 한 줄로는 «눌러도 아무 일 없음»으로 보였다
