@@ -332,6 +332,7 @@ internal sealed class PipeStrataPanel : UserControl
     {
         var doc = AcadApp.DocumentManager.MdiActiveDocument;
         doc?.SendStringToExecute("\u0003\u0003" + command + " ", true, false, true);
+        try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch { }      // Ctrl+Z 가 도면으로 가게
     }
 
     internal void Say(string s) => _status.Text = s;

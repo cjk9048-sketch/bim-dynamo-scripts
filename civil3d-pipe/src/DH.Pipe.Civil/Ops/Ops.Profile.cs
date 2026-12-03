@@ -701,6 +701,24 @@ internal static partial class Ops
         double Sgn(double z) => (Math.Atan((p[i + 1].Z - z) / d2) - Math.Atan((z - p[i - 1].Z) / d1)) * 180 / Math.PI;
         var pipe = route.PipeAt(p[i].S);
         double ground = b.Ground.At(p[i].S), cover = Math.Min(route.Std.CoverSmall, route.Std.CoverLarge);
+        // ★[JACK 1203 스샷 «각 맞춤 했더니 지표면을 뚫고 올라가 버렸어»] 토피는 PVI 한 점이 아니라 양쪽 구간 전체에서 본다 —
+        //   PVI 를 올리면 양쪽 관이 통째로 들리므로, PVI 자리는 괜찮아도 구간 가운데가 땅 위로 나올 수 있다.
+        //   답은 «구간에서 가장 얕은 토피가 기준(최소 토피)보다 나빠지지 않는 것»만 쓴다(이미 얕던 구간은 지금보다 더 얕아지지만 않으면 됨).
+        var seeAt = new List<double>();
+        for (double sv = p[i - 1].S; sv < p[i + 1].S; sv += 5) seeAt.Add(sv);
+        seeAt.Add(p[i].S); seeAt.Add(p[i + 1].S);
+        foreach (var gp in b.Ground.Points()) if (gp.X > p[i - 1].S && gp.X < p[i + 1].S) seeAt.Add(gp.X);
+        double MinCover(double z)
+        {
+            double worst = double.MaxValue;
+            foreach (double sv in seeAt)
+            {
+                double pz = sv <= p[i].S ? p[i - 1].Z + (z - p[i - 1].Z) * (sv - p[i - 1].S) / d1 : z + (p[i + 1].Z - z) * (sv - p[i].S) / d2;
+                worst = Math.Min(worst, b.Ground.At(sv) - (pz + route.PipeAt(sv).Od));
+            }
+            return worst;
+        }
+        double floorCover = Math.Min(cover, MinCover(z0));
         double best = double.NaN, bestT = 0, loose = double.NaN, looseT = 0;
         const double Reach = 5.0;                              // 위 · 아래로 찾는 범위(m)
         foreach (double t0 in DH.Pipe.Core.Fitting.BendLabel.Targets.Prepend(0.0))
@@ -711,14 +729,15 @@ internal static partial class Ops
                 if (flo * fhi > 0) continue;                    // 이 범위에서는 그 각이 안 나온다
                 for (int it = 0; it < 60; it++) { double mid = (lo + hi) / 2, fm = Sgn(mid) - t; if (flo * fm <= 0) hi = mid; else { lo = mid; flo = fm; } }
                 double z = (lo + hi) / 2;
-                bool coverOk = ground - (z + pipe.Od) >= cover - 1e-6 || z <= z0;      // 내리는 쪽은 늘 됨 · 올리는 쪽은 토피를 지킬 때만
+                bool coverOk = z <= z0 || MinCover(z) >= floorCover - 1e-6;      // 내리는 쪽은 늘 됨 · 올리는 쪽은 구간 전체의 토피를 지킬 때만
                 if (coverOk && (double.IsNaN(best) || Math.Abs(z - z0) < Math.Abs(best - z0))) { best = z; bestT = Math.Abs(t); }
                 if (double.IsNaN(loose) || Math.Abs(z - z0) < Math.Abs(loose - z0)) { loose = z; looseT = Math.Abs(t); }
             }
-        // 토피를 지키는 답이 없으면 가장 가까운 답으로 맞추고 알린다(각 맞춤은 늘 실행 — JACK 1202)
+        // 토피를 지키는 답이 없으면 맞추지 않는다 — 관이 땅 위로 나오는 답은 답이 아니다(1202 에는 «늘 실행 + 알림»이었으나 지표면을 뚫었다 — JACK 1203)
         bool thin = false;
-        if (double.IsNaN(best)) { best = loose; bestT = looseT; thin = !double.IsNaN(best); }
-        if (double.IsNaN(best)) throw new InvalidOperationException($"못 맞춤 — 위 · 아래 {Reach:0} m 안에서 규격 각이 안 나옴");
+        if (double.IsNaN(best) && !double.IsNaN(loose))
+            throw new InvalidOperationException($"못 맞춤 — 규격 각({(looseT < 1e-9 ? "곧게" : DH.Pipe.Core.Fitting.BendLabel.Name(looseT) + "°")})에 맞추려면 PVI 를 {loose - z0:+0.00;-0.00} m 옮겨야 하는데 토피가 {MinCover(loose):0.00} m 가 됨(최소 {cover:0.00} m) → 이 구간에 PVI 를 하나 더 넣어 나눌 것");
+        if (double.IsNaN(best)) throw new InvalidOperationException($"못 맞춤 — 위 · 아래 {Reach:0} m 안에서 규격 각이 안 나옴 → 이 구간에 PVI 를 하나 더 넣어 나눌 것");
         ObjectId pid = CivilUtil.FromHandle(db, route.PipeProfileHandle);
         using (var tr = db.TransactionManager.StartTransaction())
         {
