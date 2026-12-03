@@ -316,22 +316,13 @@ internal static partial class Ops
             Along(o.Sta, 2.6 * f, 2.0 * f, Fmt("Obst", new() { ["종류"] = o.Kind, ["크기"] = size, ["깊이"] = o.Depth, ["측점"] = StationPlan.Name(o.Sta, iv) }),
                 +1, Math.Max(1.0 * f, o.Width * 0.5) + 0.6 * f, "obs:" + o.Id);
         }
-        // 밸브 · 소화전 — 노선에서 가지를 빼고 원 안에 약호. 약호 글을 옮기면 원 · 가지가 따라간다
+        // 밸브 · 소화전 — ★[JACK 1203 스샷 «밸브들이 지시선을 따로 빼고 배치됐는데 보통 그냥 해당 관 위에 표시하지 않나 · 밸브 블록이 있는데도 영문 A · D 가 들어갔어»]
+        //   기호(종류 색의 고리 + 블록)를 관 위의 그 자리에 바로 놓는다. 가지(지시선)와 약호 글(J · A · D · 火)은 없앴다 — 기호가 곧 그 뜻이고 범례에 이름이 있다.
         foreach (var a in route.Appts)
         {
             var p = plan.PointAt(a.Sta);
-            var r = plan.RightAt(a.Sta);
-            string tag = ApptTag(a.Kind);
-            string key = "apt:" + a.Id;
-            var mv = MoveOf(key);
-            var q = new Point3d(p.X - r.X * 12 * f, p.Y - r.Y * 12 * f, 0) + mv;
-            Put(new Line(new Point3d(p.X, p.Y, 0), q));
-            // ★[JACK 1130 «시설물 블록도 형편없으니 꾸미고»] 종류 색의 고리(바깥 2.9 · 안 2.35) + 가는 바깥 테 — 범례 · 종단의 기호와 같은 꼴
+            var q = new Point3d(p.X, p.Y, 0);
             { var ring = ApptRing(db, q, f, a.Kind); foreach (var e in ring) Put(e); }
-            // 기호(블록)는 원 안에 · 약호 글(J · A · D · 火)은 원 바깥(노선 반대쪽)에 — 이 글을 옮기면 기호 · 가지가 따라간다
-            var qt = new Point3d(q.X - r.X * 5.6 * f, q.Y - r.Y * 5.6 * f, 0);
-            TextAt(qt, 2.4 * f, Fmt("Appt", new() { ["약호"] = tag, ["이름"] = Appurtenance.NameOf(a.Kind), ["측점"] = StationPlan.Name(a.Sta, iv) }),
-                Math.Atan2(r.X, -r.Y), TextHorizontalMode.TextCenter, key, qt - mv);          // 원 안의 글도 진행 방향으로
         }
         // 원본이 없어진 라벨의 «옮긴 기록»은 정리한다(기획서 5.7 고아 라벨)
         var orphans = moves.Keys.Where(k => !seen.Contains(k)).ToList();
