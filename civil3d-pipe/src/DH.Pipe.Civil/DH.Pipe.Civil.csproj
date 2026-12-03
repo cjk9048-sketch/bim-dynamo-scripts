@@ -61,6 +61,8 @@
     <Compile Include="$(GradingSrc)DockClose.cs" Link="Shared\DockClose.cs" />
     <Compile Include="$(GradingSrc)BusyPopup.cs" Link="Shared\BusyPopup.cs" />
     <Compile Include="$(GradingSrc)ModalWatch.cs" Link="Shared\ModalWatch.cs" />
+    <!-- 리본의 «DH 설계»(홈 · 부지설계 · 관로설계) — 두 애드인이 함께 빌드한다 -->
+    <Compile Include="$(GradingSrc)DhHome.cs" Link="Shared\DhHome.cs" />
     <!-- 도면화: 도곽 보관함(이 PC 에 저장한 도곽 · 기본 K-water · 단순 도곽) · 번들 폴더 찾기 · 도면화 규칙(순수 계산) -->
     <Compile Include="$(GradingSrc)SheetBook\FrameLibrary.cs" Link="Shared\FrameLibrary.cs" />
     <Compile Include="$(GradingSrc)BundleContents.cs" Link="Shared\BundleContents.cs" />

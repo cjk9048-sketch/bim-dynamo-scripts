@@ -134,6 +134,8 @@ public sealed class PipeApp : IExtensionApplication
                 Btn("EPANET\n모드", "DHEPANET", "EPANET 모드를 켜고 끕니다: 켜면 리본 «EPANET» 탭 · 브라우저 · 모형의 관망도가 생기고, 언제든 지금의 노선 · 종단 상태로 수리해석을 합니다. 끄면 모두 사라집니다.", "epanet"),
                 WinBtn("횡단면도", PipeStage.Xsec, "xsec", "횡단면도 창을 엽니다: 구간 공법 · 터파기 설정 · 단면 미리보기 · 횡단면도 그리기 · 토적표."),
                 Btn("정보", "DHPIPEABOUT", PipeSettings.ProductName + " " + PipeSettings.Version, "info"));
+            // ★[JACK 1203 «DH 설계 — 부지설계 · 관로설계 · 맨 뒤에 홈»] 리본에는 «DH 설계» 하나 — 홈에서 [관로설계]를 눌러야 이 단추들이 보인다
+            DH.Grading.Civil.DhHome.Attach(tab);
             PipeLog.Line("[리본] 탭 만듦");
         }
         catch (System.Exception ex) { PipeLog.Line("[리본] 실패 — " + ex); }

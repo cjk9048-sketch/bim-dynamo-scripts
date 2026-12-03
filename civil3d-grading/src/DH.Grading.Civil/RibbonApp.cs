@@ -1049,6 +1049,8 @@ public sealed class RibbonApp : IExtensionApplication
             pMisc.Items.Add(btnTut);
             pMisc.Items.Add(Spacer());
             try { ToneRibbon(tab); } catch { }   // ★[v117.12 · JACK 1112] 칸마다 색 계열 하나(모양 그대로)
+            // ★[v117.45.0 · JACK 1203 «DH 설계 — 부지설계 · 관로설계 · 맨 뒤에 홈»] 리본에는 «DH 설계» 하나 — 홈에서 [부지설계]를 눌러야 이 단추들이 보인다
+            DhHome.Attach(tab);
         }
         catch
         {
