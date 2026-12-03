@@ -1130,6 +1130,21 @@ internal static class EpaMode
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체로 가기 — " + ex.Message); }
     }
 
+    /// <summary>모형에서 그 객체 하나만 고른다(화면은 안 옮김) — 겹친 객체 사이에서 캐드의 «선택» 목록이 뜨지 않게 우리가 골라 준다.</summary>
+    internal static void Pick(string tag)
+    {
+        var doc = AcadApp.DocumentManager.MdiActiveDocument;
+        var s = Of(doc);
+        if (doc == null || s == null || !s.Ent.TryGetValue(tag, out var id) || id.IsNull || id.IsErased) return;
+        try
+        {
+            using (doc.LockDocument()) doc.Editor.SetImpliedSelection(new[] { id });
+            _selDirty = true;
+            try { doc.Editor.UpdateScreen(); } catch { }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체 고르기 — " + ex.Message); }
+    }
+
     internal static void ReloadBrowser() { if (!PipeLog.Headless) { _browser?.Reload(); EpaProps.Refresh(); EpaLegend.Refresh(); } }
     internal static void ShowOptions() { _browser?.SelectTag("O:Hydraulics"); EpaProps.Show("O:Hydraulics"); }
     internal static void SelectInBrowser(string tag) { if (!PipeLog.Headless) _browser?.SelectTag(tag); }

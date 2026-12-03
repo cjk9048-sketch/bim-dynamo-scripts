@@ -123,7 +123,8 @@ internal static class EpaMenu
 /// </summary>
 internal static class EpaInput
 {
-    private const int WmLDbl = 0x0203, WmRDown = 0x0204, WmRUp = 0x0205;
+    private const int WmLDown = 0x0201, WmLUp = 0x0202, WmLDbl = 0x0203, WmRDown = 0x0204, WmRUp = 0x0205;
+    private static bool _eatUp;
     private static bool _hooked;
     private static int _logged;
 
@@ -140,7 +141,8 @@ internal static class EpaInput
         try
         {
             int msg = e.Message.message;
-            if (msg != WmLDbl && msg != WmRDown && msg != WmRUp) return;
+            if (msg == WmLUp) { if (_eatUp) { _eatUp = false; e.Handled = true; } return; }
+            if (msg != WmLDbl && msg != WmRDown && msg != WmRUp && msg != WmLDown) return;
             var doc = AcadApp.DocumentManager.MdiActiveDocument;
             if (doc == null || EpaMode.Of(doc) is not { } s) return;
             if (Keyboard.Modifiers != ModifierKeys.None) return;
@@ -158,6 +160,22 @@ internal static class EpaInput
             double upp = view / h;
             var at = new P2(ctr.X + (p.X - w / 2) * upp, ctr.Y - (p.Y - h / 2) * upp);
             string? tag = Hit(s, at, upp);
+            if (msg == WmLDown)
+            {
+                // ★[JACK 1203 스샷 «노드 찍으려고 해도 이렇게 돼서 너무 불편» — 절점 자리에 점 · 기호 · 관 끝이 겹쳐 캐드의 «선택» 목록이 떴다]
+                //   EPANET 처럼: 누른 자리의 절점(없으면 관) 하나만 우리가 골라 준다. 이미 그것이 골라져 있으면 그대로 둔다(그립을 잡아 끌 수 있게).
+                if (tag == null || !s.Ent.TryGetValue(tag, out var pid) || pid.IsNull || pid.IsErased) return;
+                try
+                {
+                    var cur = doc.Editor.SelectImplied();
+                    if (cur.Status == Autodesk.AutoCAD.EditorInput.PromptStatus.OK && cur.Value != null && cur.Value.Count == 1 && cur.Value[0].ObjectId == pid) return;
+                }
+                catch { }
+                e.Handled = true; _eatUp = true;
+                string picked = tag;
+                System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() => EpaMode.Pick(picked)));
+                return;
+            }
             if (_logged < 6) { _logged++; PipeLog.Line($"[EPANET] 마우스 {(msg == WmLDbl ? "두 번" : "오른쪽")} — 화면 {p.X},{p.Y} / {w:0}×{h:0} · 도면 {at.X:0.0},{at.Y:0.0} · 잡힌 것 {tag ?? "없음"}"); }
             var disp = System.Windows.Threading.Dispatcher.CurrentDispatcher;
             if (msg == WmLDbl)

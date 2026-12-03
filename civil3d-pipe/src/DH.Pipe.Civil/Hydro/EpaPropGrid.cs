@@ -64,6 +64,9 @@ internal sealed class EpaPropGrid
         string last = value;
         void Commit() { if (tb.Text == last) return; last = tb.Text; try { set(tb.Text.Trim()); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 값 — " + ex.Message); } }
         tb.LostKeyboardFocus += (_, _) => Commit();
+        // ★[JACK 1203 «탭으로 다음 줄 넘어갈 때 다음 줄의 글씨를 덮어 놔 줘 — 바로 쳤을 때 원래 글이 지워지면서 써지게»] 칸에 들어가면 글 전체를 고른다(마우스로 눌러 들어가도)
+        tb.GotKeyboardFocus += (_, _) => tb.SelectAll();
+        tb.PreviewMouseLeftButtonDown += (_, e2) => { if (!tb.IsKeyboardFocusWithin) { e2.Handled = true; tb.Focus(); } };
         tb.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } };
         Cells(Name(name), tb);
     }
