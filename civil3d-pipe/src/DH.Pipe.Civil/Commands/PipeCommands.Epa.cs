@@ -26,6 +26,29 @@ public sealed partial class PipeCommands
         }
     });
 
+    /// <summary>
+    /// ★[JACK 1203 «EPANET 모드는 두 가지 — 홈에 EPANET 기능만 쓰는 사람을 위한 것 · 관로설계를 위한 것. 관로설계 때는 기존 관망으로 EPANET 하는 경우가 없어
+    ///   SHP 가져오기 · 계량기 가져오기 단추는 없애고, 홈에서 수행하는 EPANET 만 가져오기 기능»] 홈의 [EPANET] = 가져오기까지 다 있는 쪽.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPAHOME", CommandFlags.Modal)]
+    public void EpaHome() => Run("EPANET", doc => EpaEnter(doc, true));
+
+    /// <summary>관로설계의 [관망해석] — 신설 노선 · 도면의 선으로 하는 쪽(SHP · 계량기 가져오기 없음).</summary>
+    [CommandMethod("DH_PIPE", "DHEPADESIGN", CommandFlags.Modal)]
+    public void EpaDesign() => Run("관망해석", doc => EpaEnter(doc, false));
+
+    /// <summary>꺼져 있으면 켜고 · 같은 쪽으로 켜져 있으면 끄고 · 다른 쪽으로 켜져 있으면 켠 채 쪽만 바꾼다.</summary>
+    private static void EpaEnter(Autodesk.AutoCAD.ApplicationServices.Document doc, bool standalone)
+    {
+        bool on = EpaMode.Of(doc) != null, same = EpaMode.Standalone == standalone;
+        EpaMode.Standalone = standalone;
+        string name = standalone ? "EPANET" : "관망해석";
+        if (on && same) { EpaMode.Off(doc); Say(name + " 끔"); return; }
+        if (!on) EpaMode.On(doc);
+        var s = EpaMode.Of(doc)!;
+        Say($"{name} 켬 — 절점 {s.Built?.Net.Nodes.Count ?? 0} · 관 {s.Built?.Net.Pipes.Count ?? 0}" + (standalone ? "" : " · 기존 관 SHP · 계량기 가져오기는 홈의 [EPANET] 에서"));
+    }
+
     private static EpaMode.State? Epa(Autodesk.AutoCAD.ApplicationServices.Document doc)
     {
         var s = EpaMode.Of(doc);

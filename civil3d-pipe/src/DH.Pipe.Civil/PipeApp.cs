@@ -130,7 +130,7 @@ public sealed class PipeApp : IExtensionApplication
             Panel(tab, "노선계획",
                 GroundSplit(),
                 _bSat = Btn("위성지도\n켜기", "DHPIPESAT", "원지반의 범위에 위성지도를 깔고, 다시 누르면 지웁니다.", "sat"),
-                Btn("관망해석", "DHEPANET", "EPANET 모드를 켜고 끕니다: 켜면 리본 «EPANET» 탭 · 브라우저 · 모형의 관망도가 생기고, 언제든 지금의 노선 · 종단 상태로 수리해석을 합니다. 끄면 모두 사라집니다.", "epanet"));
+                Btn("관망해석", "DHEPADESIGN", "EPANET 모드를 켜고 끕니다: 켜면 리본 «EPANET» 탭 · 브라우저 · 모형의 관망도가 생기고, 언제든 지금의 노선 · 종단 상태로 수리해석을 합니다. 끄면 모두 사라집니다.", "epanet"));
             Panel(tab, "실시설계",
                 _bPlan = WinBtn("평면도", PipeStage.Plan, "route", "평면도 창을 엽니다: 계획노선 · 측점 · 굽은 점 · 분기 · 밸브 자리 · 포장 구역 · 매개변수."),
                 _bProf = WinBtn("종평면도", PipeStage.Prof, "profsheet", "종평면도 창을 엽니다: 종단(토피) · 수평 · 수직곡관 라벨 · 밸브 자리 · 종평면도 그리기 · 매개변수."),
@@ -140,6 +140,7 @@ public sealed class PipeApp : IExtensionApplication
                 Btn("정보", "DHPIPEABOUT", PipeSettings.ProductName + " " + PipeSettings.Version, "info"));
             // ★[JACK 1203 «DH 설계 — 부지설계 · 관로설계 · 맨 뒤에 홈»] 리본에는 «DH 설계» 하나 — 홈에서 [관로설계]를 눌러야 이 단추들이 보인다
             DH.Grading.Civil.DhHome.Attach(tab);
+            AddEpaHome();
             UpdateStages(true);
             if (!_stageHooked) { _stageHooked = true; AcadApp.Idle += (_, _) => UpdateStages(); }
             PipeLog.Line("[리본] 탭 만듦");
@@ -311,6 +312,25 @@ public sealed class PipeApp : IExtensionApplication
         sp.Items.Add(get); sp.Items.Add(cut);
         sp.Current = get;
         return sp;
+    }
+
+    /// <summary>
+    /// ★[JACK 1203 «홈 카테고리에 EPANET 기능만 사용하는 사람을 위해»] 홈 화면(부지설계 · 관로설계) 옆에 [EPANET] — 관로가 제 단추를 더한다(홈 화면 코드는 안 건드림).
+    /// </summary>
+    private static void AddEpaHome()
+    {
+        try
+        {
+            var home = ComponentManager.Ribbon?.FindTab(DH.Grading.Civil.DhHome.HomeTabId);
+            var src = home?.Panels.FirstOrDefault()?.Source;
+            if (src == null) return;
+            foreach (var it in src.Items) if (it.Id == "DH_HOME_EPANET") return;
+            src.Items.Add(new RibbonSeparator { SeparatorStyle = RibbonSeparatorStyle.Spacer });
+            var b = Btn("EPANET", "DHEPAHOME", "EPANET 만 쓰기 — 기존 관 SHP · 계량기 · 도면의 선 · INP 를 불러와 관망해석. 켜면 리본 «EPANET» 탭이 생깁니다.", "epanet");
+            b.Id = "DH_HOME_EPANET"; b.MinWidth = 64;
+            src.Items.Add(b);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[홈] EPANET 단추 — " + ex.Message); }
     }
 
     private static RibbonButton Btn(string text, string command, string tip, string glyph)

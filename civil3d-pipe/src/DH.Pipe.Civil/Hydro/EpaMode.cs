@@ -23,6 +23,9 @@ namespace DH.Pipe.Civil;
 /// </summary>
 internal static class EpaMode
 {
+    /// <summary>★[JACK 1203] 홈의 [EPANET](EPANET 만 쓰는 사람 — 기존 관 SHP · 계량기 가져오기 있음)으로 켰는가. 거짓 = 관로설계의 [관망해석].</summary>
+    internal static bool Standalone;
+
     internal const string Group = "DHP_EPA", IdApp = "DH_EPA_ID", FlagKey = "EPAMODE", TabId = "DH_EPANET_TAB";
     private const string PdKey = "EPAPD";
     /// <summary>«CAD에 반영»으로 남긴 객체의 표식(확장 자료 앱 이름).</summary>

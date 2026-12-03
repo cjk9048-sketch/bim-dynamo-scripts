@@ -122,8 +122,12 @@ internal sealed class HydroStudio : Window
         // ★[JACK 1203 «불러온 목록에 SHP 가져오기 버튼이 있는 게 이상해 — 객체 가져오기 칸을 따로 만들고 가장 먼저 도면에서 고르기 버튼»]
         var leftBtns = new StackPanel();
         leftBtns.Children.Add(B("도면에서 고르기", "도면의 선 · 폴리선을 골라 관으로 — Ctrl = 연결된 것 모두 · Alt = 같은 레이어의 선 · 폴리선 모두", PickEntities, true));
-        leftBtns.Children.Add(B("관로 SHP", "기존 관의 선 SHP 를 불러옴", LoadPipeShp));
-        leftBtns.Children.Add(B("계량기 SHP", "급수 계량기의 점 SHP 를 불러옴", LoadMeterShp));
+        // ★[JACK 1203 «관로설계 때는 SHP 가져오기 · 계량기 가져오기 단추는 없애 — 홈에서 수행하는 EPANET 만»]
+        if (EpaMode.Standalone)
+        {
+            leftBtns.Children.Add(B("관로 SHP", "기존 관의 선 SHP 를 불러옴", LoadPipeShp));
+            leftBtns.Children.Add(B("계량기 SHP", "급수 계량기의 점 SHP 를 불러옴", LoadMeterShp));
+        }
         foreach (Button b in leftBtns.Children) { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Margin = new Thickness(0, 0, 0, 5); }
         var left = new Grid();
         left.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
