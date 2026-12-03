@@ -402,12 +402,12 @@ internal static class ProfileMarks
                             if (!pv.FindXYAtStationAndElevation(b.StaBase + qa, pv.ElevationMin, ref xa, ref yq) || !pv.FindXYAtStationAndElevation(b.StaBase + qb, pv.ElevationMin, ref xb2, ref yq)) continue;
                             Put(new Line(new Point3d(xa, yd, 0), new Point3d(xb2, yd, 0)), lineLay, 1);
                             double ah = Math.Min(2.2 * f, (xb2 - xa) * 0.4), aw = ah * 0.3;
-                            if (qa <= sA + 1e-6)          // 구간의 진짜 시작(장 · 단차가 잘라 낸 끝에는 화살표를 안 그린다)
+            // ★[JACK 1203 «시작 장과 끝 장에만 화살표가 있고 중간에 있는 건 없어 — 모든 장마다 시종점에 화살표»]
+                            //   장 · 단차가 잘라 낸 끝에도 화살표와 끝 금을 그린다(예전에는 구간의 진짜 시작 · 끝에만)
                             {
                                 Put(new Line(new Point3d(xa, yd - 1.6 * f, 0), new Point3d(xa, yd + 1.6 * f, 0)), lineLay, 1);
                                 Put(new Solid(new Point3d(xa, yd, 0), new Point3d(xa + ah, yd + aw, 0), new Point3d(xa + ah, yd - aw, 0)), lineLay, 1);
                             }
-                            if (qb >= sB - 1e-6)
                             {
                                 Put(new Line(new Point3d(xb2, yd - 1.6 * f, 0), new Point3d(xb2, yd + 1.6 * f, 0)), lineLay, 1);
                                 Put(new Solid(new Point3d(xb2, yd, 0), new Point3d(xb2 - ah, yd + aw, 0), new Point3d(xb2 - ah, yd - aw, 0)), lineLay, 1);
@@ -424,8 +424,9 @@ internal static class ProfileMarks
                             else Leader(mx, yd, nameText + "  " + lenText);
                         }
                     }
-                    Row(pipeRows, yBot + 13.2 * f);
-                    Row(methodRows, yBot + 4.6 * f);
+                    // ★[JACK 1203 «구배 라벨하고 간혹 겹치니깐 좀 위로»] 두 줄을 3 mm 올림(바로 아래 띠 표의 구배 글과 떨어지게)
+                    Row(pipeRows, yBot + 16.2 * f);
+                    Row(methodRows, yBot + 7.6 * f);
                 }
             }
 

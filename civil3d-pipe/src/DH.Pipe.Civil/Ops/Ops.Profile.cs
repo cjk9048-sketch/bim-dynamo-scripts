@@ -393,7 +393,7 @@ internal static partial class Ops
     }
 
     /// <summary>종단 그래프 바닥에서 관경 · 공법 구간 표기 두 줄이 차지하는 높이(종이 mm).</summary>
-    internal const double SpanRowsMm = 18;
+    internal const double SpanRowsMm = 21;      // 1203: 두 줄을 3 mm 올림(구배 글과 떨어지게)
 
     /// <summary>곡관 라벨이 설 자리(종이 mm) — 종단 자리 높이를 따질 때 그래프 위에 남기는 몫.</summary>
     internal const double LabelRoomMm = 60;
