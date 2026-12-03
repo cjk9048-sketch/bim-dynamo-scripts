@@ -149,12 +149,8 @@ internal static partial class Ops
         // 글 하나를 놓는다. key 를 주면 관리 라벨(auto = 저절로 놓이는 자리 · 실제 자리는 at)
         void TextAt(Point3d at, double h, string text, double rot, TextHorizontalMode mode, string? key = null, Point3d? auto = null)
         {
-            // ★[JACK 1203 스샷] 노선이 오른쪽 → 왼쪽으로 가면 글이 거꾸로 섰다 → 글은 늘 바로 읽히게(왼쪽을 향하면 반 바퀴 돌리고 맞춤을 뒤집는다 — 차지하는 자리는 그대로)
-            if (Math.Cos(rot) < -1e-9 || (Math.Abs(Math.Cos(rot)) <= 1e-9 && Math.Sin(rot) < 0))
-            {
-                rot += Math.PI;
-                mode = mode == TextHorizontalMode.TextLeft ? TextHorizontalMode.TextRight : mode == TextHorizontalMode.TextRight ? TextHorizontalMode.TextLeft : mode;
-            }
+            // (1203 에 «왼쪽으로 가는 노선의 글을 모형에서 뒤집기»를 넣었다가 거뒀다 — 글은 노선을 따라 놓고, 도면화할 때 화면을 돌려 바로 서게 한다(시험 ⑨).
+            //  모형에서 뒤집으면 배치 탭의 도면에서 거꾸로 선다.)
             var t = new DBText { TextString = text, Height = h, TextStyleId = style, Rotation = rot, Position = at, HorizontalMode = mode, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at };
             Put(t);
             try { t.AdjustAlignment(db); } catch { }
