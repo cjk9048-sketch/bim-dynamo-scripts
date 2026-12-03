@@ -53,7 +53,7 @@ internal sealed class EpaPropGrid
         _props.Children.Add(grip);
     }
 
-    private static Border Head(string t) => new() { Child = new TextBlock { Text = t, Margin = new Thickness(4, 2, 4, 2), Foreground = Ink }, Background = new SolidColorBrush(Color.FromRgb(0xE0, 0xE0, 0xE0)), BorderBrush = Line, BorderThickness = new Thickness(0.5) };
+    private static Border Head(string t) => new() { Child = new TextBlock { Text = t, Margin = new Thickness(4, 2, 4, 2), Foreground = Ink }, Background = new SolidColorBrush(Color.FromRgb(0xE0, 0xE0, 0xE0)), BorderBrush = Line, BorderThickness = new Thickness(0, 0, 1, 1) };
 
     private void Cells(UIElement a, UIElement b)
     {
@@ -63,15 +63,15 @@ internal sealed class EpaPropGrid
         _row++;
     }
 
-    private static Border Name(string t) => new() { Child = new TextBlock { Text = t, Margin = new Thickness(4, 3, 4, 3), Foreground = Ink, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = t }, Background = Brushes.White, BorderBrush = Line, BorderThickness = new Thickness(0.5) };
+    private static Border Name(string t) => new() { Child = new TextBlock { Text = t, Margin = new Thickness(4, 3, 4, 3), Foreground = Ink, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = t }, Background = Brushes.White, BorderBrush = Line, BorderThickness = new Thickness(0, 0, 1, 1) };
 
     /// <summary>읽기 전용 줄(EPANET: 노란 바탕 · 남색 글).</summary>
     private void Ro(string name, string value)
-        => Cells(Name(name), new Border { Child = new TextBlock { Text = value, Margin = new Thickness(4, 3, 4, 3), Foreground = Navy }, Background = RoBack, BorderBrush = Line, BorderThickness = new Thickness(0.5) });
+        => Cells(Name(name), new Border { Child = new TextBlock { Text = value, Margin = new Thickness(4, 3, 4, 3), Foreground = Navy }, Background = RoBack, BorderBrush = Line, BorderThickness = new Thickness(0, 0, 1, 1) });
 
     private void Text(string name, string value, Action<string> set, string tip = "")
     {
-        var tb = new TextBox { Text = value, BorderBrush = Line, BorderThickness = new Thickness(0.5), Padding = new Thickness(2, 2, 2, 2), Foreground = Navy, ToolTip = tip.Length > 0 ? tip : null };
+        var tb = new TextBox { Text = value, BorderBrush = Line, BorderThickness = new Thickness(0, 0, 1, 1), Padding = new Thickness(2, 2, 2, 2), Foreground = Navy, ToolTip = tip.Length > 0 ? tip : null };
         string last = value;
         void Commit() { if (tb.Text == last) return; last = tb.Text; try { set(tb.Text.Trim()); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 값 — " + ex.Message); } }
         tb.LostKeyboardFocus += (_, _) => Commit();
@@ -84,7 +84,7 @@ internal sealed class EpaPropGrid
 
     private void Choice(string name, string value, string[] items, Action<string> set)
     {
-        var cb = new ComboBox { BorderBrush = Line, BorderThickness = new Thickness(0.5), Padding = new Thickness(2, 1, 2, 1) };
+        var cb = new ComboBox { BorderBrush = Line, BorderThickness = new Thickness(0, 0, 1, 1), Padding = new Thickness(2, 1, 2, 1) };
         foreach (string i in items) cb.Items.Add(i);
         cb.SelectedItem = value; if (cb.SelectedIndex < 0) cb.SelectedIndex = 0;
         cb.SelectionChanged += (_, _) => { if (cb.SelectedItem is string v) set(v); };

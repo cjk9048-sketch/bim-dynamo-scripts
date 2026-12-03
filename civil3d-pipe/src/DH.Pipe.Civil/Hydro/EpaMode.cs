@@ -64,7 +64,9 @@ internal static class EpaMode
         public bool Reverted;
         /// <summary>사용자가 그립으로 고친 관(이름표) — 가운데 꺾인 점을 고친 것이면 받아들인다(EPANET 의 Vertices).</summary>
         public HashSet<string> LinkTouched = new();
-        public HashSet<string> Erased = new();      // 캐드의 지우기(Delete 키 · ERASE)로 지운 관망 객체의 이름표
+        public HashSet<string> Erased = new();
+        /// <summary>절점 기호의 채움(동그라미 · 배수지 네모 · 탱크) — 도면 객체가 아니라 화면에만 그리는 그림(고를 수 없다).</summary>
+        public List<(Autodesk.AutoCAD.DatabaseServices.Polyline Ent, char Kind, P2 At)> Fills = new();      // 캐드의 지우기(Delete 키 · ERASE)로 지운 관망 객체의 이름표
         /// <summary>우리가 그리는 중(이때의 객체 변화는 사용자가 끈 것이 아니다).</summary>
         public bool Drawing;
         public Dictionary<ObjectId, string> TagOf = new();
@@ -242,7 +244,7 @@ internal static class EpaMode
     internal static void Off(Document doc)
     {
         Watch(doc, false);
-        if (_on.TryGetValue(doc, out var s)) { EpaOd.Pull(doc.Database, s); HydroOps.Save(doc.Database, s.P); _on.Remove(doc); }
+        if (_on.TryGetValue(doc, out var s)) { ClearFills(s); EpaOd.Pull(doc.Database, s); HydroOps.Save(doc.Database, s.P); _on.Remove(doc); }
         PipeStore.SetText(doc.Database, FlagKey, "");
         // 점 모양을 켜기 전 값으로
         try
@@ -482,6 +484,21 @@ internal static class EpaMode
         double lw = LinkWidth(mo, basis), th = TextHeight(mo, basis), ah = ArrowLen(mo, basis);
         ObjectId lt = CivilUtil.EnsureLayer(db, tr, LLabel, 7);
         s.NodeR = r; s.DrawnView = view; s.NodeAt.Clear(); s.LinkAt.Clear(); s.Scaled.Clear(); s.SpecialAt.Clear(); s.DecoOf.Clear();
+        ClearFills(s);
+        // ★[JACK 1203 스샷 «노드 위치마다 작은 폴리선과 점이 같이 잡혀 — 폴리선은 없애»] 절점의 채움은 도면 객체가 아니라 화면에만 그리는 그림으로:
+        //   절점을 고르면 점 하나만 잡힌다(특성 창 «전체 (2)» → 점 1개). 채움은 그대로 보이고 화면 배율에 맞춰 크기를 따라간다.
+        void Fill(Autodesk.AutoCAD.DatabaseServices.Polyline e, char kind, P2 at, double a, double b, short color = 256, string tag = "")
+        {
+            if (PipeLog.Headless) { e.Dispose(); return; }
+            try
+            {
+                e.SetDatabaseDefaults(db);
+                e.ColorIndex = color == 256 ? (short)7 : color;
+                Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.Main, 128, new IntegerCollection());
+                s.Fills.Add((e, kind, at));
+            }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET] 절점 채움 — " + ex.Message); try { e.Dispose(); } catch { } }
+        }
         void Extra(Entity e, char kind, P2 at, double a, double b, short color = 256, string tag = "")
         {
             e.LayerId = lt; e.ColorIndex = color;
@@ -603,13 +620,13 @@ internal static class EpaMode
                     box.Elevation = zOf[n.Id];
                     // 탱크는 다른 기호(위가 넓은 T 꼴) — EPANET 화면처럼 배수지와 가려 보이게
                     if (n.Tank) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, new P2(n.X, n.Y), r); }
-                    Extra(box, n.Tank ? 'K' : 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? (short)(n.Tank ? 4 : 5) : c, "N:" + n.Id);
+                    Fill(box, n.Tank ? 'K' : 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? (short)(n.Tank ? 4 : 5) : c, "N:" + n.Id);
                 }
                 else
                 {
                     Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c, "N:" + n.Id);
                     var disc = Disc(new P2(n.X, n.Y), r); disc.Elevation = zOf[n.Id];
-                    Extra(disc, 'D', new P2(n.X, n.Y), 0, 0, c, "N:" + n.Id);
+                    Fill(disc, 'D', new P2(n.X, n.Y), 0, 0, c, "N:" + n.Id);
                 }
                 s.NodeAt["N:" + n.Id] = (new P2(n.X, n.Y), n.Kind == HydroNodeKind.Reservoir);
                 if (mo.NodeIds) Label(n.Id, new P2(n.X, n.Y), 1.5, 0.4);
@@ -627,12 +644,12 @@ internal static class EpaMode
                 box.Elevation = s.LooseRes[id].Level;
                 bool lt2 = s.LooseRes[id].Tank;
                 if (lt2) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, q, r); }
-                Extra(box, lt2 ? 'K' : 'R', q, 0, 0, 8, "N:" + id);
+                Fill(box, lt2 ? 'K' : 'R', q, 0, 0, 8, "N:" + id);
             }
             else
             {
                 Put(Dot(q.X, q.Y, 0), ln, 8, "N:" + id);
-                Extra(Disc(q, r), 'D', q, 0, 0, 8, "N:" + id);
+                Fill(Disc(q, r), 'D', q, 0, 0, 8, "N:" + id);
             }
             s.NodeAt["N:" + id] = (q, isRes);
         }
@@ -785,6 +802,43 @@ internal static class EpaMode
         try { ResizeNodes(doc, s); doc.Editor.UpdateScreen(); } catch { }
     }
 
+    /// <summary>화면에만 그린 절점 채움을 지운다(다시 그리기 전 · 모드를 끌 때 · 다른 도면으로 갈 때).</summary>
+    internal static void ClearFills(State s)
+    {
+        if (s.Fills.Count == 0) return;
+        try
+        {
+            var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
+            var none = new IntegerCollection();
+            foreach (var (e, _, _) in s.Fills) { try { tm.EraseTransient(e, none); } catch { } try { e.Dispose(); } catch { } }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 절점 채움 지우기 — " + ex.Message); }
+        s.Fills.Clear();
+    }
+
+    /// <summary>절점 채움의 크기를 지금 반지름에 맞춘다.</summary>
+    private static void ResizeFills(State s, double r)
+    {
+        if (s.Fills.Count == 0) return;
+        try
+        {
+            var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
+            var none = new IntegerCollection();
+            foreach (var (e, kind, at) in s.Fills)
+            {
+                if (kind == 'D' && e.NumberOfVertices == 2) ShapeDisc(e, at, r);
+                else if (kind == 'R' && e.NumberOfVertices == 2)
+                {
+                    e.SetPointAt(0, new Point2d(at.X - 2.2 * r, at.Y)); e.SetPointAt(1, new Point2d(at.X + 2.2 * r, at.Y));
+                    e.SetStartWidthAt(0, 2.6 * r); e.SetEndWidthAt(0, 2.6 * r); e.SetStartWidthAt(1, 2.6 * r); e.SetEndWidthAt(1, 2.6 * r);
+                }
+                else if (kind == 'K' && e.NumberOfVertices == 3) ShapeTank(e, at, r);
+                tm.UpdateTransient(e, none);
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 절점 채움 크기 — " + ex.Message); }
+    }
+
     private static double ViewSize()
     {
         if (PipeLog.Headless) return 0;
@@ -841,6 +895,7 @@ internal static class EpaMode
             }
             Declutter(tr, s, r, th);
             tr.Commit();
+            ResizeFills(s, r);
             s.NodeR = r; s.DrawnView = view;
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 기호 크기 맞추기 — " + ex.Message); s.DrawnView = view; }
@@ -1182,7 +1237,7 @@ internal static class EpaMode
         _hooked = true;
         var dm = AcadApp.DocumentManager;
         dm.DocumentActivated += (_, _) => { _selDirty = true; };
-        dm.DocumentToBeDestroyed += (_, e) => { _on.Remove(e.Document); _checked.Remove(e.Document); };
+        dm.DocumentToBeDestroyed += (_, e) => { if (_on.TryGetValue(e.Document, out var gone)) ClearFills(gone); _on.Remove(e.Document); _checked.Remove(e.Document); };
         dm.DocumentCreated += (_, e) => Watch(e.Document);
         foreach (Document d in dm) Watch(d);
         AcadApp.Idle += OnIdle;
@@ -1225,6 +1280,8 @@ internal static class EpaMode
             if (!ReferenceEquals(_shownFor, doc) || (ribbon != null && (s != null) != tabThere))
             {
                 _shownFor = doc;
+                foreach (var other in _on.Values) if (!ReferenceEquals(other, s)) ClearFills(other);
+                if (s != null && s.Fills.Count == 0 && s.NodeAt.Count > 0) s.DrawDirty = true;
                 ShowUi(s != null);
                 if (s != null) _browser?.Reload();
                 EpaLegend.Refresh();      // 다른 도면으로 가면 범례 창도 그 도면 것으로(모드가 꺼진 도면이면 숨김)
@@ -1309,7 +1366,13 @@ internal static class EpaMode
                     int k = s.Built.Net.Pipes.FindIndex(p => p.Id == tag[2..]);
                     if (k >= 0) { var rp = s.Raw.Pipes[s.Built.PipeOf[k]]; var a = rp.Pts[(rp.Pts.Count - 1) / 2]; var b = rp.Pts[(rp.Pts.Count - 1) / 2 + 1]; at = new P2((a.X + b.X) / 2, (a.Y + b.Y) / 2); }
                 }
-                if (at is P2 c) HydroOps.ZoomTo(doc, c.X, c.Y, 80);
+                if (at is P2 c)
+                {
+                    HydroOps.ZoomTo(doc, c.X, c.Y, 80);
+                    // ★[JACK 1203 스샷 «위치 보기 누르니 거대하게 떠 — 닫기 누르면 작아짐»] 화면을 옮긴 뒤 기호 크기를 바로 맞춘다(알림 창이 떠 있으면 한가할 때가 안 온다)
+                    ResizeNodes(doc, s);
+                    try { doc.Editor.UpdateScreen(); } catch { }
+                }
                 try { doc.Editor.SetImpliedSelection(new[] { id }); } catch { }
             }
         }
