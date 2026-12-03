@@ -43,6 +43,7 @@ using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
 [assembly: CommandClass(typeof(DH.Grading.Civil.Commands.ExcavResetCommand))]            // DHEXCAVRESET(터파기 초기화)
 [assembly: CommandClass(typeof(DH.Grading.Civil.Commands.ExcavWallCommand))]           // DHEXCAVWALL/SLOPE/WALLCLEAR(가시설 구간)                       // DHEXCAVPANEL(구조물 터파기 도킹창)                     // DHGRADEPANEL(계획부지 정지 도킹창)
 [assembly: CommandClass(typeof(DH.Grading.Civil.Commands.MapPickCommand))]            // DHMAPPICK(지도에서 범위 고르기)
+[assembly: CommandClass(typeof(DH.Grading.Civil.Commands.MapPickArea))]               // ★[v117.44.5 · JACK 1203 «도면 노선 눌러도 고를 수 있게 되지가 않아»] DHCONTOURPICK — 이 줄이 빠져 «알 수 없는 명령»이었다
 [assembly: CommandClass(typeof(DH.Grading.Civil.Commands.MapPalette))]                // DHCONTOURBOX(지도 도킹바가 넘긴 범위로 지표면 가져오기)
 [assembly: CommandClass(typeof(DH.Grading.Civil.Commands.NgiiCommand))]               // DHNGII(수치지도 DXF → 원지반)
 [assembly: CommandClass(typeof(DH.Grading.Civil.GroundPalette))]                       // ★[JACK 1121] DHGROUNDPANEL(원지반 가져오기 도킹창 — 리본 스플릿 대신)
