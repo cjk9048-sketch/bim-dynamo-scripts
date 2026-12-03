@@ -25,6 +25,7 @@ internal static class Program
         string outDir = args.Length > 0 ? args[0] : Path.Combine(Path.GetTempPath(), "dhpipe-uishot");
         Directory.CreateDirectory(outDir);
         _ = new Application();                       // pack:// 주소 · 기본 꾸밈을 쓸 수 있게
+        if (args.Length > 1 && args[1] == "icons") { Icons(Path.Combine(outDir, "icons.png")); return 0; }      // 리본 그림만 빨리
 
         // ---------------------------------------------------------------- 시범 자료(엔진 미리보기와 같은 것)
         var c = Demo.Context(out Pl ground);
@@ -345,13 +346,13 @@ internal static class Program
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())
         {
-            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0xF4, 0xF5, 0xF6)), null, new Rect(0, 0, w, h));
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x3B, 0x44, 0x53)), null, new Rect(0, 0, w, h));      // 어두운 리본 색 위에서 본다
             for (int i = 0; i < names.Length; i++)
             {
                 double x = i % cols * cw, y = i / cols * ch;
                 dc.DrawImage(PipeIcons.Glyph(names[i], 32), new Rect(x + 20, y + 12, 48, 48));
                 dc.DrawImage(PipeIcons.Glyph(names[i], 16), new Rect(x + 78, y + 28, 16, 16));
-                var ft = new FormattedText(names[i], CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, 11, Brushes.DimGray, 1.0);
+                var ft = new FormattedText(names[i], CultureInfo.InvariantCulture, FlowDirection.LeftToRight, face, 11, Brushes.Gainsboro, 1.0);
                 dc.DrawText(ft, new Point(x + (cw - ft.Width) / 2, y + 68));
             }
         }

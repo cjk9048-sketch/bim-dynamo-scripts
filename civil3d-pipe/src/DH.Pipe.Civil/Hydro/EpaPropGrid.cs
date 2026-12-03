@@ -31,15 +31,26 @@ internal sealed class EpaPropGrid
 
     // ───────────────────────────────────────────────────────── 속성 표(Property Editor)
     private int _row;
+    private static double _split = 1;      // 이름 칸 : 값 칸의 너비 비율(끌어서 바꾼 것)
 
     private void Begin(string title)
     {
         _title.Text = title;
         _props.Children.Clear(); _props.RowDefinitions.Clear(); _props.ColumnDefinitions.Clear();
-        _props.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        _props.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        // ★[JACK 1203 스샷 «각 창의 가운데 줄은 마우스로 칸 크기가 조절되게»] 이름 칸 · 값 칸 사이를 끌어 나눈다. 나눈 비율은 모든 속성 표가 함께 쓰고 다시 그려도 남는다
+        var c0 = new ColumnDefinition { Width = new GridLength(_split, GridUnitType.Star), MinWidth = 50 };
+        var c1 = new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 50 };
+        _props.ColumnDefinitions.Add(c0); _props.ColumnDefinitions.Add(c1);
         _row = 0;
         if (title.Length > 0) Cells(Head("Property"), Head("Value"));
+        var grip = new GridSplitter
+        {
+            Width = 5, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Stretch, Background = Brushes.Transparent,
+            ResizeBehavior = GridResizeBehavior.CurrentAndNext, ResizeDirection = GridResizeDirection.Columns, Cursor = Cursors.SizeWE, Focusable = false, ToolTip = "끌어서 칸 너비 바꿈",
+        };
+        grip.DragCompleted += (_, _) => { if (c1.ActualWidth > 1) _split = Math.Clamp(c0.ActualWidth / c1.ActualWidth, 0.15, 6); };
+        Grid.SetColumn(grip, 0); Grid.SetRow(grip, 0); Grid.SetRowSpan(grip, 500); Panel.SetZIndex(grip, 10);
+        _props.Children.Add(grip);
     }
 
     private static Border Head(string t) => new() { Child = new TextBlock { Text = t, Margin = new Thickness(4, 2, 4, 2), Foreground = Ink }, Background = new SolidColorBrush(Color.FromRgb(0xE0, 0xE0, 0xE0)), BorderBrush = Line, BorderThickness = new Thickness(0.5) };
