@@ -68,8 +68,8 @@ internal static class EpaOd
         var p = s.Built.Net.Pipes.FirstOrDefault(q => q.Id == id);
         if (p == null) return null;
         var pe = s.P.Edits.Pipe(id);
-        v[0] = "Pipe"; v[1] = id; v[FDesc] = pe?.Description ?? (p.Existing ? "" : p.Label); v[FTag] = pe?.Tag ?? "";
-        v[10] = p.From; v[11] = p.To; v[FLen] = F(p.Length, "0.##"); v[FDia] = F(p.DiaMm, "0.##"); v[FRough] = F(p.Rough); v[FLoss] = F(p.Loss); v[FStatus] = p.Status;
+        v[0] = p.Kind.Length > 0 ? p.Kind : "Pipe"; v[1] = id; v[FDesc] = pe?.Description ?? (p.Existing ? "" : p.Label); v[FTag] = pe?.Tag ?? "";
+        v[10] = p.From; v[11] = p.To; v[FLen] = p.Kind.Length > 0 ? "" : F(p.Length, "0.##"); v[FDia] = F(p.DiaMm, "0.##"); v[FRough] = F(p.Rough); v[FLoss] = F(p.Loss); v[FStatus] = p.Status;
         if (ok && s.Res!.Pipes.TryGetValue(id, out var po))
         {
             v[17] = F(po.Flow, "0.00"); v[18] = F(Math.Abs(po.Velocity), "0.00"); v[19] = F(p.Length > 0 ? Math.Abs(po.Headloss) / p.Length * 1000 : 0, "0.00");

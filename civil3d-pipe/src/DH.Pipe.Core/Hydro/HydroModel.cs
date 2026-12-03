@@ -25,6 +25,10 @@ public sealed class HydroNode
 /// <summary>관망의 관 한 토막(절점에서 절점까지).</summary>
 public sealed class HydroPipe
 {
+    /// <summary>종류: "" = 관 · "Valve" · "Pump"(선 꼴의 객체 — RawPipe.Kind 와 같다) · 그 속성.</summary>
+    public string Kind { get; set; } = "";
+    public Dictionary<string, string> Props { get; set; } = new();
+    public string Prop(string key) => Props.TryGetValue(key, out var v) ? (v ?? "").Trim() : "";
     public string Id { get; set; } = "";
     public string From { get; set; } = "";
     public string To { get; set; } = "";
@@ -103,7 +107,7 @@ public sealed class HydroEdits
         foreach (var p in net.Pipes)
         {
             var e = Pipe(p.Id);
-            if (e == null) continue;
+            if (e == null || p.Kind.Length > 0) continue;
             seen.Add(Pipes.ContainsKey(p.Id) ? p.Id : p.Id[..p.Id.LastIndexOf('_')]);
             // 나뉜 토막은 길이를 물려받지 않는다(길이는 토막마다 다르다)
             if (e.Length is double l && l > 0 && Pipes.ContainsKey(p.Id)) p.Length = l;
@@ -162,6 +166,8 @@ public sealed class HydroNet
     public HydroOptions Options { get; set; } = new();
     public List<HydroNode> Nodes { get; } = new();
     public List<HydroPipe> Pipes { get; } = new();
+    /// <summary>곡선(펌프 곡선 …) — EPANET 의 [CURVES].</summary>
+    public List<HydroCurve> Curves { get; set; } = new();
 
     public HydroNode? Node(string id) => Nodes.FirstOrDefault(n => n.Id == id);
 
@@ -183,9 +189,11 @@ public sealed class HydroNet
             if (!lids.Add(p.Id)) res.Add(new(true, p.Id, "관 이름 겹침"));
             if (!ids.Contains(p.From) || !ids.Contains(p.To)) { res.Add(new(true, p.Id, "끝 절점 없음")); continue; }
             if (p.From == p.To) res.Add(new(true, p.Id, "양 끝이 같은 절점"));
-            if (p.Length < 0.01) res.Add(new(true, p.Id, "길이 0"));
-            if (p.DiaMm < 1) res.Add(new(true, p.Id, "관경 없음"));
-            if (p.Rough <= 0) res.Add(new(true, p.Id, "조도 없음"));
+            if (p.Kind.Length == 0 && p.Length < 0.01) res.Add(new(true, p.Id, "길이 0"));
+            if (p.Kind != "Pump" && p.DiaMm < 1) res.Add(new(true, p.Id, "관경 없음"));
+            if (p.Kind.Length == 0 && p.Rough <= 0) res.Add(new(true, p.Id, "조도 없음"));
+            if (p.Kind == "Pump" && p.Prop("Curve").Length == 0 && p.Prop("Power").Length == 0) res.Add(new(true, p.Id, "펌프 곡선 · 동력 없음 → 속성 창에서 Pump Curve 나 Power"));
+            if (p.Kind == "Pump" && p.Prop("Curve").Length > 0 && Curves.All(c => c.Id != p.Prop("Curve"))) res.Add(new(true, p.Id, $"펌프 곡선 «{p.Prop("Curve")}» 없음 → Browser 의 Curves 에서 만들 것"));
             (adj.TryGetValue(p.From, out var a) ? a : adj[p.From] = new()).Add(p.To);
             (adj.TryGetValue(p.To, out var b) ? b : adj[p.To] = new()).Add(p.From);
         }
@@ -220,7 +228,42 @@ public sealed class HydroNet
         sb.AppendLine().AppendLine("[RESERVOIRS]");
         foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir)) sb.AppendLine($"{n.Id}\t{F(n.Head)}");
         sb.AppendLine().AppendLine("[PIPES]");
-        foreach (var p in Pipes) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(Options.RoughAll > 0 ? Options.RoughAll : p.Rough)}\t{F(Math.Max(0, p.Loss))}\t{(p.Status is "Closed" or "CV" ? p.Status : "Open")}");
+        foreach (var p in Pipes.Where(p => p.Kind.Length == 0)) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(Options.RoughAll > 0 ? Options.RoughAll : p.Rough)}\t{F(Math.Max(0, p.Loss))}\t{(p.Status is "Closed" or "CV" ? p.Status : "Open")}");
+        // 펌프 · 밸브(선 꼴의 객체 — 길이 없음)
+        var pumps = Pipes.Where(p => p.Kind == "Pump").ToList();
+        if (pumps.Count > 0)
+        {
+            sb.AppendLine().AppendLine("[PUMPS]");
+            foreach (var p in pumps)
+            {
+                string curve = p.Prop("Curve"), power = p.Prop("Power"), speed = p.Prop("Speed");
+                string spec = curve.Length > 0 ? "HEAD " + curve : "POWER " + (power.Length > 0 ? power : "1");
+                if (speed.Length > 0 && speed != "1") spec += " SPEED " + speed;
+                sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{spec}");
+            }
+        }
+        var valves = Pipes.Where(p => p.Kind == "Valve").ToList();
+        if (valves.Count > 0)
+        {
+            sb.AppendLine().AppendLine("[VALVES]");
+            foreach (var p in valves)
+            {
+                string type = p.Prop("Type"); if (type.Length == 0) type = "PRV";
+                string setting = p.Prop("Setting"); if (setting.Length == 0) setting = "0";
+                sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.DiaMm)}\t{type}\t{setting}\t{F(Math.Max(0, p.Loss))}");
+            }
+        }
+        var fixedStatus = Pipes.Where(p => (p.Kind == "Valve" && p.Prop("Status") is "Open" or "Closed") || (p.Kind == "Pump" && p.Prop("Status") == "Closed")).ToList();
+        if (fixedStatus.Count > 0)
+        {
+            sb.AppendLine().AppendLine("[STATUS]");
+            foreach (var p in fixedStatus) sb.AppendLine($"{p.Id}\t{p.Prop("Status")}");
+        }
+        if (Curves.Count > 0)
+        {
+            sb.AppendLine().AppendLine("[CURVES]");
+            foreach (var c in Curves) foreach (var q in c.Pts) if (q.Length >= 2) sb.AppendLine($"{c.Id}\t{F(q[0])}\t{F(q[1])}");
+        }
         sb.AppendLine().AppendLine("[COORDINATES]");
         foreach (var n in Nodes) sb.AppendLine($"{n.Id}\t{F(n.X)}\t{F(n.Y)}");
         string hl = Options.Headloss is "D-W" or "C-M" ? Options.Headloss : "H-W";
@@ -237,6 +280,15 @@ public sealed class HydroNet
         sb.AppendLine().AppendLine("[END]");
         return sb.ToString();
     }
+}
+
+/// <summary>곡선 하나(EPANET 의 Curve) — 종류 PUMP · EFFICIENCY · VOLUME · HEADLOSS.</summary>
+public sealed class HydroCurve
+{
+    public string Id { get; set; } = "";
+    public string Type { get; set; } = "PUMP";
+    public string Description { get; set; } = "";
+    public List<double[]> Pts { get; set; } = new();
 }
 
 /// <summary>해석 결과 — 절점(수두 · 압력) · 관(유량 · 유속 · 손실 수두).</summary>

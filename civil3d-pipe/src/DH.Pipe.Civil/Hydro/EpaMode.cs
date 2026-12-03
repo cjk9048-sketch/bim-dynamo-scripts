@@ -52,6 +52,8 @@ internal static class EpaMode
         public Dictionary<string, (P2 At, bool Res)> NodeAt = new();
         /// <summary>관의 자리(이름표 → 굽은 점들) — 마우스로 누른 자리의 관을 찾는다.</summary>
         public List<(string Tag, List<P2> Pts)> LinkAt = new();
+        /// <summary>밸브 · 펌프 기호의 자리(이름표 → 자리) — 겹친 절점보다 먼저 잡는다.</summary>
+        public List<(string Tag, P2 At)> SpecialAt = new();
         /// <summary>객체 자료(OD)에 적어 둔 값(이름표 → 칸 값) · 팝업에서 고쳐 OD 를 다시 적어야 할 객체.</summary>
         public Dictionary<string, string[]> OdWritten = new();
         public HashSet<string> OdTouch = new();
@@ -226,6 +228,7 @@ internal static class EpaMode
         }
         PipeLog.Line($"[EPANET] 관망 다시 만듦 — OD 읽기 {tPull} ms · 노선 읽기 {tRoutes} ms · 잇기 {tJoin} ms · 지반고 + 관망 {sw.ElapsedMilliseconds} ms · 절점 {s.Built.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}");
         s.Built.Net.Options = s.P.Hydro;
+        s.Built.Net.Curves = s.P.Curves;
         s.Lost = s.P.Edits.Apply(s.Built.Net);
         s.Res = null;
         s.Status = "";
@@ -308,11 +311,12 @@ internal static class EpaMode
         double basis = view > 0 ? view : r / NodeRatio;       // 글 · 화살표 · 관 굵기의 기준(화면 높이)
         double lw = LinkWidth(mo, basis), th = TextHeight(mo, basis), ah = ArrowLen(mo, basis);
         ObjectId lt = CivilUtil.EnsureLayer(db, tr, LLabel, 7);
-        s.NodeR = r; s.DrawnView = view; s.NodeAt.Clear(); s.LinkAt.Clear(); s.Scaled.Clear();
-        void Extra(Entity e, char kind, P2 at, double a, double b, short color = 256)
+        s.NodeR = r; s.DrawnView = view; s.NodeAt.Clear(); s.LinkAt.Clear(); s.Scaled.Clear(); s.SpecialAt.Clear();
+        void Extra(Entity e, char kind, P2 at, double a, double b, short color = 256, string tag = "")
         {
             e.LayerId = lt; e.ColorIndex = color;
             var id = ms.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true);
+            if (tag.Length > 0) using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, IdApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
             ids.Add(id);
             s.Scaled.Add((id, kind, at, a, b));
         }
@@ -342,6 +346,17 @@ internal static class EpaMode
                 Put(pl, ll, c, "L:" + hp.Id);
                 s.LinkAt.Add(("L:" + hp.Id, p.Pts));
                 if (lw > 0) s.Scaled.Add((s.Ent["L:" + hp.Id], 'L', p.Pts[0], 0, 0));
+                // 밸브 · 펌프: 그 자리에 기호(양쪽 절점은 겹쳐 보인다 — 선의 길이는 «보이기 위한 것»일 뿐)
+                if (hp.Kind.Length > 0)
+                {
+                    var (sm, sa) = MidOf(p.Pts);
+                    var sym = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                    for (int k = 0; k < 3; k++) sym.AddVertexAt(k, Point2d.Origin, 0, 0, 0);
+                    char sk = hp.Kind == "Pump" ? 'U' : 'V';
+                    ShapeSymbol(sym, sk, sm, sa, r);
+                    Extra(sym, sk, sm, sa, 0, c == 256 ? (short)(sk == 'U' ? 6 : 3) : c, "L:" + hp.Id);
+                    s.SpecialAt.Add(("L:" + hp.Id, sm));
+                }
                 // 이름 · 값 · 흐름 화살표(관의 가운데)
                 if (mo.LinkIds || mo.LinkValues || mo.Arrows != "None")
                 {
@@ -433,6 +448,15 @@ internal static class EpaMode
         pl.SetStartWidthAt(0, len * 1.3); pl.SetEndWidthAt(0, 0);
     }
 
+    /// <summary>밸브(나비 꼴 — 두 세모가 꼭짓점을 맞댐) · 펌프(네모 몸 + 세모 토출) 기호. 크기 = 절점 기호의 배수(화면 비례).</summary>
+    private static void ShapeSymbol(Autodesk.AutoCAD.DatabaseServices.Polyline pl, char kind, P2 at, double dir, double r)
+    {
+        double a = 2.6 * r, w = 3.2 * r, cx = Math.Cos(dir) * a, cy = Math.Sin(dir) * a;
+        pl.SetPointAt(0, new Point2d(at.X - cx, at.Y - cy)); pl.SetPointAt(1, new Point2d(at.X, at.Y)); pl.SetPointAt(2, new Point2d(at.X + cx, at.Y + cy));
+        if (kind == 'V') { pl.SetStartWidthAt(0, w); pl.SetEndWidthAt(0, 0); pl.SetStartWidthAt(1, 0); pl.SetEndWidthAt(1, w); }
+        else { pl.SetStartWidthAt(0, w * 0.8); pl.SetEndWidthAt(0, w * 0.8); pl.SetStartWidthAt(1, w * 1.3); pl.SetEndWidthAt(1, 0); }
+    }
+
     /// <summary>굽은 선의 가운데 점과 그 자리의 방향(rad).</summary>
     private static (P2 At, double Ang) MidOf(List<P2> pts)
     {
@@ -495,6 +519,7 @@ internal static class EpaMode
                 if (kind == 'T' && obj is DBText t) ShapeText(t, at, a, b, r, th);
                 else if (kind == 'A' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline ap) ShapeArrow(ap, at, a, ah);
                 else if (kind == 'L' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline lp) lp.ConstantWidth = lw;
+                else if (kind is 'V' or 'U' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline sp && sp.NumberOfVertices == 3) ShapeSymbol(sp, kind, at, a, r);
             }
             tr.Commit();
             s.NodeR = r; s.DrawnView = view;
@@ -811,8 +836,8 @@ internal static class EpaMode
             Tool("map_08", "Add Reservoir", "배수지(수두 고정 점)를 찍음 — Total Head 는 브라우저에서", C("DHEPAADD", new() { ["kind"] = "R" })),
             Tool("map_09", "Add Tank", "탱크", Soon("Add Tank — 3단계에서")),
             Tool("map_10", "Add Pipe", "관을 그림 — 시작 절점 · 꺾인 점들 · 끝 절점(Enter 로 끝)", C("DHEPAADD", new() { ["kind"] = "P" })),
-            Tool("map_11", "Add Pump", "펌프", Soon("Add Pump — 3단계에서")),
-            Tool("map_12", "Add Valve", "밸브", Soon("Add Valve — 3단계에서")),
+            Tool("map_11", "Add Pump", "펌프를 넣음 — 관 위를 찍으면 그 자리에서 관이 나뉘고 펌프가 들어감(관 길이는 그대로)", C("DHEPAADD", new() { ["kind"] = "U" })),
+            Tool("map_12", "Add Valve", "밸브를 넣음 — 관 위를 찍으면 그 자리에서 관이 나뉘고 밸브가 들어감(관 길이는 그대로)", C("DHEPAADD", new() { ["kind"] = "V" })),
             Tool("map_13", "Add Label", "라벨", Soon("Add Label — 3단계에서")),
         }) rows.Items.Add(it);
         Panel("EPANET", rows);

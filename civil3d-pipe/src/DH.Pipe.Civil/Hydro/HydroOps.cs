@@ -40,6 +40,8 @@ internal sealed class HydroProject
     public List<HydroLayer> Layers { get; set; } = new();
     /// <summary>EPANET 의 Map Options(절점 크기 · 관 굵기 · 이름 / 값 표시 · 흐름 화살표).</summary>
     public EpaMapOptions Map { get; set; } = new();
+    /// <summary>곡선(펌프 곡선 …) — EPANET 의 Curves.</summary>
+    public List<HydroCurve> Curves { get; set; } = new();
     public HydroOptions Hydro { get; set; } = new();
     /// <summary>신설 노선(이 도면의 DH 관로 노선)도 관망에 넣는다.</summary>
     public bool IncludeRoutes { get; set; } = true;

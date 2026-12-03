@@ -235,6 +235,67 @@ public sealed partial class PipeCommands
             }
             if (n > 0) Say("Reservoir 의 *Total Head 를 브라우저에서 넣을 것(처음 값 0)");
         }
+        else if (kind is "V" or "U")
+        {
+            // ★[JACK 1203 «밸브나 펌프 버튼을 눌러서 관로 위에 추가하면 자동으로 관이 앞뒤로 잘리면서 추가 · 이 길이 때문에 원래 관 길이가 공제되면 안 돼»]
+            //   찍은 자리에서 관을 둘로 나누고 그 사이에 밸브 · 펌프(선 꼴 · 10 cm — 두 절점을 구분하려는 것일 뿐)를 넣는다.
+            //   양쪽 관의 수리 길이 = 넣기 전 길이를 자리 비율로 나눈 값(합이 넣기 전과 같다). 화면에서는 두 절점이 겹쳐 보이고 그 위에 기호가 뜬다.
+            const double gap = 0.1;
+            string what = kind == "V" ? "Valve" : "Pump";
+            while (Pick(what + " 자리(관 위) <Enter = 끝>: ") is P2 at)
+            {
+                var near = NetRepair.Nearest(stored, at, r);
+                if (near.Index < 0) { Say("관 위를 찍을 것"); continue; }
+                var pipe = stored.Pipes[near.Index];
+                if (pipe.Kind.Length > 0) { Say("밸브 · 펌프 위에는 못 넣음"); continue; }
+                double geo = pipe.Length, sq = 0, run = 0, bestD = double.MaxValue;
+                for (int k = 0; k + 1 < pipe.Pts.Count; k++)
+                {
+                    double seg = RawPipe.DistPublic(pipe.Pts[k], pipe.Pts[k + 1]);
+                    double vx = pipe.Pts[k + 1].X - pipe.Pts[k].X, vy = pipe.Pts[k + 1].Y - pipe.Pts[k].Y;
+                    double t = seg < 1e-9 ? 0 : Math.Clamp(((near.Q.X - pipe.Pts[k].X) * vx + (near.Q.Y - pipe.Pts[k].Y) * vy) / (seg * seg), 0, 1);
+                    double dq = RawPipe.DistPublic(new P2(pipe.Pts[k].X + vx * t, pipe.Pts[k].Y + vy * t), near.Q);
+                    if (dq < bestD) { bestD = dq; sq = run + seg * t; }
+                    run += seg;
+                }
+                if (geo < 4 * gap) { Say("관이 너무 짧음"); continue; }
+                sq = Math.Clamp(sq, gap, geo - gap);
+                P2 Along(double st)
+                {
+                    double acc = 0;
+                    for (int k = 0; k + 1 < pipe.Pts.Count; k++)
+                    {
+                        double seg = RawPipe.DistPublic(pipe.Pts[k], pipe.Pts[k + 1]);
+                        if (acc + seg >= st - 1e-9 && seg > 1e-9) { double t = Math.Clamp((st - acc) / seg, 0, 1); return new P2(pipe.Pts[k].X + (pipe.Pts[k + 1].X - pipe.Pts[k].X) * t, pipe.Pts[k].Y + (pipe.Pts[k + 1].Y - pipe.Pts[k].Y) * t); }
+                        acc += seg;
+                    }
+                    return pipe.Pts[^1];
+                }
+                string oldId = "P" + pipe.Uid;
+                var oldEdit = s.P.Edits.Pipes.TryGetValue(oldId, out var oe) ? oe : null;
+                double total = oldEdit?.Length is double el && el > 0 ? el : pipe.HydLength;
+                P2 a = Along(sq - gap / 2), b = Along(sq + gap / 2);
+                if (!NetRepair.SplitAt(stored, near.Index, a, s.P.Options.Tol)) { Say("그 자리에서 관을 못 나눔"); continue; }
+                int mi = stored.Pipes.Count - 1;
+                if (!NetRepair.SplitAt(stored, mi, b, s.P.Options.Tol)) { Say("그 자리에서 관을 못 나눔"); continue; }
+                var head = stored.Pipes[near.Index]; var mid = stored.Pipes[mi]; var far = stored.Pipes[^1];
+                head.Len = total * sq / geo; far.Len = total * (1 - sq / geo);
+                mid.Len = null; mid.Kind = what; mid.Parent = ""; mid.Label = ""; mid.ZFrom = null; mid.ZTo = null;
+                if (mid.DiaMm < 1) mid.DiaMm = 300;
+                mid.Props = kind == "V" ? new() { ["Type"] = "PRV", ["Setting"] = "0", ["Status"] = "None" } : new() { ["Curve"] = "", ["Power"] = "", ["Speed"] = "1", ["Status"] = "Open" };
+                // 넣은 값: 길이는 위에서 나눠 가졌다 · 관경 · 조도 등은 뒤 토막도 물려받는다
+                if (oldEdit != null)
+                {
+                    oldEdit.Length = null;
+                    s.P.Edits.Pipes["P" + far.Uid] = new HydroEdits.PipeEdit { DiaMm = oldEdit.DiaMm, Rough = oldEdit.Rough, Loss = null, Status = oldEdit.Status, Description = oldEdit.Description, Tag = oldEdit.Tag };
+                }
+                n++;
+                s.P.TakePipes(stored);
+                EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);
+                stored = s.P.ToRaw();
+            }
+            if (n > 0) Say(kind == "V" ? "Valve 의 *Type · *Setting 을 속성 창에서 넣을 것(처음 값 PRV · 0)" : "Pump 의 Pump Curve(Browser › Curves) 나 Power 를 속성 창에서 넣을 것");
+        }
         else
         {
             while (Pick("Pipe 의 시작 절점 <Enter = 끝>: ") is P2 a)
@@ -254,7 +315,7 @@ public sealed partial class PipeCommands
         }
         s.P.TakePipes(stored);
         if (n > 0) EpaAgain(doc, s);
-        Say(n == 0 ? "넣은 것 없음" : $"{(kind == "J" ? "Junction" : kind == "R" ? "Reservoir" : "Pipe")} {n}개 넣음");
+        Say(n == 0 ? "넣은 것 없음" : $"{(kind == "J" ? "Junction" : kind == "R" ? "Reservoir" : kind == "V" ? "Valve" : kind == "U" ? "Pump" : "Pipe")} {n}개 넣음");
     });
 
     /// <summary>

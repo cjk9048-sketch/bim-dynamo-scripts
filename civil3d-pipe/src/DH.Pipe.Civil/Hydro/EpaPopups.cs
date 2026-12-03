@@ -180,6 +180,13 @@ internal static class EpaInput
     {
         double px = 6 * upp;
         string? best = null; double bd = double.MaxValue;
+        // 밸브 · 펌프의 기호가 먼저(그 양쪽 절점은 같은 자리에 겹쳐 있다)
+        foreach (var (tag, sat) in s.SpecialAt)
+        {
+            double d = RawPipe.DistPublic(sat, at);
+            if (d <= Math.Max(px, s.NodeR * 2.6) && d < bd) { bd = d; best = tag; }
+        }
+        if (best != null) return best;
         foreach (var (tag, v) in s.NodeAt)
         {
             double d = RawPipe.DistPublic(v.At, at), reach = Math.Max(px, s.NodeR * (v.Res ? 2.8 : 1.3));

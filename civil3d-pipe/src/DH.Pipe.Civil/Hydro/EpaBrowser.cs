@@ -28,7 +28,7 @@ internal sealed class EpaBrowser : UserControl
     private bool _busy;
     private string _sel = "";      // 고른 객체의 표식(«N:12» · «L:P3» · «O:Hydraulics»)
 
-    private static readonly string[] Kinds = { "Junctions", "Reservoirs", "Pipes", "Options" };
+    private static readonly string[] Kinds = { "Junctions", "Reservoirs", "Pipes", "Pumps", "Valves", "Curves", "Options" };
     internal static readonly string[] NodeViews = { "No View", "Elevation", "Base Demand", "Demand", "Head", "Pressure" };
     internal static readonly string[] LinkViews = { "No View", "Length", "Diameter", "Roughness", "Flow", "Velocity", "Unit Headloss" };
 
@@ -45,7 +45,7 @@ internal sealed class EpaBrowser : UserControl
             if (_busy || _list.SelectedItem is not ListBoxItem it) return;
             _sel = (string)it.Tag;
             EpaProps.Update(_sel);
-            if (!_sel.StartsWith("O:", StringComparison.Ordinal)) EpaMode.GoTo(_sel);
+            if (!_sel.StartsWith("O:", StringComparison.Ordinal) && !_sel.StartsWith("C:", StringComparison.Ordinal)) EpaMode.GoTo(_sel);
         };
 
         Button Tool(string text, string tip, Action run)
@@ -56,9 +56,17 @@ internal sealed class EpaBrowser : UserControl
         }
         var tools = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(6, 0, 6, 4) };
         tools.Children.Add(Tool("Add", "새 객체를 넣음(모형에서 자리를 찍음)", Add));
-        tools.Children.Add(Tool("Delete", "고른 객체를 지움", () => { if (_sel.Length > 0 && !_sel.StartsWith("O:", StringComparison.Ordinal)) EpaMode.Send("DHEPADEL", new() { ["tag"] = _sel }); }));
-        tools.Children.Add(Tool("Edit", "고른 객체의 속성 창(Property Editor)을 띄움 — 목록을 두 번 눌러도 됨", () => EpaProps.Show(_sel)));
-        _list.MouseDoubleClick += (_, _) => EpaProps.Show(_sel);
+        tools.Children.Add(Tool("Delete", "고른 객체를 지움", () =>
+        {
+            if (_sel.StartsWith("C:", StringComparison.Ordinal))
+            {
+                if (EpaMode.Current is { } cs) { cs.P.Curves.RemoveAll(c => "C:" + c.Id == _sel); cs.SaveDirty = true; _sel = ""; Reload(); }
+                return;
+            }
+            if (_sel.Length > 0 && !_sel.StartsWith("O:", StringComparison.Ordinal)) EpaMode.Send("DHEPADEL", new() { ["tag"] = _sel });
+        }));
+        tools.Children.Add(Tool("Edit", "고른 객체의 속성 창(Property Editor)을 띄움 — 목록을 두 번 눌러도 됨", () => Open()));
+        _list.MouseDoubleClick += (_, _) => Open();
 
         var data = new DockPanel();
         DockPanel.SetDock(_kind, Dock.Top); data.Children.Add(_kind);
@@ -120,7 +128,16 @@ internal sealed class EpaBrowser : UserControl
                     foreach (string id in s.LooseRes.Keys.OrderBy(Order)) Item(id, "N:" + id);
                     break;
                 case "Pipes":
-                    foreach (var p in s.Built.Net.Pipes.OrderBy(p => Order(p.Id))) Item(p.Id, "L:" + p.Id);
+                    foreach (var p in s.Built.Net.Pipes.Where(p => p.Kind.Length == 0).OrderBy(p => Order(p.Id))) Item(p.Id, "L:" + p.Id);
+                    break;
+                case "Pumps":
+                    foreach (var p in s.Built.Net.Pipes.Where(p => p.Kind == "Pump").OrderBy(p => Order(p.Id))) Item(p.Id, "L:" + p.Id);
+                    break;
+                case "Valves":
+                    foreach (var p in s.Built.Net.Pipes.Where(p => p.Kind == "Valve").OrderBy(p => Order(p.Id))) Item(p.Id, "L:" + p.Id);
+                    break;
+                case "Curves":
+                    foreach (var c in s.P.Curves) Item(c.Id, "C:" + c.Id);
                     break;
                 default:
                     Item("Hydraulics", "O:Hydraulics");
@@ -149,7 +166,8 @@ internal sealed class EpaBrowser : UserControl
     {
         var s = EpaMode.Current;
         if (s?.Built == null || tag.StartsWith("X:", StringComparison.Ordinal)) return;
-        string kind = "Pipes";
+        string kind = s.Built.Net.Pipes.FirstOrDefault(q => "L:" + q.Id == tag)?.Kind switch { "Pump" => "Pumps", "Valve" => "Valves", _ => "Pipes" };
+        if (tag.StartsWith("C:", StringComparison.Ordinal)) kind = "Curves";
         if (tag.StartsWith("O:", StringComparison.Ordinal)) kind = "Options";
         else if (tag.StartsWith("N:", StringComparison.Ordinal)) kind = s.Built.Net.Node(tag[2..])?.Kind == HydroNodeKind.Reservoir || s.LooseRes.ContainsKey(tag[2..]) ? "Reservoirs" : "Junctions";
         _sel = tag;
@@ -206,10 +224,18 @@ internal sealed class EpaBrowser : UserControl
         }
     }
 
+    /// <summary>고른 것의 편집 창 — 곡선은 Curve Editor · 나머지는 Property Editor.</summary>
+    private void Open()
+    {
+        if (_sel.StartsWith("C:", StringComparison.Ordinal)) { if (EpaCurveWindow.Edit(_sel[2..])) Reload(); return; }
+        EpaProps.Show(_sel);
+    }
+
     private void Add()
     {
         string kind = _kind.SelectedItem as string ?? "";
-        string k = kind switch { "Junctions" => "J", "Reservoirs" => "R", "Pipes" => "P", _ => "" };
+        if (kind == "Curves") { EpaCurveWindow.Edit(null); Reload(); return; }
+        string k = kind switch { "Junctions" => "J", "Reservoirs" => "R", "Pipes" => "P", "Pumps" => "U", "Valves" => "V", _ => "" };
         if (k.Length > 0) EpaMode.Send("DHEPAADD", new() { ["kind"] = k });
     }
 }

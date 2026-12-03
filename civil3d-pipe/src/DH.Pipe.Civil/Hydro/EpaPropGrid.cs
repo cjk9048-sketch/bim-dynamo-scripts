@@ -132,6 +132,39 @@ internal sealed class EpaPropGrid
         var pe = s.P.Edits.Pipe(id);
         HydroResult.PipeOut? po = null;
         if (s.Res != null && s.Res.Ok) s.Res.Pipes.TryGetValue(id, out po);
+        // ★[JACK 1203 «밸브나 펌프 버튼을 눌러서 관로 위에 추가»] 밸브 · 펌프 — 줄의 이름 · 차례는 EPANET 의 Property Editor 그대로
+        if (p.Kind.Length > 0)
+        {
+            var raw = s.P.Pipes.FirstOrDefault(q => "P" + q.Uid == id);
+            void Set(string key, string v) { p.Props[key] = v; Touch(true); }
+            string flow = po == null ? "#N/A" : F(po.Flow, "0.00"), hl = po == null ? "#N/A" : F(Math.Abs(po.Headloss), "0.00");
+            if (p.Kind == "Valve")
+            {
+                Begin("Valve " + id);
+                Ro("*Valve ID", id); Ro("*Start Node", p.From); Ro("*End Node", p.To);
+                Text("Description", pe?.Description ?? "", v => { Pe().Description = v; Touch(false); });
+                Text("Tag", pe?.Tag ?? "", v => { Pe().Tag = v; Touch(false); });
+                Text("*Diameter", F(p.DiaMm), v => { if (Num(v) is double d && d > 0) { p.DiaMm = d; if (raw != null) raw.DiaMm = d; Touch(true); } }, "관경(mm)");
+                Choice("*Type", p.Prop("Type").Length > 0 ? p.Prop("Type") : "PRV", new[] { "PRV", "PSV", "PBV", "FCV", "TCV", "GPV" }, v => Set("Type", v));
+                Text("*Setting", p.Prop("Setting").Length > 0 ? p.Prop("Setting") : "0", v => Set("Setting", v), "PRV · PSV · PBV = 압력(m) · FCV = 유량 · TCV = 손실 계수 · GPV = 손실 곡선의 ID");
+                Text("Loss Coeff.", F(p.Loss), v => { p.Loss = Num(v) ?? 0; Pe().Loss = Num(v); Touch(false); }, "부손실 계수(완전히 열렸을 때)");
+                Choice("Fixed Status", p.Prop("Status").Length > 0 ? p.Prop("Status") : "None", new[] { "None", "Open", "Closed" }, v => Set("Status", v));
+                Ro("Flow", flow); Ro("Velocity", po == null ? "#N/A" : F(Math.Abs(po.Velocity), "0.00")); Ro("Headloss", hl);
+            }
+            else
+            {
+                Begin("Pump " + id);
+                Ro("*Pump ID", id); Ro("*Start Node", p.From); Ro("*End Node", p.To);
+                Text("Description", pe?.Description ?? "", v => { Pe().Description = v; Touch(false); });
+                Text("Tag", pe?.Tag ?? "", v => { Pe().Tag = v; Touch(false); });
+                Choice("Pump Curve", p.Prop("Curve"), new[] { "" }.Concat(s.P.Curves.Where(c => c.Type == "PUMP").Select(c => c.Id)).ToArray(), v => Set("Curve", v));
+                Text("Power", p.Prop("Power"), v => Set("Power", v), "동력(kW) — 펌프 곡선이 없을 때. 곡선은 Browser › Curves 에서 만듦");
+                Text("Speed", p.Prop("Speed").Length > 0 ? p.Prop("Speed") : "1", v => Set("Speed", v), "상대 속도(1 = 정격)");
+                Choice("Initial Status", p.Prop("Status") == "Closed" ? "Closed" : "Open", new[] { "Open", "Closed" }, v => Set("Status", v));
+                Ro("Flow", flow); Ro("Headloss", po == null ? "#N/A" : F(po.Headloss, "0.00"));
+            }
+            return;
+        }
         Begin("Pipe " + id);
         Ro("*Pipe ID", id); Ro("*Start Node", p.From); Ro("*End Node", p.To);
         Text("Description", pe?.Description ?? (p.Existing ? "" : p.Label), v => { Pe().Description = v; Touch(false); });

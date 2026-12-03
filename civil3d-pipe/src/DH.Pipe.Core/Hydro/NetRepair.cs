@@ -6,6 +6,12 @@ namespace DH.Pipe.Core.Hydro;
 public sealed class RawPipe
 {
     public List<P2> Pts { get; set; } = new();
+    /// <summary>
+    /// ★[JACK 1203 «밸브 · 펌프는 원본 EPANET 도 선 형태 — 관이 잘리고 선 하나가 가운데 들어가는 느낌»] 종류: "" = 관 · "Valve" · "Pump".
+    /// 밸브 · 펌프의 선 길이는 «보이기 위한 길이»일 뿐 수리 길이가 아니다. 속성(Type · Setting · Curve · Power · Speed · Status)은 Props 에.
+    /// </summary>
+    public string Kind { get; set; } = "";
+    public Dictionary<string, string> Props { get; set; } = new();
     /// <summary>관경(mm · 속성에서). 0 = 모름.</summary>
     public double DiaMm { get; set; }
     public double Rough { get; set; } = 110;
@@ -526,7 +532,7 @@ public static class NetRepair
     private static RawPipe Copy(RawPipe q) => new()
     {
         Pts = q.Pts.ToList(), DiaMm = q.DiaMm, Rough = q.Rough, Existing = q.Existing, Source = q.Source, Label = q.Label, FromMulti = q.FromMulti, Layer = q.Layer,
-        Uid = q.Uid, Parent = q.Parent, ZFrom = q.ZFrom, ZTo = q.ZTo, Len = q.Len,
+        Uid = q.Uid, Parent = q.Parent, ZFrom = q.ZFrom, ZTo = q.ZTo, Len = q.Len, Kind = q.Kind, Props = q.Props,
     };
 
     /// <summary>
@@ -854,11 +860,11 @@ public static class NetRepair
         {
             var p = raw.Pipes[i];
             if (ends[i].A < 0 || ends[i].A == ends[i].B || p.Length <= o.Tol) continue;
-            if (p.DiaMm < 1) noDia++;
+            if (p.DiaMm < 1 && p.Kind != "Pump") noDia++;
             b.Net.Pipes.Add(new HydroPipe
             {
                 Id = "P" + (p.Uid.Length > 0 ? p.Uid : (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture)), From = nid[ends[i].A], To = nid[ends[i].B], Length = p.HydLength, DiaMm = p.DiaMm, Rough = p.Rough,
-                Source = p.Source, Existing = p.Existing, Label = p.Label,
+                Source = p.Source, Existing = p.Existing, Label = p.Label, Kind = p.Kind, Props = p.Props,
             });
             b.PipeOf.Add(i);
         }

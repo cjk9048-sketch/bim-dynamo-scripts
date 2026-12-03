@@ -1249,6 +1249,39 @@ public sealed class SelfTest
             EpaMode.Off(doc);
         });
 
+        // 밸브 · 펌프: 관 사이에 선 꼴로 들어가고(10 cm) 양쪽 관의 수리 길이 합은 넣기 전 그대로 — 실제 엔진으로 해석
+        Step("⑱ 밸브 · 펌프", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            EpaMode.On(doc);
+            var st = EpaMode.Of(doc)!;
+            st.P.Pipes.Clear(); st.P.Meters.Clear(); st.P.Sources.Clear(); st.P.Loose.Clear(); st.P.Edits = new(); st.P.Curves.Clear(); st.P.IncludeRoutes = false;
+            // 배수지(수두 60) — 관 50 — [PRV 20 m] — 관 50 — 절점(수요 5) — 관 — [펌프 5 kW] — 관 — 절점(수요 2)
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(3000, 3000), Q(3049.95, 3000) }, DiaMm = 200, Rough = 100, Len = 50 });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(3049.95, 3000), Q(3050.05, 3000) }, DiaMm = 200, Kind = "Valve", Props = new() { ["Type"] = "PRV", ["Setting"] = "20", ["Status"] = "None" } });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(3050.05, 3000), Q(3100, 3000) }, DiaMm = 200, Rough = 100, Len = 50 });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(3100, 3000), Q(3149.95, 3000) }, DiaMm = 150, Rough = 100, Len = 50 });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(3149.95, 3000), Q(3150.05, 3000) }, DiaMm = 150, Kind = "Pump", Props = new() { ["Power"] = "5", ["Speed"] = "1", ["Status"] = "Open" } });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(3150.05, 3000), Q(3200, 3000) }, DiaMm = 150, Rough = 100, Len = 50 });
+            st.P.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(3000, 3000), Head = 60, Label = "R1" });
+            EpaMode.Rebuild(doc, st);
+            string IdAt(double x) => st.Built!.Net.Nodes.Single(n => Math.Abs(n.X - x) < 1e-6).Id;
+            string mid = IdAt(3100), end = IdAt(3200), afterValve = IdAt(3050.05);
+            foreach (var nd in st.Built!.Net.Nodes) st.P.Edits.Nodes[nd.Id] = new() { Elev = 0 };
+            st.P.Edits.Nodes[mid].Demand = 5; st.P.Edits.Nodes[end].Demand = 2;
+            string msg = EpaMode.Run(doc, st);
+            string status18 = st.Status;
+            double pv = st.Res != null && st.Res.Nodes.TryGetValue(afterValve, out var ov) ? ov.Pressure : double.NaN;
+            double pm = st.Res != null && st.Res.Nodes.TryGetValue(mid, out var om) ? om.Pressure : double.NaN, pe2 = st.Res != null && st.Res.Nodes.TryGetValue(end, out var oe) ? oe.Pressure : double.NaN;
+            double lenSum = st.Built!.Net.Pipes.Where(q => q.Kind.Length == 0).Sum(q => q.Length);
+            string inp = EpaMode.Inp(doc, st);
+            Check("⑱ PRV 뒤 압력 = 설정 20 m · 펌프 뒤가 앞보다 높음 · 관 길이 합 그대로", status18 == "Run was successful." && Math.Abs(pv - 20) < 0.05 && pe2 > pm + 1 && Math.Abs(lenSum - 200) < 1e-6,
+                $"{status18} · 밸브 뒤 {pv:0.00} · 펌프 앞 {pm:0.00} · 뒤 {pe2:0.00} · 관 길이 합 {lenSum:0.###} · {msg.Replace("\n", " / ")}");
+            Check("⑱ INP 에 [VALVES] · [PUMPS] · 기호 2개", inp.Contains("[VALVES]") && inp.Contains("PRV") && inp.Contains("[PUMPS]") && inp.Contains("POWER 5") && st.SpecialAt.Count == 2, $"기호 {st.SpecialAt.Count} · INP {inp.Length}자");
+            st.P.Pipes.Clear(); st.P.Sources.Clear(); st.P.Edits = new();
+            EpaMode.Off(doc);
+        });
+
         Finish(dir);
     }
 
