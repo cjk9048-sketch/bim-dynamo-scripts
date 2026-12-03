@@ -1401,7 +1401,7 @@ public sealed class SelfTest
                 zFirst = zs.Count > 0 ? zs[0] : double.NaN; zLast = zs.Count > 0 ? zs[^1] : double.NaN; zMid = zs.Count == 3 ? zs[1] : double.NaN;
                 trZ.Commit();
             }
-            Check("㉑ 3D: 절점 = 표고의 점 · 관 = 양 끝 높이를 잇는 3D 폴리선", is3d && Math.Abs(zEnd - 12) < 1e-6 && Math.Abs(zTank - 50) < 1e-6 && Math.Abs(zFirst - 50) < 1e-6 && Math.Abs(zLast - 12) < 1e-6 && Math.Abs(zMid - 31) < 1e-6,
+            Check("㉑ 관망도는 평면(높이 0) — 절점 · 탱크 · 관 모두", Math.Abs(zEnd) < 1e-9 && Math.Abs(zTank) < 1e-9 && Math.Abs(zFirst) < 1e-9 && Math.Abs(zLast) < 1e-9 && Math.Abs(zMid) < 1e-9,
                 $"3D 폴리선 {is3d} · 절점 Z {zEnd:0.##} · 탱크 Z {zTank:0.##} · 관 Z {zFirst:0.##} → {zMid:0.##} → {zLast:0.##}");
             EpaFiles.Clear(st); HydroOps.Save(db, st.P);
             EpaMode.Off(doc);

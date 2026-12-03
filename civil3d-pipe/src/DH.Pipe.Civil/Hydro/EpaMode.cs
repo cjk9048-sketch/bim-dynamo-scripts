@@ -521,7 +521,9 @@ internal static class EpaMode
         var lbr = s.P.LegendOf(false, s.P.LinkView);
         // 절점의 높이(3D): 절점 = 표고 · 배수지 = 수두 · 탱크 = 바닥 표고 + 처음 수위
         var zOf = new Dictionary<string, double>();
-        if (net != null) foreach (var n0 in net.Nodes) zOf[n0.Id] = n0.Kind == HydroNodeKind.Reservoir ? n0.Head : n0.Elev;
+        // ★[JACK 1203 «그냥 평면으로 바꾸고 3D 변환은 없애 — 관망해석에서 3D 는 큰 의미가 없어»] 관망도는 평면(높이 0)에 그린다.
+        //   관을 절점 표고끼리 곧게 이은 선은 실제 종단이 아니었다. 표고 · 수두는 속성 · OD 에 그대로 있고, 해석은 그 값을 쓴다
+        if (net != null) foreach (var n0 in net.Nodes) zOf[n0.Id] = 0;
         for (int i = 0; i < s.Raw.Pipes.Count; i++)
         {
             var p = s.Raw.Pipes[i];
@@ -641,8 +643,7 @@ internal static class EpaMode
                 var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                 box.AddVertexAt(0, new Point2d(q.X - 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
                 box.AddVertexAt(1, new Point2d(q.X + 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
-                Put(Dot(q.X, q.Y, s.LooseRes[id].Level), ln, 8, "N:" + id);
-                box.Elevation = s.LooseRes[id].Level;
+                Put(Dot(q.X, q.Y, 0), ln, 8, "N:" + id);
                 bool lt2 = s.LooseRes[id].Tank;
                 if (lt2) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, q, r); }
                 Fill(box, lt2 ? 'K' : 'R', q, 0, 0, 8, "N:" + id);
