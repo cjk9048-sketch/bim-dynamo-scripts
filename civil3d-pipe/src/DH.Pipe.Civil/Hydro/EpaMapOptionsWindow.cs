@@ -8,7 +8,7 @@ namespace DH.Pipe.Civil;
 /// <summary>
 /// ★[JACK 1203 «옵션에서 노드 크기 줄이고 키우고 노드 값 띄우는 것 — 구현이 하나도 안 되어 있어»]
 /// EPANET 의 Map Options 창(View › Options · 모형 빈 곳의 오른쪽 단추 › Options) — 왼쪽에 쪽 이름, 오른쪽에 그 쪽의 값.
-/// 쪽 차례 · 이름 · 처음 값은 EPANET 과 같다. 여기서 안 쓰는 쪽(Labels · Symbols · Background)은 까닭만 적는다.
+/// 쪽 차례 · 이름 · 처음 값은 EPANET 과 같다. 바탕색(Background)은 캐드의 화면 색을 따르므로 쪽을 두지 않는다.
 /// </summary>
 internal sealed class EpaMapOptionsWindow : Window
 {
@@ -40,14 +40,16 @@ internal sealed class EpaMapOptionsWindow : Window
         // Nodes
         var nodes = new StackPanel();
         nodes.Children.Add(Row("Node Size", Spin(nodeSize, 1, 9, v => nodeSize = v)));
-        nodes.Children.Add(Note("절점 기호의 크기(1 ~ 9 · 처음 값 3). 확대 · 축소해도 화면에서 같은 크기."));
         _pages["Nodes"] = nodes;
         // Links
         var links = new StackPanel();
         links.Children.Add(Row("Link Size", Spin(linkSize, 1, 9, v => linkSize = v)));
-        links.Children.Add(Note("관 선의 굵기(1 ~ 9 · 처음 값 1 = 가는 선)."));
         _pages["Links"] = links;
-        _pages["Labels"] = Note("Labels — 글 표식(Label 객체)은 3단계에서. 그전에는 캐드의 글자를 쓰면 됨.");
+        // ★[JACK 1203 «라벨이랑 심볼이랑 3단계 어쩌고 나오면서 설정할 수가 없어»] Labels · Symbols 쪽을 실제 설정으로
+        bool showLabels = o.ShowLabels, symT = o.SymTanks, symP = o.SymPumps, symV = o.SymValves;
+        var labels = new StackPanel();
+        labels.Children.Add(Check("Display Labels", showLabels, v => showLabels = v));
+        _pages["Labels"] = labels;
         // Notation
         var nota = new StackPanel();
         nota.Children.Add(Check("Display Node IDs", nIds, v => nIds = v));
@@ -55,9 +57,12 @@ internal sealed class EpaMapOptionsWindow : Window
         nota.Children.Add(Check("Display Link IDs", lIds, v => lIds = v));
         nota.Children.Add(Check("Display Link Values", lVals, v => lVals = v));
         nota.Children.Add(Row("Font Size", Spin(font, 4, 20, v => font = v)));
-        nota.Children.Add(Note("값은 Browser › Map 탭에서 고른 보기(Pressure · Flow …)의 값. «No View»면 값은 안 뜸."));
         _pages["Notation"] = nota;
-        _pages["Symbols"] = Note("Symbols — 탱크 · 펌프 · 밸브 기호는 3단계에서(그 객체가 들어올 때).");
+        var syms = new StackPanel();
+        syms.Children.Add(Check("Display Tanks", symT, v => symT = v));
+        syms.Children.Add(Check("Display Pumps", symP, v => symP = v));
+        syms.Children.Add(Check("Display Valves", symV, v => symV = v));
+        _pages["Symbols"] = syms;
         // Flow Arrows
         var arr = new StackPanel();
         var style = new ComboBox { Width = 110, Height = 24 };
@@ -66,9 +71,7 @@ internal sealed class EpaMapOptionsWindow : Window
         style.SelectionChanged += (_, _) => arrows = style.SelectedItem as string ?? "None";
         arr.Children.Add(Row("Arrow Style", style));
         arr.Children.Add(Row("Arrow Size", Spin(arrowSize, 1, 9, v => arrowSize = v)));
-        arr.Children.Add(Note("흐름 방향 화살표 — 해석(Run) 결과가 있을 때 관의 가운데에."));
         _pages["Flow Arrows"] = arr;
-        _pages["Background"] = Note("Background — 바탕색은 캐드의 화면 색을 따름.");
 
         var list = new ListBox { Width = 110, Margin = new Thickness(8, 8, 0, 8) };
         foreach (string k in _pages.Keys) list.Items.Add(k);
@@ -86,6 +89,7 @@ internal sealed class EpaMapOptionsWindow : Window
         {
             _o.NodeSize = nodeSize; _o.LinkSize = linkSize; _o.FontSize = font; _o.ArrowSize = arrowSize;
             _o.NodeIds = nIds; _o.NodeValues = nVals; _o.LinkIds = lIds; _o.LinkValues = lVals; _o.Arrows = arrows;
+            _o.ShowLabels = showLabels; _o.SymTanks = symT; _o.SymPumps = symP; _o.SymValves = symV;
             DialogResult = true;
         }, isDefault: true));
         buttons.Children.Add(B("Cancel", () => DialogResult = false, isCancel: true));

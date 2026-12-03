@@ -29,6 +29,11 @@ internal sealed class EpaMapOptions
     public bool NodeLegend { get; set; } = true;
     public bool LinkLegend { get; set; } = true;
     public bool TimeLegend { get; set; } = true;
+    /// <summary>Map Options › Labels · Symbols — 글 표식 / 탱크(배수지) · 펌프 · 밸브 기호를 보일지(처음 값 켬).</summary>
+    public bool ShowLabels { get; set; } = true;
+    public bool SymTanks { get; set; } = true;
+    public bool SymPumps { get; set; } = true;
+    public bool SymValves { get; set; } = true;
 }
 
 /// <summary>도면에 저장하는 관망해석 자료 한 벌(불러온 관 · 계량기 · 도로 · 공급 점 + 설정).</summary>

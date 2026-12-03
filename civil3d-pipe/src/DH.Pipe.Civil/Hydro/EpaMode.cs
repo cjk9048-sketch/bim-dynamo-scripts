@@ -551,7 +551,8 @@ internal static class EpaMode
                 {
                     var (sm, sa) = MidOf(p.Pts);
                     short sc = c == 256 ? (short)(hp.Kind == "Pump" ? 6 : 3) : c;
-                    if (hp.Kind == "Pump")
+                    if (hp.Kind == "Pump" ? !mo.SymPumps : !mo.SymValves) { }      // Map Options › Symbols 에서 끈 기호는 안 그린다(선은 그대로)
+                    else if (hp.Kind == "Pump")
                     {
                         // ★[JACK 1203 스샷 «펌프가 화살표로 나와 — EPANET처럼»] 펌프 = 동그란 몸 + 흐름 쪽으로 난 토출구(네모)
                         var body = Disc(sm, 1.9 * r); body.Elevation = zMid;
@@ -611,7 +612,7 @@ internal static class EpaMode
             {
                 short c = 256;
                 if (s.P.NodeView != "No View" && NodeValue(s, n, s.P.NodeView) is double v) c = ColorOf(v, nbr);
-                if (n.Kind == HydroNodeKind.Reservoir)
+                if (n.Kind == HydroNodeKind.Reservoir && mo.SymTanks)
                 {
                     var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                     box.AddVertexAt(0, new Point2d(n.X - 2.2 * r, n.Y), 0, 2.6 * r, 2.6 * r);
@@ -635,7 +636,7 @@ internal static class EpaMode
         foreach (var (id, q) in s.LooseIds)
         {
             bool isRes = s.LooseRes.ContainsKey(id);
-            if (isRes)
+            if (isRes && mo.SymTanks)
             {
                 var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                 box.AddVertexAt(0, new Point2d(q.X - 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
@@ -655,7 +656,7 @@ internal static class EpaMode
         }
         Declutter(tr, s, r, th);
         // 지도 위의 글(Labels) — 계기를 건 글은 그 절점 · 관의 지금 값이 뒤에 붙는다
-        for (int li = 0; li < s.P.Labels.Count; li++)
+        for (int li = 0; li < s.P.Labels.Count && mo.ShowLabels; li++)
         {
             var lb = s.P.Labels[li];
             string meter = "";

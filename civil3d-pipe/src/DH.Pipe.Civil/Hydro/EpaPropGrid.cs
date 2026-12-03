@@ -296,7 +296,7 @@ internal sealed class EpaPropGrid
                 return;
             case "Times":
                 Begin("Times Options");
-                K("Total Duration", "T:Duration", "0", "0 = 정상 상태 한 번(시간 모의는 3단계에서)"); K("Hydraulic Time Step", "T:HydStep", "1:00"); K("Quality Time Step", "T:QualStep", "0:05");
+                K("Total Duration", "T:Duration", "0", "0 = 정상 상태 한 번"); K("Hydraulic Time Step", "T:HydStep", "1:00"); K("Quality Time Step", "T:QualStep", "0:05");
                 K("Pattern Time Step", "T:PatStep", "1:00"); K("Pattern Start Time", "T:PatStart", "0:00"); K("Reporting Time Step", "T:RptStep", "1:00");
                 K("Report Start Time", "T:RptStart", "0:00"); K("Clock Start Time", "T:ClockStart", "12 am");
                 KC("Statistic", "T:Statistic", "None", "None", "Average", "Minimum", "Maximum", "Range");
