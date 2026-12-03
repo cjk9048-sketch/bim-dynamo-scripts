@@ -59,7 +59,7 @@ internal sealed class EpaBrowser : UserControl
     }
     private string _sel = "";      // 고른 객체의 표식(«N:12» · «L:P3» · «O:Hydraulics»)
 
-    private static readonly string[] Kinds = { "Junctions", "Reservoirs", "Tanks", "Pipes", "Pumps", "Valves", "Patterns", "Curves", "Controls", "Options" };
+    private static readonly string[] Kinds = { "Junctions", "Reservoirs", "Tanks", "Pipes", "Pumps", "Valves", "Labels", "Patterns", "Curves", "Controls", "Options" };
     internal static readonly string[] NodeViews = { "No View", "Elevation", "Base Demand", "Initial Quality", "Demand", "Head", "Pressure", "Quality" };
     internal static readonly string[] LinkViews = { "No View", "Length", "Diameter", "Roughness", "Bulk Coeff.", "Wall Coeff.", "Flow", "Velocity", "Unit Headloss", "Friction Factor", "Reaction Rate", "Quality" };
 
@@ -95,6 +95,11 @@ internal sealed class EpaBrowser : UserControl
                 return;
             }
             if (_sel.StartsWith("K:", StringComparison.Ordinal)) return;
+            if (_sel.StartsWith("B:", StringComparison.Ordinal))
+            {
+                if (EpaMode.Current is { } ls && int.TryParse(_sel[2..], out int li) && li >= 0 && li < ls.P.Labels.Count) { ls.P.Labels.RemoveAt(li); ls.SaveDirty = true; ls.DrawDirty = true; _sel = ""; Reload(); }
+                return;
+            }
             if (_sel.StartsWith("C:", StringComparison.Ordinal))
             {
                 if (EpaMode.Current is { } cs) { cs.P.Curves.RemoveAll(c => "C:" + c.Id == _sel); cs.SaveDirty = true; _sel = ""; Reload(); }
@@ -191,6 +196,9 @@ internal sealed class EpaBrowser : UserControl
                 case "Valves":
                     foreach (var p in s.Built.Net.Pipes.Where(p => p.Kind == "Valve").OrderBy(p => Order(p.Id))) Item(p.Id, "L:" + p.Id);
                     break;
+                case "Labels":
+                    for (int li = 0; li < s.P.Labels.Count; li++) Item(s.P.Labels[li].Text, "B:" + li.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    break;
                 case "Patterns":
                     foreach (var pt in s.P.Patterns) Item(pt.Id, "A:" + pt.Id);
                     break;
@@ -230,6 +238,7 @@ internal sealed class EpaBrowser : UserControl
         string kind = s.Built.Net.Pipes.FirstOrDefault(q => "L:" + q.Id == tag)?.Kind switch { "Pump" => "Pumps", "Valve" => "Valves", _ => "Pipes" };
         if (tag.StartsWith("C:", StringComparison.Ordinal)) kind = "Curves";
         if (tag.StartsWith("A:", StringComparison.Ordinal)) kind = "Patterns";
+        if (tag.StartsWith("B:", StringComparison.Ordinal)) kind = "Labels";
         if (tag.StartsWith("K:", StringComparison.Ordinal)) kind = "Controls";
         if (tag.StartsWith("O:", StringComparison.Ordinal)) kind = "Options";
         else if (tag.StartsWith("N:", StringComparison.Ordinal)) {
@@ -315,7 +324,7 @@ internal sealed class EpaBrowser : UserControl
         if (kind == "Curves") { EpaCurveWindow.Edit(null); Reload(); return; }
         if (kind == "Patterns") { EpaPatternWindow.Edit(null); Reload(); return; }
         if (kind == "Controls") { Open(); return; }
-        string k = kind switch { "Junctions" => "J", "Reservoirs" => "R", "Tanks" => "T", "Pipes" => "P", "Pumps" => "U", "Valves" => "V", _ => "" };
+        string k = kind switch { "Junctions" => "J", "Reservoirs" => "R", "Tanks" => "T", "Labels" => "L", "Pipes" => "P", "Pumps" => "U", "Valves" => "V", _ => "" };
         if (k.Length > 0) EpaMode.Send("DHEPAADD", new() { ["kind"] = k });
     }
 }

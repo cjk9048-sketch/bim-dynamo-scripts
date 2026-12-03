@@ -106,7 +106,22 @@ internal sealed class EpaPropGrid
         if (_sel.StartsWith("O:", StringComparison.Ordinal)) OptionProps(s, id);
         else if (_sel.StartsWith("N:", StringComparison.Ordinal)) NodeProps(s, id);
         else if (_sel.StartsWith("L:", StringComparison.Ordinal)) LinkProps(s, id);
+        else if (_sel.StartsWith("B:", StringComparison.Ordinal) && int.TryParse(id, out int li) && li >= 0 && li < s.P.Labels.Count) LabelProps(s, s.P.Labels[li]);
         else Begin("");
+    }
+
+    /// <summary>EPANET 의 Label 속성 — Text · 자리 · Anchor Node · Meter Type · Meter ID · Font(크기).</summary>
+    private void LabelProps(EpaMode.State s, EpaLabel lb)
+    {
+        void Changed() { s.SaveDirty = true; s.DrawDirty = true; }
+        Begin("Label");
+        Text("Text", lb.Text, v => { lb.Text = v; Changed(); EpaMode.ReloadBrowser(); });
+        Text("X-Coordinate", F(lb.X, "0.000"), v => { if (Num(v) is double x) { lb.X = x; Changed(); } });
+        Text("Y-Coordinate", F(lb.Y, "0.000"), v => { if (Num(v) is double y) { lb.Y = y; Changed(); } });
+        Text("Anchor Node", lb.Anchor, v => { lb.Anchor = v; Changed(); });
+        Choice("Meter Type", lb.MeterType, new[] { "None", "Node", "Link" }, v => { lb.MeterType = v; Changed(); });
+        Text("Meter ID", lb.MeterId, v => { lb.MeterId = v; Changed(); }, "값을 붙일 절점 · 관의 이름(Browser › Map 에서 고른 보기의 값)");
+        Text("Font", lb.FontSize.ToString(CultureInfo.InvariantCulture), v => { lb.FontSize = (int)Math.Clamp(Num(v) ?? 10, 4, 40); Changed(); }, "글 크기(4 ~ 40)");
     }
 
     private void NodeProps(EpaMode.State s, string id)

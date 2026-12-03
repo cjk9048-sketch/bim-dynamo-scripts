@@ -28,6 +28,7 @@ internal sealed class EpaMapOptions
     /// <summary>모형 위의 범례 창(EPANET 의 Node Legend · Link Legend) — 처음 값 켬.</summary>
     public bool NodeLegend { get; set; } = true;
     public bool LinkLegend { get; set; } = true;
+    public bool TimeLegend { get; set; } = true;
 }
 
 /// <summary>도면에 저장하는 관망해석 자료 한 벌(불러온 관 · 계량기 · 도로 · 공급 점 + 설정).</summary>
@@ -55,6 +56,9 @@ internal sealed class HydroProject
     public HydroNames Names { get; set; } = new();
     /// <summary>EPANET 의 Defaults(새 객체의 처음 값) · Project Summary 의 제목 · 메모.</summary>
     public EpaDefaults Defaults { get; set; } = new();
+    /// <summary>지도 위의 글(Labels) · Preferences.</summary>
+    public List<EpaLabel> Labels { get; set; } = new();
+    public EpaPrefs Prefs { get; set; } = new();
     /// <summary>측정값 파일(값 종류 → 파일 자리) — EPANET 의 Calibration Data.</summary>
     public Dictionary<string, string> Calib { get; set; } = new();
     public string Title { get; set; } = "";

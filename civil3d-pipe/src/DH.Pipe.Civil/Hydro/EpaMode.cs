@@ -62,6 +62,8 @@ internal static class EpaMode
         /// <summary>모형에서 끌어 옮긴 절점(이름표 → 새 자리) · 관을 끌었다(되돌려 그릴 것) · 객체 → 이름표.</summary>
         public Dictionary<string, P2> Moved = new();
         public bool Reverted;
+        /// <summary>사용자가 그립으로 고친 관(이름표) — 가운데 꺾인 점을 고친 것이면 받아들인다(EPANET 의 Vertices).</summary>
+        public HashSet<string> LinkTouched = new();
         /// <summary>우리가 그리는 중(이때의 객체 변화는 사용자가 끈 것이 아니다).</summary>
         public bool Drawing;
         public Dictionary<ObjectId, string> TagOf = new();
@@ -159,7 +161,7 @@ internal static class EpaMode
                 }
                 else if (tag.StartsWith("L:", StringComparison.Ordinal) && e.DBObject is Polyline3d)
                 {
-                    if (s.Cmd.Length > 0 && !s.Cmd.StartsWith("DHEPA", StringComparison.OrdinalIgnoreCase)) s.Reverted = true;
+                    if (s.Cmd.Length > 0 && !s.Cmd.StartsWith("DHEPA", StringComparison.OrdinalIgnoreCase)) { s.Reverted = true; s.LinkTouched.Add(tag); }
                 }
                 else if (tag.StartsWith("L:", StringComparison.Ordinal) && e.DBObject is Autodesk.AutoCAD.DatabaseServices.Polyline lp)
                 {
@@ -203,7 +205,7 @@ internal static class EpaMode
             PipeStore.SetText(doc.Database, PdKey, "");
         }
         catch { }
-        if (!PipeLog.Headless) { EpaProps.Close(); EpaLegend.CloseAll(); }
+        if (!PipeLog.Headless) { EpaProps.Close(); EpaLegend.CloseAll(); EpaMore.CloseAll(); }
         Sweep(doc.Database);
         if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
         if (!PipeLog.Headless) ShowUi(false);
@@ -359,7 +361,7 @@ internal static class EpaMode
         s.TagOf.Clear();
         foreach (var (tag, id) in s.Ent) s.TagOf[id] = tag;
         foreach (var (id, tag) in s.DecoOf) s.TagOf[id] = tag;
-        s.Moved.Clear(); s.Reverted = false;
+        s.Moved.Clear(); s.Reverted = false; s.LinkTouched.Clear();
     }
 
     private static void DrawCore(Document doc, State s, Database db, System.Diagnostics.Stopwatch swDraw)
@@ -470,7 +472,7 @@ internal static class EpaMode
                 {
                     var (mid, ang) = MidOf(p.Pts);
                     if (mo.LinkIds) Label(hp.Id, mid, 0, 0.5);
-                    if (mo.LinkValues && lv is double lvv) Label(lvv.ToString("0.00", CultureInfo.InvariantCulture), mid, 0, -1.4);
+                    if (mo.LinkValues && lv is double lvv) Label(lvv.ToString("F" + Math.Clamp(s.P.Prefs.LinkDecimals, 0, 6), CultureInfo.InvariantCulture), mid, 0, -1.4);
                     if (mo.Arrows != "None" && s.Res != null && s.Res.Ok && s.Res.Pipes.TryGetValue(hp.Id, out var fo) && Math.Abs(fo.Flow) > 1e-9)
                     {
                         double dir = fo.Flow < 0 ? ang + Math.PI : ang;
@@ -524,7 +526,7 @@ internal static class EpaMode
                 }
                 s.NodeAt["N:" + n.Id] = (new P2(n.X, n.Y), n.Kind == HydroNodeKind.Reservoir);
                 if (mo.NodeIds) Label(n.Id, new P2(n.X, n.Y), 1.5, 0.4);
-                if (mo.NodeValues && s.P.NodeView != "No View" && NodeValue(s, n, s.P.NodeView) is double nv) Label(nv.ToString("0.00", CultureInfo.InvariantCulture), new P2(n.X, n.Y), 1.5, -1.3);
+                if (mo.NodeValues && s.P.NodeView != "No View" && NodeValue(s, n, s.P.NodeView) is double nv) Label(nv.ToString("F" + Math.Clamp(s.P.Prefs.NodeDecimals, 0, 6), CultureInfo.InvariantCulture), new P2(n.X, n.Y), 1.5, -1.3);
             }
         foreach (var (id, q) in s.LooseIds)
         {
@@ -546,6 +548,16 @@ internal static class EpaMode
                 Extra(Disc(q, r), 'D', q, 0, 0, 8, "N:" + id);
             }
             s.NodeAt["N:" + id] = (q, isRes);
+        }
+        // 지도 위의 글(Labels) — 계기를 건 글은 그 절점 · 관의 지금 값이 뒤에 붙는다
+        for (int li = 0; li < s.P.Labels.Count; li++)
+        {
+            var lb = s.P.Labels[li];
+            string meter = "";
+            if (lb.MeterType == "Node" && net?.Node(lb.MeterId) is { } mn && s.P.NodeView != "No View" && NodeValue(s, mn, s.P.NodeView) is double mv) meter = "  " + mv.ToString("F" + Math.Clamp(s.P.Prefs.NodeDecimals, 0, 6), CultureInfo.InvariantCulture);
+            else if (lb.MeterType == "Link" && net?.Pipes.FirstOrDefault(q => q.Id == lb.MeterId) is { } ml && s.P.LinkView != "No View" && LinkValue(s, ml, s.P.LinkView) is double lv2) meter = "  " + lv2.ToString("F" + Math.Clamp(s.P.Prefs.LinkDecimals, 0, 6), CultureInfo.InvariantCulture);
+            var lt3 = new DBText { TextString = lb.Text + meter, Height = Math.Max(1e-6, basis * 0.0013 * Math.Clamp(lb.FontSize, 4, 40)), Position = new Point3d(lb.X, lb.Y, 0) };
+            Extra(lt3, 'M', new P2(lb.X, lb.Y), lb.FontSize, 0, 7, "B:" + li.ToString(CultureInfo.InvariantCulture));
         }
         CivilUtil.MakeGroup(db, tr, Group, ids, "DH 관로 — EPANET 모드");
         // 객체 자료(OD) 표 «EPANET» — 객체마다 지금 값을 적는다(기존 OD 는 그대로)
@@ -688,6 +700,7 @@ internal static class EpaMode
                 if (kind == 'T' && obj is DBText t) ShapeText(t, at, a, b, r, th);
                 else if (kind == 'A' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline ap) ShapeArrow(ap, at, a, ah);
                 else if (kind == 'L' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline lp) lp.ConstantWidth = lw;
+                else if (kind == 'M' && obj is DBText mt) mt.Height = Math.Max(1e-6, view * 0.0013 * Math.Clamp(a, 4, 40));
                 else if (kind == 'D' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline dp2 && dp2.NumberOfVertices == 2) ShapeDisc(dp2, at, r);
                 else if (kind == 'R' && obj is Autodesk.AutoCAD.DatabaseServices.Polyline rp && rp.NumberOfVertices == 2)
                 {
@@ -918,31 +931,31 @@ internal static class EpaMode
             ("Save As...", C("DHEPASAVE", new() { ["as"] = "1" })),
             (null, null),
             ("Import  Map...", Soon("Import Map — 배경 · 지도는 도면이 대신함")),
-            ("Import  Scenario...", Soon("Import Scenario — 시나리오(수요 · 수질 · 조도 묶음)는 5단계에서")),
+            ("Import  Scenario...", new Act(EpaMore.ImportScenario)),
             ("Import  Network...", C("DHEPAOPEN", new() { ["inp"] = "1" })),
             ("Import  SHP · 도면  (자료 준비 창)", C("DHEPAPREP")),
-            ("Export  Map...", Soon("Export Map — 도면이 곧 지도(캐드의 내보내기 · 플롯)")),
-            ("Export  Scenario...", Soon("Export Scenario — 시나리오는 5단계에서")),
+            ("Export  Map...", new Act(EpaMore.ExportMap)),
+            ("Export  Scenario...", new Act(EpaMore.ExportScenario)),
             ("Export  Network...", C("DHEPAINP")),
             (null, null),
             ("Page Setup...", new Raw("\u0003\u0003_.PAGESETUP ")),
             ("Print Preview", new Raw("\u0003\u0003_.PREVIEW ")),
             ("Print", new Raw("\u0003\u0003_.PLOT ")),
             (null, null),
-            ("Preferences...", Soon("Preferences — 4단계에서(글씨 크기 · 소수 자리)")),
+            ("Preferences...", new Act(EpaMore.Preferences)),
             (null, null),
             ("Exit  (EPANET 모드 끄기)", C("DHEPANET"))));
         rows.Items.Add(Menu("Edit",
             ("Copy To...", new Raw("_.COPYCLIP ")),
             (null, null),
             ("Select Object", new Raw("\u0003\u0003")),
-            ("Select Vertex", Soon("Select Vertex — 3단계에서")),
+            ("Select Vertex", Soon("Select Vertex — 관을 고른 뒤 캐드의 그립으로 꺾인 점을 옮기거나 더하고 빼면 그대로 반영됨(양 끝은 절점으로만 옮김)")),
             ("Select Region", new Raw("\u0003\u0003")),
             ("Select All", new Raw("\u0003\u0003_.AI_SELALL ")),
             (null, null),
             ("Group Edit...", new Act(EpaDialogs.GroupEdit))));
         rows.Items.Add(Menu("View",
-            ("Dimensions...", Soon("Dimensions — 지도 치수는 도면 좌표가 대신함")),
+            ("Dimensions...", new Act(EpaMore.Dimensions)),
             ("Backdrop", Soon("Backdrop — 배경은 도면이 대신함(위성지도는 DH 관로의 배경)")),
             (null, null),
             ("Pan", new Raw("'_.PAN ")),
@@ -972,7 +985,7 @@ internal static class EpaMode
             ("Status", C("DHEPAINFO", new() { ["what"] = "status" })),
             ("Energy", new Act(EpaReports.Energy)),
             ("Calibration", new Act(EpaExtras.CalibrationReport)),
-            ("Reaction", Soon("Reaction Report — 5단계에서")),
+            ("Reaction", new Act(EpaMore.Reaction)),
             ("Full...", new Act(EpaReports.Full)),
             (null, null),
             ("Graph...", new Act(EpaReports.Graph)),
@@ -1008,7 +1021,7 @@ internal static class EpaMode
             Tool("std_11", "Options", "Options — 브라우저의 Options › Hydraulics", C("DHEPAOPT")),
             Sep(),
             Tool("map_00", "Select Object", "객체 고르기 — 캐드의 고르기(돌던 명령을 끝냄)", new Raw("\u0003\u0003")),
-            Tool("map_01", "Select Vertex", "꺾인 점 고르기", Soon("Select Vertex — 3단계에서")),
+            Tool("map_01", "Select Vertex", "꺾인 점 고치기 — 관을 고른 뒤 캐드의 그립으로 꺾인 점을 옮기거나 더하고 뺌", Soon("Select Vertex — 관을 고른 뒤 캐드의 그립으로 꺾인 점을 옮기거나 더하고 빼면 그대로 반영됨(양 끝은 절점으로만 옮김)")),
             Tool("map_02", "Select Region", "영역 고르기 — 캐드의 창 고르기(빈 곳에서 끌기)", new Raw("\u0003\u0003")),
             Tool("map_03", "Pan", "Pan — 화면 옮기기", new Raw("'_.PAN ")),
             Tool("map_04", "Zoom In", "Zoom In — 확대", new Raw("'_.ZOOM 2X ")),
@@ -1021,7 +1034,7 @@ internal static class EpaMode
             Tool("map_10", "Add Pipe", "관을 그림 — 시작 절점 · 꺾인 점들 · 끝 절점(Enter 로 끝)", C("DHEPAADD", new() { ["kind"] = "P" })),
             Tool("map_11", "Add Pump", "펌프를 넣음 — 관 위를 찍으면 그 자리에서 관이 나뉘고 펌프가 들어감(관 길이는 그대로)", C("DHEPAADD", new() { ["kind"] = "U" })),
             Tool("map_12", "Add Valve", "밸브를 넣음 — 관 위를 찍으면 그 자리에서 관이 나뉘고 밸브가 들어감(관 길이는 그대로)", C("DHEPAADD", new() { ["kind"] = "V" })),
-            Tool("map_13", "Add Label", "라벨", Soon("Add Label — 3단계에서")),
+            Tool("map_13", "Add Label", "글(Label)을 넣음 — 자리를 찍고 글을 침. 계기(Meter)를 걸면 그 절점 · 관의 값이 붙음", C("DHEPAADD", new() { ["kind"] = "L" })),
         }) rows.Items.Add(it);
         Panel("EPANET", rows);
         // 우리가 더한 것 — EPANET 부분과 섞지 않고 따로
@@ -1188,7 +1201,7 @@ internal static class EpaMode
         if (s?.Res?.Out == null || !s.Res.Ok || period == s.Res.Period) return;
         s.Res.Show(period);
         s.DrawDirty = true;
-        if (!PipeLog.Headless) { _browser?.FillTime(); EpaProps.Refresh(); }
+        if (!PipeLog.Headless) { _browser?.FillTime(); EpaProps.Refresh(); EpaMore.RefreshTime(); }
     }
 
     /// <summary>모형에서 그 객체 하나만 고른다(화면은 안 옮김) — 겹친 객체 사이에서 캐드의 «선택» 목록이 뜨지 않게 우리가 골라 준다.</summary>
@@ -1206,7 +1219,7 @@ internal static class EpaMode
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체 고르기 — " + ex.Message); }
     }
 
-    internal static void ReloadBrowser() { if (!PipeLog.Headless) { _browser?.Reload(); EpaProps.Refresh(); EpaLegend.Refresh(); } }
+    internal static void ReloadBrowser() { if (!PipeLog.Headless) { _browser?.Reload(); EpaProps.Refresh(); EpaLegend.Refresh(); EpaMore.RefreshTime(); } }
     internal static void ShowOptions() { _browser?.SelectTag("O:Hydraulics"); EpaProps.Show("O:Hydraulics"); }
     internal static void SelectInBrowser(string tag) { EpaProps.Selected = tag; if (!PipeLog.Headless) _browser?.SelectTag(tag); }
 

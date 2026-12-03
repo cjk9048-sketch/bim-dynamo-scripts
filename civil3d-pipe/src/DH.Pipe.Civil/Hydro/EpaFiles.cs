@@ -21,6 +21,7 @@ internal static class EpaFiles
         var f = EpaNetBridge.FromNet(s.Built!.Net, id => verts.TryGetValue(id, out var v) ? v : null, s.P.Edits, s.P.Title.Length > 0 ? s.P.Title : title);
         f.Notes = s.P.Notes.Replace("\r", "").Split('\n').Where(l => l.Length > 0).ToList();
         f.IdIncrement = s.P.Names.Increment;
+        foreach (var lb in s.P.Labels) f.Labels.Add(new EpaNetFile.Label { Text = lb.Text, X = lb.X, Y = lb.Y, Anchor = lb.Anchor, FontSize = lb.FontSize, MeterType = lb.MeterType == "Node" ? 1 : lb.MeterType == "Link" ? 2 : 0, MeterId = lb.MeterId });
         for (int i = 0; i < 6 && i < s.P.Names.Prefix.Length; i++) f.IdPrefix[i] = s.P.Names.Prefix[i] ?? "";
         var m = s.P.Map;
         f.MapFlags[0] = m.NodeIds; f.MapFlags[1] = m.NodeValues; f.MapFlags[4] = m.LinkIds; f.MapFlags[5] = m.LinkValues;
@@ -44,7 +45,7 @@ internal static class EpaFiles
     {
         s.P.Pipes.Clear(); s.P.Meters.Clear(); s.P.Roads.Clear(); s.P.Sources.Clear(); s.P.Loose.Clear(); s.P.Layers.Clear(); s.P.Curves.Clear();
         s.P.Edits = new HydroEdits(); s.P.Book = new NodeBook(); s.P.NextUid = 1; s.P.NetPath = "";
-        s.P.Patterns.Clear(); s.P.Controls = ""; s.P.Rules = ""; s.P.Title = ""; s.P.Notes = "";
+        s.P.Patterns.Clear(); s.P.Controls = ""; s.P.Rules = ""; s.P.Title = ""; s.P.Notes = ""; s.P.Labels.Clear();
         s.P.Names = new HydroNames { Epanet = true };      // 새 관망 = EPANET 의 이름 규칙
         s.P.IncludeRoutes = false;
     }
@@ -71,6 +72,7 @@ internal static class EpaFiles
         s.P.Pipes.AddRange(im.Pipes); s.P.Sources.AddRange(im.Sources); s.P.Loose.AddRange(im.Loose); s.P.Curves.AddRange(im.Curves);
         s.P.Hydro = im.Options;
         s.P.Patterns.AddRange(im.Patterns); s.P.Controls = im.Controls; s.P.Rules = im.Rules;
+        foreach (var lb in f.Labels) s.P.Labels.Add(new EpaLabel { Text = lb.Text, X = lb.X, Y = lb.Y, Anchor = lb.Anchor, FontSize = Math.Clamp(lb.FontSize, 4, 40), MeterType = lb.MeterType == 1 ? "Node" : lb.MeterType == 2 ? "Link" : "None", MeterId = lb.MeterId });
         s.P.Title = f.Title.Trim(); s.P.Notes = string.Join("\n", f.Notes);
         if (net)
         {

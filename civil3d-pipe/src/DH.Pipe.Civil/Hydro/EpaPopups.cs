@@ -235,7 +235,7 @@ internal static class EpaInput
             {
                 ((s.P.Map.NodeLegend ? "✓ " : "    ") + "Node Legend", () => EpaLegend.Toggle(true)),
                 ((s.P.Map.LinkLegend ? "✓ " : "    ") + "Link Legend", () => EpaLegend.Toggle(false)),
-                ("Time Legend", Soon("Time Legend — 시간 모의는 3단계")),
+                ((s.P.Map.TimeLegend ? "✓ " : "    ") + "Time Legend", EpaMore.ToggleTime),
                 ("Backdrop", Soon("Backdrop — 배경은 도면이 대신함")),
                 (null, null),
                 ("Options...", EpaMapOptionsWindow.ShowIt),
@@ -251,7 +251,7 @@ internal static class EpaInput
             ("Delete", () => EpaMode.Send("DHEPADEL", new() { ["tag"] = tag })),
             ("Reverse", link ? () => EpaMode.Send("DHEPAREVERSE", new() { ["tag"] = tag }) : null),
             (null, null),
-            ("Vertices", link ? Soon("Vertices — 굽은 점은 캐드의 그립으로 고친 뒤 [다시 읽기](3단계에서 EPANET 식으로)") : null),
+            ("Vertices", link ? Soon("Vertices — 관을 고른 뒤 캐드의 그립으로 꺾인 점을 옮기거나 더하고 빼면 그대로 반영됨(양 끝은 절점으로만 옮김)") : null),
             ("Properties", () => EpaProps.Show(tag)),
         });
     }

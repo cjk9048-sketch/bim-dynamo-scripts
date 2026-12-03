@@ -244,6 +244,20 @@ public sealed partial class PipeCommands
             }
             if (n > 0) Say(tank ? "Tank 의 바닥 표고 · 수위 · 지름을 속성 창에서 확인할 것(처음 값: 수위 10 · 지름 50)" : "Reservoir 의 *Total Head 를 속성 창에서 넣을 것(처음 값 0)");
         }
+        else if (kind == "L")
+        {
+            // EPANET 의 Add Label — 자리를 찍고 글을 친다
+            while (Pick("Label 자리 <Enter = 끝>: ") is P2 at)
+            {
+                var tr2 = ed.GetString(new PromptStringOptions("\nLabel 글: ") { AllowSpaces = true });
+                if (tr2.Status != PromptStatus.OK || tr2.StringResult.Trim().Length == 0) break;
+                s.P.Labels.Add(new EpaLabel { Text = tr2.StringResult.Trim(), X = at.X, Y = at.Y });
+                n++;
+                EpaMode.Draw(doc, s);
+            }
+            if (n > 0) { HydroOps.Save(doc.Database, s.P); Say($"Label {n}개 넣음"); EpaMode.ReloadBrowser(); }
+            return;
+        }
         else if (kind is "V" or "U")
         {
             // ★[JACK 1203 «밸브나 펌프 버튼을 눌러서 관로 위에 추가하면 자동으로 관이 앞뒤로 잘리면서 추가 · 이 길이 때문에 원래 관 길이가 공제되면 안 돼»]
@@ -487,9 +501,34 @@ public sealed partial class PipeCommands
     {
         if (Epa(doc) is not { } s) return;
         var moves = s.Moved.ToList();
-        s.Moved.Clear(); s.Reverted = false;
+        var touched = s.LinkTouched.ToList();
+        s.Moved.Clear(); s.Reverted = false; s.LinkTouched.Clear();
         double tol = Math.Max(s.P.Options.Tol, 0.02);
-        int done = 0, skipped = 0;
+        int done = 0, skipped = 0, bent = 0;
+        // 꺾인 점(EPANET 의 Vertices): 그립으로 관의 가운데 점을 옮기거나 더하고 뺀 것 — 양 끝이 그대로면 받아들인다(끝은 절점으로만 옮긴다)
+        if (touched.Count > 0)
+        {
+            using var trV = doc.Database.TransactionManager.StartTransaction();
+            foreach (string tag in touched)
+            {
+                if (!s.Ent.TryGetValue(tag, out var lid) || lid.IsNull || lid.IsErased || trV.GetObject(lid, OpenMode.ForRead) is not Polyline3d p3) continue;
+                var old = s.LinkAt.FirstOrDefault(q => q.Tag == tag).Pts;
+                if (old == null || old.Count < 2) continue;
+                var np = new List<P2>();
+                foreach (ObjectId vid in p3) { var v = ((PolylineVertex3d)trV.GetObject(vid, OpenMode.ForRead)).Position; np.Add(new P2(v.X, v.Y)); }
+                for (int k = np.Count - 1; k > 0; k--) if (RawPipe.DistPublic(np[k], np[k - 1]) < 1e-6) np.RemoveAt(k);
+                if (np.Count < 2 || RawPipe.DistPublic(np[0], old[0]) > tol || RawPipe.DistPublic(np[^1], old[^1]) > tol) continue;
+                var raw = s.P.RawOf(tag[2..]);
+                // 저장된 관 하나가 통째로 이 관일 때만(나뉜 토막 · 신설 노선은 여기서 못 고친다)
+                if (raw == null || raw.Pts.Count < 2 || RawPipe.DistPublic(raw.Pts[0], old[0]) > tol || RawPipe.DistPublic(raw.Pts[^1], old[^1]) > tol) continue;
+                double geo = raw.Length;
+                np[0] = raw.Pts[0]; np[^1] = raw.Pts[^1];
+                raw.Pts = np;
+                if (raw.Kind.Length == 0 && raw.Len is double l) raw.Len = Math.Max(0.01, raw.Length + (l - geo));
+                bent++;
+            }
+            trV.Commit();
+        }
         foreach (var (tag, to) in moves)
         {
             if (!s.NodeAt.TryGetValue(tag, out var na)) continue;
@@ -525,6 +564,7 @@ public sealed partial class PipeCommands
         }
         HydroOps.Save(doc.Database, s.P);
         EpaAgain(doc, s);
+        if (bent > 0) Say($"관 {bent}개의 꺾인 점 고침 — 길이 다시 계산");
         if (done > 0 || skipped > 0) Say((done > 0 ? $"절점 {done}개 옮김 — 붙은 관의 길이 · GL 다시 계산" : "") + (skipped > 0 ? $"{(done > 0 ? " · " : "")}신설 노선의 절점 {skipped}개는 노선에서 옮길 것(되돌림)" : ""));
     });
 
@@ -674,6 +714,9 @@ public sealed partial class PipeCommands
             }
             tr.Commit();
         }
+        // Preferences › Confirm Deletions
+        if (s.P.Prefs.ConfirmDelete && !PipeLog.Headless && Arg("yes") != "1" && tags.Count > 0
+            && System.Windows.MessageBox.Show(tags.Distinct().Count() == 1 ? "Delete selected object?" : $"Delete {tags.Distinct().Count()} selected objects?", "Confirm", System.Windows.MessageBoxButton.YesNo) != System.Windows.MessageBoxResult.Yes) return;
         int done = 0;
         var notes = new List<string>();
         foreach (string tag in tags.Distinct())
