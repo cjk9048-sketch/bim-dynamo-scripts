@@ -55,6 +55,9 @@ internal static class EpaMode
         /// <summary>객체 자료(OD)에 적어 둔 값(이름표 → 칸 값) · 팝업에서 고쳐 OD 를 다시 적어야 할 객체.</summary>
         public Dictionary<string, string[]> OdWritten = new();
         public HashSet<string> OdTouch = new();
+        /// <summary>모드 중에 캐드의 선 · 폴리선 명령으로 새로 그린 객체(명령이 끝나면 관으로 받는다) · 지금 도는 명령.</summary>
+        public List<ObjectId> NewEnts = new();
+        public string Cmd = "";
         /// <summary>화면 배율을 따라 크기를 다시 맞출 것들(글 · 화살표 · 굵은 관) — (객체 · 종류 T/A/L · 기준 자리 · 값 둘).</summary>
         public List<(ObjectId Id, char Kind, P2 At, double A, double B)> Scaled = new();
         public double NodeR, DrawnView;
@@ -76,6 +79,7 @@ internal static class EpaMode
         Hook();
         var s = new State { P = HydroOps.Load(doc.Database) };
         _on[doc] = s;
+        Watch(doc, true);
         _checked.Add(doc);
         PipeStore.SetText(doc.Database, FlagKey, "1");
         Rebuild(doc, s);
@@ -85,8 +89,59 @@ internal static class EpaMode
         PipeLog.Line($"[EPANET] 모드 켬 — 절점 {s.Built?.Net.Nodes.Count ?? 0} · 관 {s.Built?.Net.Pipes.Count ?? 0}");
     }
 
+    // ───────────────────────────────────────────────────────── 캐드로 그린 선 받기
+    private static readonly HashSet<string> DrawCmds = new(StringComparer.OrdinalIgnoreCase) { "PLINE", "LINE" };
+    private static readonly HashSet<Document> _drawWatched = new();
+
+    private static void Watch(Document doc, bool on)
+    {
+        try
+        {
+            if (on == _drawWatched.Contains(doc)) return;
+            if (on)
+            {
+                _drawWatched.Add(doc);
+                doc.CommandWillStart += OnCmdStart; doc.CommandEnded += OnCmdEnd; doc.CommandCancelled += OnCmdEnd;
+                doc.Database.ObjectAppended += OnAppended;
+            }
+            else
+            {
+                _drawWatched.Remove(doc);
+                doc.CommandWillStart -= OnCmdStart; doc.CommandEnded -= OnCmdEnd; doc.CommandCancelled -= OnCmdEnd;
+                doc.Database.ObjectAppended -= OnAppended;
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 그린 선 지켜보기 — " + ex.Message); }
+    }
+
+    private static void OnCmdStart(object? sender, CommandEventArgs e) { if (Of(sender as Document) is { } s) s.Cmd = e.GlobalCommandName ?? ""; }
+
+    private static void OnCmdEnd(object? sender, CommandEventArgs e)
+    {
+        if (Of(sender as Document) is not { } s) return;
+        bool drew = DrawCmds.Contains(s.Cmd);
+        s.Cmd = "";
+        if (drew && s.NewEnts.Count > 0) Send("DHEPATAKE");
+    }
+
+    private static void OnAppended(object? sender, ObjectEventArgs e)
+    {
+        try
+        {
+            if (e.DBObject is not (Autodesk.AutoCAD.DatabaseServices.Polyline or Line)) return;
+            foreach (var (doc, s) in _on)
+            {
+                if (!ReferenceEquals(doc.Database, sender)) continue;
+                if (DrawCmds.Contains(s.Cmd) && e.DBObject.OwnerId == SymbolUtilityServices.GetBlockModelSpaceId(doc.Database)) s.NewEnts.Add(e.DBObject.ObjectId);
+                return;
+            }
+        }
+        catch { }
+    }
+
     internal static void Off(Document doc)
     {
+        Watch(doc, false);
         if (_on.TryGetValue(doc, out var s)) { EpaOd.Pull(doc.Database, s); HydroOps.Save(doc.Database, s.P); _on.Remove(doc); }
         PipeStore.SetText(doc.Database, FlagKey, "");
         // 점 모양을 켜기 전 값으로

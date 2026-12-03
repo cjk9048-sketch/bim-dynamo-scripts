@@ -329,6 +329,72 @@ public sealed partial class PipeCommands
             + (solved ? "" : " · 해석 결과 없음(Run 뒤에 다시 보내면 결과도 들어감)"));
     });
 
+    /// <summary>
+    /// ★[JACK 1203 «EPANET 모드에서 PL 로 그리면 기존 관과 붙으면 자동으로 그 지점에 노드가 생겨 분리되고 관로 길이도 자동 ·
+    ///   새로 그린 관로의 노드도 자동 생성되면서 GL 도 자동»] 모드 중에 캐드의 선 · 폴리선 명령으로 그린 선을 관으로 받는다.
+    /// 양 끝: 절점 곁이면 그 절점 · 기존 관 위면 그 자리에서 관을 나눔 · 빈 곳이면 새 절점. 가운데 꺾인 점이 기존 관 · 절점에 닿으면 거기서도 나눈다.
+    /// 길이 = 그린 길이 · GL = 지표면 / 서버 등고선(다시 만들 때 저절로). 그린 선은 지우고 관망 객체로 바꿔 그린다.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPATAKE", CommandFlags.Modal)]
+    public void EpaTake() => Run("EPANET 선 → 관", doc =>
+    {
+        if (Epa(doc) is not { } s) return;
+        var db = doc.Database;
+        var todo = s.NewEnts.Distinct().ToList();
+        s.NewEnts.Clear();
+        if (todo.Count == 0) return;
+        double r = 0.5;
+        try { r = Math.Max(0.2, Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")) * 0.006); } catch { }
+        double tol = Math.Max(s.P.Options.Tol, 0.05);
+        var stored = s.P.ToRaw();
+        int made = 0;
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            foreach (ObjectId id in todo)
+            {
+                if (id.IsNull || id.IsErased || tr.GetObject(id, OpenMode.ForRead) is not Entity ent) continue;
+                using (var x1 = ent.GetXDataForApplication(EpaMode.IdApp)) if (x1 != null) continue;        // 우리가 그린 관망 객체
+                using (var x2 = ent.GetXDataForApplication(EpaMode.CadApp)) if (x2 != null) continue;       // «CAD에 반영»으로 남긴 객체
+                var pts = new List<P2>();
+                if (ent is Autodesk.AutoCAD.DatabaseServices.Polyline pl) for (int k = 0; k < pl.NumberOfVertices; k++) { var q = pl.GetPoint2dAt(k); pts.Add(new P2(q.X, q.Y)); }
+                else if (ent is Line ln) { pts.Add(new P2(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new P2(ln.EndPoint.X, ln.EndPoint.Y)); }
+                // 겹친 점은 하나로
+                for (int k = pts.Count - 1; k > 0; k--) if (RawPipe.DistPublic(pts[k], pts[k - 1]) < 1e-6) pts.RemoveAt(k);
+                if (pts.Count < 2) continue;
+                pts[0] = EpaAttach(s, stored, pts[0], r);
+                pts[^1] = EpaAttach(s, stored, pts[^1], r);
+                // 가운데 꺾인 점이 기존 관 · 절점에 닿으면 그 자리에서 나눈다(기존 관도 · 새 관도)
+                var cuts = new List<int> { 0 };
+                for (int k = 1; k + 1 < pts.Count; k++)
+                {
+                    if (EpaSnapNode(s, pts[k], tol) is P2 nn) { pts[k] = nn; cuts.Add(k); continue; }
+                    var near = NetRepair.Nearest(stored, pts[k], tol);
+                    if (near.Index < 0) continue;
+                    NetRepair.SplitAt(stored, near.Index, near.Q, s.P.Options.Tol);
+                    pts[k] = near.Q; cuts.Add(k);
+                }
+                cuts.Add(pts.Count - 1);
+                s.P.TakePipes(stored);
+                for (int c = 0; c + 1 < cuts.Count; c++)
+                {
+                    var seg = pts.GetRange(cuts[c], cuts[c + 1] - cuts[c] + 1);
+                    if (seg.Count == 2 && RawPipe.DistPublic(seg[0], seg[1]) <= s.P.Options.Tol) continue;
+                    // EPANET 의 처음 값: 조도 100 · 관경은 미터계라 300 mm(EPANET 의 12 in 자리)
+                    s.P.Pipes.Add(new RawPipe { Pts = seg, DiaMm = 300, Rough = 100, Existing = true, Source = "EPA", Layer = "EPANET" });
+                    made++;
+                }
+                stored = s.P.ToRaw();
+                ent.UpgradeOpen(); ent.Erase();
+            }
+            tr.Commit();
+        }
+        s.P.TakePipes(stored);
+        if (made == 0) return;
+        HydroOps.Save(db, s.P);
+        EpaAgain(doc, s);
+        Say($"그린 선 → Pipe {made}개(절점 · 길이 · GL 저절로 · 관경 300 · 조도 100 — 속성 창에서 고칠 것)");
+    });
+
     [CommandMethod("DH_PIPE", "DHEPADEL", CommandFlags.Modal | CommandFlags.UsePickSet)]
     public void EpaDelete() => Run("EPANET Delete", doc =>
     {
