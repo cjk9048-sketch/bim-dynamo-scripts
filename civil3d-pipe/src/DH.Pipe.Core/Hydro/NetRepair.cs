@@ -922,7 +922,7 @@ public static class NetRepair
             int best = 0; double bd = double.MaxValue;
             for (int i = 0; i < nodes.Count; i++) { double d = RawPipe.Dist(nodes[i], s.At); if (d < bd) { bd = d; best = i; } }
             var n = b.Net.Nodes[best];
-            n.Kind = HydroNodeKind.Reservoir; n.Head = s.Level; n.Label = s.Label; n.Tank = s.Tank; if (s.Tank) n.Props = s.Props;
+            n.Kind = HydroNodeKind.Reservoir; n.Head = s.Level; n.Label = s.Label; n.Tank = s.Tank; n.Props = s.Tank ? s.Props : new Dictionary<string, string>(s.Props);
             if (n.Demand > 0) { b.Notes.Add($"공급 점 {s.Label} 의 수요 {n.Demand:0.###} L/s 는 뺌"); b.DemandTotal -= n.Demand; n.Demand = 0; }
         }
         // ★[JACK 1202 스샷 «해석을 눌러도 결과를 볼 수 없어» — 끊긴 관이 몇 개만 있어도 해석 전체가 거절됐다]

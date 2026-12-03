@@ -101,6 +101,9 @@ internal static class EpaMode
         PipeLog.Line($"[EPANET] 모드 켬 — 절점 {s.Built?.Net.Nodes.Count ?? 0} · 관 {s.Built?.Net.Pipes.Count ?? 0}");
     }
 
+    /// <summary>제어 · 규칙의 글은 사용자가 보이는 이름(ID)으로 적는다 — 그대로 엔진에 넘긴다(이름 층이 이미 보이는 이름으로 바꿔 놓았다).</summary>
+    private static string Renamed(State s, string text) => text ?? "";
+
     // ───────────────────────────────────────────────────────── 캐드로 그린 선 받기
     private static readonly HashSet<string> DrawCmds = new(StringComparer.OrdinalIgnoreCase) { "PLINE", "LINE" };
     private static readonly HashSet<Document> _drawWatched = new();
@@ -287,6 +290,7 @@ internal static class EpaMode
         PipeLog.Line($"[EPANET] 관망 다시 만듦 — OD 읽기 {tPull} ms · 노선 읽기 {tRoutes} ms · 잇기 {tJoin} ms · 지반고 + 관망 {sw.ElapsedMilliseconds} ms · 절점 {s.Built.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}");
         s.Built.Net.Options = s.P.Hydro;
         s.Built.Net.Curves = s.P.Curves;
+        s.Built.Net.Patterns = s.P.Patterns; s.Built.Net.Controls = Renamed(s, s.P.Controls); s.Built.Net.Rules = Renamed(s, s.P.Rules);
         s.Lost = s.P.Edits.Apply(s.Built.Net);
         s.Res = null;
         s.Status = "";

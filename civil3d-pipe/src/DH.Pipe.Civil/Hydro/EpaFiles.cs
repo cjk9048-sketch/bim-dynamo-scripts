@@ -41,6 +41,7 @@ internal static class EpaFiles
     {
         s.P.Pipes.Clear(); s.P.Meters.Clear(); s.P.Roads.Clear(); s.P.Sources.Clear(); s.P.Loose.Clear(); s.P.Layers.Clear(); s.P.Curves.Clear();
         s.P.Edits = new HydroEdits(); s.P.Book = new NodeBook(); s.P.NextUid = 1; s.P.NetPath = "";
+        s.P.Patterns.Clear(); s.P.Controls = ""; s.P.Rules = "";
         s.P.Names = new HydroNames { Epanet = true };      // 새 관망 = EPANET 의 이름 규칙
         s.P.IncludeRoutes = false;
     }
@@ -66,6 +67,7 @@ internal static class EpaFiles
         foreach (var p in im.Pipes) p.Layer = layer;
         s.P.Pipes.AddRange(im.Pipes); s.P.Sources.AddRange(im.Sources); s.P.Loose.AddRange(im.Loose); s.P.Curves.AddRange(im.Curves);
         s.P.Hydro = im.Options;
+        s.P.Patterns.AddRange(im.Patterns); s.P.Controls = im.Controls; s.P.Rules = im.Rules;
         if (net)
         {
             s.P.Map.NodeIds = f.MapFlags[0]; s.P.Map.NodeValues = f.MapFlags[1]; s.P.Map.LinkIds = f.MapFlags[4]; s.P.Map.LinkValues = f.MapFlags[5];
@@ -92,11 +94,12 @@ internal static class EpaFiles
         }
         foreach (var src in im.Sources) NodeName(src.At, src.Label);
         int lostNodes = 0;
-        foreach (var (at, elev, demand, desc, tag, fid) in im.Junctions)
+        for (int ji = 0; ji < im.Junctions.Count; ji++)
         {
+            var (at, elev, demand, desc, tag, fid) = im.Junctions[ji];
             string id = NodeName(at, fid);
             if (id != fid) lostNodes++;
-            s.P.Edits.Nodes[id] = new HydroEdits.NodeEdit { Elev = elev, Demand = demand, Description = desc, Tag = tag };
+            s.P.Edits.Nodes[id] = new HydroEdits.NodeEdit { Elev = elev, Demand = demand, Description = desc, Tag = tag, Extra = ji < im.JunctionExtra.Count ? im.JunctionExtra[ji] : new() };
         }
         if (lostNodes > 0) im.Notes.Add($"자리가 겹쳐 제 이름을 못 받은 절점 {lostNodes}개");
         // (관망을 만들기 전에 — 틀린 원점으로 등고선을 헛받지 않게) 좌표 원점: 파일의 표고와 서버 지반고를 견줘 가장 맞는 원점으로(새로 그리는 절점의 GL 이 엉뚱한 곳에서 읽히지 않게)

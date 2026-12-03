@@ -1397,6 +1397,33 @@ public sealed class SelfTest
             EpaMode.Off(doc);
         });
 
+        // EPANET 의 예제(Net1 — 미국 단위 · 탱크 · 펌프 곡선 · 수요 패턴 · 제어 · 24 시간)를 열어 풀고 EPANET 이 내는 값과 견준다
+        Step("㉒ EPANET 예제 Net1 — 시간 모의", () =>
+        {
+            string net1 = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "EPANET Projects", "Examples", "net1.net");
+            if (!System.IO.File.Exists(net1)) { PipeLog.Line("[자가 시험] ㉒ EPANET 예제 파일이 이 PC 에 없어 판정 안 함 — " + net1); return; }
+            EpaMode.On(doc);
+            var st = EpaMode.Of(doc)!;
+            var notes = EpaFiles.Open(doc, st, net1);
+            string msg = EpaMode.Run(doc, st);
+            string status = st.Status;
+            var o = st.Res?.Out;
+            // EPANET 2.2 가 Net1 의 0 시에 내는 값: 절점 10 수두 1004.35 ft · 관 10 유량 1866.18 GPM · 탱크 2 수두 970 ft
+            double h10 = st.Res != null && st.Res.Nodes.TryGetValue("10", out var n10) ? n10.Head : double.NaN;
+            double q10 = st.Res != null && st.Res.Pipes.TryGetValue("10", out var p10) ? p10.Flow : double.NaN;
+            double hTank = st.Res != null && st.Res.Nodes.TryGetValue("2", out var n2) ? n2.Head : double.NaN;
+            Check("㉒ 0 시의 값이 EPANET 과 같다(미터계로 바꿔 견줌)", status.StartsWith("Run was successful", StringComparison.Ordinal) && o != null && o.Periods == 25
+                && Math.Abs(h10 - 1004.35 * 0.3048) < 0.05 && Math.Abs(q10 - 1866.18 * 0.0630902) < 0.1 && Math.Abs(hTank - 970 * 0.3048) < 0.02,
+                $"{status} · 보고 시각 {o?.Periods} · 절점 10 수두 {h10:0.000}(EPANET {1004.35 * 0.3048:0.000}) · 관 10 유량 {q10:0.000}(EPANET {1866.18 * 0.0630902:0.000}) · 탱크 {hTank:0.000} · {string.Join(" / ", notes)}");
+            // 12 시로 옮기면 값이 바뀐다(수요 패턴 · 탱크 수위)
+            st.Res?.Show(12);
+            double h10b = st.Res != null && st.Res.Nodes.TryGetValue("10", out var n10b) ? n10b.Head : double.NaN;
+            double hTankB = st.Res != null && st.Res.Nodes.TryGetValue("2", out var n2b) ? n2b.Head : double.NaN;
+            Check("㉒ 시간을 옮기면 그 시각의 값(탱크 수위가 변함)", st.Res?.Period == 12 && Math.Abs(hTankB - hTank) > 0.5 && !double.IsNaN(h10b), $"12 시: 절점 10 수두 {h10b:0.000} · 탱크 {hTankB:0.000}(0 시 {hTank:0.000})");
+            EpaFiles.Clear(st); HydroOps.Save(db, st.P);
+            EpaMode.Off(doc);
+        });
+
         Finish(dir);
     }
 

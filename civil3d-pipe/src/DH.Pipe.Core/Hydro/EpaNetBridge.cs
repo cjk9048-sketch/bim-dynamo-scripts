@@ -32,25 +32,38 @@ public static class EpaNetBridge
         f.Options[6] = o.Unbalanced == "Stop" ? "Stop" : "Continue"; f.Options[8] = F(o.DemandMultiplier > 0 ? o.DemandMultiplier : 1);
         f.Options[39] = F(o.HeadError); f.Options[40] = F(o.FlowChange); f.Options[41] = o.DemandModel == "PDA" ? "PDA" : "DDA";
         f.Options[42] = F(o.MinPressure); f.Options[43] = F(o.RequiredPressure); f.Options[44] = F(o.PressureExponent);
+        // 옵션 창의 나머지 줄(이름 → 파일의 칸 번호)
+        foreach (var (key, ix) in OptionSlots) if (o.Ex(key).Length > 0) f.Options[ix] = o.Ex(key);
+        string qp = o.Ex("Q:Parameter", "None");
+        f.Options[11] = qp == "Chemical" ? (o.Ex("Q:ChemName", "Chemical")) : qp;
+        foreach (var p in net.Patterns) f.Patterns.Add(new EpaNetFile.Pattern { Id = p.Id, Comment = p.Description, Multipliers = p.Mult.Select(m => F(m)).ToList() });
+        f.SimpleControls = net.Controls.Replace("\r", "").Split('\n').Where(l => l.Trim().Length > 0).ToList();
+        f.Rules = net.Rules.Replace("\r", "").Split('\n').ToList();
+        while (f.Rules.Count > 0 && f.Rules[^1].Trim().Length == 0) f.Rules.RemoveAt(f.Rules.Count - 1);
         foreach (var n in net.Nodes)
         {
             var ed = edits?.Node(n.Id);
             var e = new EpaNetFile.Node { Id = n.Id, X = n.X, Y = n.Y };
             e.Data[0] = ed?.Description ?? ""; e.Data[1] = ed?.Tag ?? "";
+            string P(string k, string d) => n.Props.TryGetValue(k, out var v) && (v ?? "").Trim().Length > 0 ? v.Trim() : d;
             if (n.Kind == HydroNodeKind.Reservoir && n.Tank)
             {
-                string P(string k, string d) => n.Props.TryGetValue(k, out var v) && (v ?? "").Trim().Length > 0 ? v.Trim() : d;
                 e.Data[2] = P("Elev", "0"); e.Data[3] = P("InitLevel", "10"); e.Data[4] = P("MinLevel", "0"); e.Data[5] = P("MaxLevel", "20"); e.Data[6] = P("Diameter", "50");
-                e.Data[7] = P("MinVol", ""); e.Data[8] = P("VolCurve", ""); e.Data[9] = P("MixModel", "Mixed"); e.Data[10] = P("MixFraction", ""); e.Data[15] = "CONCEN"; e.Data[16] = P("Overflow", "No");
+                e.Data[7] = P("MinVol", ""); e.Data[8] = P("VolCurve", ""); e.Data[9] = P("MixModel", "Mixed"); e.Data[10] = P("MixFraction", ""); e.Data[11] = P("Kbulk", "");
+                e.Data[12] = P("InitQual", ""); e.Data[13] = P("SrcQual", ""); e.Data[14] = P("SrcPattern", ""); e.Data[15] = P("SrcType", "CONCEN"); e.Data[16] = P("Overflow", "No");
                 f.Tanks.Add(e);
             }
-            else if (n.Kind == HydroNodeKind.Reservoir) { e.Data[2] = F(n.Head); e.Data[7] = "CONCEN"; f.Reservoirs.Add(e); }
+            else if (n.Kind == HydroNodeKind.Reservoir)
+            {
+                e.Data[2] = F(n.Head); e.Data[3] = P("Pattern", ""); e.Data[4] = P("InitQual", ""); e.Data[5] = P("SrcQual", ""); e.Data[6] = P("SrcPattern", ""); e.Data[7] = P("SrcType", "CONCEN");
+                f.Reservoirs.Add(e);
+            }
             else
             {
                 string d = F(n.Demand * qf);
-                e.Data[2] = F(n.Elev); e.Data[3] = d; e.Data[5] = "1"; e.Data[10] = "CONCEN";
-                if (n.Props.TryGetValue("Emitter", out var em)) e.Data[6] = em;
-                e.Demands.Add(d + "\r \r ");
+                e.Data[2] = F(n.Elev); e.Data[3] = d; e.Data[4] = P("Pattern", ""); e.Data[5] = "1"; e.Data[6] = P("Emitter", "");
+                e.Data[7] = P("InitQual", ""); e.Data[8] = P("SrcQual", ""); e.Data[9] = P("SrcPattern", ""); e.Data[10] = P("SrcType", "CONCEN");
+                e.Demands.Add(d + "\r" + (P("Pattern", "").Length > 0 ? P("Pattern", "") : " ") + "\r ");
                 f.Junctions.Add(e);
             }
         }
@@ -63,7 +76,8 @@ public static class EpaNetBridge
             l.Data[0] = ed?.Description ?? ""; l.Data[1] = ed?.Tag ?? "";
             if (p.Kind == "Pump")
             {
-                l.Data[2] = p.Prop("Curve"); l.Data[3] = p.Prop("Power"); l.Data[4] = p.Prop("Speed").Length > 0 ? p.Prop("Speed") : "1"; l.Data[6] = p.Prop("Status") == "Closed" ? "Closed" : "Open";
+                l.Data[2] = p.Prop("Curve"); l.Data[3] = p.Prop("Power"); l.Data[4] = p.Prop("Speed").Length > 0 ? p.Prop("Speed") : "1"; l.Data[5] = p.Prop("Pattern"); l.Data[6] = p.Prop("Status") == "Closed" ? "Closed" : "Open";
+                l.Data[7] = p.Prop("EffCurve"); l.Data[8] = p.Prop("EnergyPrice"); l.Data[9] = p.Prop("PricePattern");
                 f.Pumps.Add(l);
             }
             else if (p.Kind == "Valve")
@@ -76,6 +90,7 @@ public static class EpaNetBridge
             {
                 l.Data[2] = F(p.Length); l.Data[3] = F(p.DiaMm); l.Data[4] = F(o.RoughAll > 0 ? o.RoughAll : p.Rough); l.Data[5] = F(Math.Max(0, p.Loss));
                 l.Data[6] = p.Status is "Closed" or "CV" ? p.Status : "Open";
+                l.Data[7] = p.Prop("Kbulk"); l.Data[8] = p.Prop("Kwall");
                 f.Pipes.Add(l);
             }
         }
@@ -95,6 +110,17 @@ public static class EpaNetBridge
         return f;
     }
 
+    /// <summary>옵션 창의 나머지 줄 이름 → .net 의 옵션 칸 번호(Uglobals.pas 의 *_INDEX).</summary>
+    private static readonly (string Key, int Index)[] OptionSlots =
+    {
+        ("Default Pattern", 7), ("Emitter Exponent", 9), ("Status Report", 10),
+        ("Q:MassUnits", 12), ("Q:Diffusivity", 13), ("Q:TraceNode", 14), ("Q:Tolerance", 15),
+        ("R:BulkOrder", 17), ("R:WallOrder", 18), ("R:GlobalBulk", 19), ("R:GlobalWall", 20), ("R:Limit", 21), ("R:Correlation", 22),
+        ("T:Duration", 23), ("T:HydStep", 24), ("T:QualStep", 25), ("T:PatStep", 26), ("T:PatStart", 27), ("T:RptStep", 28), ("T:RptStart", 29), ("T:ClockStart", 30), ("T:Statistic", 31),
+        ("E:Efficiency", 32), ("E:Price", 33), ("E:PricePattern", 34), ("E:DemandCharge", 35),
+        ("CHECKFREQ", 36), ("MAXCHECK", 37), ("DAMPLIMIT", 38),
+    };
+
     // ───────────────────────────────────────────────────────── 읽기
     public sealed class Imported
     {
@@ -107,6 +133,11 @@ public static class EpaNetBridge
         /// <summary>어느 관에도 안 붙은 절점의 자리.</summary>
         public List<P2> Loose { get; } = new();
         public List<HydroCurve> Curves { get; } = new();
+        public List<HydroPattern> Patterns { get; } = new();
+        public string Controls { get; set; } = "";
+        public string Rules { get; set; } = "";
+        /// <summary>절점의 나머지 줄(자리 차례는 Junctions 와 같다): 패턴 · 방출 계수 · 수질.</summary>
+        public List<Dictionary<string, string>> JunctionExtra { get; } = new();
         public HydroOptions Options { get; } = new();
         public List<string> Notes { get; } = new();
     }
@@ -136,6 +167,16 @@ public static class EpaNetBridge
         o.DemandModel = f.Options[41].Trim().ToUpperInvariant() == "PDA" ? "PDA" : "DDA";
         o.MinPressure = N(f.Options[42]) * presK; o.RequiredPressure = N(f.Options[43], 0.1) * presK; o.PressureExponent = N(f.Options[44], 0.5);
         if (us) im.Notes.Add($"미국 단위 파일({fu}) → 미터계로 바꿔 읽음(m · mm · L/s)");
+        // 옵션 창의 나머지 줄 · 수질
+        foreach (var (key, ix) in OptionSlots) if (ix < f.Options.Length && f.Options[ix].Trim().Length > 0) o.Extra[key] = f.Options[ix].Trim();
+        string qparam = f.Options[11].Trim();
+        if (qparam.Length > 0 && !qparam.Equals("None", StringComparison.OrdinalIgnoreCase))
+        {
+            if (qparam.Equals("Age", StringComparison.OrdinalIgnoreCase) || qparam.Equals("Trace", StringComparison.OrdinalIgnoreCase)) o.Extra["Q:Parameter"] = char.ToUpperInvariant(qparam[0]) + qparam[1..].ToLowerInvariant();
+            else { o.Extra["Q:Parameter"] = "Chemical"; o.Extra["Q:ChemName"] = qparam; }
+        }
+        else o.Extra["Q:Parameter"] = "None";
+        foreach (var p in f.Patterns) im.Patterns.Add(new HydroPattern { Id = p.Id, Description = p.Comment, Mult = p.Multipliers.Select(m => N(m, 1)).ToList() });
 
         var at = new Dictionary<string, P2>();
         var used = new HashSet<string>();
@@ -154,6 +195,10 @@ public static class EpaNetBridge
             {
                 string power = l.Data[3].Trim();
                 rp.Props = new() { ["Curve"] = l.Data[2].Trim(), ["Power"] = power.Length > 0 && us ? F(N(power) * 0.7457) : power, ["Speed"] = l.Data[4].Trim().Length > 0 ? l.Data[4].Trim() : "1", ["Status"] = l.Data[6].Trim().Equals("Closed", StringComparison.OrdinalIgnoreCase) ? "Closed" : "Open" };
+                if (l.Data[5].Trim().Length > 0) rp.Props["Pattern"] = l.Data[5].Trim();
+                if (l.Data[7].Trim().Length > 0) rp.Props["EffCurve"] = l.Data[7].Trim();
+                if (l.Data[8].Trim().Length > 0) rp.Props["EnergyPrice"] = l.Data[8].Trim();
+                if (l.Data[9].Trim().Length > 0) rp.Props["PricePattern"] = l.Data[9].Trim();
             }
             else if (kind == "Valve")
             {
@@ -170,6 +215,8 @@ public static class EpaNetBridge
                 string st = l.Data[6].Trim();
                 status = st.Equals("Closed", StringComparison.OrdinalIgnoreCase) ? "Closed" : st.Equals("CV", StringComparison.OrdinalIgnoreCase) ? "CV" : "Open";
                 if (rp.Len is double ln && ln <= 0) rp.Len = null;
+                if (l.Data[7].Trim().Length > 0) rp.Props["Kbulk"] = l.Data[7].Trim();
+                if (l.Data[8].Trim().Length > 0) rp.Props["Kwall"] = us ? F(N(l.Data[8]) * 0.3048) : l.Data[8].Trim();
             }
             im.Pipes.Add(rp);
             im.PipeVals.Add((loss, status, l.Data[0], l.Data[1]));
@@ -181,11 +228,21 @@ public static class EpaNetBridge
         {
             var p = at[n.Id];
             im.Junctions.Add((p, N(n.Data[2]) * lenK, N(n.Data[3]) * qk, n.Data[0], n.Data[1], n.Id));
+            var ex = new Dictionary<string, string>();
+            void Keep(string key, string v) { if (v.Trim().Length > 0) ex[key] = v.Trim(); }
+            Keep("Pattern", n.Data[4]); Keep("InitQual", n.Data[7]); Keep("SrcQual", n.Data[8]); Keep("SrcPattern", n.Data[9]);
+            // 방출 계수: 유량 / 압력^지수 — 미국 단위(gpm · psi)면 L/s · m 로
+            if (n.Data[6].Trim().Length > 0) ex["Emitter"] = us ? F(N(n.Data[6]) * qk / Math.Pow(presK, N(f.Options[9], 0.5))) : n.Data[6].Trim();
+            im.JunctionExtra.Add(ex);
             if (!used.Contains(n.Id)) im.Loose.Add(p);
         }
         foreach (var n in f.Reservoirs)
         {
-            im.Sources.Add(new RawSource { At = at[n.Id], Head = N(n.Data[2]) * lenK, Label = n.Id });
+            var rs = new RawSource { At = at[n.Id], Head = N(n.Data[2]) * lenK, Label = n.Id };
+            if (n.Data[3].Trim().Length > 0) rs.Props["Pattern"] = n.Data[3].Trim();
+            if (n.Data[4].Trim().Length > 0) rs.Props["InitQual"] = n.Data[4].Trim();
+            if (n.Data[5].Trim().Length > 0) rs.Props["SrcQual"] = n.Data[5].Trim();
+            im.Sources.Add(rs);
             if (!used.Contains(n.Id)) im.Loose.Add(at[n.Id]);
         }
         foreach (var n in f.Tanks)
@@ -199,6 +256,9 @@ public static class EpaNetBridge
                 ["MinVol"] = n.Data[7].Trim().Length == 0 ? "" : F(N(n.Data[7]) * lenK * lenK * lenK), ["VolCurve"] = n.Data[8].Trim(),
                 ["MixModel"] = n.Data[9].Trim().Length > 0 ? n.Data[9].Trim() : "Mixed", ["MixFraction"] = n.Data[10].Trim(), ["Overflow"] = n.Data[16].Trim().Length > 0 ? n.Data[16].Trim() : "No",
             };
+            if (n.Data[11].Trim().Length > 0) src.Props["Kbulk"] = n.Data[11].Trim();
+            if (n.Data[12].Trim().Length > 0) src.Props["InitQual"] = n.Data[12].Trim();
+            if (n.Data[13].Trim().Length > 0) src.Props["SrcQual"] = n.Data[13].Trim();
             src.Head = src.Level;
             im.Sources.Add(src);
             if (!used.Contains(n.Id)) im.Loose.Add(at[n.Id]);
@@ -211,8 +271,22 @@ public static class EpaNetBridge
                 hc.Pts.Add(new[] { N(c.X[i]) * (pump ? qk * HydroOptions.PerLps(o.FlowUnits) : 1), N(c.Y[i]) * (pump ? lenK : 1) });
             im.Curves.Add(hc);
         }
-        if (f.Patterns.Count > 0) im.Notes.Add($"패턴 {f.Patterns.Count}개는 안 읽음(시간 모의는 3단계에서)");
-        if (f.SimpleControls.Count + f.Rules.Count > 0) im.Notes.Add("제어(Controls · Rules)는 안 읽음(3단계에서)");
+        // 제어: 탱크 수위 · 절점 압력의 문턱 값을 미터계로(«… IF NODE 2 BELOW 110» — 탱크면 ft → m · 절점이면 psi → m)
+        var tankIds = new HashSet<string>(f.Tanks.Select(t => t.Id));
+        var ctl = new List<string>();
+        foreach (string line in f.SimpleControls)
+        {
+            string l = line;
+            if (us)
+            {
+                var m = System.Text.RegularExpressions.Regex.Match(l, @"^(.*\bIF\s+NODE\s+(\S+)\s+(?:ABOVE|BELOW)\s+)([-+0-9.eE]+)(.*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                if (m.Success) l = m.Groups[1].Value + F(N(m.Groups[3].Value) * (tankIds.Contains(m.Groups[2].Value) ? lenK : presK)) + m.Groups[4].Value;
+            }
+            ctl.Add(l);
+        }
+        im.Controls = string.Join("\n", ctl);
+        im.Rules = string.Join("\n", f.Rules);
+        if (us && f.Rules.Any(r => r.Trim().Length > 0)) im.Notes.Add("규칙(Rule-Based Controls)의 값은 미국 단위 그대로 — 손으로 미터계로 고칠 것");
         return im;
     }
 
@@ -237,8 +311,53 @@ public static class EpaNetBridge
             if (line.StartsWith("[", StringComparison.Ordinal)) { sec = line.Trim('[', ']').Trim().ToUpperInvariant(); continue; }
             var t = line.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
             string T(int i) => i < t.Length ? t[i] : "";
+            // 제어 · 규칙은 줄 그대로
+            if (sec == "CONTROLS") { f.SimpleControls.Add(line); continue; }
+            if (sec == "RULES") { f.Rules.Add(line); continue; }
             switch (sec)
             {
+                case "TIMES":
+                {
+                    string k1 = T(0).ToUpperInvariant(), k2 = (T(0) + " " + T(1)).ToUpperInvariant();
+                    string Rest(int from) => string.Join(" ", t.Skip(from));
+                    if (k1 == "DURATION") f.Options[23] = Rest(1);
+                    else if (k2 == "HYDRAULIC TIMESTEP") f.Options[24] = Rest(2);
+                    else if (k2 == "QUALITY TIMESTEP") f.Options[25] = Rest(2);
+                    else if (k2 == "PATTERN TIMESTEP") f.Options[26] = Rest(2);
+                    else if (k2 == "PATTERN START") f.Options[27] = Rest(2);
+                    else if (k2 == "REPORT TIMESTEP") f.Options[28] = Rest(2);
+                    else if (k2 == "REPORT START") f.Options[29] = Rest(2);
+                    else if (k2 == "START CLOCKTIME") f.Options[30] = Rest(2);
+                    else if (k1 == "STATISTIC") f.Options[31] = T(1).Length > 0 ? char.ToUpperInvariant(T(1)[0]) + T(1)[1..].ToLowerInvariant() : "None";
+                    break;
+                }
+                case "QUALITY":
+                    if (nodes.TryGetValue(T(0), out var qn)) qn.Data[f.Junctions.Contains(qn) ? 7 : f.Reservoirs.Contains(qn) ? 4 : 12] = T(1);
+                    break;
+                case "EMITTERS":
+                    if (nodes.TryGetValue(T(0), out var en) && f.Junctions.Contains(en)) en.Data[6] = T(1);
+                    break;
+                case "SOURCES":
+                    if (nodes.TryGetValue(T(0), out var sn))
+                    {
+                        int b0 = f.Junctions.Contains(sn) ? 8 : f.Reservoirs.Contains(sn) ? 5 : 13;
+                        sn.Data[b0] = T(2); sn.Data[b0 + 1] = T(3); sn.Data[b0 + 2] = T(1).ToUpperInvariant();
+                    }
+                    break;
+                case "REACTIONS":
+                {
+                    string k1 = T(0).ToUpperInvariant(), k2 = (T(0) + " " + T(1)).ToUpperInvariant();
+                    if (k2 == "ORDER BULK") f.Options[17] = T(2);
+                    else if (k2 == "ORDER WALL") f.Options[18] = T(2) == "0" ? "Zero" : "First";
+                    else if (k2 == "GLOBAL BULK") f.Options[19] = T(2);
+                    else if (k2 == "GLOBAL WALL") f.Options[20] = T(2);
+                    else if (k2 == "LIMITING POTENTIAL") f.Options[21] = T(2);
+                    else if (k2 == "ROUGHNESS CORRELATION") f.Options[22] = T(2);
+                    else if (k1 == "BULK" && links.TryGetValue(T(1), out var bl)) bl.Data[7] = T(2);
+                    else if (k1 == "WALL" && links.TryGetValue(T(1), out var wl)) wl.Data[8] = T(2);
+                    else if (k1 == "TANK" && nodes.TryGetValue(T(1), out var tn2)) tn2.Data[11] = T(2);
+                    break;
+                }
                 case "TITLE": if (f.Title.Length == 0) f.Title = line; else f.Notes.Add(line); break;
                 case "JUNCTIONS":
                 {
@@ -337,6 +456,12 @@ public static class EpaNetBridge
                     else if (key2 == "PRESSURE EXPONENT") f.Options[44] = T(2);
                     else if (key == "HEADERROR") f.Options[39] = T(1);
                     else if (key == "FLOWCHANGE") f.Options[40] = T(1);
+                    else if (key == "PATTERN") f.Options[7] = T(1);
+                    else if (key == "QUALITY") { f.Options[11] = T(1).Equals("CHEMICAL", StringComparison.OrdinalIgnoreCase) ? "Chemical" : T(1); if (T(2).Length > 0 && !T(1).Equals("TRACE", StringComparison.OrdinalIgnoreCase)) f.Options[12] = T(2); else if (T(2).Length > 0) f.Options[14] = T(2); }
+                    else if (key == "DIFFUSIVITY") f.Options[13] = T(1);
+                    else if (key == "TOLERANCE") f.Options[15] = T(1);
+                    else if (key2 == "EMITTER EXPONENT") f.Options[9] = T(2);
+                    else if (key is "CHECKFREQ" or "MAXCHECK" or "DAMPLIMIT") f.Options[key == "CHECKFREQ" ? 36 : key == "MAXCHECK" ? 37 : 38] = T(1);
                     break;
                 }
             }

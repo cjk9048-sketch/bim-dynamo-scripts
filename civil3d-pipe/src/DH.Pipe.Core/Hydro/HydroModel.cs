@@ -112,13 +112,15 @@ public sealed class HydroEdits
             if (!nodes.TryGetValue(id, out var n)) { if (!e.IsEmpty) lost.Add(id); continue; }
             if (e.Elev is double z) n.Elev = z;
             if (e.Demand is double q && n.Kind == HydroNodeKind.Junction) n.Demand = q;
-            if (n.Kind == HydroNodeKind.Junction) foreach (var (k, v) in e.Extra) n.Props[k] = v;
+            if (!n.Tank) foreach (var (k, v) in e.Extra) n.Props[k] = v;      // 탱크의 속성은 공급 점 자료에 있다
         }
         var seen = new HashSet<string>();
         foreach (var p in net.Pipes)
         {
             var e = Pipe(p.Id);
             if (e == null || p.Kind.Length > 0) continue;
+            // 관의 나머지 줄(Bulk · Wall Coeff.) — 관 자료의 묶음을 더럽히지 않게 새 묶음에
+            if (e.Extra.Count > 0) { p.Props = new Dictionary<string, string>(p.Props); foreach (var kv in e.Extra) p.Props[kv.Key] = kv.Value; }
             seen.Add(Pipes.ContainsKey(p.Id) ? p.Id : p.Id[..p.Id.LastIndexOf('_')]);
             // 나뉜 토막은 길이를 물려받지 않는다(길이는 토막마다 다르다)
             if (e.Length is double l && l > 0 && Pipes.ContainsKey(p.Id)) p.Length = l;
@@ -182,6 +184,10 @@ public sealed class HydroNet
     public List<HydroPipe> Pipes { get; } = new();
     /// <summary>곡선(펌프 곡선 …) — EPANET 의 [CURVES].</summary>
     public List<HydroCurve> Curves { get; set; } = new();
+    /// <summary>시간 패턴 · 제어(Simple Controls) · 규칙(Rule-Based Controls) — EPANET 의 [PATTERNS] · [CONTROLS] · [RULES].</summary>
+    public List<HydroPattern> Patterns { get; set; } = new();
+    public string Controls { get; set; } = "";
+    public string Rules { get; set; } = "";
 
     public HydroNode? Node(string id) => Nodes.FirstOrDefault(n => n.Id == id);
 
@@ -238,9 +244,9 @@ public sealed class HydroNet
         sb.AppendLine("[JUNCTIONS]");
         // 수요는 안에서 늘 L/s 로 들고, 고른 흐름 단위(Flow Units)로 바꿔 쓴다 — 결과의 유량 · 수요도 그 단위로 돌아온다
         double qf = HydroOptions.PerLps(Options.FlowUnits);
-        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Junction)) sb.AppendLine($"{n.Id}\t{F(n.Elev)}\t{F(n.Demand * qf)}");
+        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Junction)) sb.AppendLine($"{n.Id}\t{F(n.Elev)}\t{F(n.Demand * qf)}" + (HydroInpExtras.Pat(this, n.Props.TryGetValue("Pattern", out var jp) ? (jp ?? "").Trim() : "") is { Length: > 0 } jpat ? "\t" + jpat : ""));
         sb.AppendLine().AppendLine("[RESERVOIRS]");
-        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir && !n.Tank)) sb.AppendLine($"{n.Id}\t{F(n.Head)}");
+        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir && !n.Tank)) sb.AppendLine($"{n.Id}\t{F(n.Head)}" + (HydroInpExtras.Pat(this, n.Props.TryGetValue("Pattern", out var rp) ? (rp ?? "").Trim() : "") is { Length: > 0 } rpat ? "\t" + rpat : ""));
         var tanks = Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir && n.Tank).ToList();
         if (tanks.Count > 0)
         {
@@ -271,6 +277,7 @@ public sealed class HydroNet
                 string curve = p.Prop("Curve"), power = p.Prop("Power"), speed = p.Prop("Speed");
                 string spec = curve.Length > 0 ? "HEAD " + curve : "POWER " + (power.Length > 0 ? power : "1");
                 if (speed.Length > 0 && speed != "1") spec += " SPEED " + speed;
+                if (HydroInpExtras.Pat(this, p.Prop("Pattern")).Length > 0) spec += " PATTERN " + p.Prop("Pattern");
                 sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{spec}");
             }
         }
@@ -310,7 +317,8 @@ public sealed class HydroNet
         foreach (string k in new[] { "CHECKFREQ", "MAXCHECK", "DAMPLIMIT" }) if (Options.Ex(k).Length > 0) sb.AppendLine(k + "	" + Options.Ex(k));
         if (Options.HeadError > 0) sb.AppendLine("HEADERROR\t" + F(Options.HeadError));
         if (Options.FlowChange > 0) sb.AppendLine("FLOWCHANGE\t" + F(Options.FlowChange));
-        sb.AppendLine().AppendLine("[TIMES]").AppendLine("Duration\t0");
+        HydroInpExtras.Options(sb, this);
+        HydroInpExtras.Sections(sb, this);
         sb.AppendLine().AppendLine("[END]");
         return sb.ToString();
     }
@@ -328,10 +336,43 @@ public sealed class HydroCurve
 /// <summary>해석 결과 — 절점(수두 · 압력) · 관(유량 · 유속 · 손실 수두).</summary>
 public sealed class HydroResult
 {
-    public sealed record NodeOut(double Head, double Pressure, double Demand);
+    public sealed record NodeOut(double Head, double Pressure, double Demand, double Quality = 0);
     /// <param name="Flow">L/s(From → To 가 +).</param>
     /// <param name="Headloss">그 관 전체의 손실 수두(m).</param>
-    public sealed record PipeOut(double Flow, double Velocity, double Headloss);
+    /// <param name="Status">엔진의 상태 값(0 ~ 2 닫힘 · 3 열림 · 4 조절 중 · 5 ~ 7 열림(한계)).</param>
+    public sealed record PipeOut(double Flow, double Velocity, double Headloss, double Quality = 0, int Status = 3, double Setting = 0, double Reaction = 0, double Friction = 0);
+
+    /// <summary>엔진의 이진 결과(시간마다의 값 · 펌프 에너지 …) — 시간 모의 · 수질 · 표 · 그래프가 여기서 읽는다. 옛 방식(글 결과)이면 null.</summary>
+    public EpaOutFile? Out { get; set; }
+    /// <summary>지금 Nodes · Pipes 에 올려 둔 보고 시각의 번호(0 부터).</summary>
+    public int Period { get; private set; }
+    /// <summary>엔진이 쓴 보고서 글(Status Report).</summary>
+    public string Report { get; set; } = "";
+    /// <summary>관의 길이(이름 → m) — 이진 결과의 단위 손실(m/km)을 관 전체의 손실 수두로 바꾸는 데 쓴다.</summary>
+    public Dictionary<string, double> Lengths { get; } = new();
+
+    /// <summary>그 보고 시각의 값을 Nodes · Pipes 에 올린다.</summary>
+    public void Show(int period)
+    {
+        if (Out == null || Out.Periods == 0) return;
+        period = Math.Clamp(period, 0, Out.Periods - 1);
+        Period = period;
+        Nodes.Clear(); Pipes.Clear();
+        for (int i = 0; i < Out.NodeCount; i++)
+            Nodes[Out.NodeIds[i]] = new NodeOut(Out.Node(period, EpaOutFile.NHead, i), Out.Node(period, EpaOutFile.NPressure, i), Out.Node(period, EpaOutFile.NDemand, i), Out.Node(period, EpaOutFile.NQuality, i));
+        for (int i = 0; i < Out.LinkCount; i++)
+        {
+            string id = Out.LinkIds[i];
+            double hl = Out.Link(period, EpaOutFile.LHeadloss, i);
+            // 관(종류 0 · 1)은 단위 손실(m/km)로 적혀 있다 → 관 전체의 손실 수두(m). 펌프 · 밸브는 손실 수두 그대로
+            if (Out.LinkTypes[i] <= 1) hl = Lengths.TryGetValue(id, out double len) ? hl * len / 1000 : 0;
+            Pipes[id] = new PipeOut(Out.Link(period, EpaOutFile.LFlow, i), Out.Link(period, EpaOutFile.LVelocity, i), hl, Out.Link(period, EpaOutFile.LQuality, i),
+                (int)Math.Round(Out.Link(period, EpaOutFile.LStatus, i)), Out.Link(period, EpaOutFile.LSetting, i), Out.Link(period, EpaOutFile.LReaction, i), Out.Link(period, EpaOutFile.LFriction, i));
+        }
+    }
+
+    /// <summary>상태 값 → EPANET 화면의 글.</summary>
+    public static string StatusText(int code) => code switch { 0 or 1 or 2 => "Closed", 4 => "Active", _ => "Open" };
 
     public bool Ok { get; set; }
     public string Error { get; set; } = "";
@@ -420,12 +461,27 @@ public static class HydroRunner
         File.WriteAllText(inp, net.ToInp(), new System.Text.UTF8Encoding(false));
         if (File.Exists(outp)) File.Delete(outp);
         var psi = new System.Diagnostics.ProcessStartInfo(exePath) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exePath)! };
-        psi.ArgumentList.Add(inp); psi.ArgumentList.Add(outp);
+        // EPANET 과 같은 차례(수리 → 수질 → 보고)로 풀고 이진 결과 파일을 남기게 한다 — 시간 모의 · 수질 · 에너지까지 그 파일에서 읽는다
+        string bin = Path.Combine(workDir, "net.out"), rpt = Path.ChangeExtension(outp, ".rpt");
+        foreach (string old in new[] { bin, rpt }) try { if (File.Exists(old)) File.Delete(old); } catch { }
+        psi.ArgumentList.Add(inp); psi.ArgumentList.Add(outp); psi.ArgumentList.Add(bin);
         using var proc = System.Diagnostics.Process.Start(psi);
         if (proc == null) return new HydroResult { Error = "해석 도우미를 못 띄움" };
         if (!proc.WaitForExit(timeoutMs)) { try { proc.Kill(); } catch { } return new HydroResult { Error = $"해석이 {timeoutMs / 1000}초 안에 안 끝남" }; }
         if (!File.Exists(outp)) return new HydroResult { Error = $"해석 도우미가 결과를 안 씀(끝 값 {proc.ExitCode})" };
         var res = HydroResult.Parse(File.ReadAllText(outp));
+        try { if (File.Exists(rpt)) res.Report = File.ReadAllText(rpt); } catch { }
+        if (res.Ok)
+        {
+            try
+            {
+                res.Out = EpaOutFile.Read(bin);
+                foreach (var p in net.Pipes) res.Lengths[p.Id] = p.Length;
+                if (res.Out.Periods == 0) { res.Ok = false; res.Error = "결과가 비어 있음(보고 시각 0개)"; }
+                else res.Show(0);
+            }
+            catch (Exception ex) { res.Ok = false; res.Error = "결과 파일을 못 읽음 — " + ex.Message; }
+        }
         foreach (var i in issues.Where(i => !i.Fatal)) res.Warnings.Add(i.Text);
         return res;
     }

@@ -1,5 +1,7 @@
 // DH 관로 — EPANET 해석 도우미(32비트).
-// 쓰기: DH.Pipe.Epanet.exe <입력.inp> <결과.txt>
+// 쓰기: DH.Pipe.Epanet.exe <입력.inp> <결과.txt>            — 정상 상태 한 번(옛 방식 · 값은 글로)
+//       DH.Pipe.Epanet.exe <입력.inp> <결과.txt> <결과.out>  — EPANET 과 같은 차례(수리 → 수질 → 보고)로 풀고 이진 결과 파일을 남긴다(시간 모의 · 수질)            — 정상 상태 한 번(옛 방식 · 값은 글로)
+//       DH.Pipe.Epanet.exe <입력.inp> <결과.txt> <결과.out>  — EPANET 과 같은 차례(수리 → 수질 → 보고)로 풀고 이진 결과 파일을 남긴다(시간 모의 · 수질)
 // 결과 글(UTF-8 · 탭 구분): «N 절점 수두 압력 수요» · «L 관 유량 유속 손실수두» · «W 경고» · «E 오류» · 끝에 «OK».
 using System;
 using System.Globalization;
@@ -13,6 +15,8 @@ static class Program
     [DllImport(Dll, CallingConvention = CallingConvention.StdCall, CharSet = CharSet.Ansi)] static extern int ENopen(string inp, string rpt, string outf);
     [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int ENsolveH();
     [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int ENclose();
+    [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int ENsolveQ();
+    [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int ENreport();
     [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int ENgetcount(int obj, out int n);
     [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int ENgetnodevalue(int i, int prop, out float v);
     [DllImport(Dll, CallingConvention = CallingConvention.StdCall)] static extern int ENgetlinkvalue(int i, int prop, out float v);
@@ -29,8 +33,29 @@ static class Program
         int code = 0;
         try
         {
-            int e = ENopen(a[0], Path.ChangeExtension(a[1], ".rpt"), "");
+            bool full = a.Length >= 3;
+            int e = ENopen(a[0], Path.ChangeExtension(a[1], ".rpt"), full ? a[2] : "");
             if (e > 100) { sb.Append("E\t").Append(Msg(e)).Append('\n'); code = 1; }
+            else if (full)
+            {
+                // EPANET 의 명령줄 프로그램과 같은 차례: 수리 해석 → 수질 해석(수질이 없으면 수리 결과만 옮겨 적는다) → 보고서
+                if (e > 0) sb.Append("W\t").Append(Msg(e)).Append('\n');
+                e = ENsolveH();
+                if (e > 100) { sb.Append("E\t").Append(Msg(e)).Append('\n'); code = 1; }
+                else
+                {
+                    if (e > 0) sb.Append("W\t").Append(Msg(e)).Append('\n');
+                    e = ENsolveQ();
+                    if (e > 100) { sb.Append("E\t").Append(Msg(e)).Append('\n'); code = 1; }
+                    else
+                    {
+                        if (e > 0) sb.Append("W\t").Append(Msg(e)).Append('\n');
+                        e = ENreport();
+                        if (e > 100) sb.Append("W\t").Append(Msg(e)).Append('\n');
+                        sb.Append("OK\t1\n");
+                    }
+                }
+            }
             else
             {
                 if (e > 0) sb.Append("W\t").Append(Msg(e)).Append('\n');

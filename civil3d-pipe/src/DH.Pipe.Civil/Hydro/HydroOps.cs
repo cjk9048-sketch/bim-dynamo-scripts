@@ -45,6 +45,10 @@ internal sealed class HydroProject
     public EpaMapOptions Map { get; set; } = new();
     /// <summary>곡선(펌프 곡선 …) — EPANET 의 Curves.</summary>
     public List<HydroCurve> Curves { get; set; } = new();
+    /// <summary>시간 패턴 · 제어 · 규칙 — EPANET 의 Patterns · Controls(Simple · Rule-Based).</summary>
+    public List<HydroPattern> Patterns { get; set; } = new();
+    public string Controls { get; set; } = "";
+    public string Rules { get; set; } = "";
     /// <summary>EPANET 프로젝트 파일(.net)의 자리 — File › Save 가 다시 쓰는 곳.</summary>
     public string NetPath { get; set; } = "";
     /// <summary>이름(ID) — 안쪽 이름(N번호 · P번호) 위에 얹는 EPANET 식 이름.</summary>
