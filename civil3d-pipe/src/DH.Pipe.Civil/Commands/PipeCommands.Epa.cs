@@ -384,7 +384,7 @@ public sealed partial class PipeCommands
         if (Epa(doc) is not { } s || s.Built == null) return;
         var db = doc.Database;
         var r = doc.Editor.SelectImplied();
-        if (r.Status != PromptStatus.OK) r = doc.Editor.GetSelection(new PromptSelectionOptions { MessageForAdding = "\n평면도에 가져올 관로 고르기(절점 · 기호가 섞여도 관로만 가져옴): " });
+        if (r.Status != PromptStatus.OK) r = doc.Editor.GetSelection(new PromptSelectionOptions { MessageForAdding = "\n평면도로 보낼 관로 고르기(절점 · 기호가 섞여도 관로만 보냄): " });
         if (r.Status != PromptStatus.OK) return;
         var tags = new List<string>();
         using var tr = db.TransactionManager.StartTransaction();
@@ -454,7 +454,7 @@ public sealed partial class PipeCommands
         }
         tr.Commit();
         bool solved = s.Res != null && s.Res.Ok;
-        Say($"평면도에 관로 가져오기(EPANET 모드를 끄면 보임) — 관 {nPipe}개" + (replaced > 0 ? $" · 갈아 끼움 {replaced}" : "") + (od < nPipe + nNode + nRes ? " · 객체 자료(OD) 못 적음" : " · OD «EPANET»")
+        Say($"평면도로 관로 보내기(EPANET 모드를 끄면 보임) — 관 {nPipe}개" + (replaced > 0 ? $" · 갈아 끼움 {replaced}" : "") + (od < nPipe + nNode + nRes ? " · 객체 자료(OD) 못 적음" : " · OD «EPANET»")
             + (solved ? "" : " · 해석 결과 없음(Run 뒤에 다시 보내면 결과도 들어감)"));
     });
 
