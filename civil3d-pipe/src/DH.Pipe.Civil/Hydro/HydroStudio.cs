@@ -46,6 +46,7 @@ internal sealed class HydroStudio : Window
     private List<RawPipe>? _undo;                  // 마지막 자동 보정 전의 관(되돌리기)
     private bool _roadTried;
     private int _step;
+    private readonly CheckBox _caseOn = Chk("안별 검토", "끄면 정상 상태(스테디) 한 번 · 켜면 안마다 1시간씩 — 안의 첨두부하율이 그 시간의 수요에 곱해짐(시간 패턴)");
     /// <summary>★[JACK 1204 «수요량 · 모든 관망해석 단위는 CMD — m³/d»] 안에서는 L/s 로 지니고, 보이고 받는 값은 m³/d(× 86.4).</summary>
     private const double Cmd = 86.4;
     // ★[JACK 1203] ③ 토피고 반영 · ④ 사용량 설정(수요점 번호 마커) / 자료조인(엑셀 시트 · 조인 요약)
@@ -203,7 +204,8 @@ internal sealed class HydroStudio : Window
         var close = PipeUi.Btn("닫기", "창 닫기 — 자료는 도면에 저장됨", Close);
         PipeUi.Shell(this, "관망해석", "불러오기 → 검증 · 보정 → 지반고 → 자료조인 → INP 생성 → EPANET 해석", root, _state, close);
         try { System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(7), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false }); } catch { }
-        Closed += (_, _) => { ReadOptions(); HydroOps.Save(_doc.Database, _p); };
+        // ★[JACK 1204 «작성기를 닫았으면 밖에 수요량 입력한 마크는 없어야 — 계속 남아 있어»] 마커는 작성기 안에서 자리를 보는 용도 → 닫을 때 지운다
+        Closed += (_, _) => { ReadOptions(); HydroOps.Save(_doc.Database, _p); DrawDemandMarks(eraseOnly: true); };
 
         // 칸의 처음 값
         _routes.IsChecked = _p.IncludeRoutes; _routes.Click += (_, _) => { _p.IncludeRoutes = _routes.IsChecked == true; Rebuild(); };
@@ -269,6 +271,7 @@ internal sealed class HydroStudio : Window
         _p.Hydro.Headloss = _headloss.SelectedItem as string ?? "H-W";
         _p.Hydro.DemandMultiplier = Math.Max(0, Num(_mult, 1)); _p.Hydro.RoughAll = Math.Max(0, Num(_rough, 0));
         _p.Hydro.Trials = (int)Math.Clamp(Num(_trials, 100), 1, 10000); _p.Hydro.Accuracy = Math.Clamp(Num(_acc, 0.0001), 1e-8, 0.1);
+        ApplyCases();      // 안별 검토가 켜져 있으면 수요 배수 1 · 시간 패턴(위의 값보다 나중에)
     }
 
     /// <summary>지금 자료로 관망(불러온 관 + 신설 노선)을 다시 모은다. 해석 결과 · 급수관은 버린다(자료가 바뀌었다).</summary>
@@ -485,7 +488,7 @@ internal sealed class HydroStudio : Window
         {
             _dbfCard.Visibility = dbfOn ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             _workCard.Visibility = _listCard.Visibility = dbfOn ? System.Windows.Visibility.Collapsed : System.Windows.Visibility.Visible;
-            if (step == 4) _listCard.Visibility = System.Windows.Visibility.Collapsed;      // ★[JACK 1204 «INP 생성에서 목록은 굳이 필요 없으니 목록 창 없애»]
+            // ⑤ 의 목록 칸 = «안별 검토»(절점 · 관 목록은 없앰 — JACK 1204)
         }
         for (int i = 0; i < _stepBtns.Count; i++) { if (i == step) PipeUi.Primary(_stepBtns[i]); else _stepBtns[i].ClearValue(StyleProperty); }
         var p = new StackPanel();
@@ -572,6 +575,7 @@ internal sealed class HydroStudio : Window
                     p.Children.Add(Row(B("수요점 생성", "모형에서 자리를 찍으면 번호가 든 마커가 생김(여러 번 · Enter 로 끝) — 수요량은 목록에서", PickDemandMarks, true),
                         B("고른 수요점 삭제", "목록에서 고른 번호의 수요점을 지움", DeleteDemand)));
                     ShowDemandGrid();
+                    if (DemPoints().Any()) DrawDemandMarks();
                 }
                 break;
             case 4:
@@ -582,6 +586,7 @@ internal sealed class HydroStudio : Window
                 p.Children.Add(Row(PipeUi.Lab("공식"), _headloss, PipeUi.Lab("첨두부하율"), _mult, PipeUi.Lab("조도계수"), _rough));
                 p.Children.Add(Row(B("관망 만들기", "지금 자료로 절점 · 관을 만들어 모형 탭에 그림 — 이 창을 닫고 EPANET 모드로(값 · 해석은 거기서)", () => { Build(); After = "DHEPANET"; AfterArgs = new() { ["on"] = "1" }; Close(); }, true),
                     B("INP 저장", "EPANET 입력 파일(.inp)로 저장 — EPANET 프로그램에서도 열림", SaveInp)));
+                ShowCases();
                 break;
             default:
                 _stepTitle.Text = "⑥ EPANET 해석 · 판정";
@@ -850,7 +855,7 @@ internal sealed class HydroStudio : Window
         _built = NetRepair.Build(_raw, _p.Options, elev, _p.EffDepth, _p.Book);
         _built.Notes.AddRange(glNotes);
         tr.Commit();
-        _built.Net.Options = _p.Hydro;
+        _built.Net.Options = _p.Hydro; _built.Net.Patterns = _p.Patterns;
         _links = _built.Links;
         _res = null; _verdicts = null;
         Picture();
@@ -1141,7 +1146,7 @@ internal sealed class HydroStudio : Window
     }
 
     /// <summary>모형의 수요점 마커(동그라미 + 안에 번호)를 지금 자료대로 다시 그린다 — 레이어 «DH-수요점».</summary>
-    private void DrawDemandMarks()
+    private void DrawDemandMarks(bool eraseOnly = false)
     {
         try
         {
@@ -1162,6 +1167,7 @@ internal sealed class HydroStudio : Window
             foreach (ObjectId id in ms)
                 if (id.ObjectClass.DxfName is "CIRCLE" or "TEXT" && tr.GetObject(id, OpenMode.ForRead) is Entity e && e.LayerId == layerId) old.Add(id);
             foreach (ObjectId id in old) tr.GetObject(id, OpenMode.ForWrite).Erase();
+            if (eraseOnly) { tr.Commit(); try { _doc.Editor.UpdateScreen(); } catch { } return; }
             // 마커 크기: 관망 범위의 1/150(1 ~ 15 m)
             double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
             foreach (var q in _p.Pipes) foreach (var pt in q.Pts) { x0 = Math.Min(x0, pt.X); y0 = Math.Min(y0, pt.Y); x1 = Math.Max(x1, pt.X); y1 = Math.Max(y1, pt.Y); }
@@ -1180,6 +1186,65 @@ internal sealed class HydroStudio : Window
         }
         catch (System.Exception ex) { PipeLog.Line("[관망] 수요점 마커 — " + ex.Message); }
     }
+
+    // ───────────────────────────────────────────────────────── ⑤ 안별 검토
+    /// <summary>
+    /// 안별 검토를 EPANET 설정으로 옮긴다 — 켜짐: 시간 패턴 «CASE»(안마다의 첨두부하율) · 기본 패턴 = CASE · 모의 시간 = (안 수 − 1)시간 · 1시간 간격 · 수요 배수 1.
+    /// 꺼짐: 그 패턴과 기본 패턴 지정을 거두고 정상 상태(모의 시간 0) — 수요 배수는 «첨두부하율» 칸의 값.
+    /// </summary>
+    private void ApplyCases()
+    {
+        var ex = _p.Hydro.Extra;
+        var pat = _p.Patterns.FirstOrDefault(q => q.Id == HydroProject.CasePattern);
+        if (_p.CaseOn && _p.Cases.Count > 0)
+        {
+            if (pat == null) { pat = new HydroPattern { Id = HydroProject.CasePattern }; _p.Patterns.Add(pat); }
+            pat.Description = "안별 검토 — 안마다의 첨두부하율";
+            pat.Mult = _p.Cases.ToList();
+            ex["Default Pattern"] = HydroProject.CasePattern;
+            ex["T:Duration"] = (_p.Cases.Count - 1).ToString(CultureInfo.InvariantCulture) + ":00";
+            ex["T:HydStep"] = "1:00"; ex["T:PatStep"] = "1:00"; ex["T:RptStep"] = "1:00"; ex["T:PatStart"] = "0:00"; ex["T:RptStart"] = "0:00";
+            _p.Hydro.DemandMultiplier = 1;
+        }
+        else if (pat != null || _p.Hydro.Ex("Default Pattern") == HydroProject.CasePattern)
+        {
+            if (pat != null) _p.Patterns.Remove(pat);
+            if (_p.Hydro.Ex("Default Pattern") == HydroProject.CasePattern) ex.Remove("Default Pattern");
+            ex["T:Duration"] = "0:00";
+        }
+    }
+
+    /// <summary>⑤ 의 목록 칸 — 안별 검토: 체크 + 안마다 첨두부하율 + [+].</summary>
+    private void ShowCases()
+    {
+        _rows.Children.Clear();
+        _listTitle.Text = "안별 검토";
+        _caseOn.IsChecked = _p.CaseOn;
+        _caseOn.Click -= CaseToggle; _caseOn.Click += CaseToggle;
+        _caseOn.Margin = new Thickness(2, 2, 0, 8);
+        _rows.Children.Add(_caseOn);
+        _mult.IsEnabled = !_p.CaseOn;
+        if (!_p.CaseOn) { _rows.Children.Add(PipeUi.Note("정상 상태(스테디) 한 번 — 위의 첨두부하율을 씀")); return; }
+        if (_p.Cases.Count == 0) _p.Cases.Add(1);
+        for (int i = 0; i < _p.Cases.Count; i++)
+        {
+            int k = i;
+            var box = Box(_p.Cases[k].ToString("0.###", CultureInfo.InvariantCulture), "첨두부하율 — 이 안의 시간에 모든 절점의 수요에 곱함");
+            void Take() { double v = Math.Max(0, Num(box, 1)); if (k < _p.Cases.Count && Math.Abs(_p.Cases[k] - v) > 1e-12) { _p.Cases[k] = v; ApplyCases(); _built = null; } }
+            box.LostFocus += (_, _) => Take();
+            box.KeyDown += (_, e) => { if (e.Key == Key.Enter) Take(); };
+            var del = new Button { Content = "✕", Width = 26, Height = 24, Padding = new Thickness(0), Margin = new Thickness(6, 0, 0, 6), ToolTip = "이 안 지우기", IsEnabled = _p.Cases.Count > 1 };
+            del.Click += (_, _) => Safe(() => { _p.Cases.RemoveAt(k); ApplyCases(); _built = null; ShowCases(); });
+            var name = PipeUi.Lab($"{k + 1}안"); name.Width = 44; name.Foreground = PipeUi.Ink; name.FontWeight = FontWeights.SemiBold;
+            _rows.Children.Add(Row(name, PipeUi.Lab("첨두부하율"), box, PipeUi.Lab($"({k}시)"), del));
+        }
+        var add = B("+", "안 하나 더하기", () => { _p.Cases.Add(_p.Cases.Count > 0 ? _p.Cases[^1] : 1); ApplyCases(); _built = null; ShowCases(); });
+        add.Width = 40; add.HorizontalAlignment = HorizontalAlignment.Left; add.Margin = new Thickness(0, 2, 0, 8);
+        _rows.Children.Add(add);
+        _rows.Children.Add(PipeUi.Note($"안마다 1시간씩 — 모의 시간 {Math.Max(0, _p.Cases.Count - 1)}시간 · 시간 패턴 «{HydroProject.CasePattern}» · EPANET 모드에서 시간을 넘기며 안별 결과를 봄"));
+    }
+
+    private void CaseToggle(object sender, RoutedEventArgs e) => Safe(() => { _p.CaseOn = _caseOn.IsChecked == true; ApplyCases(); _built = null; ShowCases(); });
 
     private void ShowLayerTable()
     {

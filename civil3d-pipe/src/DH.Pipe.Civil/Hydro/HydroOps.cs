@@ -96,6 +96,13 @@ internal sealed class HydroProject
     public bool UseCover { get; set; }
     /// <summary>★[JACK 1204 «수요량 · 모든 관망해석 단위는 CMD(m³/d)»] 단위 기본값을 CMD 로 옮겼는가(0 = 아직 — 읽을 때 한 번 옮긴다).</summary>
     public int UnitsVer { get; set; }
+    /// <summary>
+    /// ★[JACK 1204 «안별 검토 — + 누를 때마다 1안 · 2안 … 첨두부하율을 바꿀 수 있게 · 체크 안 하면 스테디 · 체크하면 입력한 첨두부하율을 각 시간대에(시간 패턴)»]
+    /// 안별 검토를 쓰나 · 안마다의 첨두부하율(1안 = 0시 · 2안 = 1시 …).
+    /// </summary>
+    public bool CaseOn { get; set; }
+    public List<double> Cases { get; set; } = new();
+    internal const string CasePattern = "CASE";
     /// <summary>절점 표고에 실제로 빼는 깊이(반영을 껐으면 0).</summary>
     [JsonIgnore] public double EffDepth => UseCover ? Depth : 0;
     /// <summary>
