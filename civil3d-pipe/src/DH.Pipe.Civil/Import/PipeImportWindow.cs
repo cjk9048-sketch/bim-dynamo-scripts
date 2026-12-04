@@ -142,6 +142,8 @@ internal static class MapOd
 internal sealed class PipeNetView : FrameworkElement
 {
     internal List<(List<Point2d> Pts, double Dia, bool Sel)> Items = new();
+    /// <summary>바탕에 까는 위성지도(도면에 깔린 것).</summary>
+    internal List<SatBase.Tile> BaseMap = new();
 
     protected override void OnRender(DrawingContext dc)
     {
@@ -153,6 +155,13 @@ internal sealed class PipeNetView : FrameworkElement
         double k = Math.Min((ActualWidth - 2 * pad) / w, (ActualHeight - 2 * pad) / h);
         double ox = pad + (ActualWidth - 2 * pad - w * k) / 2, oy = pad + (ActualHeight - 2 * pad - h * k) / 2;
         Point T(Point2d p) => new(ox + (p.X - x0) * k, ActualHeight - (oy + (p.Y - y0) * k));
+        if (BaseMap.Count > 0)
+        {
+            dc.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)));
+            dc.PushOpacity(0.78);
+            foreach (var t in BaseMap) { var a = T(new Point2d(t.X0, t.Y1)); var z = T(new Point2d(t.X1, t.Y0)); if (z.X > a.X && z.Y > a.Y) dc.DrawImage(t.Image, new Rect(a, z)); }
+            dc.Pop(); dc.Pop();
+        }
         // 고른 것 · 구경 없는 것이 위에 오게 차례로
         foreach (int pass in new[] { 0, 1, 2 })
             foreach (var it in Items)
@@ -238,6 +247,7 @@ internal sealed class PipeImportWindow : Window
     private PipeImportWindow(Document doc)
     {
         _doc = doc;
+        _view.BaseMap = SatBase.Load(doc.Database);
         Title = "노선 가져오기";
         Width = 1280; Height = 800; MinWidth = 900; MinHeight = 520;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;

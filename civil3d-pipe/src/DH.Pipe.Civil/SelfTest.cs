@@ -1166,7 +1166,7 @@ public sealed class SelfTest
             EpaMode.Run(doc, st);
             int objs = CountOnLayerPrefix(db, "DHP-EPA-");
             string inp = EpaMode.Inp(doc, st);
-            Check("⑮ 모형에 관망도 · INP 생성", objs == 9 && inp.Contains("[PIPES]") && inp.Contains("[RESERVOIRS]") && inp.Contains("Units\tLPS"), $"객체 {objs}(관 4 + 절점 5 — 절점의 채움은 화면에만 그리는 그림이라 객체가 아님) · INP {inp.Length}자");
+            Check("⑮ 모형에 관망도 · INP 생성", objs == 9 && inp.Contains("[PIPES]") && inp.Contains("[RESERVOIRS]") && inp.Contains("Units\tCMD"), $"객체 {objs}(관 4 + 절점 5 — 절점의 채움은 화면에만 그리는 그림이라 객체가 아님) · INP {inp.Length}자");
             EpaMode.Off(doc);
             Check("⑮ 끄면 관망 객체 0개 · 자료는 도면에 남음", CountOnLayerPrefix(db, "DHP-EPA-") == 0 && EpaMode.Of(doc) == null && HydroOps.Load(db).Pipes.Count == 4 && HydroOps.Load(db).Edits.Nodes.Count == 2,
                 $"남은 객체 {CountOnLayerPrefix(db, "DHP-EPA-")} · 저장된 관 {HydroOps.Load(db).Pipes.Count} · 넣은 값 {HydroOps.Load(db).Edits.Nodes.Count}");

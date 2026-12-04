@@ -94,6 +94,8 @@ internal sealed class HydroProject
     public double Depth { get; set; } = 1.5;
     /// <summary>★[JACK 1203 «관 중심 깊이 → 토피고 반영 · 체크박스 · 디폴트는 비활성화»] 토피고를 절점 표고에 반영하나. 끄면 절점 표고 = 지반고.</summary>
     public bool UseCover { get; set; }
+    /// <summary>★[JACK 1204 «수요량 · 모든 관망해석 단위는 CMD(m³/d)»] 단위 기본값을 CMD 로 옮겼는가(0 = 아직 — 읽을 때 한 번 옮긴다).</summary>
+    public int UnitsVer { get; set; }
     /// <summary>절점 표고에 실제로 빼는 깊이(반영을 껐으면 0).</summary>
     [JsonIgnore] public double EffDepth => UseCover ? Depth : 0;
     /// <summary>
@@ -168,11 +170,18 @@ internal static class HydroOps
             {
                 var p = JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject();
                 try { int n = SyncFromDrawing(db, p); if (n > 0) Save(db, p); } catch (System.Exception ex) { PipeLog.Line("[관망] 도면 객체 다시 읽기 — " + ex.Message); }
-                return p;
+                return ToCmd(p);
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[관망] 저장된 자료 못 읽음 — " + ex.Message); }
-        return new HydroProject();
+        return ToCmd(new HydroProject());
+    }
+
+    /// <summary>유량 단위를 CMD(m³/d)로 — 도면마다 한 번(그 뒤에 사용자가 Project Defaults 에서 바꾼 것은 지킨다).</summary>
+    private static HydroProject ToCmd(HydroProject p)
+    {
+        if (p.UnitsVer < 1) { p.Hydro.FlowUnits = "CMD"; p.UnitsVer = 1; }
+        return p;
     }
 
     internal const string SigKey = "SRC:sig";

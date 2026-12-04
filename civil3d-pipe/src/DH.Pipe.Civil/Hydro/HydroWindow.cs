@@ -23,6 +23,13 @@ internal sealed class HydroNetView : FrameworkElement
     internal List<(P2 At, string Text)> Labels = new();
     /// <summary>★[JACK 1204 «관로 선택 시 점이 아니라 선이 선택되는 걸로»] 고른 관 — 밝은 굵은 선으로 덧그린다.</summary>
     internal List<P2>? Selected;
+    /// <summary>공급 점(배수지 · 수원) — EPANET 의 Reservoir 기호로 그린다.</summary>
+    internal List<P2> Reservoirs = new();
+
+    /// <summary>그 자리로 확대(동그라미 표시 없이).</summary>
+    internal void FocusAt(P2 at, double span) { Focus(at, span); _mark = null; InvalidateVisual(); }
+    /// <summary>바탕에 까는 위성지도(도면에 깔린 것).</summary>
+    internal List<SatBase.Tile> BaseMap = new();
 
     /// <summary>그 선이 화면에 다 들어오게 맞추고(점 표시는 없이) 고른 선으로 그린다.</summary>
     internal void FocusLine(List<P2> pts)
@@ -108,6 +115,13 @@ internal sealed class HydroNetView : FrameworkElement
             double bx = b.Ox + (p.X - b.X0) * b.K, by = ActualHeight - (b.Oy + (p.Y - b.Y0) * b.K);
             return new Point(cx + (bx - cx) * _zoom + _px, cy + (by - cy) * _zoom + _py);
         }
+        if (BaseMap.Count > 0)
+        {
+            dc.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)));
+            dc.PushOpacity(0.78);
+            foreach (var t in BaseMap) { var a = T(new P2(t.X0, t.Y1)); var z = T(new P2(t.X1, t.Y0)); if (z.X > a.X && z.Y > a.Y) dc.DrawImage(t.Image, new Rect(a, z)); }
+            dc.Pop(); dc.Pop();
+        }
         var pens = new Dictionary<(Color, double), Pen>();
         foreach (var it in Lines.OrderBy(q => q.W))
         {
@@ -136,6 +150,25 @@ internal sealed class HydroNetView : FrameworkElement
         }
         double dotK = Math.Clamp(Math.Sqrt(_zoom), 1, 3);
         foreach (var d in Dots) dc.DrawEllipse(new SolidColorBrush(d.C), null, T(d.At), d.R * dotK, d.R * dotK);
+        if (Reservoirs.Count > 0)
+        {
+            // EPANET 의 Reservoir 기호: 위가 넓은 물통(위 띠 + 아래 몸통)
+            var fill = new SolidColorBrush(Color.FromRgb(0x3D, 0x8B, 0xFF)); var edge = new Pen(Brushes.White, 1.2);
+            foreach (var at in Reservoirs)
+            {
+                var c = T(at);
+                var g = new StreamGeometry();
+                using (var k = g.Open())
+                {
+                    k.BeginFigure(new Point(c.X - 11, c.Y - 9), true, true);
+                    k.LineTo(new Point(c.X + 11, c.Y - 9), true, false); k.LineTo(new Point(c.X + 11, c.Y - 4), true, false); k.LineTo(new Point(c.X + 7, c.Y - 4), true, false);
+                    k.LineTo(new Point(c.X + 7, c.Y + 8), true, false); k.LineTo(new Point(c.X - 7, c.Y + 8), true, false); k.LineTo(new Point(c.X - 7, c.Y - 4), true, false);
+                    k.LineTo(new Point(c.X - 11, c.Y - 4), true, false);
+                }
+                g.Freeze();
+                dc.DrawGeometry(fill, edge, g);
+            }
+        }
         if (Labels.Count > 0)
         {
             double dip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
