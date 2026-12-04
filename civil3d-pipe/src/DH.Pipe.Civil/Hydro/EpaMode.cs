@@ -511,7 +511,8 @@ internal static class EpaMode
             try
             {
                 e.SetDatabaseDefaults(db);
-                e.ColorIndex = color == 256 ? (short)7 : color;
+                if (color == 257) e.Color = Autodesk.AutoCAD.Colors.Color.FromRgb(255, 255, 255);      // 바탕색과 상관없는 진짜 흰색(7번은 흰 바탕에서 검게 보인다)
+                else e.ColorIndex = color == 256 ? (short)7 : color;
                 Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.Main, 128, new IntegerCollection());
                 s.Fills.Add((e, kind, at));
             }
@@ -649,6 +650,9 @@ internal static class EpaMode
                     Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c, "N:" + n.Id);
                     var disc = Disc(new P2(n.X, n.Y), r); disc.Elevation = zOf[n.Id];
                     Fill(disc, 'D', new P2(n.X, n.Y), 0, 0, c, "N:" + n.Id);
+                    // ★[JACK 1204 «노드에 얇은 흰색 테두리»] 동그라미 바로 바깥에 가는 흰 고리(화면에만 그리는 그림)
+                    var ring = Ring(new P2(n.X, n.Y), r); ring.Elevation = zOf[n.Id];
+                    Fill(ring, 'O', new P2(n.X, n.Y), 0, 0, 7, "N:" + n.Id);      // 7번 = 검은 바탕에서 흰색 · 흰 바탕에서 검정(원조 EPANET 의 테두리와 같음)
                 }
                 s.NodeAt["N:" + n.Id] = (new P2(n.X, n.Y), n.Kind == HydroNodeKind.Reservoir);
                 if (mo.NodeIds) Label(n.Id, new P2(n.X, n.Y), 1.5, 0.4);
@@ -731,6 +735,22 @@ internal static class EpaMode
         d.Closed = true;
         ShapeDisc(d, at, r);
         return d;
+    }
+
+    /// <summary>가는 고리(폭 없는 원) — 절점의 흰 테두리.</summary>
+    private static Autodesk.AutoCAD.DatabaseServices.Polyline Ring(P2 at, double r)
+    {
+        var d = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+        d.AddVertexAt(0, Point2d.Origin, 1, 0, 0); d.AddVertexAt(1, Point2d.Origin, 1, 0, 0);
+        d.Closed = true;
+        ShapeRing(d, at, r);
+        return d;
+    }
+
+    private static void ShapeRing(Autodesk.AutoCAD.DatabaseServices.Polyline d, P2 at, double r)
+    {
+        double q = r * 1.06;
+        d.SetPointAt(0, new Point2d(at.X - q, at.Y)); d.SetPointAt(1, new Point2d(at.X + q, at.Y));
     }
 
     private static void ShapeDisc(Autodesk.AutoCAD.DatabaseServices.Polyline d, P2 at, double r)
@@ -848,6 +868,7 @@ internal static class EpaMode
             foreach (var (e, kind, at) in s.Fills)
             {
                 if (kind == 'D' && e.NumberOfVertices == 2) ShapeDisc(e, at, r);
+                else if (kind == 'O' && e.NumberOfVertices == 2) ShapeRing(e, at, r);
                 else if (kind == 'R' && e.NumberOfVertices == 2)
                 {
                     e.SetPointAt(0, new Point2d(at.X - 2.2 * r, at.Y)); e.SetPointAt(1, new Point2d(at.X + 2.2 * r, at.Y));
