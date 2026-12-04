@@ -22,7 +22,16 @@ JACK 1203: 부지정지(DH 정지)와 관로(DH 관로)를 **하나의 애드인
 2. Civil 3D 를 닫고 `AI\DH설계_설치.cmd` 를 두 번 눌러 실행 → `install_home.ps1` 이 `install.py` 와 같은 일(켜져 있으면 멈춤 · 옛 묶음 백업 후 지움 · 복사 · 지문 확인)을 하고, 내려받은 파일 표시(차단)도 푼다.
    - 확인만: `DH설계_설치.cmd -Check`
 
+## 사내 배포본(EXE · 수동 설치 zip) — JACK 1204
+
+- `civil3d-grading/tools/setup` 의 `mkbundle.py`(EXE 속 묶음) · `mkzip.py`(수동 설치 zip) · `relnote.py`(안내문)가 이 묶음을 싼다(`suite.py` — 쌀 때마다 `mksuite.py` 를 다시 돌림).
+  관로 DLL(2026 · 2027) · 관망해석 도우미 · 커스텀 EPANET(`Epanet2w_DH.exe`)이 빠지거나 관로 DLL 이 옛 판이면 멈춘다.
+- 받는 사람은 Lazarus 가 필요 없다 — `Epanet2w_DH.exe` 는 다 만든 프로그램으로 묶음에 들어 있다.
+- 설치 EXE · `설치.ps1` · `제거.bat` 은 따로 깔린 옛 관로 묶음(`DH.Pipe*`)도 지운다(남으면 관로가 두 번 올라온다).
+- 파일 이름(`DH정지플러그인_…`)은 새 판 알림 · 안내문과 맞춰 그대로 둔다.
+
 ## 아직 안 한 것
 
-- 사내 배포용 설치 프로그램(EXE · zip) · 새 판 알림은 아직 부지정지 묶음만 싼다(`civil3d-grading/tools/setup/mkbundle.py`) → 배포본을 만들 때 이 묶음(out)을 싸게 바꿔야 한다.
-- 판 번호는 두 애드인이 따로(정지 v117.x · 관로 v0.x). 새 판 알림은 정지의 판만 본다.
+- 판 번호는 두 애드인이 따로(정지 v117.x · 관로 v0.x). 새 판 알림은 정지의 판만 본다 → 관로만 바뀐 판은 정지 판도 올려야 알림이 뜬다.
+- `Epanet2w_DH.exe` 는 코드 서명이 없다 — 다른 PC 의 백신 · Smart App Control 이 막으면 EPANET 이 안 뜬다.
+  지금은 원본(`Epanet2w.exe`)으로 저절로 바꿔 띄우지 않는다(`EpaDock.Start` — 실행 실패 때 원본으로 다시 띄우기는 아직 안 넣음).

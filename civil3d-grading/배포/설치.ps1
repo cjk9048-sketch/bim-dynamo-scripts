@@ -9,7 +9,7 @@ $ErrorActionPreference = 'Stop'
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 function Say($m, $c='White'){ Write-Host $m -ForegroundColor $c }
 
-Say "==== DH.Grading 애드인 설치 ====" 'Cyan'
+Say "==== DH 설계(정지 · 관로) 애드인 설치 ====" 'Cyan'
 
 # ★★[JACK 0915 배포판] Civil3D가 켜져 있으면 <b>아무것도 안 하고 멈춘다</b>.
 #   종전엔 경고만 하고 Enter를 받으면 그대로 복사했다. 그런데 robocopy는 잠긴 파일을
@@ -76,6 +76,13 @@ if ($bundleSrc) {
         # ★[배포 점검 1123] 인터넷 · 메신저로 받은 ZIP을 풀면 파일마다 «웹에서 받은 파일» 표시가 붙고 robocopy가 그대로 옮긴다 — 설치된 우리 파일에서만 지운다
         Get-ChildItem -LiteralPath $pluginDir -Recurse -File -ErrorAction SilentlyContinue | Unblock-File -ErrorAction SilentlyContinue
         Say "  번들 복사 완료" 'Green'
+        # ★[JACK 1204] 관로는 이 묶음 안에 같이 들어 있다 — 예전에 따로 깐 관로 묶음(DH.Pipe.bundle)이 남으면 관로가 두 번 올라온다 → 지운다
+        #   새 묶음 복사가 된 «뒤»에만 · 관로가 든 묶음을 깔 때만(부지정지만 든 묶음이면 손대지 않는다)
+        $oldPipe = Join-Path $env:APPDATA 'Autodesk\ApplicationPlugins\DH.Pipe.bundle'
+        if ((Test-Path (Join-Path $pluginDir 'Contents\DH.Pipe.Civil.dll')) -and (Test-Path -LiteralPath $oldPipe)) {
+            try { Remove-Item -LiteralPath $oldPipe -Recurse -Force -ErrorAction Stop; Say "  옛 관로 묶음 지움: $oldPipe" 'Gray' }
+            catch { Say "! 옛 관로 묶음을 못 지움 — 이 폴더를 직접 지워 주세요(안 지우면 관로가 두 번 올라옵니다): $oldPipe" 'Yellow' }
+        }
     }
 } else {
     Say "번들 소스를 못 찾음 — 좌표계 정의만 확인/설치합니다." 'Yellow'
@@ -152,4 +159,4 @@ if ($has27) { Say "Civil 3D 2027 있음" 'Green' }
 if (-not $has26 -and -not $has27) { Say "! Civil 3D 2026 · 2027을 못 찾았습니다 — 이 애드인은 Civil 3D 2026 · 2027용입니다(리본이 안 뜹니다)." 'Yellow' }
 
 Say "==== 설치 종료 ====" 'Cyan'
-Say "Civil3D를 실행하면 'DH 정지' 리본이 로드됩니다." 'Gray'
+Say "Civil3D를 실행하면 'DH 설계' 리본(홈 · 부지설계 · 관로설계)이 로드됩니다." 'Gray'

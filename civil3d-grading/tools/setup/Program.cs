@@ -22,7 +22,8 @@ for (int i = 0; i + 1 < args.Length; i++)
 }
 bool testMode = argTarget != null || argUserCs != null;
 
-Console.WriteLine(removeMode ? "==== DH 정지(부지정지) 플러그인 제거 ====" : "==== DH 정지(부지정지) 플러그인 설치 ====");
+// ★[JACK 1204] 묶음 = DH 설계 한 묶음(정지 + 관로 + 커스텀 EPANET) — 따로 깔린 옛 관로 묶음(DH.Pipe*)도 옛 판으로 보고 지운다(남으면 관로가 두 번 올라온다)
+Console.WriteLine(removeMode ? "==== DH 설계(정지 · 관로) 플러그인 제거 ====" : "==== DH 설계(정지 · 관로) 플러그인 설치 ====");
 Console.WriteLine();
 try
 {
@@ -92,20 +93,6 @@ try
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "Autodesk", "ApplicationPlugins", "DH.Grading.bundle");
     string pluginRoot = Path.GetFullPath(pluginDir) + Path.DirectorySeparatorChar;
-    // ── 옛 판 정리 — 다른 자리에 남은 DH.Grading 묶음은 Civil 이 같이 읽어 «설치했는데 예전 것이 뜬다»의 원인이 된다.
-    {
-        var others = OtherBundles(ScanRoots(argScan, testMode), pluginDir);
-        if (others.Count > 0)
-        {
-            Console.WriteLine("◎ 다른 자리의 옛 판 정리");
-            foreach (string d in others)
-            {
-                string why = RemoveDir(d);
-                Console.WriteLine(why.Length == 0 ? "   지움: " + d : $"   ! 못 지움({why}): {d}\n     → 설치가 끝난 뒤 이 폴더를 직접 지워 주세요(안 지우면 옛 판이 뜰 수 있습니다).");
-            }
-            Console.WriteLine();
-        }
-    }
 
     Console.WriteLine("① 애드인 설치 → " + pluginDir);
     Console.WriteLine("   (290 MB — 백신이 검사하는 동안 몇 분 걸릴 수 있습니다. 창을 닫지 마세요)");
@@ -185,6 +172,20 @@ try
         try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); } catch { }
     }
     Console.WriteLine("   완료 — Civil3D 시작 시 자동 로드됩니다.");
+    // ── 옛 판 정리 — 다른 자리에 남은 DH.Grading 묶음 · 따로 깐 옛 관로 묶음은 Civil 이 같이 읽어 «설치했는데 예전 것이 뜬다» · «관로가 두 번»의 원인이 된다.
+    //    ★[1204 검토] 새 묶음을 다 옮긴 «뒤»에 지운다 — 예전엔 먼저 지워서, 잠김 · 풀기 실패로 멈추면 «아무것도 안 바꿨다»면서 옛 관로만 사라질 수 있었다.
+    {
+        var others = OtherBundles(ScanRoots(argScan, testMode), pluginDir);
+        if (others.Count > 0)
+        {
+            Console.WriteLine("◎ 다른 자리의 옛 판 정리");
+            foreach (string d in others)
+            {
+                string why = RemoveDir(d);
+                Console.WriteLine(why.Length == 0 ? "   지움: " + d : $"   ! 못 지움({why}): {d}\n     → 이 폴더를 직접 지워 주세요(안 지우면 옛 판이 뜰 수 있습니다).");
+            }
+        }
+    }
     // ★[JACK 0915 배포판] <b>무엇을 깔았는지 찍는다.</b> 버전을 안 찍으면
     //   "설치했는데 예전 것이 도는 것 같다"를 확인할 길이 사용자 쪽에 없다.
     //   매니페스트의 AppVersion과 DLL 지문을 같이 보여 준다(우리가 재는 값과 같은 것).
@@ -207,6 +208,10 @@ try
         string fp = Fp(Path.Combine(pluginDir, "Contents", "DH.Grading.Civil.dll"));
         string dll27 = Path.Combine(pluginDir, "Contents", "2027", "DH.Grading.Civil.dll");
         Console.WriteLine($"   버전 {ver} · 지문 {fp}" + (File.Exists(dll27) ? $" · 2027 지문 {Fp(dll27)}" : ""));
+        string pipe = Path.Combine(pluginDir, "Contents", "DH.Pipe.Civil.dll");
+        if (File.Exists(pipe))
+            Console.WriteLine($"   관로 지문 {Fp(pipe)}" +
+                (File.Exists(Path.Combine(pluginDir, "Contents", "Epanet", "EPANET2.2", "Epanet2w_DH.exe")) ? " · EPANET 화면 들어감" : " · ! EPANET 화면 없음"));
     }
     catch { }
     Console.WriteLine();
@@ -258,7 +263,7 @@ try
             Console.WriteLine("     이 PC: " + c.Name + " — 리본이 안 뜹니다");
     }
     Console.WriteLine();
-    Pause("==== 설치 완료 ==== Civil3D를 실행하면 'DH 정지' 리본이 나타납니다.");
+    Pause("==== 설치 완료 ==== Civil3D를 실행하면 'DH 설계' 리본(홈 · 부지설계 · 관로설계)이 나타납니다.");
 }
 catch (Exception ex)
 {
@@ -291,7 +296,8 @@ static List<string> ScanRoots(string? argScan, bool testMode)
     return roots.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 }
 
-// 그 자리들에서 «DH.Grading…» 묶음 폴더(지금 설치할 자리는 뺀다). 다른 애드인(DH.Pipe 등)은 이름이 달라 안 걸린다.
+// 그 자리들에서 «DH.Grading…» · «DH.Pipe…» 묶음 폴더(지금 설치할 자리는 뺀다).
+// ★[JACK 1204] 관로는 이제 이 묶음 안에 있다 — 따로 깔린 옛 관로 묶음(DH.Pipe.bundle)이 남으면 관로가 두 번 올라오므로 옛 판으로 본다.
 static List<string> OtherBundles(List<string> roots, string self)
 {
     var found = new List<string>();
@@ -301,12 +307,16 @@ static List<string> OtherBundles(List<string> roots, string self)
         try
         {
             if (!Directory.Exists(root)) continue;
-            foreach (string d in Directory.GetDirectories(root, "DH.Grading*"))
-            {
-                if (string.Equals(Path.GetFullPath(d).TrimEnd(Path.DirectorySeparatorChar), selfFull, StringComparison.OrdinalIgnoreCase)) continue;
-                bool ours = File.Exists(Path.Combine(d, "PackageContents.xml")) || Directory.EnumerateFiles(d, "DH.Grading*.dll", SearchOption.AllDirectories).Any();
-                if (ours) found.Add(d);
-            }
+            foreach (string name in new[] { "DH.Grading", "DH.Pipe" })
+                foreach (string d in Directory.GetDirectories(root, name + "*"))
+                {
+                    if (string.Equals(Path.GetFullPath(d).TrimEnd(Path.DirectorySeparatorChar), selfFull, StringComparison.OrdinalIgnoreCase)) continue;
+                    // ★[1204 검토] 관로는 이름이 비슷한 남의 애드인일 수 있어 우리 DLL(DH.Pipe.Civil.dll)이 든 것만 — 정지는 예전 그대로
+                    bool ours = name == "DH.Pipe"
+                        ? Directory.EnumerateFiles(d, "DH.Pipe.Civil.dll", SearchOption.AllDirectories).Any()
+                        : File.Exists(Path.Combine(d, "PackageContents.xml")) || Directory.EnumerateFiles(d, name + "*.dll", SearchOption.AllDirectories).Any();
+                    if (ours) found.Add(d);
+                }
         }
         catch { }
     }

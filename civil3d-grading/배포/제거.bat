@@ -1,7 +1,7 @@
 @echo off
 rem DH.Grading add-in uninstaller. Commands are ASCII; Korean is only in echo lines. Saved as CP949 + CRLF on purpose.
 setlocal
-echo ==== DH 정지 플러그인 제거 ====
+echo ==== DH 설계(정지 · 관로) 플러그인 제거 ====
 echo.
 "%SystemRoot%\System32\tasklist.exe" /FI "IMAGENAME eq acad.exe" 2>nul | "%SystemRoot%\System32\find.exe" /I "acad.exe" >nul
 if not errorlevel 1 goto running
@@ -26,6 +26,7 @@ exit /b 1
 :scan
 if not exist "%~1" exit /b 0
 for /d %%D in ("%~1\DH.Grading*") do call :del "%%~fD"
+if exist "%~1\DH.Pipe.bundle\Contents\DH.Pipe.Civil.dll" call :del "%~1\DH.Pipe.bundle"
 exit /b 0
 
 :del

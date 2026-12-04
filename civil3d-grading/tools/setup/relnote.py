@@ -7,16 +7,22 @@ import hashlib
 import io
 import os
 import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import suite  # noqa: E402  ★[JACK 1204] 배포본 = DH 설계 한 묶음(정지 + 관로) — mkbundle · mkzip 이 조립한 dh-suite 묶음에서 잰다
 
 ver = re.search(r'Version = "(v[0-9.]+)',
                 io.open("src/DH.Grading.Civil/GradingSettings.cs",
                         encoding="utf-8-sig").read()).group(1)
+pver = suite.pipe_version()
 app = re.search(r'AppVersion="([0-9.]+)"',
-                io.open("src/DH.Grading.Civil/DH.Grading.bundle/PackageContents.xml",
+                io.open(os.path.join(suite.OUT, "PackageContents.xml"),
                         encoding="utf-8-sig").read()).group(1)
 exe = f"배포/DH정지플러그인_설치_{ver}.exe"
 zp = f"배포/DH정지플러그인_{ver}_수동설치.zip"
-dll = "src/DH.Grading.Civil/DH.Grading.bundle/Contents/DH.Grading.Civil.dll"
+dll = os.path.join(suite.OUT, "Contents", "DH.Grading.Civil.dll")
+pdll = os.path.join(suite.OUT, "Contents", "DH.Pipe.Civil.dll")
 bundleVer = re.search(r'public const int Version = ([0-9]+);',
                       io.open("src/DH.Grading.Civil/GradingBundleStore.cs",
                               encoding="utf-8-sig").read()).group(1)
@@ -26,10 +32,10 @@ def h(f):
     return hashlib.sha256(io.open(f, "rb").read()).hexdigest()
 
 
-cmds = io.open("src/DH.Grading.Civil/DH.Grading.bundle/PackageContents.xml",
+cmds = io.open(os.path.join(suite.OUT, "PackageContents.xml"),
                encoding="utf-8-sig").read().count("<Command Global=")
 
-t = f"""# DH 정지 플러그인 — 배포판 {ver}
+t = f"""# DH 설계(정지 · 관로) 플러그인 — 배포판 {ver} · 관로 {pver}
 
 ## 받는 사람이 할 일
 
@@ -44,6 +50,7 @@ t = f"""# DH 정지 플러그인 — 배포판 {ver}
 
 ```
    버전 {app} · 지문 {h(dll)[:12]}
+   관로 지문 {h(pdll)[:12]} · EPANET 화면 들어감
 ```
 
 ### ⚠ 처음 받는 분이 겪는 것 — 미리 알려 주세요
@@ -66,7 +73,11 @@ Windows에서 PC를 보호했습니다   →  [추가 정보]를 누르고  → 
   Contents\\*.pdb                 진단 로그에 줄번호가 찍히게(문제 추적용)
   Contents\\3D_VIEW_LOCATION.LSP  3D 뷰 전환 단축(v1~v4 · vv1~vv3)
   Contents\\coordsys\\             한국 좌표계 9종
+  Contents\\DH.Pipe.*.dll         관로 애드인(«DH 설계» 리본의 관로설계)
+  Contents\\Epanet\\               관망해석 도우미 + EPANET 화면(Epanet2w_DH.exe — 따로 설치할 것 없음)
 ```
+
+예전에 관로만 따로 깐 `DH.Pipe.bundle` 이 있으면 설치 때 지웁니다(남으면 관로가 두 번 올라옵니다).
 
 한국 좌표계(KOREA_GRS80/BESSEL 125·127·129·131TM + UTM-K)는 **사용자 사전이 없을 때만** 새로 넣습니다.
 이미 쓰던 사전이 있으면 **건드리지 않고** 백업(`.dhbak`)만 남기고 안내합니다.
@@ -152,7 +163,8 @@ python tools/setup/mkzip.py    --update \\\\회사PC\\DH정지\\latest.json
 ```
 dotnet build src/DH.Grading.Civil/DH.Grading.Civil.csproj -c Release
 python tools/setup/pkg.py         # PackageContents 버전·명령 목록 맞추기
-python tools/setup/mkbundle.py --update <위치>   # src의 .bundle → tools/setup/bundle.zip(확인 위치는 묶음에만)
+#   관로도 Release 빌드(2026 · -p:CivilYear=2027) + civil3d-pipe/tools/setup/pkg.py — mkbundle 이 dh-suite 한 묶음을 그 자리에서 다시 조립한다
+python tools/setup/mkbundle.py --update <위치>   # 정지 + 관로 한 묶음 → tools/setup/bundle.zip(확인 위치는 묶음에만)
 dotnet publish tools/setup/DHGradingSetup.csproj -c Release -r win-x64 \\
   --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true
 python tools/setup/mkzip.py --update <위치>      # 수동 설치 zip
