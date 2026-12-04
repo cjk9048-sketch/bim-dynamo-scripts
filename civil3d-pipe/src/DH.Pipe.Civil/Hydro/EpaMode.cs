@@ -951,6 +951,13 @@ internal static class EpaMode
         if (view <= 0 || s.DrawnView <= 0 || s.NodeAt.Count == 0) return;
         double k = view / s.DrawnView;
         if (k < 1.12 && k > 0.89) return;
+        var swSize = System.Diagnostics.Stopwatch.StartNew();
+        try { ResizeNodesCore(doc, s, view); }
+        finally { if (s.NodeAt.Count > 2000) PipeLog.Line($"[EPANET] 기호 크기 맞춤 — 절점 {s.NodeAt.Count:N0} · 채움 {s.Fills.Count:N0} · {swSize.ElapsedMilliseconds} ms"); }
+    }
+
+    private static void ResizeNodesCore(Document doc, State s, double view)
+    {
         var mo = s.P.Map;
         double r = view * NodeRatio * NodeScale(mo);
         double lw = LinkWidth(mo, view), th = TextHeight(mo, view), ah = ArrowLen(mo, view);
@@ -1075,12 +1082,12 @@ internal static class EpaMode
                     {
                         Style = PaletteSetStyles.ShowPropertiesMenu | PaletteSetStyles.ShowAutoHideButton,
                         DockEnabled = DockSides.Left | DockSides.Right,
-                        MinimumSize = new System.Drawing.Size(240, 420),
+                        MinimumSize = new System.Drawing.Size(120, 300),
                     };
                     _ps.AddVisual("Browser", _browser);
-                    try { _ps.Size = new System.Drawing.Size(300, 780); } catch { }
+                    try { _ps.Size = new System.Drawing.Size(135, 780); } catch { }
                 }
-                DhDock.ShowRight(_ps, "Browser", 300);
+                DhDock.ShowRight(_ps, "Browser", 135);
             }
             else if (_ps != null) _ps.Visible = false;
         }
