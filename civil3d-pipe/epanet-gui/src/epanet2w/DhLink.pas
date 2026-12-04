@@ -9,11 +9,13 @@ unit DhLink;
 {   /dhlink=<receiver window handle in hex>; without it nothing     }
 {   here is hooked and the program behaves as the original.         }
 {                                                                   }
-{   EPANET -> CAD : HELLO <main window>, SEL LINK|NODE <ID>,        }
-{                   SEL NONE, RUN <inp>|<out>, RUNFAIL <status>,    }
+{   EPANET -> CAD : HELLO <main window>, CAPS RELOADRUN,            }
+{                   SEL LINK|NODE <ID>, SEL NONE,                   }
+{                   RUN <inp>|<out>, RUNFAIL <status>,              }
 {                   CHANGED, PONG, BYE                              }
 {   CAD -> EPANET : SELECT LINK|NODE <ID>, RELOAD <inp>, RUN,       }
-{                   ARRANGE, PING  (executed by TMainForm.DhCommand)}
+{                   RELOADRUN <inp>, ARRANGE, PING                  }
+{                   (executed by TMainForm.DhCommand)               }
 {                                                                   }
 {   A received message is only copied and queued; the window        }
 {   procedure answers 1 at once and the command runs afterwards,    }
@@ -143,6 +145,31 @@ begin
   Result := FileArg;
 end;
 
+function DhIsRepeat(const S: String): Boolean;
+// True when the same run is already waiting in the queue: a RELOADRUN of
+// the same file (the add-in rewrites one file name, and the waiting one
+// reads it only when it runs), or a RUN while a RUN or RELOADRUN waits.
+// Keeping it would only repeat the same simulation.
+var
+  I: Integer;
+  Q: String;
+begin
+  Result := False;
+  if SameText(Copy(S, 1, 10), 'RELOADRUN ') then
+  begin
+    for I := 0 to Link.FQueue.Count - 1 do
+      if SameText(Link.FQueue[I], S) then Exit(True);
+  end
+  else if SameText(S, 'RUN') then
+  begin
+    for I := 0 to Link.FQueue.Count - 1 do
+    begin
+      Q := Link.FQueue[I];
+      if SameText(Q, 'RUN') or SameText(Copy(Q, 1, 10), 'RELOADRUN ') then Exit(True);
+    end;
+  end;
+end;
+
 { Window procedure put in front of the main form's LCL procedure }
 
 function DhWndProc(Wnd: HWND; Msg: UINT; WParam: WPARAM;
@@ -169,8 +196,11 @@ begin
       // strip a trailing #0 and line breaks
       while (Raw <> '') and (Raw[Length(Raw)] in [#0, #10, #13]) do
         SetLength(Raw, Length(Raw) - 1);
-      Link.FQueue.Add(String(Raw));
-      Application.QueueAsyncCall(Link.ProcessQueue, 0);
+      if not DhIsRepeat(String(Raw)) then
+      begin
+        Link.FQueue.Add(String(Raw));
+        Application.QueueAsyncCall(Link.ProcessQueue, 0);
+      end;
       Result := 1;
       Exit;
     end;

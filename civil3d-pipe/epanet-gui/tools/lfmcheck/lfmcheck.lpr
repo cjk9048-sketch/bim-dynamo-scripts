@@ -55,6 +55,7 @@ uses
   epanet2,
   LazCompat,
   TeeLaz,
+  DhLink,
   Dcolramp,
   Ureport,
   Uexport,

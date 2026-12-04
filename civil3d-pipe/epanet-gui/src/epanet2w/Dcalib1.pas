@@ -78,7 +78,11 @@ begin
   begin
     RowCount := Nnodevars + Nlinkvars;
     ColWidths[1] := ClientWidth - ColWidths[0];
+    {$IFDEF FPC}
+    Height := DefaultRowHeight*(RowCount) + 1;  // LCL row height includes the line
+    {$ELSE}
     Height := (DefaultRowHeight+1)*(RowCount) + 1;
+    {$ENDIF}
     Cells[0,0] := TXT_PARAMETER;
     Cells[1,0] := TXT_NAME_OF_FILE;
     for i := 1 to Nnodevars do

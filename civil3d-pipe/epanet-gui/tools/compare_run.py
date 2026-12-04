@@ -14,7 +14,25 @@ from guitest import App  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = os.path.normpath(os.path.join(HERE, '..', 'bin', 'Epanet2w_DH.exe'))
-ORIG = r'C:\Users\user\Desktop\AI\참고자료\epanet2.2\Epanet2w.exe'
+
+
+def _find_orig():
+    """원본 Epanet2w.exe — 환경 변수 DH_EPANET_ORIG, 없으면 이 파일에서 위로
+    올라가며 «참고자료\\epanet2.2» 를 찾는다(회사 · 집 PC 어디서나)."""
+    env = os.environ.get('DH_EPANET_ORIG')
+    if env:
+        return env
+    d = HERE
+    for _ in range(6):
+        d = os.path.dirname(d)
+        p = os.path.join(d, '참고자료', 'epanet2.2', 'Epanet2w.exe')
+        if os.path.exists(p):
+            return p
+    return os.path.normpath(os.path.join(HERE, '..', '..', '..', '참고자료',
+                                         'epanet2.2', 'Epanet2w.exe'))
+
+
+ORIG = _find_orig()
 
 
 def run(exe, net, work, tag):

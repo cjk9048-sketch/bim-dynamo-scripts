@@ -1,6 +1,6 @@
 # DH 관로 — Civil 3D 상수 관로 애드인
 
-지금 판 = v0.63.0 (초안 · 2026-12-03) · Civil 3D 2026 · 2027
+지금 판 = v0.64.0 (초안 · 2026-12-04) · Civil 3D 2026 · 2027
 
 원지반 → 평면 노선 → 종단(지장물 · 가이드안) → 구간 공법 · 지층 · 횡단 → 횡단도 · 종단도면 → 토적표 · 3D → 도면화(배치탭 납품 도면)를 한 줄로 잇는 애드인입니다.
 코리더 · PKT(서브어셈블리) · 재료정의(QTO)를 쓰지 않고 **자체 단면 엔진**으로 셉니다.
@@ -70,8 +70,10 @@
 | `src/DH.Pipe.Civil` | Civil 3D 층: 명령 · 리본 · 도킹 창 · 도면 저장 · 그리기 · 자가 시험 |
 | `tools/preview` | 엔진 미리보기(Civil 없이 가짜 노선을 끝까지 돌려 그림 목록 · 엑셀 · OBJ) + `render.py`(PNG) |
 | `tools/uishot` | 화면 밖 그리기(Civil 없이 도킹 창 · 리본 그림을 PNG 로) |
-| `tools/headless` | 화면 없는 Civil 자가 시험 실행기 |
+| `tools/headless` | 화면 없는 Civil 자가 시험 실행기 · 연동 속도 재기(`--bench`) |
 | `tools/setup` | 번들 매니페스트 · 설치 |
+| `src/DH.Pipe.Epanet` | 관망해석 도우미(32비트 · EPANET 2.2 툴킷) |
+| `epanet-gui` | 커스텀 EPANET — 원본 2.2 화면을 무료 Lazarus 로 옮기고 캐드 통로를 넣은 것(`epanet-gui/README.md`) |
 
 화면 틀(색 · 글꼴 · 둥근 창 · 도킹) · 도곽 보관함 · 지층 모델은 부지정지 애드인(`civil3d-grading`)의 `DhBrand` · `DhDock` · `DockClose` · `BusyPopup` · `ModalWatch` · `FrameLibrary` · `BundleContents` · `SheetBookRules` · `Strata` · `StrataInput` · `StrataEdit` 를 **파일 연결**로 함께 빌드합니다(지층 모델의 널 경고 3개 CS8603 은 그쪽 파일의 것 — 그대로 둡니다). DLL 을 참조하지 않는 까닭: 두 애드인이 한 Civil 에 같이 뜰 때 같은 이름의 DLL 은 먼저 뜬 쪽 하나만 쓰이기 때문입니다.
 
@@ -83,11 +85,25 @@ dotnet build src/DH.Pipe.Civil/DH.Pipe.Civil.csproj -c Release                  
 dotnet build src/DH.Pipe.Civil/DH.Pipe.Civil.csproj -c Release -p:CivilYear=2027   # Civil 3D 2027
 python -X utf8 tools/setup/pkg.py                                                  # 번들 매니페스트
 python -X utf8 tools/headless/run_selftest.py --year 2026                          # 화면 없는 Civil 자가 시험(2027 도 같은 방법)
+python -X utf8 tools/headless/run_selftest.py --year 2026 --bench 500,5000,20000   # 도킹 EPANET 연동 한 번의 도면 쪽 시간(관망 크기별 · bench.txt)
 dotnet run --project tools/uishot -c Release -- <출력 폴더>                         # 도킹 창 · 리본 그림 PNG
 python -X utf8 tools/setup/install.py                                              # 설치(Civil 을 닫고)
 ```
 
 두 판 빌드는 차례로 합니다(같이 돌리지 않음). 빌드하면 `src/DH.Pipe.Civil/DH.Pipe.bundle/Contents` 에 DLL 이 들어갑니다.
+2027 판은 Civil 3D 2027 이 깔린 PC(회사)에서만 빌드됩니다(참조 DLL 이 `C:\Program Files\Autodesk\AutoCAD 2027` 에 있어야 함).
+관망해석 도우미(.NET Framework 4.8)는 참조 꾸러미(`Microsoft.NETFramework.ReferenceAssemblies`)로 빌드하므로 개발자 팩이 없는 PC 에서도 됩니다.
+커스텀 EPANET 은 `epanet-gui\build.cmd`(Lazarus 4.8 · 32비트)로 먼저 빌드해 두면 위 빌드가 묶음에 넣습니다.
+
+## 관망해석 — 도킹 EPANET 연동
+
+골격화(관 고르기 → INP)는 캐드에서 하고, 해석은 오른쪽 도킹 창의 EPANET 에서 합니다(화면 둘로 나눠 연동 · JACK 1204).
+
+- 묶음에 커스텀 EPANET(`Epanet2w_DH.exe`)이 있으면 그것을 띄우고 통로(WM_COPYDATA)로 바로 주고받습니다 — 고르기 · 해석 결과 · 연동 중 도면 바뀜(다시 읽기 + 해석).
+  통로 글은 `epanet-gui/README.md` «DH 연동 통로».
+- 커스텀이 없거나 이 PC 에서 안 뜨면(서명 없는 실행 파일 — 백신 · Smart App Control) 원본 `Epanet2w.exe` 로 저절로 바꿔 띄웁니다(연동 = 다시 열기 · 찾기 창 · 임시 파일 지켜보기).
+- 연동 중 저절로 보내는 INP 는 도면 폴더 «도면이름_수리검토»의 `수리검토_연동.inp` 한 이름으로 갈아 씁니다. [INP 생성] · [다시 보내기]는 시각 이름(덮어쓰기 없음).
+- 기록(`%LOCALAPPDATA%\DHPipe\DHPIPE_진단.log`)에 보내기 · 결과 받기 · 화면 다시 그리기의 걸린 시간이 남습니다.
 
 ## 한계(초안)
 

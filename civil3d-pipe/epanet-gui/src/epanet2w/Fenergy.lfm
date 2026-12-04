@@ -44,6 +44,7 @@ object EnergyForm: TEnergyForm
       Caption = 'Table'
       object StringGrid1: TStringGrid
         FocusColor = clBlack
+        DefaultRowHeight = 25
         Left = 0
         Top = 0
         Width = 520

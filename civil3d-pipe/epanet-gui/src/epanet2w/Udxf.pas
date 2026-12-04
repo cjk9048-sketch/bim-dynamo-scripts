@@ -49,6 +49,22 @@ var
   DXFNodeColor: array[0..MAXINTERVALS] of Integer;
 
 
+{$IFDEF FPC}
+function DStr(const v: Extended): String;
+// Delphi's Writeln(F, <real>) form: space or '-', 15 significant digits,
+// 4-digit exponent (" 7.00000000000000E+0000"). FPC writes a Single as
+// " 7.000000000E+00", so the DXF text would differ from the original.
+var
+  fs: TFormatSettings;
+begin
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  Result := FloatToStrF(v, ffExponent, 15, 4, fs);
+  if not (v < 0) then Result := ' ' + Result;
+end;
+{$ENDIF}
+
+
 function GetDXFColor(aColor : TColor): Integer;
 var
   diff    : LongInt;
@@ -79,15 +95,15 @@ begin
   Writeln(DXFfile,'9');
   Writeln(DXFfile,'$EXTMIN');
   Writeln(DXFfile,'10');
-  Writeln(DXFfile,xmin);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(xmin){$ELSE}xmin{$ENDIF});
   Writeln(DXFfile,'20');
-  Writeln(DXFfile,ymin);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(ymin){$ELSE}ymin{$ENDIF});
   Writeln(DXFfile,'9');
   Writeln(DXFfile,'$EXTMAX');
   Writeln(DXFfile,'10');
-  Writeln(DXFfile,xmax);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(xmax){$ELSE}xmax{$ENDIF});
   Writeln(DXFfile,'20');
-  Writeln(DXFfile,ymax);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(ymax){$ELSE}ymax{$ENDIF});
   Writeln(DXFfile,'0');
   Writeln(DXFfile,'ENDSEC');
 end;
@@ -145,11 +161,11 @@ begin
   Writeln(DXFfile,'8');
   Writeln(DXFfile,layer);
   Writeln(DXFfile,'10');
-  Writeln(DXFfile,x);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(x){$ELSE}x{$ENDIF});
   Writeln(DXFfile,'20');
-  Writeln(DXFfile,y);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(y){$ELSE}y{$ENDIF});
   Writeln(DXFfile,'40');
-  Writeln(DXFfile,radius);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(radius){$ELSE}radius{$ENDIF});
   if color > 0 then
   begin
     Writeln(DXFfile,'62');
@@ -164,13 +180,13 @@ begin
   Writeln(DXFfile,'8');
   Writeln(DXFfile,layer);
   Writeln(DXFfile,'10');
-  Writeln(DXFfile,x);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(x){$ELSE}x{$ENDIF});
   Writeln(DXFfile,'20');
-  Writeln(DXFfile,y);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(y){$ELSE}y{$ENDIF});
   Writeln(DXFfile,'30');
   Writeln(DXFfile,'0.0');
   Writeln(DXFfile,'42');
-  Writeln(DXFfile,bulge);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(bulge){$ELSE}bulge{$ENDIF});
 end;
 
 procedure AddLine(const x1,y1,x2,y2: Single;
@@ -193,9 +209,9 @@ begin
   end;
 
   Writeln(DXFfile,'40');
-  Writeln(DXFfile,thickness);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(thickness){$ELSE}thickness{$ENDIF});
   Writeln(DXFfile,'41');
-  Writeln(DXFfile,thickness);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(thickness){$ELSE}thickness{$ENDIF});
 
   if color > 0 then
   begin
@@ -232,9 +248,9 @@ begin
   end;
 
   Writeln(DXFfile,'40');
-  Writeln(DXFfile,thickness);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(thickness){$ELSE}thickness{$ENDIF});
   Writeln(DXFfile,'41');
-  Writeln(DXFfile,thickness);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(thickness){$ELSE}thickness{$ENDIF});
 
   if color > 0 then
   begin
@@ -269,9 +285,9 @@ begin
   for i := 0 to 3 do
   begin
     Writeln(DXFfile,IntToStr(10+i));
-    Writeln(DXFfile,x[i]);
+    Writeln(DXFfile,{$IFDEF FPC}DStr(x[i]){$ELSE}x[i]{$ENDIF});
     Writeln(DXFfile,IntToStr(20+i));
-    Writeln(DXFfile,y[i]);
+    Writeln(DXFfile,{$IFDEF FPC}DStr(y[i]){$ELSE}y[i]{$ENDIF});
     Writeln(DXFfile,IntToStr(30+i));
     Writeln(DXFfile,'0.0');
   end;
@@ -291,17 +307,17 @@ begin
   Writeln(DXFfile,'8');
   Writeln(DXFfile,layer);
   Writeln(DXFfile,'10');
-  Writeln(DXFfile,x);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(x){$ELSE}x{$ENDIF});
   Writeln(DXFfile,'20');
-  Writeln(DXFfile,y);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(y){$ELSE}y{$ENDIF});
   Writeln(DXFfile,'30');
   Writeln(DXFfile,'0.0');
   Writeln(DXFfile,'40');
-  Writeln(DXFfile,ht);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(ht){$ELSE}ht{$ENDIF});
   Writeln(DXFfile,'1');
   Writeln(DXFfile,txt);
   Writeln(DXFfile,'50');
-  Writeln(DXFfile,rot);
+  Writeln(DXFfile,{$IFDEF FPC}DStr(rot){$ELSE}rot{$ENDIF});
 end;
 
 

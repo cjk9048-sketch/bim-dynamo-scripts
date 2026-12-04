@@ -19,6 +19,10 @@ def pick_param(app, dlg, name):
         cn = win32gui.GetClassName(c)
         if 'ComboBox' in cn:
             idx = win32gui.SendMessage(c, win32con.CB_FINDSTRINGEXACT, -1, name)
+            # CB_ERR(-1) comes back unsigned (0xFFFFFFFF) — the original's
+            # hidden Time Period combo would otherwise be "found" first
+            if idx & 0x80000000:
+                idx -= 0x100000000
             if idx >= 0:
                 win32gui.SendMessage(c, win32con.CB_SETCURSEL, idx, 0)
                 win32gui.SendMessage(

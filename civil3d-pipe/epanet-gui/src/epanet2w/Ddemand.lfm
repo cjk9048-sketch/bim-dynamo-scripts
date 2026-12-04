@@ -55,6 +55,7 @@ object DemandsForm: TDemandsForm
     TabOrder = 0
     object StringGrid1: TStringGrid
       FocusColor = clBlack
+      DefaultRowHeight = 25
       Left = 0
       Top = 0
       Width = 309

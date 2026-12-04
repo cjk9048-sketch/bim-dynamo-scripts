@@ -70,6 +70,7 @@ object CurveForm: TCurveForm
   end
   object CurveGrid: TStringGrid
     FocusColor = clBlack
+    DefaultRowHeight = 25
     Left = 7
     Top = 106
     Width = 143

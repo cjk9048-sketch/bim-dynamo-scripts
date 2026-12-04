@@ -74,15 +74,24 @@ internal static class EpaDockLink
 
     // ───────────────────────────────────────────────────────── ① 보내기
     /// <summary>지금 관망 자료로 INP · 짝 표를 쓰고 이 도면을 연동 대상으로 삼는다. 명령 안에서 부른다. 돌려줌 = INP 경로.</summary>
-    internal static string Prepare(Document doc, out string summary)
+    /// <param name="live">
+    /// 실시간 연동이 저절로 보내는 것(DHEPADOCKSYNC) — 파일을 «수리검토_연동.inp» 한 이름으로 갈아 쓴다.
+    /// (사용자가 누른 [INP 생성] · [다시 보내기]는 전처럼 시각 이름 · 덮어쓰기 없음. 연동 중에는 고칠 때마다 INP · 짝 표 · 결과 사본이 폴더에 쌓였다 — 1204)
+    /// </param>
+    internal static string Prepare(Document doc, out string summary, bool live = false)
     {
         // ★[검토 1204] 모형 탭 EPANET 모드가 켜진 도면은 그 모드가 자료를 메모리에 쥐고 있어 둘이 갈린다 → 거절
         if (EpaMode.Of(doc) != null) throw new InvalidOperationException("EPANET 모드가 켜져 있음 → 모드를 끄고 다시");
         var db = doc.Database;
-        var s = new EpaMode.State { P = HydroOps.Load(db) };
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        // 도면 객체를 다시 읽어 바뀐 것은 바로 아래에서 한 번에 저장한다(읽을 때 따로 저장하지 않음 — 큰 관망에서 저장이 두 번이던 것 · 1204 잰 값)
+        var s = new EpaMode.State { P = HydroOps.Load(db, saveSynced: false) };
+        long tLoad = sw.ElapsedMilliseconds; sw.Restart();
         EpaMode.Rebuild(doc, s);
+        long tBuild = sw.ElapsedMilliseconds; sw.Restart();
         // 관망을 만들며 붙은 이름(EPANET 의 ID)을 도면에 저장 — 받은 «고친 값»이 같은 이름에 붙게
         HydroOps.Save(db, s.P);
+        long tSave = sw.ElapsedMilliseconds; sw.Restart();
         var b = s.Built!;
         var net = b.Net;
         if (net.Pipes.Count == 0) throw new InvalidOperationException("관 없음 → 신설관 수리검토 작성기에서 관부터 고르기");
@@ -138,15 +147,25 @@ internal static class EpaDockLink
         string inp = EpaDockInp.WithToken(EpaDockInp.WithVertices(net.ToInp(), verts), map.Token);
         string dir = WorkDir(doc);
         Directory.CreateDirectory(dir);
-        string path = Unique(Path.Combine(dir, "수리검토_" + DateTime.Now.ToString("yyMMdd_HHmmss", CultureInfo.InvariantCulture)), ".inp");
-        File.WriteAllText(path, inp, HydroRunner.InpEncoding());      // EPANET 프로그램과 같은 글자표(한글 이름 — Error 252 막기)
+        string stamped = Path.Combine(dir, "수리검토_" + DateTime.Now.ToString("yyMMdd_HHmmss", CultureInfo.InvariantCulture));
+        string path = live ? Path.Combine(dir, LiveName + ".inp") : Unique(stamped, ".inp");
+        // EPANET 프로그램과 같은 글자표(한글 이름 — Error 252 막기)
+        // 갈아 쓰기는 «다 쓴 뒤 바꿔치기»로(EPANET 이 반쯤 쓴 파일을 읽지 않게) · EPANET 이 마침 읽는 중이라 못 바꾸면(열린 파일 = 거부 · 공유 위반)
+        //   짧게 몇 번 더 해 보고, 그래도 안 되면 INP · 짝 표 둘 다 시각 이름으로(둘이 어긋나지 않게 — 검토 1204)
+        if (live && !TrySwap(path, inp, HydroRunner.InpEncoding())) { live = false; path = Unique(stamped, ".inp"); }
+        if (!live) File.WriteAllText(path, inp, HydroRunner.InpEncoding());
         map.Inp = path;
-        File.WriteAllText(Path.ChangeExtension(path, ".map.json"), JsonSerializer.Serialize(map, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        string mapJson = JsonSerializer.Serialize(map, new JsonSerializerOptions { WriteIndented = true });
+        string mapPath = Path.ChangeExtension(path, ".map.json");
+        // 짝 표는 실행 중에 다시 읽지 않는다(메모리의 Cur 를 씀) — 못 바꿔도 보내기는 계속(기록만)
+        if (live) { if (!TrySwap(mapPath, mapJson, new UTF8Encoding(false))) PipeLog.Line("[EPANET 도킹] 짝 표 못 바꿈(열려 있음) — " + mapPath); }
+        else File.WriteAllText(mapPath, mapJson, new UTF8Encoding(false));
         // 견주기의 기준은 파일에 쓴 바이트로(글자표에 없는 글자가 «?»가 된 그대로 — 검토 1204)
         Use(doc, map, File.ReadAllText(path, HydroRunner.InpEncoding()));
         int fatal = net.Validate().Count(i => i.Fatal);
         summary = $"절점 {net.Nodes.Count:N0} · 관 {net.Pipes.Count:N0} · 단위 {map.Units}" + (fatal > 0 ? $" · 입력 오류 {fatal}개(EPANET 에서 확인)" : "");
-        PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary}");
+        // ★[1204 «단계마다 로그»] 어디가 느린지 실사용 기록으로 보게 걸린 시간을 남긴다
+        PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary} · 걸린 시간: 자료 읽기 {tLoad} ms · 관망 만들기 {tBuild} ms · 저장 {tSave} ms · INP · 짝 표 {sw.ElapsedMilliseconds} ms");
         return path;
     }
 
@@ -162,6 +181,29 @@ internal static class EpaDockLink
         }
         catch { }
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DH관로", "수리검토");
+    }
+
+    /// <summary>실시간 연동이 갈아 쓰는 INP 의 이름(확장자 없이).</summary>
+    internal const string LiveName = "수리검토_연동";
+
+    /// <summary>
+    /// 임시 이름으로 다 쓴 뒤 바꿔치기(읽는 쪽이 반쯤 쓴 파일을 보지 않게). 대상이 열려 있으면 0.1초 간격으로 세 번 더 해 본다.
+    /// 돌려줌 = 바꿈 · 못 바꿈(열려 있음 — IOException · UnauthorizedAccessException). 그 밖의 예외는 그대로 던진다.
+    /// </summary>
+    private static bool TrySwap(string path, string text, Encoding enc)
+    {
+        string tmp = path + ".tmp";
+        File.WriteAllText(tmp, text, enc);
+        for (int k = 0; ; k++)
+        {
+            try { File.Move(tmp, path, true); return true; }
+            catch (System.Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (k >= 3) { try { File.Delete(tmp); } catch { } PipeLog.Line($"[EPANET 도킹] 바꿔치기 못 함 — {Path.GetFileName(path)} · {ex.Message}"); return false; }
+                System.Threading.Thread.Sleep(100);
+            }
+            catch { try { File.Delete(tmp); } catch { } throw; }
+        }
     }
 
     /// <summary>같은 이름이 있으면 _2 · _3 … (덮어쓰지 않음).</summary>
@@ -300,9 +342,11 @@ internal static class EpaDockLink
         string token = EpaDockInp.TokenOf(backInp);
         if (token != Cur.Token) throw new InvalidOperationException(token.Length == 0 ? "보낸 관망이 아닌 해석(표식 없음) — 안 받음" : "앞서 보낸 다른 관망의 해석 — 안 받음([다시 보내기] 뒤 다시 Run)");
         var db = doc.Database;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         var back = EpaDockInp.Read(backInp);
         var ch = EpaDockInp.Diff(Sent, back);
         var p = HydroOps.Load(db);
+        long tDiff = sw.ElapsedMilliseconds; sw.Restart();
         int applied = 0;
         string EndsOf(string id) => _links.TryGetValue(id, out var l) && l.Pts.Count >= 2 ? HydroEdits.AtText((l.Pts[0][0], l.Pts[0][1]), (l.Pts[^1][0], l.Pts[^1][1])) : "";
         string AtOf(string id) => _nodes.TryGetValue(id, out var n) ? HydroEdits.AtText((n.X, n.Y)) : "";
@@ -338,14 +382,17 @@ internal static class EpaDockLink
         if (!res.Ok) throw new InvalidOperationException("EPANET 결과를 못 읽음 — " + res.Error);
         var (worst, periods) = EpaDockInp.Worst(back, res, p.Criteria);
         var verdicts = EpaDockInp.Judge(back, worst, p.Criteria);
-        DrawResults(doc, back, worst, verdicts);
+        long tJudge = sw.ElapsedMilliseconds; sw.Restart();
+        int drawn = DrawResults(doc, back, worst, verdicts);
+        long tDraw = sw.ElapsedMilliseconds;
         int bad = verdicts.Count(v => !v.Ok);
         string note = $"관 {back.Pipes.Count:N0} · 절점 {back.Junctions.Count:N0} · 부적합 {bad:N0}" + (applied > 0 ? $" · EPANET 에서 고친 값 {applied}개 받음" : "")
             + (lostHead > 0 ? $" · 배수지 수두 {lostHead}개는 공급 점을 못 찾아 안 받음" : "")
             + (ch.Added.Count + ch.Removed.Count > 0 ? $" · EPANET 에서 더하거나 지운 것 {ch.Added.Count + ch.Removed.Count}개는 도면에 안 넣음(모양은 캐드에서)" : "")
             + (periods > 1 ? $" · 시간 모의 {periods}시각 — 가장 나쁜 값으로 판정" : "");
         LastNote = $"{DateTime.Now:HH:mm} 결과 반영 — " + note;
-        PipeLog.Line("[EPANET 도킹] " + LastNote + (ch.Added.Count + ch.Removed.Count > 0 ? " · " + string.Join(", ", ch.Added.Concat(ch.Removed).Take(10)) : ""));
+        PipeLog.Line("[EPANET 도킹] " + LastNote + (ch.Added.Count + ch.Removed.Count > 0 ? " · " + string.Join(", ", ch.Added.Concat(ch.Removed).Take(10)) : "")
+            + $" · 걸린 시간: 받은 값 견주기 {tDiff} ms · 결과 읽기 · 판정 {tJudge} ms · 그리기 {tDraw} ms(객체 {drawn:N0})");
         return new Received(applied, ch.Added.Count, ch.Removed.Count, back.Pipes.Count, back.Junctions.Count, bad, back.Units, note);
     }
 

@@ -59,6 +59,7 @@ LFM 을 만듭니다. 한 번에 다시 만들기: `python tools\convert_forms.p
 - 격자 포커스 테두리 색 검정, 파일 대화창 제목은 원본처럼 빈 값으로 시작.
 - **TeeChart** → TAChart: 제목 · 범례 · 축 제목/글꼴/격자/축선 · 바깥 여백(% → 픽셀) ·
   계열 색 · 점 모양 · 계단식 면 · 눈금 숫자 형식 · 확대/끌기 허용을 옮김.
+- 격자(`TStringGrid` · `TDrawGrid`) `DefaultRowHeight` = VCL 기본 24 + 격자선 1 = 25(DFM 에 값이 있으면 +1).
 
 ### 2. 소스
 - uses 절 일괄 변환(`tools\fixuses.py`): `WinTypes/WinProcs` → `Windows`,
@@ -91,7 +92,14 @@ LFM 을 만듭니다. 한 번에 다시 만들기: `python tools\convert_forms.p
 | `Uutils.pas` | 임시 파일 · 폴더 · 프로세스 실행을 W판 API로(한글 경로), 차트 → 그림 |
 | `Xprinter.pas` | 프린터 DC · 글꼴 재기 · 미리보기 쪽 맞춤 |
 | `PropEdit.pas` | THeader, 격자 높이 무한 반복(LCL) 막기, 칸 글자 위치 · 줄 높이 |
-| `Ufileio.pas` | .net 저장 시 한글 문자열을 Delphi 처럼 유니코드로(원본과 서로 열림) |
+| `Ufileio.pas` | .net 저장의 문자열 형식을 Delphi 10 `TWriter.WriteString` 규칙 그대로(UTF-8 이 UTF-16 보다 짧으면 UTF-8 — 순 ASCII 는 `vaString` · 그 밖 `vaUTF8String` · 아니면 `vaWString`) → 원본과 바이트까지 같음 |
+| `Uimport.pas` | FPC `TStringList.Find` 는 `Sorted` 가 거짓이면 예외(원본은 `Sort` 만) → Import Map · Scenario 의 오류 창 |
+| `Udxf.pas` | DXF 실수 표기를 Delphi `Writeln(Single)` 꼴(`␠7.00000000000000E+0000`)로 |
+| `Fenergy.pas` | `with` 안의 `Caption` 을 LCL 은 격자 것으로 잡음 → `Self.Caption`(Energy 둘째 줄) |
+| `Fcontour.pas` | 글 복사 15자리 · 창 크기(Windows 기본 MDI 크기 → 지도 비율) · 인쇄(클립보드 거치지 않고 메타파일 직접 — 빈 쪽이던 것) |
+| `Fcalib.pas` | 상관 그림 점을 X 오름차순으로(TeeChart 처럼) |
+| `Dcalib1.pas` | 보정 자료 격자 높이(줄 25px 에 맞춤) |
+| `TeeLaz.pas` | 범례 기호 폭 %(선 60 % → 12px · 파이 24 % → 16px) · 범례 그림자 · 한 줄 범례 배치 · 빈 범례 숨김 · 눈금 회색/길이 · 세로축 제목 거리 · 파이 범례 네모 · 표지 `38.99 %` · 면 계열 표지 |
 | `Uexport.pas` · `Ureport.pas` | `%-16s` 폭을 Delphi 처럼 글자 수로(한글 ID 정렬) |
 | `Fsimul.pas` | 엔진에 넘기는 파일 이름을 ANSI 로 |
 | MDI 자식 8개 | `CreateWnd` 에서 LCL 의 MDI 위치 버그 보정 |
@@ -103,15 +111,24 @@ LFM 을 만듭니다. 한 번에 다시 만들기: `python tools\convert_forms.p
 - Net1 · Net2 · Net3 및 한글 폴더 · 한글 ID INP: 해석용 INP · 보고서 · 이진 결과가
   원본과 바이트 단위로 같음(보고서의 날짜 · 시각 줄, 결과 파일 머리의 임시 파일 이름만 다름).
 - 주 창 · 지도 · Browser 배치(픽셀까지), 도구 막대, 속성 편집기, 찾기, 표, 시계열 그래프,
-  반응 파이, 에너지 표, 등고선, 패턴 · 곡선 편집기, 각종 대화창, 인쇄 미리보기.
+  반응 파이, 에너지 표, 등고선, 패턴 · 곡선 편집기, 각종 대화창(격자 줄 높이 포함), 인쇄 미리보기.
+- (2026-12-04 밤 대조) Save As(.net) · Export Network / Map(.map · DXF 3가지) / Scenario ·
+  Import Network / Map / Scenario · 서로 저장한 .net 엇갈려 열기 — 바이트까지 같음(Net1 ~ 3 · 한글 폴더 · 한글 ID).
+  Export Map EMF 는 그림이 픽셀까지 같음(파일 크기만 12 ~ 36바이트 다름).
+- Copy To 글(Data): 지도 · 표 · 그래프 · Energy · 등고선 · 보정 세 쪽 같음(Status 는 해석 시각 줄만).
+  Copy To 그림: 지도 EMF 같음 · BMP 는 시간 표지 글자 1px.
+- 보정 보고서: 통계 글 · 평균 비교 글자까지 같음. 진짜 인쇄(PDF · 6개 창): 쪽 수 · 크기 같음.
 
 **다름(알려진 것)**
-- 그래프: TeeChart 대신 TAChart — 3D 보기는 근사(깊이만), 범례 체크 상자 · 그림자 없음,
-  막대 쌓기(Stacked) 없음(겹침/나란히만), 그라데이션 없음, 자동 눈금 간격은 TeeChart 규칙을
-  근사, 파이 범례 기호 모양, 표지 글 `38.99%`(원본 `38.99 %`).
-- 격자: VCL 은 줄 높이에 격자선을 빼고 LCL 은 넣음 → 속성 편집기 · 표만 맞추고, 다른
-  대화창 격자는 1px 촘촘함.
-- MDI 영역의 오목한 2px 테두리 없음, 일부 콤보 상자의 'Default' 색 견본.
+- 그래프: TeeChart 대신 TAChart — 3D 보기는 근사(깊이만), 범례 체크 상자 없음, 막대 쌓기(Stacked) 없음
+  (겹침/나란히만), 그라데이션 없음, 자동 눈금 간격은 TeeChart 규칙을 근사. 원본은 GDI+ 로 부드럽게
+  (안티앨리어싱) 그려 틀 · 격자 · 그림자 · 글자가 1px 안팎 다름. 파이 크기(2px 작음 · 10px 아래) · 표지 위치는 근사,
+  프로파일 표지는 원본보다 5px 아래(TAChart 표지 거리 최소 0). 원본과 견준 «구조 차이»(안티앨리어싱 뺀 픽셀):
+  시계열 20,097 → 12,726 · 프로파일 22,775 → 17,360 · 시스템 흐름 21,080 → 13,905 · 빈도 30,135 → 27,000(`tools\cmp_graphs.py` + `imgdiff.py`).
+- 보정 자료 창 격자의 고정 칸 색(원본 흰 바탕 · 옅은 선, 이식판 회색).
+- 등고선 창 EMF · 인쇄에 엉뚱한 사선 하나(원본 EMF 에도 방향만 다른 사선이 있으나 원본 인쇄에는 안 보임 — 원인 못 잼).
+- BMP 파일은 원본 32비트 · 이식판 24비트(그림은 같음).
+- MDI 영역의 오목한 2px 테두리 없음(그래프 · 등고선 · 보정 창 크기 4px 차가 여기서 옴), 일부 콤보 상자의 'Default' 색 견본.
 - 정방향 슬래시(`C:/…`) 경로로 열면 원본은 제목에 전체 경로, 이식판은 파일 이름만 표시.
 
 ## DH 연동 통로
@@ -130,6 +147,7 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 | EPANET → 캐드 | 언제 |
 |---|---|
 | `HELLO <주 창 핸들 16진>` | 파일을 열고 주 창이 뜬 뒤 한 번(주 창 = 주 메뉴가 달린 `MainForm`) |
+| `CAPS RELOADRUN` | `HELLO` 바로 뒤 한 번 — 처음 명령 묶음 밖에 이 판이 아는 명령. 받지 못하면(옛 판) 캐드는 `RELOAD` 뒤 `RUN` 을 받아질 때까지 다시 보냄 |
 | `SEL LINK <ID>` · `SEL NODE <ID>` · `SEL NONE` | 고른 것이 바뀔 때(지도 클릭 · Browser · 찾기 — 모두 `TBrowserForm.UpdateBrowser` 에서). 같은 것을 연달아 보내지 않음 · 파일을 열 때 저절로 고른 것은 보내지 않음 |
 | `RUN <임시 INP 전체 경로>\|<결과 파일 전체 경로>` | 해석 성공(경고 포함) 뒤 — 결과를 읽고 지도를 새로 그린 다음 |
 | `RUNFAIL <상태 글>` | 해석 실패 — Run Status 창에 찍힌 글 그대로, 결과가 정해지는 순간 |
@@ -142,10 +160,12 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 | `SELECT LINK <ID>` · `SELECT NODE <ID>` | 찾기(View › Find)와 같은 일을 창 없이: 고르기 모드 · 지도에서 보이게 옮김 · Browser 현재 객체. 없는 ID 는 조용히 무시 · `SEL` 을 되돌려 보내지 않음 |
 | `RELOAD <INP 전체 경로>` | 저장 물음 없이 다시 열기. 지도 확대 범위 유지(새 망이 그 범위와 안 겹치면 전체 보기) · Browser 종류와 고른 것 유지 · 최근 파일 목록 안 바꿈 · 끝나면 고침 표시 없음 |
 | `RUN` | Project › Run Analysis 와 같음. 성공하면 Run Status 창이 저절로 닫힘 · 실패하면 창이 남음 |
+| `RELOADRUN <INP 전체 경로>` | `RELOAD` 다음 `RUN` 을 한 명령으로(차례로). 큰 관망에서 `RELOAD` 뒤 따로 보낸 `RUN` 은 EPANET 이 다시 읽는 동안 보내는 쪽 1초 제한을 넘겨 사라졌다(2026-12-04 · 관 59,513 · 9번 중 9번 해석 안 됨) — 캐드는 `CAPS` 로 이 명령을 아는 판에만 씀 |
 | `ARRANGE` | Window › Arrange 와 같음(주 메뉴에 `WM_COMMAND` 를 보내도 같은 일을 함) |
 | `PING` | `PONG` 을 돌려줌 |
 
 - 해석 중에 온 `WM_CLOSE` 는 해석(과 RUN/RUNFAIL 알림)이 끝난 뒤에 처리합니다.
+- 같은 `RELOADRUN <파일>` 이 이미 큐에서 기다리고 있으면 새로 온 것은 버립니다(캐드는 한 파일 이름으로 갈아 쓰므로 기다리는 쪽이 실행될 때 최신 내용을 읽음). `RUN` 도 `RUN` · `RELOADRUN` 이 기다리고 있으면 버립니다 — 같은 해석을 거듭하지 않게.
 
 ## 시험 도구
 
@@ -157,5 +177,16 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 | `tools\linktest.py <exe> <INP/net> <출력> <링크 ID> <노드 ID> [Find 링크 ID] [Find 노드 ID]` | DH 통로 전체: HELLO · SELECT(되돌림 없음 · 화면 캡처) · Find → SEL · 연달아 같은 것 금지 · RELOAD · RUN 두 경로 · Arrange(주 메뉴 WM_COMMAND 와 `ARRANGE`) · CHANGED · 고친 뒤 RELOAD → 저장 물음 없음 · PING · BYE |
 | `tools\linktest.py fail <exe> tools\linktest_fail.inp <출력>` | 해석 실패: RUNFAIL(창이 떠 있는 동안) · Run Status 창 남음 |
 | `tools\linktest.py view <exe> tools\linktest_view.inp <출력>` | RELOAD 확대 범위: 겹치면 유지 · 안 겹치면 전체 보기 |
+| `tools\linktest.py big <exe> <출력> [관 수]` | 큰 격자 관망(기본 6만 관): `CAPS` · `RELOADRUN` 한 명령으로 해석까지 · 해석은 한 번만 |
+| `tools\linkbench.py <exe> <출력> [관 수 …]` | 관망 크기별 열기 · 다시 읽기 · 해석 시간(격자 관망을 만들어 통로로 잼) |
+| `tools\smoke_files.py <작업폴더> [net …]` | Save As · Export · Import · 엇갈려 열기를 원본 · 이식판에 시켜 바이트로 견줌(EMF 는 그려서) · 망을 안 주면 Net1 ~ 3 + 한글 ID 망 · «한글 폴더» 안에서 |
+| `tools\smoke_copy.py <작업폴더> [net] [--calib] [--clipboard]` | 6개 창의 Copy To(파일 × Bitmap · Metafile · Data) 견주기 · `--calib` = 보정 자료 등록 + 보고서 세 쪽 |
+| `tools\smoke_print.py <작업폴더> [net]` | 기본 프린터가 «Microsoft Print to PDF» 일 때만 — 쪽 수 · 크기 · 글 조각 견주기(프린터 설정은 안 바꿈) |
+| `tools\cmp_graphs.py <exe> <net> <출력> <작업폴더> [종류 …]` | 그래프 창을 640×440 으로 맞춰 캡처(원본 · 이식판 공통) |
+| `tools\imgdiff.py <원본폴더> <이식판폴더> <출력>` | 같은 이름 PNG 의 다른 픽셀 · 구조 차이(안티앨리어싱 뺌) · 비교 그림(`CROP_TOP=31` = 제목 막대 뺌) |
+
+- 화면을 쓰는 시험은 하나씩 돌립니다(둘을 동시에 돌리면 Net2 지도 축척이 흐트러진 일이 있었음).
+- `lfmcheck` 는 `bin\tools\epanet2.dll` 이 있어야 돕니다(`bin\epanet2.dll` 을 복사).
+- `smoke_copy --calib` · `smoke_print`(등고선 인쇄)는 사용자 클립보드를 비웁니다(원본도 등고선 인쇄 때 비움).
 
 시험 도구는 APPDATA · TEMP 를 따로 두고 띄우므로 사용자의 `epanet2.ini` 를 건드리지 않습니다.

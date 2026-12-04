@@ -100,6 +100,7 @@ object CalibDataForm: TCalibDataForm
   end
   object StringGrid1: TStringGrid
     FocusColor = clBlack
+    DefaultRowHeight = 25
     Left = 7
     Top = 11
     Width = 299

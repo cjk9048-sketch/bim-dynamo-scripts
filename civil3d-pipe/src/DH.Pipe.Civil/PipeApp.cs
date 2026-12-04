@@ -11,6 +11,7 @@ using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
 [assembly: ExtensionApplication(typeof(DH.Pipe.Civil.PipeApp))]
 [assembly: CommandClass(typeof(DH.Pipe.Civil.Commands.PipeCommands))]
 [assembly: CommandClass(typeof(DH.Pipe.Civil.SelfTest))]
+[assembly: CommandClass(typeof(DH.Pipe.Civil.SelfBench))]
 
 namespace DH.Pipe.Civil;
 

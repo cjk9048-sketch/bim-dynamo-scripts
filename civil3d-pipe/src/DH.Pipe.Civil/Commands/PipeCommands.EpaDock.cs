@@ -31,7 +31,10 @@ public sealed partial class PipeCommands
         Say(note);
         if (PipeLog.Headless) return;
         EpaDock.Status(EpaDockLink.LastNote.Length > 0 && note.StartsWith("EPANET 결과", StringComparison.Ordinal) ? EpaDockLink.LastNote : note);
+        // 화면 다시 그리기는 화면 없는 시험으로 못 잰다 → 실사용 기록에 걸린 시간을 남긴다(큰 도면에서 느린지 보려고 — 1204)
+        var swR = System.Diagnostics.Stopwatch.StartNew();
         try { doc.Editor.Regen(); } catch { }
+        PipeLog.Line($"[EPANET 도킹] 결과 반영 뒤 화면 다시 그리기(REGEN) {swR.ElapsedMilliseconds} ms");
     });
 
     /// <summary>
@@ -44,7 +47,7 @@ public sealed partial class PipeCommands
     {
         if (!EpaDockLink.Linked || !ReferenceEquals(EpaDockLink.Doc, doc)) return;
         int added = EpaDockLink.TakeNewLines(doc);
-        string path = EpaDockLink.Prepare(doc, out string summary);
+        string path = EpaDockLink.Prepare(doc, out string summary, live: true);      // 연동이 저절로 보내는 파일은 한 이름으로 갈아 씀(폴더에 안 쌓이게)
         Say($"EPANET 연동 — 도면 바뀜 적용{(added > 0 ? $" · 새 관 {added}개" : "")} · {summary}");
         if (PipeLog.Headless) return;
         EpaDock.Reload(path);

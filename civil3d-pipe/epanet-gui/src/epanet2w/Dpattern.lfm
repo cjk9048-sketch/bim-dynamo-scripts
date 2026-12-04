@@ -48,6 +48,7 @@ object PatternForm: TPatternForm
   end
   object Grid1: TStringGrid
     FocusColor = clBlack
+    DefaultRowHeight = 25
     Left = 7
     Top = 57
     Width = 682

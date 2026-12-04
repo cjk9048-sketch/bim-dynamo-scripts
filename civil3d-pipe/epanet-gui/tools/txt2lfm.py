@@ -34,8 +34,11 @@ GROUPBOX_OFFSET = (2, 18)
 # 클래스별로 더할 속성 (LCL 기본값이 VCL 모양과 다른 것)
 EXTRA_PROPS = {
     # VCL grids draw the focused cell with a black dotted rectangle
-    'TStringGrid': ['FocusColor = clBlack'],
-    'TDrawGrid': ['FocusColor = clBlack'],
+    # VCL row heights exclude the grid line, LCL's include it: VCL's default
+    # DefaultRowHeight 24 + 1 grid line = 25 (a DefaultRowHeight in the form
+    # file comes later and is raised by 1 below)
+    'TStringGrid': ['FocusColor = clBlack', 'DefaultRowHeight = 25'],
+    'TDrawGrid': ['FocusColor = clBlack', 'DefaultRowHeight = 25'],
     # VCL file dialogs start with no title (Windows shows its own, e.g.
     # "다른 이름으로 저장"); LCL fills in English ones ("Save file as").
     # A Title in the form file comes later and still wins.
@@ -362,6 +365,8 @@ def convert(lines):
                     block = [re.sub(r'</?a[^>]*>', '', l) for l in block]
                 elif prop in ('TabStop', 'TabOrder'):
                     drop = True
+            if prop == 'DefaultRowHeight' and cls in ('TStringGrid', 'TDrawGrid'):
+                block = ['%s%s = %d' % (indent, prop, int(value) + 1)]
             if prop == 'PixelsPerInch':
                 block = ['%sDesignTimePPI = %s' % (indent, value)]
             if (prop in ('Left', 'Top') and len(stack) >= 2

@@ -47,11 +47,13 @@ var
 
 {$IFDEF FPC}
 type
-  { Lazarus port: Delphi 10's TWriter.WriteString stores plain ASCII text
-    as an 8-bit string and other text as a Unicode string; FPC's would
-    store the UTF-8 bytes as an 8-bit string, which the original EPANET
-    would then read as ANSI text. Do as Delphi does so that .net files
-    with non-ASCII names stay readable by both programs. }
+  { Lazarus port: FPC's TWriter.WriteString would store the UTF-8 bytes as
+    an 8-bit string, which the original EPANET would then read as ANSI
+    text. Do exactly as Delphi 10's TWriter.WriteString does (checked
+    byte for byte against .net files the original saved):
+      - UTF-8 shorter than the UTF-16 text -> UTF-8 form: plain ASCII as
+        vaString/vaLString, anything else as vaUTF8String;
+      - otherwise (e.g. empty text, mostly Hangul text) -> vaWString. }
   TWriter = class(Classes.TWriter)
   public
     procedure WriteString(const Value: String);
@@ -59,15 +61,26 @@ type
 
 procedure TWriter.WriteString(const Value: String);
 var
-  I: Integer;
+  U: UnicodeString;
+  L: LongInt;
+  B: Byte;
 begin
-  for I := 1 to Length(Value) do
-    if Ord(Value[I]) > 127 then
+  U := UTF8Decode(Value);
+  L := Length(Value);                      // UTF-8 bytes
+  if L < Length(U) * SizeOf(WideChar) then
+  begin
+    if L = Length(U) then
+      inherited WriteString(Value)         // ASCII: vaString / vaLString
+    else
     begin
-      WriteWideString(UTF8Decode(Value));
-      Exit;
+      B := Ord(vaUTF8String);
+      Write(B, 1);
+      Write(L, SizeOf(L));
+      Write(Value[1], L);
     end;
-  inherited WriteString(Value);
+  end
+  else
+    WriteWideString(U);
 end;
 {$ENDIF}
 

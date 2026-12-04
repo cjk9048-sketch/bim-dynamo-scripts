@@ -103,6 +103,14 @@ type
     FAllowPanning: TPanningMode;
     FLeftValuesFormat: String;
     FBottomValuesFormat: String;
+    FLegendPercent: Integer;
+    FLegendHidden: Boolean;
+    procedure TeeDrawLegend(ASender: TAGraph.TChart; ADrawer: IChartDrawer;
+      AItems: TChartLegendItems; AItemSize: TPoint; const ARect: TRect;
+      AColCount, ARowCount: Integer);
+    function HasLegendItems: Boolean;
+    procedure BeginTeeDraw;
+    procedure EndTeeDraw;
     procedure SetAllowPanning(Value: TPanningMode);
     function GetLabelsAngle(Index: Integer): Integer;
     procedure SetLabelsAngle(Index: Integer; Value: Integer);
@@ -124,6 +132,9 @@ type
     LabelsAngles: array[TChartAxisAlignment] of Integer;
     procedure NormalizeFonts;
     procedure TeeIntervals;
+    procedure TeeAxisLook;
+    // TeeChart's Legend.ColorWidth (percent); see TTeeLegendHelper
+    property LegendPercent: Integer read FLegendPercent write FLegendPercent;
     constructor Create(AOwner: TComponent); override;
     destructor Destroy; override;
     procedure UpdateTools;
@@ -176,6 +187,12 @@ type
     constructor Create(AOwner: TComponent); override;
   end;
 
+  { TeeChart series marks do not widen the axes (TAChart: AutoMargins) }
+  TAreaSeries = class(TASeries.TAreaSeries)
+  public
+    constructor Create(AOwner: TComponent); override;
+  end;
+
   TPieSeries = class(TASeries.TPieSeries)
   private
     FCircled: Boolean;
@@ -185,6 +202,10 @@ type
     function GetPiePen: TPen;
     function GetValueFormat: String;
     procedure SetValueFormat(const Value: String);
+    procedure TeeMarkText(ASeries: TChartSeries; APointIndex, AXIndex,
+      AYIndex: Integer; var AFormattedMark: String);
+  protected
+    procedure GetLegendItems(AItems: TChartLegendItems); override;
   public
     constructor Create(AOwner: TComponent); override;
     property Circled: Boolean read FCircled write FCircled;
@@ -192,6 +213,12 @@ type
     property RotationAngle: Integer read GetRotationAngle write SetRotationAngle;
     property PiePen: TPen read GetPiePen;
     property ValueFormat: String read GetValueFormat write SetValueFormat;
+  end;
+
+  { TeeChart's pie legend symbol: a small framed square }
+  TTeeLegendSquare = class(TLegendItem)
+  public
+    procedure Draw(ADrawer: IChartDrawer; const ARect: TRect); override;
   end;
 
   { Axis tick source used to honour TeeChart's fixed axis Increment }
@@ -436,7 +463,11 @@ begin
   LeftAxis.OnGetMarkText := LeftMarkText;
   BottomAxis.OnGetMarkText := BottomMarkText;
   OnBeforeCustomDrawBackWall := TeeBackWall;
+  OnDrawLegend := TeeDrawLegend;
+  Legend.Spacing := 3;
+  Legend.MarginY := 5;
   TeeIntervals;
+  TeeAxisLook;
   // TeeChart default title / foot colours
   Title.Font.Color := clBlue;
   Foot.Font.Color := clRed;
@@ -486,6 +517,7 @@ begin
   LeftAxis.OnGetMarkText := LeftMarkText;
   BottomAxis.OnGetMarkText := BottomMarkText;
   TeeIntervals;
+  TeeAxisLook;
   // a legend above or below the chart lists its items in one row
   if Legend.Alignment in [laTopCenter, laBottomCenter] then
     Legend.ColumnCount := 99;
@@ -577,10 +609,176 @@ begin
       end;
 end;
 
-procedure TChart.Paint;
+procedure TChart.TeeAxisLook;
+// TeeChart axis defaults as measured on the original program's graphs:
+// grey ticks reaching 4-5 pixels out of the (2 pixel) axis line, and the
+// vertical axis title set further off its labels than TAChart does.
+var
+  I: Integer;
+begin
+  for I := 0 to AxisList.Count - 1 do
+    with AxisList[I] do
+    begin
+      TickColor := clGray;
+      if IsVertical then
+      begin
+        TickLength := 6;
+        Title.Distance := 12;
+      end
+      else
+      begin
+        TickLength := 5;
+      end;
+    end;
+end;
+
+function TChart.HasLegendItems: Boolean;
+var
+  I: Integer;
+  S: TBasicChartSeries;
+begin
+  for I := 0 to SeriesCount - 1 do
+  begin
+    S := inherited Series[I];
+    if S.Active and (S is TCustomChartSeries) and
+       TCustomChartSeries(S).Legend.Visible then Exit(True);
+  end;
+  Result := False;
+end;
+
+procedure TChart.BeginTeeDraw;
+// Settings that TeeChart works out when it draws:
+// - Legend.ColorWidth is a percentage (60 % gives a 12 pixel line symbol;
+//   a pie legend's square symbol takes 24 % = 16 pixels with its gap)
+// - a legend with nothing to list is not drawn and takes no room
+var
+  I: Integer;
+  Pie: Boolean;
 begin
   NormalizeFonts;
-  inherited Paint;
+  DisableRedrawing;
+  try
+    if FLegendPercent > 0 then
+    begin
+      Pie := False;
+      for I := 0 to SeriesCount - 1 do
+        if (inherited Series[I] is TASeries.TPieSeries) and
+           inherited Series[I].Active then Pie := True;
+      if Pie then
+        Legend.SymbolWidth := Max(1, Round(FLegendPercent * 2 / 3))
+      else
+        Legend.SymbolWidth := Max(1, Round(FLegendPercent / 5));
+    end;
+    FLegendHidden := Legend.Visible and not HasLegendItems;
+    if FLegendHidden then Legend.Visible := False;
+  finally
+    EnableRedrawing;
+  end;
+end;
+
+procedure TChart.EndTeeDraw;
+begin
+  if not FLegendHidden then Exit;
+  DisableRedrawing;
+  try
+    Legend.Visible := True;
+  finally
+    EnableRedrawing;
+  end;
+  FLegendHidden := False;
+end;
+
+procedure TChart.TeeDrawLegend(ASender: TAGraph.TChart; ADrawer: IChartDrawer;
+  AItems: TChartLegendItems; AItemSize: TPoint; const ARect: TRect;
+  AColCount, ARowCount: Integer);
+// TeeChart's legend has a soft shadow below and to the right (measured:
+// 3 rows below darkening the panel by 75/50/30 %, 1 column right by 57 %)
+const
+  Shade: array[0..2] of Double = (0.75, 0.5, 0.3);
+var
+  D: TChartLegendDrawingData;
+  Bg: TColor;
+  K, W, X, Pitch: Integer;
+  R: TRect;
+  PrevFont: TFont;
+
+  function Darker(A: Double): TColor;
+  begin
+    Result := RGBToColor(Round(Red(Bg) * (1 - A)), Round(Green(Bg) * (1 - A)),
+      Round(Blue(Bg) * (1 - A)));
+  end;
+
+begin
+  R := ARect;
+  // A one-row legend (top/bottom) is laid out as TeeChart does (measured):
+  // 7 px before the first symbol, the text 6 px after the symbol and 10 px
+  // after the text, 11 px after the last text. TAChart puts the same
+  // spacing (Legend.Spacing) around everything, so it is drawn here.
+  Pitch := AItemSize.X + 12;
+  // a pie legend (squares) is packed closer (measured: 68 px a slice)
+  if (AItems.Count > 0) and (AItems[0] is TTeeLegendSquare) then
+    Pitch := AItemSize.X + 4;
+  if (ARowCount = 1) and (AItems.Count > 0) and
+     (Legend.Alignment in [laTopCenter, laBottomCenter]) then
+  begin
+    // TeeChart also keeps the legend 3 px nearer the title than the room
+    // it leaves under it (Legend.MarginY = 5 sets that room)
+    W := AItems.Count * Pitch + 8;
+    X := (ARect.Left + ARect.Right - W) div 2;
+    R := Rect(X, ARect.Top - 3, X + W, ARect.Bottom - 3);
+  end;
+  if Legend.BackgroundBrush.Style <> bsClear then
+  begin
+    Bg := ColorToRGB(Color);
+    ADrawer.SetPenParams(psClear, clBlack);
+    for K := 0 to 2 do
+    begin
+      ADrawer.SetBrushParams(bsSolid, Darker(Shade[K]));
+      ADrawer.FillRect(R.Left + 3, R.Bottom + K, R.Right + 1, R.Bottom + K + 1);
+    end;
+    ADrawer.SetBrushParams(bsSolid, Darker(0.57));
+    ADrawer.FillRect(R.Right, R.Top + 4, R.Right + 1, R.Bottom);
+  end;
+  if R.Left <> ARect.Left then
+  begin
+    ADrawer.Brush := Legend.BackgroundBrush;
+    if Legend.Frame.Visible then
+      ADrawer.Pen := Legend.Frame
+    else
+      ADrawer.SetPenParams(psClear, clBlack);
+    ADrawer.Rectangle(R);
+    PrevFont := nil;
+    for K := 0 to AItems.Count - 1 do
+    begin
+      AItems[K].TextFormat := Legend.TextFormat;
+      AItems[K].UpdateFont(ADrawer, PrevFont);
+      ADrawer.Brush := Legend.BackgroundBrush;
+      if Legend.SymbolFrame.Visible then
+        ADrawer.Pen := Legend.SymbolFrame
+      else
+        ADrawer.SetPenParams(psClear, clBlack);
+      AItems[K].Draw(ADrawer, Bounds(R.Left + 7 + K * Pitch,
+        R.Top + Legend.Spacing, Legend.SymbolWidth, AItemSize.Y));
+    end;
+    Exit;
+  end;
+  D.FBounds := ARect;
+  D.FColCount := AColCount;
+  D.FDrawer := ADrawer;
+  D.FItems := AItems;
+  D.FItemSize := AItemSize;
+  D.FRowCount := ARowCount;
+  Legend.Draw(D);
+end;
+
+procedure TChart.Paint;
+begin
+  BeginTeeDraw;
+  try
+    inherited Paint;
+  finally
+    EndTeeDraw;
+  end;
 end;
 
 procedure TChart.SetAllowPanning(Value: TPanningMode);
@@ -715,8 +913,12 @@ begin
   aMetafile.Height := Height;
   C := TMetafileCanvas.Create(aMetafile, 0);
   try
-    NormalizeFonts;
-    PaintOnCanvas(C, Rect(0, 0, Width, Height));
+    BeginTeeDraw;
+    try
+      PaintOnCanvas(C, Rect(0, 0, Width, Height));
+    finally
+      EndTeeDraw;
+    end;
   finally
     C.Free;
   end;
@@ -751,8 +953,12 @@ end;
 
 procedure TChart.PrintPartialCanvas(ACanvas: TCanvas; const ARect: TRect);
 begin
-  NormalizeFonts;
-  PaintOnCanvas(ACanvas, ARect);
+  BeginTeeDraw;
+  try
+    PaintOnCanvas(ACanvas, ARect);
+  finally
+    EndTeeDraw;
+  end;
 end;
 
 { TPointSeries }
@@ -773,6 +979,22 @@ begin
   ShowPoints := False;
 end;
 
+{ TAreaSeries }
+
+constructor TAreaSeries.Create(AOwner: TComponent);
+begin
+  inherited Create(AOwner);
+  Marks.AutoMargins := False;
+  // TeeChart marks (measured): the box sits right on the point, above it
+  // even for zero values, with roomier padding and rounded corners
+  Marks.Distance := 0;
+  MarkPositions := lmpPositive;
+  Marks.Shape := clsRoundRect;
+  Marks.Margins.Left := 8;
+  Marks.Margins.Right := 9;
+  Marks.Margins.Bottom := 3;
+end;
+
 { TPieSeries }
 
 constructor TPieSeries.Create(AOwner: TComponent);
@@ -782,6 +1004,46 @@ begin
   // TeeChart's pie legend (lsValues) lists each slice as "value label"
   Legend.Multiplicity := lmPoint;
   Legend.Format := '%0:.1f %2:s';
+  OnGetMarkText := TeeMarkText;
+end;
+
+procedure TPieSeries.TeeMarkText(ASeries: TChartSeries; APointIndex, AXIndex,
+  AYIndex: Integer; var AFormattedMark: String);
+// TeeChart writes a percentage with a space before the sign ("38.99 %")
+var
+  N: Integer;
+begin
+  N := Length(AFormattedMark);
+  if (N > 1) and (AFormattedMark[N] = '%') and (AFormattedMark[N - 1] <> ' ') then
+    Insert(' ', AFormattedMark, N);
+end;
+
+procedure TPieSeries.GetLegendItems(AItems: TChartLegendItems);
+// TeeChart lists pie slices with a small square, not a slice shape
+var
+  I: Integer;
+begin
+  if Legend.Multiplicity <> lmPoint then
+  begin
+    inherited GetLegendItems(AItems);
+    Exit;
+  end;
+  for I := 0 to Count - 1 do
+    AItems.Add(TTeeLegendSquare.Create(LegendTextPoint(I), SliceColor(I)));
+end;
+
+{ TTeeLegendSquare }
+
+procedure TTeeLegendSquare.Draw(ADrawer: IChartDrawer; const ARect: TRect);
+// measured on the original: a 9 pixel square with a dark frame
+var
+  Y: Integer;
+begin
+  Y := (ARect.Top + ARect.Bottom) div 2 - 4;
+  ADrawer.SetPenParams(psSolid, clBlack);
+  ADrawer.SetBrushParams(bsSolid, ColorToRGB(Color));
+  ADrawer.Rectangle(ARect.Left, Y, ARect.Left + 9, Y + 9);
+  inherited Draw(ADrawer, ARect);
 end;
 
 function TPieSeries.GetRotationAngle: Integer;
@@ -1018,12 +1280,24 @@ end;
 
 function TTeeLegendHelper.GetColorWidth: Integer;
 begin
-  Result := SymbolWidth;
+  if (GetOwner is TChart) and (TChart(GetOwner).LegendPercent > 0) then
+    Result := TChart(GetOwner).LegendPercent
+  else
+    Result := SymbolWidth;
 end;
 
 procedure TTeeLegendHelper.SetColorWidth(Value: Integer);
+// TeeChart's ColorWidth is a percentage; the pixel width is set when the
+// chart is drawn (TChart.BeginTeeDraw)
 begin
-  if Value > 0 then SymbolWidth := Value;
+  if Value <= 0 then Exit;
+  if GetOwner is TChart then
+  begin
+    TChart(GetOwner).LegendPercent := Value;
+    TChart(GetOwner).Invalidate;
+  end
+  else
+    SymbolWidth := Value;
 end;
 
 function TTeeLegendHelper.GetColor: TColor;

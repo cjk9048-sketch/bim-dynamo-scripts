@@ -37,8 +37,12 @@ internal static class PipeStore
 
     private static void WriteText(Transaction tr, DBDictionary d, string key, string text)
     {
-        var rb = new ResultBuffer();
-        for (int i = 0; i < text.Length; i += Chunk) rb.Add(new TypedValue((int)DxfCode.Text, text.Substring(i, Math.Min(Chunk, text.Length - i))));
+        // ★[1204 잰 값 — DHPIPEBENCH] ResultBuffer.Add 는 붙일 때마다 목록 끝까지 걸어가 조각 수의 제곱으로 느려진다
+        //   (관 19,800 = 글 688만 자 · 27,537조각: 하나씩 붙이기 2,011 ms · 배열로 한 번에 16 ms). 내용 · 조각 크기는 그대로.
+        int n = (text.Length + Chunk - 1) / Chunk;
+        var vals = new TypedValue[n];
+        for (int k = 0; k < n; k++) vals[k] = new TypedValue((int)DxfCode.Text, text.Substring(k * Chunk, Math.Min(Chunk, text.Length - k * Chunk)));
+        using var rb = n == 0 ? new ResultBuffer() : new ResultBuffer(vals);
         if (d.Contains(key))
         {
             var x = (Xrecord)tr.GetObject(d.GetAt(key), OpenMode.ForWrite);

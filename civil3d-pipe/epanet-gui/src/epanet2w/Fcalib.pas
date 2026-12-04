@@ -798,7 +798,19 @@ begin
   if v1 >= 0.0 then
   begin
     with Chart1 do
+    {$IFDEF FPC}
+    begin
+      // TeeChart series keep their points in X order (XValues.Order =
+      // loAscending by default; equal X go after), which is the order the
+      // Copy To data text lists them in. TAChart appends unless the
+      // list source is sorted (same rule for equal X).
+      with Series[SeriesCount-1].ListSource do
+        if not Sorted then Sorted := True;
       Series[SeriesCount-1].AddXY(v, v1, '', clTeeColor);
+    end;
+    {$ELSE}
+      Series[SeriesCount-1].AddXY(v, v1, '', clTeeColor);
+    {$ENDIF}
     e := v1 - v;
     Sums[1] := Sums[1] + 1;
     Sums[2] := Sums[2] + v;

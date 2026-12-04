@@ -24,7 +24,7 @@ ITEMS = [
     ('Project', 'Calibration Data...'),
     ('Report', 'Energy'),
     ('Report', 'Reaction'),
-    ('Report', 'Calibration...'),
+    ('Report', 'Calibration'),
     ('Report', 'Full...'),
     ('Help', 'About...'),
     ('File', 'Print Preview'),

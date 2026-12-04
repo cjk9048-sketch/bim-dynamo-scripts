@@ -412,7 +412,14 @@ begin
 
     // Add title to stringlist
       Slist.Add(Network.Options.Title);
+      {$IFDEF FPC}
+      // inside "with StringGrid1" Delphi can't see the grid's protected
+      // Caption and takes the form's ('Energy Report'); LCL's grid Caption
+      // is visible here and empty
+      Slist.Add(Self.Caption);
+      {$ELSE}
       Slist.Add(Caption);
+      {$ENDIF}
       Slist.Add(' ');
 
     // Add column headings to stringlist

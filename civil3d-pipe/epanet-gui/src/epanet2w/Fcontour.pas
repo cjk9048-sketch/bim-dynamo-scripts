@@ -51,6 +51,10 @@ type
   {$IFDEF FPC}
   protected
     procedure CreateWnd; override;
+  private
+    FFitDone: Boolean;          //Window fitted to map's aspect ratio
+    procedure FitToMap(var CW, CH: Integer);
+    procedure FitAsync(Data: PtrInt);
   {$ENDIF}
   private
     { Private declarations }
@@ -101,10 +105,55 @@ uses
   Dcontour, Dcopy, Fmain, Fbrowser, Fmap, Uoutput;
 
 {$IFDEF FPC}
+procedure TContourForm.FitToMap(var CW, CH: Integer);
+// Same aspect-ratio fit as the original FormCreate (VCL branch there)
+var
+  dxw, dyw, rmap : Single;
+begin
+  with Cmap.Dimensions do
+    rmap := (UpperRight.X - LowerLeft.X)/(UpperRight.Y - LowerLeft.Y);
+  dxw := CW - LegendPanel.Width;
+  dyw := CH;
+  if (dxw/dyw) > rmap then
+    CW  := Trunc(dyw*rmap) + LegendPanel.Width
+  else
+    CH := Trunc(dxw/rmap);
+end;
+
+procedure TContourForm.FitAsync(Data: PtrInt);
+var
+  WR, CR: TRect;
+  CW, CH: Integer;
+begin
+  if not HandleAllocated or (WindowState <> wsNormal) or (Cmap = nil) then
+    Exit;
+  Windows.GetWindowRect(Handle, WR);
+  Windows.GetClientRect(Handle, CR);
+  CW := CR.Right;
+  CH := CR.Bottom;
+  if (CW <= LegendPanel.Width) or (CH <= 0) then Exit;
+  FitToMap(CW, CH);
+  SetWindowPos(Handle, 0, 0, 0,
+    (WR.Right - WR.Left) - CR.Right + CW,
+    (WR.Bottom - WR.Top) - CR.Bottom + CH,
+    SWP_NOMOVE or SWP_NOZORDER or SWP_NOACTIVATE);
+  LegendPanel.Left := CW - LegendPanel.Width;
+end;
+
 procedure TContourForm.CreateWnd;
 begin
   inherited CreateWnd;
   LazCompat.FixMDIChildBounds(Self);
+  // The VCL creates this MDI child's window before OnCreate, at the size
+  // Windows picks for a new MDI child (poDefault), and FormCreate then fits
+  // that size to the map's aspect ratio. LCL gives the window its final
+  // size only after this (and FixMDIChildBounds restores it in a queued
+  // call), so do the same fit in a call queued behind that one.
+  if not FFitDone then
+  begin
+    FFitDone := True;
+    Application.QueueAsyncCall(FitAsync, 0);
+  end;
 end;
 {$ENDIF}
 
@@ -260,10 +309,9 @@ begin
 
 // Adjust size of default window to match aspect ratio of map.
   {$IFDEF FPC}
-  // LCL would let Windows choose the size too (poDefault) when the window
-  // is shown; the VCL keeps the size set here and only defaults the place.
-  Position := poDefaultPosOnly;
-  {$ENDIF}
+  // The window does not exist yet here (VCL: it does, at Windows' default
+  // MDI size); the aspect-ratio fit below is done in CreateWnd instead.
+  {$ELSE}
   with Cmap.Dimensions do
     rmap := (UpperRight.X - LowerLeft.X)/(UpperRight.Y - LowerLeft.Y);
   dxw := ClientWidth - LegendPanel.Width;
@@ -272,6 +320,7 @@ begin
     ClientWidth  := Trunc(dyw*rmap) + LegendPanel.Width
   else
     ClientHeight := Trunc(dxw/rmap);
+  {$ENDIF}
 
 // Position legend at top right of window.
   LegendPanel.Height := MapForm.NodeLegendPanel.Height;
@@ -325,6 +374,7 @@ procedure TContourForm.FormClose(Sender: TObject;
 // Frees the form and its allocated memory.
 //---------------------------------------------------
 begin
+  {$IFDEF FPC}Application.RemoveAsyncCalls(Self);{$ENDIF}
   ContourFlag := False;
   Cmap.Free;
   Action := caFree;
@@ -949,6 +999,14 @@ begin
 end;
 
 
+{$IFDEF FPC}
+function DelphiFloatToStr(const V: Extended): String;
+// Delphi's FloatToStr = FloatToStrF(<as Extended>, ffGeneral, 15, 0)
+begin
+  Result := FloatToStrF(V, ffGeneral, 15, 0);
+end;
+{$ENDIF}
+
 procedure TContourForm.CopyToString(const Fname: String);
 //-----------------------------------------------------
 // Copies data for contour map in string (text) format
@@ -983,9 +1041,18 @@ begin
         z := zgrid[i,j];
 
       // Build up tab-delimited string of X, Y, & Z values
+        {$IFDEF FPC}
+        // Delphi's FloatToStr widens the Single to Extended and prints 15
+        // significant digits ("116.349891662598"); FPC's Single overload
+        // prints fewer ("116.3498917")
+        S := DelphiFloatToStr(x) + '' + #9;
+        S := S + DelphiFloatToStr(y) + #9;
+        S := S + DelphiFloatToStr(z);
+        {$ELSE}
         S := FloatToStr(x) + '' + #9;
         S := S + FloatToStr(y) + #9;
         S := S + FloatToStr(z);
+        {$ENDIF}
 
       // Add tab-delimited string to list
         Slist.Add(S);
@@ -1068,6 +1135,7 @@ procedure TContourForm.Print(Destination: TDestination);
 //----------------------------------------------------------------
 var
   aPicture      : TPicture;
+  {$IFDEF FPC}MyMetafile: TMetafile;{$ENDIF}
   MapWidth,
   MapHeight,
   FrameLeft,
@@ -1103,6 +1171,24 @@ begin
     else MapWidth  := MapHeight/SF;
     FrameLeft := FrameLeft + (FrameWidth - MapWidth)/2;
 
+  {$IFDEF FPC}
+  // LCL's TPicture.Assign(Clipboard) cannot take the EMF back from the
+  // clipboard (the printed page came out blank), so hand the metafile over
+  // directly, as TMapForm.Print does. The clipboard is still cleared at the
+  // end, as the original leaves it.
+    MyMetafile := TMetafile.Create;
+    aPicture := TPicture.Create;
+    try
+      DrawToMetafile(MyMetafile);
+      aPicture.Assign(MyMetafile);
+      StretchGraphic(FrameLeft, FrameTop, FrameLeft+MapWidth,
+        FrameTop+MapHeight, aPicture);
+    finally
+      Clipboard.Clear;
+      aPicture.Free;
+      MyMetafile.Free;
+    end;
+  {$ELSE}
   // Copy map to a metafile saved to the clipboard
     CopyToMetafile('');
 
@@ -1117,6 +1203,7 @@ begin
       Clipboard.Clear;
       aPicture.Free;
     end;
+  {$ENDIF}
 
   // Print time period label
     GoToYPos(FrameTop+MapHeight);

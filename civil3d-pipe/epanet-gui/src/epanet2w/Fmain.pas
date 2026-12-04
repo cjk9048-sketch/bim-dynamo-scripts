@@ -2533,6 +2533,9 @@ begin
   // the selection made by opening the file is not a change to report
   DhLink.DhSetKnown(DhLink.DhSelText(CurrentList, CurrentItem[CurrentList]));
   DhLink.DhSend('HELLO ' + IntToHex(PtrUInt(Handle), 8));
+  // commands this build understands beyond the first set (an add-in
+  // that gets no CAPS falls back to RELOAD followed by RUN)
+  DhLink.DhSend('CAPS RELOADRUN');
 end;
 
 procedure TMainForm.DhCommand(const Cmd: String);
@@ -2563,6 +2566,17 @@ begin
                Trim(Copy(Arg, P + 1, MaxInt)));
   end
   else if Verb = 'RELOAD' then DhReload(Arg)
+  else if Verb = 'RELOADRUN' then
+  begin
+    // RELOAD and RUN as one command. A RUN sent right after RELOAD is
+    // lost when reloading takes longer than the sender's 1 s wait
+    // (measured 2026-12-04 with 59,513 pipes: no run in 9 of 9 tries).
+    if (Arg <> '') and FileExists(Arg) then
+    begin
+      DhReload(Arg);
+      DhRun;
+    end;
+  end
   else if Verb = 'RUN' then DhRun
   else if Verb = 'ARRANGE' then MnuArrangeClick(Self);
 end;

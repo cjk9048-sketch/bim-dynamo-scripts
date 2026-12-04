@@ -106,6 +106,77 @@ class App:
             raise RuntimeError('button %r not found' % text)
         win32gui.PostMessage(b, win32con.BM_CLICK, 0, 0)
 
+    def new_windows(self, base):
+        """보이는 창 가운데 base(이전 목록)에 없던 것."""
+        return [h for h in self.windows() if h not in base]
+
+    def wait_new(self, base, cls=None, timeout=10.0):
+        """base 에 없던 새 창(cls 가 주어지면 그 클래스)을 기다린다."""
+        t0 = time.time()
+        while time.time() - t0 < timeout:
+            for h in self.new_windows(base):
+                if cls is None or win32gui.GetClassName(h) == cls:
+                    return h
+            time.sleep(0.2)
+        return None
+
+    def file_dialog(self, base, path, timeout=10.0):
+        """Windows 파일 열기/저장 대화창(#32770)에 경로를 넣고 확인(ID 1)을 누른다.
+        원본 VCL · LCL 둘 다 같은 시스템 대화창이라 파일 이름 칸 = Edit 1001."""
+        dlg = None
+        t0 = time.time()
+        while time.time() - t0 < timeout and not dlg:
+            for h in self.new_windows(base):
+                if win32gui.GetClassName(h) == '#32770':
+                    # 새 방식 = Edit 1001, 옛 탐색기 방식(글 미리보기 열기 창)
+                    # = ComboBoxEx32 1148 안의 Edit(1148) 또는 Edit 1152
+                    edits = [c for c in self.children(h)
+                             if win32gui.GetClassName(c) == 'Edit'
+                             and win32gui.GetDlgCtrlID(c) in (1001, 1148,
+                                                               1152)]
+                    if edits:
+                        dlg = h
+                        break
+            time.sleep(0.2)
+        if not dlg:
+            raise RuntimeError('file dialog not found')
+        ed = edits[0]
+        # 새 방식(IFileDialog) 대화창은 WM_SETTEXT 로 넣은 이름을 무시하고
+        # 기본 이름으로 저장함(실측) → 한 글자씩 WM_CHAR 로 친다. 대화창이
+        # 늦게 기본 이름을 채우는 일도 있어 읽어 확인하고 다시 친다.
+        buf = ctypes.create_unicode_buffer(1024)
+        stable = 0
+        t0 = time.time()
+        time.sleep(0.5)
+        while stable < 3 and time.time() - t0 < timeout:
+            user32.SendMessageW(ed, win32con.WM_GETTEXT, 1024, buf)
+            if buf.value == path:
+                stable += 1
+            else:
+                stable = 0
+                win32gui.SendMessage(ed, win32con.WM_SETTEXT, 0, '')
+                for ch in path:
+                    win32gui.SendMessage(ed, win32con.WM_CHAR, ord(ch), 0)
+            time.sleep(0.3)
+        if buf.value != path:
+            raise RuntimeError('could not set file name %r' % buf.value)
+        ok = win32gui.GetDlgItem(dlg, 1)
+        win32gui.PostMessage(ok, win32con.BM_CLICK, 0, 0)
+        t0 = time.time()
+        while time.time() - t0 < timeout and win32gui.IsWindow(dlg):
+            time.sleep(0.2)
+        return dlg
+
+    def button_by_text(self, hwnd, text):
+        """단추류 자식 가운데 글자가 text 인 것(라디오 · 체크 상자 포함).
+        VCL 은 TButton/TRadioButton/TGroupButton/TCheckBox, LCL 은 Button."""
+        for h in self.children(hwnd):
+            cls = win32gui.GetClassName(h).lower()
+            if (('button' in cls or 'checkbox' in cls)
+                    and _clean(win32gui.GetWindowText(h)).lower() == text.lower()):
+                return h
+        return None
+
     # ---- menus ---------------------------------------------------------
     def menu_id(self, *path):
         hm = win32gui.GetMenu(self.main)

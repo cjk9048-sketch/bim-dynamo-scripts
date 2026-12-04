@@ -108,6 +108,8 @@
     </ItemGroup>
     <Copy SourceFiles="@(_FramePayload)" DestinationFolder="$(MSBuildProjectDirectory)\DH.Pipe.bundle\Contents\Frames" SkipUnchangedFiles="true" Condition="'@(_FramePayload)' != ''" />
     <!-- 관망해석 도우미(EPANET · 32비트) — 2026 · 2027 이 함께 쓰는 Contents\Epanet 한 벌. epanet2.dll 이 없으면(참고자료 폴더가 없는 PC) 도우미만 들어간다 -->
+    <!-- 도우미의 참조 꾸러미(.NET Framework 4.8 참조 어셈블리)를 먼저 받는다 — 받기와 빌드는 따로 평가돼야 꾸러미의 설정이 먹는다(속성을 달리 줘서 따로 평가) -->
+    <MSBuild Projects="$(MSBuildProjectDirectory)\..\DH.Pipe.Epanet\DH.Pipe.Epanet.csproj" Targets="Restore" Properties="Configuration=Release;DhRestoreOnly=true" ContinueOnError="true" />
     <MSBuild Projects="$(MSBuildProjectDirectory)\..\DH.Pipe.Epanet\DH.Pipe.Epanet.csproj" Properties="Configuration=Release" ContinueOnError="true" />
     <ItemGroup>
       <_EpanetPayload Include="$(MSBuildProjectDirectory)\..\DH.Pipe.Epanet\bin\Release\net48\DH.Pipe.Epanet.exe" />

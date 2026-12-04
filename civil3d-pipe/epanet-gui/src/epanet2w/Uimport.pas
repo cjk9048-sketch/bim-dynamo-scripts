@@ -1806,7 +1806,13 @@ begin
     and (NodeList.Count = 0) then
     begin
       NodeList.AddStrings(Network.Lists[JUNCS]);
+      {$IFDEF FPC}
+      // FPC TStringList.Find raises on a list whose Sorted flag is False
+      // (Delphi's Find just binary-searches) -> same sort, flag set
+      NodeList.Sorted := True;
+      {$ELSE}
       NodeList.Sort;
+      {$ENDIF}
     end;
     if Section = 9 then DemandFlag := True;
 
@@ -1817,7 +1823,7 @@ begin
     and (LinkList.Count = 0) then
     begin
       LinkList.AddStrings(Network.Lists[PIPES]);
-      LinkList.Sort;
+      {$IFDEF FPC}LinkList.Sorted := True;{$ELSE}LinkList.Sort;{$ENDIF}
     end;
     Result := 0;
   end
@@ -2112,7 +2118,7 @@ begin
     NodeList := TStringList.Create;
     try
       NodeList.AddStrings(Network.Lists[JUNCS]);
-      NodeList.Sort;
+      {$IFDEF FPC}NodeList.Sorted := True;{$ELSE}NodeList.Sort;{$ENDIF}
       Section := -1;  //[COORDINATES]
       Result := ReadFile(F,Uutils.GetFileSize(Fname));
     finally

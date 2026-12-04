@@ -192,7 +192,8 @@ internal static class HydroOps
     internal static void MarkHome(Database db) => PipeStore.SetText(db, HomeMark, "1");
     private static readonly JsonSerializerOptions Opt = new() { NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
 
-    internal static HydroProject Load(Database db)
+    /// <param name="saveSynced">도면 객체를 다시 읽어 바뀐 것이 있으면 바로 저장한다. 부르는 쪽이 곧이어 저장하면 false(큰 관망에서 저장을 두 번 하지 않게 — EpaDockLink.Prepare).</param>
+    internal static HydroProject Load(Database db, bool saveSynced = true)
     {
         try
         {
@@ -200,7 +201,7 @@ internal static class HydroOps
             if (json.Length > 0)
             {
                 var p = JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject();
-                try { int n = SyncFromDrawing(db, p); if (n > 0) Save(db, p); } catch (System.Exception ex) { PipeLog.Line("[관망] 도면 객체 다시 읽기 — " + ex.Message); }
+                try { int n = SyncFromDrawing(db, p); if (n > 0 && saveSynced) Save(db, p); } catch (System.Exception ex) { PipeLog.Line("[관망] 도면 객체 다시 읽기 — " + ex.Message); }
                 ToCmd(p);
                 if (IsHome(db)) p.IncludeRoutes = false;      // 홈 EPANET 도면 — 설계의 신설 노선을 안 받는다
                 EpaUndo.Loaded(db, p);      // 되돌리기의 출발점

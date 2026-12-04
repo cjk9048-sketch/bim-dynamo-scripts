@@ -138,6 +138,7 @@ def main_view():
     RELOAD keeps the zoomed view when the reloaded network overlaps it and
     shows the full extent when it does not."""
     exe, inp, out = sys.argv[2:5]
+    inp, out = os.path.abspath(inp), os.path.abspath(out)   # EPANET 은 bin 에서 뜸 — 상대 경로는 못 찾음
     os.makedirs(out, exist_ok=True)
     far = os.path.join(out, 'far.inp')
     shift_inp(inp, far, 100000.0)
@@ -216,6 +217,7 @@ def map_window(app):
 
 def main():
     exe, inp, out, link_id, node_id = sys.argv[1:6]
+    inp, out = os.path.abspath(inp), os.path.abspath(out)   # EPANET 은 bin 에서 뜸 — 상대 경로는 못 찾음
     # second objects for the Find test (another link / node of the network)
     link2 = sys.argv[6] if len(sys.argv) > 6 else '111'
     node2 = sys.argv[7] if len(sys.argv) > 7 else '21'
@@ -418,6 +420,7 @@ def main_fail():
     A run that fails: RUNFAIL comes while the Run Status window is still up,
     and that window stays until the user closes it."""
     exe, inp, out = sys.argv[2:5]
+    inp, out = os.path.abspath(inp), os.path.abspath(out)   # EPANET 은 bin 에서 뜸 — 상대 경로는 못 찾음
     os.makedirs(out, exist_ok=True)
     recv = make_receiver()
     env = dict(os.environ)
@@ -467,10 +470,90 @@ def main_fail():
     print('== 모두 통과' if not FAILS else '== 실패 %d개' % len(FAILS))
 
 
+def main_big():
+    """python tools/linktest.py big <Epanet2w_DH.exe> <출력 폴더> [관 수(60000)]
+
+    A large grid network: CAPS right after HELLO, and RELOADRUN (one
+    command) ends in exactly one RUN even when reloading takes longer than
+    the sender's 1 s wait (RELOAD + a separate RUN lost the RUN there)."""
+    import linkbench as lb
+    exe, out = sys.argv[2:4]
+    out = os.path.abspath(out)
+    pipes = int(sys.argv[4]) if len(sys.argv) > 4 else 60000
+    os.makedirs(out, exist_ok=True)
+    a = os.path.join(out, 'big_a.inp')
+    b = os.path.join(out, 'big_b.inp')
+    n = lb.grid_inp(a, pipes)
+    lb.grid_inp(b, pipes, changed=True)
+    recv = make_receiver()
+    env = dict(os.environ)
+    for k in ('APPDATA', 'TEMP', 'TMP'):
+        env[k] = os.path.join(out, 'env')
+    os.makedirs(env['APPDATA'], exist_ok=True)
+    proc = subprocess.Popen([exe, a, '/dhlink=%X' % recv], env=env,
+                            cwd=os.path.dirname(exe))
+    try:
+        hello = wait_for(lambda s: s.startswith('HELLO '), 180)
+        check(hello is not None, 'HELLO 받음(관 %d)' % n)
+        if not hello:
+            return
+        main_hwnd = int(hello.split()[1], 16)
+        caps = wait_for(lambda s: s.startswith('CAPS '), 5)
+        check(caps is not None and 'RELOADRUN' in caps.split()[1:], 'HELLO 뒤 CAPS RELOADRUN')
+        pump(1)
+        for k, f in enumerate((b, a)):
+            t0 = time.time()
+            check(send(main_hwnd, recv, 'RELOADRUN ' + f), 'RELOADRUN %d 바로 답' % (k + 1))
+            got = wait_for(lambda s: s.startswith('RUN ') or s.startswith('RUNFAIL'), 180, t0)
+            took = time.time() - t0
+            check(got is not None and got.startswith('RUN '),
+                  'RELOADRUN %d → 해석 알림 RUN(%.1f 초)' % (k + 1, took))
+            pump(1.5)
+            check(sum(1 for t, s in GOT if t >= t0 and s.startswith('RUN ')) == 1,
+                  'RELOADRUN %d → 해석은 한 번' % (k + 1))
+            if got and got.startswith('RUN '):
+                paths = got[4:].split('|')
+                check(len(paths) == 2 and all(os.path.exists(p) for p in paths),
+                      'RELOADRUN %d → RUN 두 경로가 실제 파일' % (k + 1))
+        # The same RELOADRUN arriving while one waits is dropped (the waiting
+        # one reads the file when it runs): three in a row -> two runs (the
+        # first, then the one that waited), not three.
+        t0 = time.time()
+        for _ in range(3):
+            lb.send_wait(main_hwnd, recv, 'RELOADRUN ' + b)
+        wait_for(lambda s: False, 1)
+        end = time.time() + 120
+        while time.time() < end and sum(1 for t, s in GOT if t >= t0 and s.startswith('RUN ')) < 2:
+            pump(0.5)
+        pump(10)
+        runs = sum(1 for t, s in GOT if t >= t0 and s.startswith('RUN '))
+        check(runs == 2, 'RELOADRUN 셋 잇달아(해석 중 쌓임) → 해석 두 번(같은 것 버림) · 실제 %d번' % runs)
+        t0 = time.time()
+        check(send(main_hwnd, recv, 'RELOADRUN ' + os.path.join(out, 'no_such_file.inp')),
+              'RELOADRUN 없는 파일 — 바로 답')
+        pump(3)
+        check(not any(s.startswith('RUN') for t, s in GOT if t >= t0),
+              'RELOADRUN 없는 파일 → 아무 일 없음(해석 안 함)')
+        t0 = time.time()
+        win32gui.PostMessage(main_hwnd, win32con.WM_CLOSE, 0, 0)
+        check(wait_for(lambda s: s == 'BYE', 15, t0) is not None, '닫으면 BYE')
+        try:
+            proc.wait(15)
+        except subprocess.TimeoutExpired:
+            pass
+        check(proc.poll() is not None, '저장 물음 없이 닫힘')
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+    print('== 모두 통과' if not FAILS else '== 실패 %d개' % len(FAILS))
+
+
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == 'fail':
         main_fail()
     elif len(sys.argv) > 1 and sys.argv[1] == 'view':
         main_view()
+    elif len(sys.argv) > 1 and sys.argv[1] == 'big':
+        main_big()
     else:
         main()

@@ -1781,6 +1781,23 @@ public sealed class SelfTest
             int links1 = EpaDockLink.Cur!.Links.Count, pipes = HydroOps.Load(db).Pipes.Count;
             Check("㉛ 연동 중 관망 레이어에 그린 선만 관으로 받아 다시 보냄", pending == 1 && pipes == 2 && links0 == 1 && links1 == 2 && !EpaDockLink.Dirty,
                 $"모은 새 선 {pending}(관망 레이어 것만) · 저장된 관 {pipes} · 보낸 관 {links0} → {links1}");
+            // ★[1204] 연동이 저절로 보내는 INP 는 한 이름으로 갈아 씀(고칠 때마다 폴더에 쌓이지 않게) · 짝 표도 새 관망으로
+            string live1 = EpaDockLink.Cur!.Inp, dirL = Path.GetDirectoryName(live1)!;
+            int files1 = Directory.GetFiles(dirL, "*.inp").Length;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var c = new Autodesk.AutoCAD.DatabaseServices.Polyline { Layer = lay };
+                c.AddVertexAt(0, new Point2d(7100, 7080), 0, 0, 0); c.AddVertexAt(1, new Point2d(7180, 7080), 0, 0, 0);
+                ms.AppendEntity(c); tr.AddNewlyCreatedDBObject(c, true);
+                tr.Commit();
+            }
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            string live2 = EpaDockLink.Cur!.Inp;
+            string mapText = File.ReadAllText(Path.ChangeExtension(live2, ".map.json"));
+            Check("㉛ 연동 INP = 한 이름으로 갈아 씀(파일이 안 늘어남) · 짝 표도 새 관망", Path.GetFileNameWithoutExtension(live1) == EpaDockLink.LiveName && live2 == live1
+                && Directory.GetFiles(dirL, "*.inp").Length == files1 && EpaDockLink.Cur!.Links.Count == 3 && mapText.Contains(EpaDockLink.Cur!.Token) && !File.Exists(live2 + ".tmp"),
+                $"{Path.GetFileName(live1)} → {Path.GetFileName(live2)} · INP 파일 {files1} → {Directory.GetFiles(dirL, "*.inp").Length} · 보낸 관 {EpaDockLink.Cur!.Links.Count}");
             EpaDockLink.SetLinked(false);
             EpaDockLink.Forget();
         });
