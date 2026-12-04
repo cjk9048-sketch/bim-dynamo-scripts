@@ -91,6 +91,7 @@ internal static class EpaMore
 
     // ───────────────────────────────────────────────────────── Time Legend
     private static Window? _timeLegend;
+    private static bool _timeShown;
     private static TextBlock? _timeText;
 
     /// <summary>모형 위의 Time Legend — 지금 보고 있는 시각(시간 모의일 때). 켜고 끄기 = 오른쪽 메뉴.</summary>
@@ -113,7 +114,13 @@ internal static class EpaMore
                 _timeLegend.Closing += (_, e) => { e.Cancel = true; _timeLegend.Hide(); };
             }
             _timeText!.Text = EpaOutFile.Clock(o!.TimeOf(s!.Res!.Period)) + " Hrs";
-            if (!_timeLegend.IsVisible) EpaStyle.ShowModeless(_timeLegend);
+            if (!_timeLegend.IsVisible)
+            {
+                bool first = !_timeShown; _timeShown = true;
+                EpaStyle.ShowModeless(_timeLegend);
+                // 캐드가 지난 자리를 되돌려 놓으므로 처음 띄운 뒤에 자리를 다시 준다(오른쪽 위)
+                if (first && EpaLegend.DocBox() is { } b2) { _timeLegend.Left = b2.Right - 130; _timeLegend.Top = b2.Top + 10; }
+            }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 시간 범례 — " + ex.Message); }
     }

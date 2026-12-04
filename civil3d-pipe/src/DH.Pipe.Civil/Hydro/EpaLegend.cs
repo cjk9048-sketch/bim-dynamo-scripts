@@ -53,15 +53,31 @@ internal static class EpaLegend
     /// ★[JACK 1203 스샷 «노드 범례랑 링크 범례가 겹쳐»] 관 범례는 절점 범례 바로 아래에 둔다 — 절점 범례의 실제 높이를 재서(값 줄 수 · 단위 줄에 따라 높이가 다르다).
     /// 사용자가 끌어 옮긴 뒤에는 건드리지 않는다(겹쳐 있을 때만 민다).
     /// </summary>
-    private static void Unstack()
+    private static void Unstack() => Place();
+
+    private static bool _nodeMoved, _linkMoved;
+
+    /// <summary>
+    /// ★[JACK 1204 «아직도 노드와 링크 범례 최초 위치가 수정이 안 됨 — 노드 범례는 모형 탭 창의 좌측 맨 위(살짝 떨어뜨려) · 링크 범례는 노드 범례 바로 아래(살짝 떨어뜨려)»]
+    /// 원인(으로 보임): 캐드의 «띄운 채 쓰는 창» 띄우기(ShowModelessWindow)가 창의 지난 자리를 기억했다가 띄울 때 되돌려 놓는다 — 만들 때 준 자리가 덮였다.
+    /// → 띄운 «뒤에» 자리를 다시 준다: 절점 범례 = 도면 창 안쪽의 왼쪽 위에서 10 · 관 범례 = 절점 범례 바로 아래 8. 사용자가 끌어 옮긴 범례는 그 뒤로 안 건드린다(이번 실행 동안).
+    /// </summary>
+    private static void Place()
     {
         try
         {
-            if (_node is not { IsVisible: true } n || _link is not { IsVisible: true } l) return;
-            bool overlap = l.Left < n.Left + n.ActualWidth && n.Left < l.Left + l.ActualWidth && l.Top < n.Top + n.ActualHeight && n.Top < l.Top + l.ActualHeight;
-            if (overlap) { l.Left = n.Left; l.Top = n.Top + n.ActualHeight + 8; }
+            if (DocBox() is not { } box) return;
+            const double pad = 10, gap = 8;
+            bool nodeOn = _node is { IsVisible: true };
+            if (nodeOn && !_nodeMoved) { _node!.Left = box.Left + pad; _node.Top = box.Top + pad; }
+            if (_link is { IsVisible: true } l && !_linkMoved)
+            {
+                if (nodeOn && !_nodeMoved) { l.Left = _node!.Left; l.Top = _node.Top + _node.ActualHeight + gap; }
+                else if (nodeOn) { l.Left = box.Left + pad; l.Top = box.Top + pad; if (l.Top < _node!.Top + _node.ActualHeight && _node.Top < l.Top + l.ActualHeight && l.Left < _node.Left + _node.ActualWidth && _node.Left < l.Left + l.ActualWidth) l.Top = _node.Top + _node.ActualHeight + gap; }
+                else { l.Left = box.Left + pad; l.Top = box.Top + pad; }
+            }
         }
-        catch { }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 범례 자리 — " + ex.Message); }
     }
 
     private static Window Make(bool node)
@@ -91,7 +107,7 @@ internal static class EpaLegend
         w.MouseLeftButtonDown += (_, e) =>
         {
             if (e.ClickCount >= 2) { Edit(node); e.Handled = true; return; }
-            try { w.DragMove(); } catch { }
+            try { w.DragMove(); if (node) _nodeMoved = true; else _linkMoved = true; } catch { }
         };
         w.Closing += (_, e) => { e.Cancel = true; w.Hide(); };
         return w;
@@ -146,7 +162,13 @@ internal static class EpaLegend
         if (!show) { w?.Hide(); return; }
         w ??= Make(node);
         Fill(w, s!, node);
-        if (!w.IsVisible) EpaStyle.ShowModeless(w);
+        if (!w.IsVisible)
+        {
+            EpaStyle.ShowModeless(w);
+            // 캐드가 지난 자리를 되돌려 놓은 뒤에 우리 자리로(크기가 정해진 다음 한 번 더)
+            Place();
+            w.Dispatcher.BeginInvoke(new Action(Place), System.Windows.Threading.DispatcherPriority.Loaded);
+        }
     }
 
     /// <summary>범례를 켜고 끈다(오른쪽 단추 메뉴 · View › Legends).</summary>
