@@ -183,7 +183,9 @@ internal static class HydroOps
             {
                 var p = JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject();
                 try { int n = SyncFromDrawing(db, p); if (n > 0) Save(db, p); } catch (System.Exception ex) { PipeLog.Line("[관망] 도면 객체 다시 읽기 — " + ex.Message); }
-                return ToCmd(p);
+                ToCmd(p);
+                EpaUndo.Loaded(db, p);      // 되돌리기의 출발점
+                return p;
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[관망] 저장된 자료 못 읽음 — " + ex.Message); }
@@ -265,7 +267,12 @@ internal static class HydroOps
 
     internal static void Save(Database db, HydroProject p)
     {
-        try { PipeStore.SetText(db, Key, JsonSerializer.Serialize(p, Opt)); }
+        try
+        {
+            string json = JsonSerializer.Serialize(p, Opt);
+            PipeStore.SetText(db, Key, json);
+            EpaUndo.Saved(db, p, json);      // EPANET 모드의 되돌리기(Ctrl+Z) 기록
+        }
         catch (System.Exception ex) { PipeLog.Line("[관망] 저장 실패 — " + ex.Message); }
     }
 

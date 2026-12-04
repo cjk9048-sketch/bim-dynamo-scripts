@@ -1403,15 +1403,16 @@ public sealed class SelfTest
             {
                 zEnd = ((DBPoint)trZ.GetObject(st.Ent["N:" + end], OpenMode.ForRead)).Position.Z;
                 zTank = ((DBPoint)trZ.GetObject(st.Ent["N:" + tk], OpenMode.ForRead)).Position.Z;
-                var link = trZ.GetObject(st.Ent.First(kv => kv.Key.StartsWith("L:", StringComparison.Ordinal)).Value, OpenMode.ForRead) as Polyline3d;
-                is3d = link != null;
+                // ★[JACK 1204 «offset 등 캐드 기능으로도 관로»] 관 = 평면 폴리선(LWPOLYLINE · 높이 0) — 3D 폴리선은 간격띄우기가 안 된다
+                var link = trZ.GetObject(st.Ent.First(kv => kv.Key.StartsWith("L:", StringComparison.Ordinal)).Value, OpenMode.ForRead) as Autodesk.AutoCAD.DatabaseServices.Polyline;
+                is3d = link == null;
                 var zs = new List<double>();
-                if (link != null) foreach (ObjectId vid in link) zs.Add(((PolylineVertex3d)trZ.GetObject(vid, OpenMode.ForRead)).Position.Z);
+                if (link != null) for (int k = 0; k < link.NumberOfVertices; k++) zs.Add(link.GetPoint3dAt(k).Z);
                 zFirst = zs.Count > 0 ? zs[0] : double.NaN; zLast = zs.Count > 0 ? zs[^1] : double.NaN; zMid = zs.Count == 3 ? zs[1] : double.NaN;
                 trZ.Commit();
             }
-            Check("㉑ 관망도는 평면(높이 0) — 절점 · 탱크 · 관 모두", Math.Abs(zEnd) < 1e-9 && Math.Abs(zTank) < 1e-9 && Math.Abs(zFirst) < 1e-9 && Math.Abs(zLast) < 1e-9 && Math.Abs(zMid) < 1e-9,
-                $"3D 폴리선 {is3d} · 절점 Z {zEnd:0.##} · 탱크 Z {zTank:0.##} · 관 Z {zFirst:0.##} → {zMid:0.##} → {zLast:0.##}");
+            Check("㉑ 관망도는 평면(높이 0) — 절점 · 탱크 · 관 모두 · 관은 평면 폴리선", !is3d && Math.Abs(zEnd) < 1e-9 && Math.Abs(zTank) < 1e-9 && Math.Abs(zFirst) < 1e-9 && Math.Abs(zLast) < 1e-9 && Math.Abs(zMid) < 1e-9,
+                $"평면 폴리선 아님 {is3d} · 절점 Z {zEnd:0.##} · 탱크 Z {zTank:0.##} · 관 Z {zFirst:0.##} → {zMid:0.##} → {zLast:0.##}");
             EpaFiles.Clear(st); HydroOps.Save(db, st.P);
             EpaMode.Off(doc);
         });

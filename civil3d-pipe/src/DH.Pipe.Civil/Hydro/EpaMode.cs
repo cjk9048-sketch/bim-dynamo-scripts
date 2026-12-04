@@ -156,7 +156,6 @@ internal static class EpaMode
     }
 
     // ───────────────────────────────────────────────────────── 캐드로 그린 선 받기
-    private static readonly HashSet<string> DrawCmds = new(StringComparer.OrdinalIgnoreCase) { "PLINE", "LINE" };
     private static readonly HashSet<Document> _drawWatched = new();
 
     private static void Watch(Document doc, bool on)
@@ -185,7 +184,17 @@ internal static class EpaMode
     private static void OnCmdEnd(object? sender, CommandEventArgs e)
     {
         if (Of(sender as Document) is not { } s) return;
-        bool drew = DrawCmds.Contains(s.Cmd);
+        // ★[JACK 1204 «컨트롤 Z 로 되돌리기가 안 먹어»] 캐드의 되돌리기 · 다시 하기 명령(빠른 도구막대 · U 입력) — 그동안 적힌 «옮김 · 지움»은 버리고
+        //   관망 자료를 한 걸음 되돌려 다시 그린다(EpaUndo). 모형에서 누른 Ctrl+Z · Ctrl+Y 는 EpaUndo 가 먼저 가로채 이 명령까지 오지 않는다.
+        string cmdName = s.Cmd.ToUpperInvariant();
+        if (cmdName is "U" or "UNDO" or "REDO" or "MREDO")
+        {
+            s.Cmd = "";
+            s.Moved.Clear(); s.Reverted = false; s.Erased.Clear(); s.NewEnts.Clear(); s.LinkTouched.Clear();
+            if (sender is Document ud) EpaUndo.AfterCadUndo(ud, redo: cmdName is "REDO" or "MREDO");
+            return;
+        }
+        bool drew = s.NewEnts.Count > 0;      // 선을 만든 캐드 명령이면 무엇이든(OnAppended 가 우리 명령 · 되돌리기는 이미 뺐다)
         s.Cmd = "";
         if (s.Erased.Count > 0)
         {
@@ -220,11 +229,16 @@ internal static class EpaMode
                 }
                 else if (tag.StartsWith("L:", StringComparison.Ordinal) && e.DBObject is Autodesk.AutoCAD.DatabaseServices.Polyline lp)
                 {
+                    // 관 = 평면 폴리선(1204). 꼴이 바뀌었을 때만(색만 바꾼 것은 아님) — 캐드 명령이 바꾼 것은 꺾인 점 고침으로 받아 본다(DHEPAMOVE · 양 끝은 절점으로만)
                     var pts = s.LinkAt.FirstOrDefault(x => x.Tag == tag).Pts;
                     if (pts == null) return;
                     bool same = lp.NumberOfVertices == pts.Count;
                     for (int k = 0; same && k < pts.Count; k++) { var v = lp.GetPoint2dAt(k); if (Math.Abs(v.X - pts[k].X) > 1e-4 || Math.Abs(v.Y - pts[k].Y) > 1e-4) same = false; }
-                    if (!same) s.Reverted = true;
+                    if (!same)
+                    {
+                        s.Reverted = true;
+                        if (s.Cmd.Length > 0 && !s.Cmd.StartsWith("DHEPA", StringComparison.OrdinalIgnoreCase)) s.LinkTouched.Add(tag);
+                    }
                 }
                 return;
             }
@@ -256,11 +270,15 @@ internal static class EpaMode
     {
         try
         {
-            if (e.DBObject is not (Autodesk.AutoCAD.DatabaseServices.Polyline or Line)) return;
+            if (e.DBObject is not (Autodesk.AutoCAD.DatabaseServices.Polyline or Line or Polyline3d)) return;
             foreach (var (doc, s) in _on)
             {
                 if (sender is not Database sdb || doc.Database.UnmanagedObject != sdb.UnmanagedObject) continue;      // 같은 도면인지는 감싼 객체가 아니라 속의 도면으로 견준다
-                if (DrawCmds.Contains(s.Cmd) && e.DBObject.OwnerId == SymbolUtilityServices.GetBlockModelSpaceId(doc.Database)) s.NewEnts.Add(e.DBObject.ObjectId);
+                // ★[JACK 1204 «기본적인 캐드 기능(offset 등)을 사용해도 관로가 생성이 안 돼 — 작도의 자유로움»] 선 · 폴리선을 만든 «모든» 캐드 명령(LINE · PLINE 만이 아니라
+                //   OFFSET · COPY · MIRROR · ARRAY · 붙여 넣기 …) — 우리 명령 · 우리 그리기 · 되돌리기 명령은 빼고. 관을 복사한 것은 DHEPATAKE 가 새 관으로 받는다
+                string c = s.Cmd.ToUpperInvariant();
+                bool cad = c.Length > 0 && !c.StartsWith("DH", StringComparison.Ordinal) && c is not ("U" or "UNDO" or "REDO" or "MREDO");      // DH… = 관로 · 부지정지 애드인의 명령
+                if (cad && !s.Drawing && e.DBObject.OwnerId == SymbolUtilityServices.GetBlockModelSpaceId(doc.Database)) s.NewEnts.Add(e.DBObject.ObjectId);
                 return;
             }
         }
@@ -521,8 +539,8 @@ internal static class EpaMode
                 short c = 8; bool has = false;
                 if (s.P.LinkView != "No View" && LinkValue(s, hp, s.P.LinkView) is double v) { c = ColorOf(v, lbr); has = true; }
                 if (!Paint("L:" + hp.Id, c)) { tr.Abort(); return false; }
-                // 기호: 값이 없으면 제 색(가압장 자홍 · 밸브 초록) — 전부 다시 그릴 때와 같은 규칙
-                if (hp.Kind.Length > 0) linkColor["L:" + hp.Id] = has ? c : (short)(hp.Kind == "Pump" ? 6 : 3);
+                // 기호: 늘 7번(흰 · 검 — JACK 1204) — 전부 다시 그릴 때와 같은 규칙
+                if (hp.Kind.Length > 0) linkColor["L:" + hp.Id] = 7;
             }
             // 가압장 · 밸브 기호
             foreach (var (id, tag) in s.SymOf)
@@ -668,17 +686,11 @@ internal static class EpaMode
             if (p.Pts.Count < 2) continue;
             if (pipeOfRaw.TryGetValue(i, out var hp))
             {
-                // ★[JACK 1203 «관들도 전부 평면이야 — 3D화 안 되었어»] 관 = 3D 폴리선. 양 끝 = 절점의 높이 · 가운데 꺾인 점 = 길이 비례
+                // ★[JACK 1204 «기본적인 캐드 기능 offset 이나 뭐 그런 것들은 사용해도 관로가 생성이 안 돼 — 캐드에 EPANET 을 구현한 큰 이유가 작도의 자유로움»]
+                //   관 = 평면 폴리선(LWPOLYLINE · 높이 0). 3D 폴리선은 캐드의 간격띄우기(OFFSET) 등이 안 먹는다(관망도는 1203 부터 평면 — 높이 쓸 일 없음).
                 double za = zOf.TryGetValue(hp.From, out double z0) ? z0 : 0, zb = zOf.TryGetValue(hp.To, out double z1) ? z1 : 0;
-                double total = 0, run = 0;
-                for (int k = 0; k + 1 < p.Pts.Count; k++) total += RawPipe.DistPublic(p.Pts[k], p.Pts[k + 1]);
-                var p3 = new Point3dCollection();
-                for (int k = 0; k < p.Pts.Count; k++)
-                {
-                    if (k > 0) run += RawPipe.DistPublic(p.Pts[k - 1], p.Pts[k]);
-                    p3.Add(new Point3d(p.Pts[k].X, p.Pts[k].Y, total > 1e-9 ? za + (zb - za) * run / total : za));
-                }
-                var pl = new Polyline3d(Poly3dType.SimplePoly, p3, false);
+                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                for (int k = 0; k < p.Pts.Count; k++) pl.AddVertexAt(k, new Point2d(p.Pts[k].X, p.Pts[k].Y), 0, 0, 0);
                 double zMid = (za + zb) / 2;
                 short c = 256;
                 double? lv = s.P.LinkView != "No View" ? LinkValue(s, hp, s.P.LinkView) : null;
@@ -690,7 +702,8 @@ internal static class EpaMode
                 if (hp.Kind.Length > 0)
                 {
                     var (sm, sa) = MidOf(p.Pts);
-                    short sc = c == 256 ? (short)(hp.Kind == "Pump" ? 6 : 3) : c;
+                    // ★[JACK 1204 «가압장과 밸브만 색상이 이상해 — 가압장과 밸브는 상시 흰 · 검이야»] 기호는 값 · 보기와 상관없이 7번(검은 바탕 = 흰색 · 흰 바탕 = 검정)
+                    const short sc = 7;
                     if (hp.Kind == "Pump" ? !mo.SymPumps : !mo.SymValves) { }      // Map Options › Symbols 에서 끈 기호는 안 그린다(선은 그대로)
                     else if (hp.Kind == "Pump")
                     {

@@ -450,7 +450,11 @@ public sealed partial class PipeCommands
             // ★[JACK 1203 «밸브나 펌프 버튼을 눌러서 관로 위에 추가하면 자동으로 관이 앞뒤로 잘리면서 추가 · 이 길이 때문에 원래 관 길이가 공제되면 안 돼»]
             //   찍은 자리에서 관을 둘로 나누고 그 사이에 밸브 · 펌프(선 꼴 · 10 cm — 두 절점을 구분하려는 것일 뿐)를 넣는다.
             //   양쪽 관의 수리 길이 = 넣기 전 길이를 자리 비율로 나눈 값(합이 넣기 전과 같다). 화면에서는 두 절점이 겹쳐 보이고 그 위에 기호가 뜬다.
-            double gap = Math.Max(0.1, 4 * s.P.Options.Tol);      // ★[검토 1203] 오차범위가 크면 벌림도 키운다 — 둘째 나누기가 실패해 반쯤 나뉜 채 저장되지 않게
+            double gapMin = Math.Max(0.1, 4 * s.P.Options.Tol);      // ★[검토 1203] 오차범위가 크면 벌림도 키운다 — 둘째 나누기가 실패해 반쯤 나뉜 채 저장되지 않게
+            // ★[JACK 1204 «밸브 · 가압장을 관로 위에 설치 시 노드가 안 생겨»] 10 cm 로 붙인 두 절점이 기호(반길이 2.6r · 가림 3.2r)에 가려 숨겨졌다
+            //   → 넣는 순간의 화면에서 기호 바깥에 두 절점이 보이게 벌린다(절점 반지름 r 의 8배 · 관 길이의 1/3 까지). 수리 길이는 그대로 나눠 가진다.
+            double rNode = 0;
+            try { rNode = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")) * 0.0042 * Math.Clamp(s.P.Map.NodeSize, 1, 9) / 3.0; } catch { }
             string what = kind == "V" ? "Valve" : "Pump";
             while (Pick(what + " 자리(관 위) <Enter = 끝>: ") is P2 at)
             {
@@ -468,7 +472,8 @@ public sealed partial class PipeCommands
                     if (dq < bestD) { bestD = dq; sq = run + seg * t; }
                     run += seg;
                 }
-                if (geo < 4 * gap) { Say("관이 너무 짧음"); continue; }
+                if (geo < 4 * gapMin) { Say("관이 너무 짧음"); continue; }
+                double gap = Math.Max(gapMin, Math.Min(8 * rNode, geo / 3));
                 sq = Math.Clamp(sq, gap, geo - gap);
                 P2 Along(double st)
                 {
@@ -664,11 +669,24 @@ public sealed partial class PipeCommands
             foreach (ObjectId id in todo)
             {
                 if (id.IsNull || id.IsErased || tr.GetObject(id, OpenMode.ForRead) is not Entity ent) continue;
-                using (var x1 = ent.GetXDataForApplication(EpaMode.IdApp)) if (x1 != null) continue;        // 우리가 그린 관망 객체
+                // 우리가 그린 관망 객체는 건너뛴다 — 단 관을 복사 · 간격띄우기 · 대칭한 «사본»(이름표는 같은데 그 이름표의 진짜 객체가 아님)은 새 관으로 받는다(JACK 1204 «작도의 자유로움»)
+                //   사본은 원래 관의 관경 · 조도를 이어받는다(넣은 값이 있으면 그 값)
+                double dia = s.P.Defaults.PipeDia, rough = s.P.Defaults.PipeRough;
+                using (var x1 = ent.GetXDataForApplication(EpaMode.IdApp))
+                    if (x1 != null)
+                    {
+                        string tag = "";
+                        foreach (TypedValue tv in x1) if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t) tag = t;
+                        bool copy = tag.StartsWith("L:", StringComparison.Ordinal) && s.Ent.TryGetValue(tag, out var real) && real != id;
+                        if (!copy) continue;
+                        var hp0 = s.Built?.Net.Pipes.FirstOrDefault(q => q.Id == tag[2..]);
+                        if (hp0 != null && hp0.Kind.Length == 0) { if (hp0.DiaMm > 0) dia = hp0.DiaMm; if (hp0.Rough > 0) rough = hp0.Rough; }
+                    }
                 using (var x2 = ent.GetXDataForApplication(EpaMode.CadApp)) if (x2 != null) continue;       // «CAD에 반영»으로 남긴 객체
                 var pts = new List<P2>();
                 if (ent is Autodesk.AutoCAD.DatabaseServices.Polyline pl) for (int k = 0; k < pl.NumberOfVertices; k++) { var q = pl.GetPoint2dAt(k); pts.Add(new P2(q.X, q.Y)); }
                 else if (ent is Line ln) { pts.Add(new P2(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new P2(ln.EndPoint.X, ln.EndPoint.Y)); }
+                else if (ent is Polyline3d p3d) foreach (ObjectId vid in p3d) if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v3) pts.Add(new P2(v3.Position.X, v3.Position.Y));
                 // 겹친 점은 하나로
                 for (int k = pts.Count - 1; k > 0; k--) if (RawPipe.DistPublic(pts[k], pts[k - 1]) < 1e-6) pts.RemoveAt(k);
                 if (pts.Count < 2) continue;
@@ -690,8 +708,8 @@ public sealed partial class PipeCommands
                 {
                     var seg = pts.GetRange(cuts[c], cuts[c + 1] - cuts[c] + 1);
                     if (seg.Count == 2 && RawPipe.DistPublic(seg[0], seg[1]) <= s.P.Options.Tol) continue;
-                    // EPANET 의 처음 값: 조도 100 · 관경은 미터계라 300 mm(EPANET 의 12 in 자리)
-                    s.P.Pipes.Add(new RawPipe { Pts = seg, DiaMm = s.P.Defaults.PipeDia, Rough = s.P.Defaults.PipeRough, Existing = true, Source = "EPA", Layer = "EPANET" });
+                    // EPANET 의 처음 값: 조도 100 · 관경은 미터계라 300 mm(EPANET 의 12 in 자리) — 관을 복사한 것이면 원래 관의 값
+                    s.P.Pipes.Add(new RawPipe { Pts = seg, DiaMm = dia, Rough = rough, Existing = true, Source = "EPA", Layer = "EPANET" });
                     made++;
                 }
                 stored = s.P.ToRaw();
@@ -728,11 +746,14 @@ public sealed partial class PipeCommands
             using var trV = doc.Database.TransactionManager.StartTransaction();
             foreach (string tag in touched)
             {
-                if (!s.Ent.TryGetValue(tag, out var lid) || lid.IsNull || lid.IsErased || trV.GetObject(lid, OpenMode.ForRead) is not Polyline3d p3) continue;
+                if (!s.Ent.TryGetValue(tag, out var lid) || lid.IsNull || lid.IsErased) continue;
                 var old = s.LinkAt.FirstOrDefault(q => q.Tag == tag).Pts;
                 if (old == null || old.Count < 2) continue;
                 var np = new List<P2>();
-                foreach (ObjectId vid in p3) { var v = ((PolylineVertex3d)trV.GetObject(vid, OpenMode.ForRead)).Position; np.Add(new P2(v.X, v.Y)); }
+                var lobj = trV.GetObject(lid, OpenMode.ForRead);
+                if (lobj is Polyline3d p3) foreach (ObjectId vid in p3) { var v = ((PolylineVertex3d)trV.GetObject(vid, OpenMode.ForRead)).Position; np.Add(new P2(v.X, v.Y)); }
+                else if (lobj is Autodesk.AutoCAD.DatabaseServices.Polyline p2) for (int k = 0; k < p2.NumberOfVertices; k++) { var v = p2.GetPoint2dAt(k); np.Add(new P2(v.X, v.Y)); }      // 관 = 평면 폴리선(1204)
+                else continue;
                 for (int k = np.Count - 1; k > 0; k--) if (RawPipe.DistPublic(np[k], np[k - 1]) < 1e-6) np.RemoveAt(k);
                 if (np.Count < 2 || RawPipe.DistPublic(np[0], old[0]) > tol || RawPipe.DistPublic(np[^1], old[^1]) > tol) continue;
                 var raw = s.P.RawOf(tag[2..]);
