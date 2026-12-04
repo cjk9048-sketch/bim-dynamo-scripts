@@ -60,7 +60,7 @@ internal sealed class HydroStudio : Window
     private readonly TextBox _newCol = new() { Width = 96, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6), ToolTip = "더할 열의 이름" };
     private Button? _clearFilter;
     private readonly WrapPanel _viewLegend = new() { Orientation = Orientation.Vertical };
-    private static readonly SolidColorBrush NoDiaBrush = new(Color.FromArgb(0x78, 0xE5, 0x3A, 0x3A)), NoMatBrush = new(Color.FromArgb(0x60, 0xE8, 0xC5, 0x2A));
+    private static readonly SolidColorBrush NoDiaBrush = new(Color.FromRgb(0xF0, 0x4A, 0x4A)), NoMatBrush = new(Color.FromRgb(0xFF, 0xD8, 0x3D));   // ★[JACK 1204 «어두워서 비활성화 같아 — 밝게»]
     private string _pickLayer = "";
     private List<string[]> _usageRows = new();
 

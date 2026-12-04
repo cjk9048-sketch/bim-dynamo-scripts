@@ -122,7 +122,7 @@ internal sealed class DbfGrid : Grid
                 Header = heads[i], IsReadOnly = ro, MinWidth = 46,
                 Binding = new Binding("[" + i.ToString(CultureInfo.InvariantCulture) + "]") { Mode = ro ? BindingMode.OneWay : BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus },
             };
-            if (ro) col.ElementStyle = new Style(typeof(TextBlock)) { Setters = { new Setter(TextBlock.ForegroundProperty, PipeUi.Sub) } };
+            if (ro) col.ElementStyle = new Style(typeof(TextBlock)) { Setters = { new Setter(UIElement.OpacityProperty, 0.7) } };
             _grid.Columns.Add(col);
         }
         _grid.ItemsSource = t.DefaultView;
@@ -152,7 +152,14 @@ internal sealed class DbfGrid : Grid
     {
         Brush? b = null;
         try { if (row.Item is DataRowView rv) b = RowTint?.Invoke(rv.Row); } catch { }
-        if (b != null) row.Background = b; else row.ClearValue(Control.BackgroundProperty);
+        if (b != null)
+        {
+            row.Background = b;
+            // 밝은 바탕(노랑)에는 검은 글 · 짙은 바탕(빨강)에는 흰 글
+            var c = (b as SolidColorBrush)?.Color ?? Colors.Black;
+            row.Foreground = 0.299 * c.R + 0.587 * c.G + 0.114 * c.B > 150 ? Brushes.Black : Brushes.White;
+        }
+        else { row.ClearValue(Control.BackgroundProperty); row.ClearValue(Control.ForegroundProperty); }
     }
 
     private void Done() { Repaint(); try { Changed?.Invoke(); } catch (Exception ex) { Tell?.Invoke("못 함 — " + ex.Message, true); } }
