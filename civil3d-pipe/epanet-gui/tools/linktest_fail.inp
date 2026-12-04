@@ -1,0 +1,29 @@
+[TITLE]
+DH link test - node 3 is not connected (the run must fail)
+
+[JUNCTIONS]
+ 1  100  10
+ 2  100  10
+ 3  100  10
+
+[RESERVOIRS]
+ R1  150
+
+[PIPES]
+ P1  R1  1  1000  300  100  0  Open
+ P2  1   2  1000  300  100  0  Open
+
+[COORDINATES]
+ R1  0   0
+ 1   10  0
+ 2   20  0
+ 3   30  0
+
+[OPTIONS]
+ Units     LPS
+ Headloss  H-W
+
+[TIMES]
+ Duration  0
+
+[END]

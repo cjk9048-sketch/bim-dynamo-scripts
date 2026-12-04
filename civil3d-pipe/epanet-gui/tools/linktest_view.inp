@@ -1,0 +1,58 @@
+[TITLE]
+DH link test - small grid network with map coordinates (RELOAD zoom test)
+
+[JUNCTIONS]
+;ID   Elev   Demand
+ J1   100    5
+ J2   100    5
+ J3   100    5
+ J4   100    5
+ J5   100    5
+ J6   100    5
+ J7   100    5
+ J8   100    5
+ J9   100    5
+
+[RESERVOIRS]
+ R1   150
+
+[PIPES]
+;ID   Node1  Node2  Length  Diam  Rough  MLoss  Status
+ P0   R1     J1     500     300   100    0      Open
+ P1   J1     J2     500     200   100    0      Open
+ P2   J2     J3     500     200   100    0      Open
+ P3   J4     J5     500     200   100    0      Open
+ P4   J5     J6     500     200   100    0      Open
+ P5   J7     J8     500     200   100    0      Open
+ P6   J8     J9     500     200   100    0      Open
+ P7   J1     J4     500     200   100    0      Open
+ P8   J4     J7     500     200   100    0      Open
+ P9   J2     J5     500     200   100    0      Open
+ P10  J5     J8     500     200   100    0      Open
+ P11  J3     J6     500     200   100    0      Open
+ P12  J6     J9     500     200   100    0      Open
+
+[VERTICES]
+ P0   50     -50
+
+[COORDINATES]
+;Node  X-Coord  Y-Coord
+ R1   -100     -100
+ J1    0        0
+ J2    500      0
+ J3    1000     0
+ J4    0        500
+ J5    500      500
+ J6    1000     500
+ J7    0        1000
+ J8    500      1000
+ J9    1000     1000
+
+[OPTIONS]
+ Units     LPS
+ Headloss  H-W
+
+[TIMES]
+ Duration  0
+
+[END]

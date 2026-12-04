@@ -1,0 +1,126 @@
+object DataExportForm: TDataExportForm
+  Left = 239
+  Top = 161
+  HelpContext = 279
+  BorderStyle = bsDialog
+  Caption = 'Export Scenario'
+  ClientHeight = 245
+  ClientWidth = 356
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  Position = poMainFormCenter
+  OnCreate = FormCreate
+  DesignTimePPI = 96
+  object GroupBox1: TGroupBox
+    Left = 12
+    Top = 7
+    Width = 332
+    Height = 111
+    Caption = 'Data to Export'
+    TabOrder = 0
+    object DemandsCheckBox: TCheckBox
+      Left = 11
+      Top = 2
+      Width = 149
+      Height = 26
+      Caption = 'Nodal Demands'
+      TabOrder = 0
+    end
+    object RoughnessCheckBox: TCheckBox
+      Left = 11
+      Top = 52
+      Width = 149
+      Height = 26
+      Caption = 'Pipe Roughness'
+      TabOrder = 2
+    end
+    object QualityCheckBox: TCheckBox
+      Left = 162
+      Top = 2
+      Width = 149
+      Height = 26
+      Caption = 'Initial Quality'
+      TabOrder = 3
+    end
+    object ReactionsCheckBox: TCheckBox
+      Left = 162
+      Top = 28
+      Width = 149
+      Height = 26
+      Caption = 'Reaction Coefficients'
+      TabOrder = 4
+    end
+    object ControlsCheckBox: TCheckBox
+      Left = 163
+      Top = 54
+      Width = 149
+      Height = 26
+      Caption = 'Controls'
+      TabOrder = 5
+    end
+    object DiametersCheckBox: TCheckBox
+      Left = 11
+      Top = 28
+      Width = 149
+      Height = 26
+      Caption = 'Pipe Diameters'
+      TabOrder = 1
+    end
+  end
+  object GroupBox2: TGroupBox
+    Left = 12
+    Top = 124
+    Width = 332
+    Height = 78
+    Caption = 'Notes'
+    TabOrder = 1
+    object Memo1: TMemo
+      Left = 11
+      Top = 2
+      Width = 308
+      Height = 46
+      TabOrder = 0
+      WordWrap = False
+    end
+  end
+  object Button1: TButton
+    Left = 91
+    Top = 213
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    Default = True
+    ModalResult = 1
+    TabOrder = 2
+    OnClick = Button1Click
+  end
+  object Button2: TButton
+    Left = 181
+    Top = 213
+    Width = 75
+    Height = 25
+    Cancel = True
+    Caption = 'Cancel'
+    ModalResult = 2
+    TabOrder = 3
+  end
+  object Button3: TButton
+    Left = 271
+    Top = 213
+    Width = 75
+    Height = 25
+    Caption = '&Help'
+    TabOrder = 4
+    OnClick = Button3Click
+  end
+  object SaveDialog1: TSaveDialog
+    Title = ''
+    Options = [ofOverwritePrompt, ofHideReadOnly]
+    Left = 40
+    Top = 160
+  end
+end

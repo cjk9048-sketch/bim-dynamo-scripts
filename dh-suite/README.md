@@ -16,6 +16,12 @@ JACK 1203: 부지정지(DH 정지)와 관로(DH 관로)를 **하나의 애드인
 
 `civil3d-pipe/tools/setup/install.py` 는 이 도구를 부르기만 한다.
 
+## 집 PC 설치(파이썬 없이 · JACK 1204)
+
+1. `AI\NAS에서_받기.cmd` — 회사에서 `NAS로_보내기.cmd` 로 올린 작업 폴더를 받는다(묶음 `dh-suite\out\DH.Grading.bundle` 포함 · 빌드 안 해도 됨).
+2. Civil 3D 를 닫고 `AI\DH설계_설치.cmd` 를 두 번 눌러 실행 → `install_home.ps1` 이 `install.py` 와 같은 일(켜져 있으면 멈춤 · 옛 묶음 백업 후 지움 · 복사 · 지문 확인)을 하고, 내려받은 파일 표시(차단)도 푼다.
+   - 확인만: `DH설계_설치.cmd -Check`
+
 ## 아직 안 한 것
 
 - 사내 배포용 설치 프로그램(EXE · zip) · 새 판 알림은 아직 부지정지 묶음만 싼다(`civil3d-grading/tools/setup/mkbundle.py`) → 배포본을 만들 때 이 묶음(out)을 싸게 바꿔야 한다.

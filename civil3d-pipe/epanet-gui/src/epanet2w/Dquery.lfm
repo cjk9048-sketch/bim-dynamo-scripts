@@ -1,0 +1,82 @@
+object QueryForm: TQueryForm
+  Left = 358
+  Top = 99
+  HelpContext = 205
+  BorderIcons = [biSystemMenu, biMinimize]
+  BorderStyle = bsDialog
+  Caption = 'Query'
+  ClientHeight = 133
+  ClientWidth = 144
+  Color = clBtnFace
+  Font.Charset = ANSI_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  FormStyle = fsStayOnTop
+  KeyPreview = True
+  Position = poDesigned
+  OnClose = FormClose
+  OnCreate = FormCreate
+  OnKeyPress = FormKeyPress
+  OnShow = FormShow
+  DesignTimePPI = 96
+  object ComboBox1: TComboBox
+    Left = 8
+    Top = 8
+    Width = 129
+    Height = 22
+    Style = csOwnerDrawFixed
+    TabOrder = 0
+    OnChange = ComboBox1Change
+  end
+  object ComboBox2: TComboBox
+    Left = 8
+    Top = 32
+    Width = 129
+    Height = 22
+    Style = csOwnerDrawFixed
+    TabOrder = 1
+  end
+  object ComboBox3: TComboBox
+    Left = 8
+    Top = 56
+    Width = 129
+    Height = 22
+    Style = csOwnerDrawFixed
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clWindowText
+    Font.Height = -12
+    Font.Name = 'Segoe UI'
+    Font.Style = []
+    ParentFont = False
+    TabOrder = 2
+  end
+  object Edit1: TEdit
+    Left = 8
+    Top = 80
+    Width = 73
+    Height = 23
+    TabOrder = 3
+    OnKeyPress = Edit1KeyPress
+  end
+  object Button1: TButton
+    Left = 88
+    Top = 80
+    Width = 49
+    Height = 21
+    Caption = 'Submit'
+    TabOrder = 4
+    OnClick = Button1Click
+  end
+  object Panel1: TPanel
+    Left = 8
+    Top = 104
+    Width = 129
+    Height = 21
+    BevelOuter = bvNone
+    BorderStyle = bsSingle
+    Color = clWindow
+    TabOrder = 5
+  end
+end

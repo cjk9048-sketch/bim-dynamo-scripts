@@ -1,0 +1,67 @@
+object TableForm: TTableForm
+  Left = 264
+  Top = 149
+  Caption = 'TableForm'
+  ClientHeight = 164
+  ClientWidth = 286
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  FormStyle = fsMDIChild
+  Icon.Data = {
+    0000010001001010100000000000280100001600000028000000100000002000
+    00000100040000000000C0000000000000000000000000000000000000000000
+    0000000080000080000000808000800000008000800080800000C0C0C0008080
+    80000000FF0000FF000000FFFF00FF000000FF00FF00FFFF0000FFFFFF000000
+    000000000000044444444444444404FFFFFFFFFFFFF404F000F000F000F404FF
+    FFFFFFFFFFF404F000F000F000F404FFFFFFFFFFFFF404F000F000F000F404FF
+    FFFFFFFFFFF404F000F000F000F404FFFFFFFFFFFFF4044444444444444404F4
+    44F444F444F4044444444444444400000000000000000000000000000000FFFF
+    0000800000008000000080000000800000008000000080000000800000008000
+    00008000000080000000800000008000000080000000FFFF0000FFFF0000
+  }
+  KeyPreview = True
+  Position = poDefault
+  Visible = True
+  OnActivate = FormActivate
+  OnClose = FormClose
+  OnCreate = FormCreate
+  OnKeyDown = FormKeyDown
+  DesignTimePPI = 96
+  object Splitter1: TSplitter
+    Left = 0
+    Top = 123
+    Width = 286
+    Height = 6
+    Cursor = crVSplit
+    Align = alBottom
+  end
+  object ListBox1: TListBox
+    Left = 0
+    Top = 129
+    Width = 286
+    Height = 35
+    Align = alBottom
+    ItemHeight = 15
+    TabOrder = 0
+    OnExit = ListBox1Exit
+  end
+  object Grid1: TDrawGrid
+    FocusColor = clBlack
+    Left = 0
+    Top = 0
+    Width = 286
+    Height = 123
+    Align = alClient
+    Color = clBtnHighlight
+    DefaultColWidth = 72
+    Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goColSizing, goThumbTracking]
+    TabOrder = 1
+    OnDrawCell = Grid1DrawCell
+    OnMouseDown = Grid1MouseDown
+    OnMouseUp = Grid1MouseUp
+  end
+end

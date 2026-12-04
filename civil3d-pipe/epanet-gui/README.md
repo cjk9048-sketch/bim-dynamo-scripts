@@ -1,0 +1,161 @@
+# EPANET 2.2 화면 프로그램 — Lazarus 판
+
+미국 EPA의 EPANET 2.2 화면 프로그램(EPANET2W, Delphi VCL, MIT 라이선스)을
+무료 도구 **Lazarus 4.8 / FPC 3.2.2**로 옮긴 것입니다. 화면 · 메뉴 · 단추 ·
+대화창 · 동작은 원본 그대로 두는 것을 목표로 했고, 해석은 원본과 같은
+엔진(`epanet2.dll`, 32비트)을 씁니다.
+
+여기에 **DH 관로 애드인(Civil 3D)과 실시간으로 주고받는 통로**(`DhLink.pas`)를
+더했습니다. 통로는 `/dhlink=` 인자로 켤 때만 살아나고, 이 인자 없이 켜면 원본과
+똑같이 동작합니다(아래 «DH 연동 통로»).
+
+- 원본 소스: `참고자료\EPANET2.2-2.2.0\Delphi_GUI` (읽기만 함)
+- 원본 실행 파일(비교용): `참고자료\epanet2.2\Epanet2w.exe`
+- 라이선스: `LICENSE` (원본 MIT 그대로)
+
+## 빌드
+
+```
+build.cmd
+```
+
+- 결과: `bin\Epanet2w_DH.exe` (32비트 i386-win32) — 같은 폴더에 원본 `epanet2.dll`
+- `build.cmd` 는 `lazbuild src\epanet2w\Epanet2w.lpi` 를 부른 뒤, 실행에 필요한
+  `epanet2.dll` · `EPANET2.chm` · `Tutorial.chm` 이 `bin` 에 없으면
+  `참고자료\epanet2.2` 에서 복사합니다.
+- 필요한 Lazarus 패키지: LCL, TAChartLazarusPkg(그래프), Printer4Lazarus(인쇄) —
+  모두 Lazarus에 들어 있습니다.
+- 빌드 결과(`bin\`, `lib\`)는 `.gitignore` 로 git에서 뺍니다.
+
+## 폴더
+
+| 경로 | 내용 |
+|---|---|
+| `src\epanet2w\` | 화면 프로그램 유닛 59개 + 폼 LFM 39개, `Epanet2w.lpi/.lpr` |
+| `src\components\` | 원본 자체 부품(NumEdit · OpenDlg · PgSetup · PSForm · VirtList · XPForm · Xprinter) — 패키지가 아닌 프로젝트 유닛으로 넣음 |
+| `src\epanet2w\LazCompat.pas` | **새로 만든** 호환 유닛(아래) |
+| `src\epanet2w\TeeLaz.pas` | **새로 만든** TeeChart → TAChart 호환층(아래) |
+| `src\components\LazMetafile.pas` | **새로 만든** VCL TMetafile/TMetafileCanvas(EMF) |
+| `src\epanet2w\DhLink.pas` | **새로 만든** DH 연동 통로(아래) |
+| `tools\` | 변환 · 검사 · 시험 도구(아래) |
+| `진행.md` | 진행 기록 |
+
+## 옮긴 방법
+
+### 1. 폼(DFM → LFM)
+원본 DFM 42개는 이진 형식이라, FPC 로 만든 `tools\dfm2txt.pas`
+(`Classes.ObjectResourceToText`)로 글로 바꾼 뒤 `tools\txt2lfm.py` 규칙으로
+LFM 을 만듭니다. 한 번에 다시 만들기: `python tools\convert_forms.py <원본 Delphi_GUI 폴더>`
+
+변환 규칙(요지):
+- LCL 에 없는 VCL 속성 지움: `Explicit*`, `OldCreateOrder`, `TextHeight`, `Ctl3D`,
+  `ParentCtl3D`, `BevelKind`, `DrawingStyle`, `WindowMenu`, `TListBox.TabWidth` 등.
+  `PixelsPerInch` → `DesignTimePPI`.
+- `TLinkLabel` → 파란 밑줄 `TLabel`(OnLinkClick → OnClick).
+- 이름 없는 `TPage`(TNotebook 쪽) → `Page1..` 이름 붙임.
+- **TGroupBox 자식 좌표**: VCL 은 상자 왼쪽 위 기준, LCL 은 제목 아래 안쪽 기준 →
+  자식 Left/Top 에서 (2, 18) 을 뺌(Segoe UI -12 에서 잼).
+- `BevelKind`(평평한 테두리) + `BorderStyle = bsNone` → `bsSingle`.
+- 격자 포커스 테두리 색 검정, 파일 대화창 제목은 원본처럼 빈 값으로 시작.
+- **TeeChart** → TAChart: 제목 · 범례 · 축 제목/글꼴/격자/축선 · 바깥 여백(% → 픽셀) ·
+  계열 색 · 점 모양 · 계단식 면 · 눈금 숫자 형식 · 확대/끌기 허용을 옮김.
+
+### 2. 소스
+- uses 절 일괄 변환(`tools\fixuses.py`): `WinTypes/WinProcs` → `Windows`,
+  `VCLTee.*` → TAChart, `FileCtrl` · `ColorGrd` · `Consts` · `System.IOUtils` 등 제거.
+- 동작 차이를 메운 곳은 모두 `{$IFDEF FPC} … {$ELSE} 원본 {$ENDIF}` 로 갈라 두어,
+  원본 코드가 그대로 보이게 했습니다.
+
+### 3. 새 유닛
+- **LazCompat.pas**
+  - `HtmlHelp` (W판 — 한글 경로에서도 도움말 열림)
+  - `AnsiOf` / `AnsiText` / `AnsiEncoding`: Delphi 10 처럼 글 파일과 엔진 DLL 경로를
+    시스템 ANSI(한국어 Windows = cp949)로 — INP 의 한글 ID 가 원본과 같은 바이트가 됨
+  - `THeader` (VCL 옛 머리 막대 — 속성 편집기의 "Property | Value")
+  - MDI 자식 창 위치 보정(`FixMDIChildBounds`), VCL 기준 창 크기(`VCLWidth/SetVCLBounds`)
+  - 도구 막대 비활성 그림(`MakeDisabledImages`), Delphi 식 `%g` 표기(`DelphiFormatG`)
+- **TeeLaz.pas**: TeeChart 이름(TChart · TPointSeries · TFastLineSeries · TPieSeries,
+  축 Minimum/Maximum/Increment/Automatic, 범례 · 표지 · 점 속성, 메타파일 저장 등)을
+  TAChart 위에 얹은 얇은 층. 원본 차트 코드를 거의 그대로 쓰게 함.
+- **LazMetafile.pas**: EMF(`TMetafile`, `TMetafileCanvas`) — 인쇄 미리보기 · 그림 복사 ·
+  .emf/.wmf 배경 지도.
+
+### 4. 원본 소스에서 크게 바꾼 곳
+
+| 파일 | 바꾼 것 · 이유 |
+|---|---|
+| `Dchart.pas` | 그래프 옵션 대화창: TeeChart 계열 · 범례 · 표지 처리를 TAChart 판으로(FPC 블록) |
+| `OpenDlg.pas` | 글 미리보기 열기 창: LCL 은 새 방식(IFileDialog)이라 미리보기 칸을 못 붙임 → 원본처럼 옛 탐색기 방식 + 틀 + 훅으로 직접 `GetOpenFileNameW` |
+| `Fgraph.pas` | 계열 생성 · 기본값 저장 · 문자열 복사를 TAChart 판으로 |
+| `Fmain.pas` | Window 메뉴 MDI 창 목록(VCL WindowMenu), 도구 막대 한 줄 · 비활성 그림, 임시 폴더, Arrange 크기 |
+| `Uutils.pas` | 임시 파일 · 폴더 · 프로세스 실행을 W판 API로(한글 경로), 차트 → 그림 |
+| `Xprinter.pas` | 프린터 DC · 글꼴 재기 · 미리보기 쪽 맞춤 |
+| `PropEdit.pas` | THeader, 격자 높이 무한 반복(LCL) 막기, 칸 글자 위치 · 줄 높이 |
+| `Ufileio.pas` | .net 저장 시 한글 문자열을 Delphi 처럼 유니코드로(원본과 서로 열림) |
+| `Uexport.pas` · `Ureport.pas` | `%-16s` 폭을 Delphi 처럼 글자 수로(한글 ID 정렬) |
+| `Fsimul.pas` | 엔진에 넘기는 파일 이름을 ANSI 로 |
+| MDI 자식 8개 | `CreateWnd` 에서 LCL 의 MDI 위치 버그 보정 |
+| `Fmain.pas` · `Fbrowser.pas` · `Fsimul.pas` · `Epanet2w.lpr` | DH 연동 통로 연결(아래 «DH 연동 통로» · 모두 `/dhlink` 가 있을 때만 일함) |
+
+## 원본과 같은 것 / 다른 것
+
+**같음(확인함)**
+- Net1 · Net2 · Net3 및 한글 폴더 · 한글 ID INP: 해석용 INP · 보고서 · 이진 결과가
+  원본과 바이트 단위로 같음(보고서의 날짜 · 시각 줄, 결과 파일 머리의 임시 파일 이름만 다름).
+- 주 창 · 지도 · Browser 배치(픽셀까지), 도구 막대, 속성 편집기, 찾기, 표, 시계열 그래프,
+  반응 파이, 에너지 표, 등고선, 패턴 · 곡선 편집기, 각종 대화창, 인쇄 미리보기.
+
+**다름(알려진 것)**
+- 그래프: TeeChart 대신 TAChart — 3D 보기는 근사(깊이만), 범례 체크 상자 · 그림자 없음,
+  막대 쌓기(Stacked) 없음(겹침/나란히만), 그라데이션 없음, 자동 눈금 간격은 TeeChart 규칙을
+  근사, 파이 범례 기호 모양, 표지 글 `38.99%`(원본 `38.99 %`).
+- 격자: VCL 은 줄 높이에 격자선을 빼고 LCL 은 넣음 → 속성 편집기 · 표만 맞추고, 다른
+  대화창 격자는 1px 촘촘함.
+- MDI 영역의 오목한 2px 테두리 없음, 일부 콤보 상자의 'Default' 색 견본.
+- 정방향 슬래시(`C:/…`) 경로로 열면 원본은 제목에 전체 경로, 이식판은 파일 이름만 표시.
+
+## DH 연동 통로
+
+```
+Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
+```
+
+- 통로: `WM_COPYDATA` · `dwData = $44480001` · `lpData` = UTF-8 글 한 줄(끝 0 없음) ·
+  보낼 때 `SendMessageTimeout(SMTO_ABORTIFHUNG, 1000 ms)`.
+- 받은 글은 창 처리기에서 **복사만 하고 바로 1을 돌려준 뒤**, 실제 일은 뒤에서 합니다
+  (`Application.QueueAsyncCall`). 해석 중이거나 대화창(모달)이 떠 있으면 명령은 끝날 때까지
+  기다렸다가 차례로 합니다(PING 은 바로 PONG).
+- `/dhlink` 가 없으면 창 처리기를 바꾸지 않고, 아래 알림도 보내지 않습니다.
+
+| EPANET → 캐드 | 언제 |
+|---|---|
+| `HELLO <주 창 핸들 16진>` | 파일을 열고 주 창이 뜬 뒤 한 번(주 창 = 주 메뉴가 달린 `MainForm`) |
+| `SEL LINK <ID>` · `SEL NODE <ID>` · `SEL NONE` | 고른 것이 바뀔 때(지도 클릭 · Browser · 찾기 — 모두 `TBrowserForm.UpdateBrowser` 에서). 같은 것을 연달아 보내지 않음 · 파일을 열 때 저절로 고른 것은 보내지 않음 |
+| `RUN <임시 INP 전체 경로>\|<결과 파일 전체 경로>` | 해석 성공(경고 포함) 뒤 — 결과를 읽고 지도를 새로 그린 다음 |
+| `RUNFAIL <상태 글>` | 해석 실패 — Run Status 창에 찍힌 글 그대로, 결과가 정해지는 순간 |
+| `CHANGED` | 고침 표시(HasChanged)가 거짓 → 참으로 바뀔 때 한 번 |
+| `PONG` | `PING` 에 대한 답 |
+| `BYE` | 꺼질 때 |
+
+| 캐드 → EPANET | 하는 일 |
+|---|---|
+| `SELECT LINK <ID>` · `SELECT NODE <ID>` | 찾기(View › Find)와 같은 일을 창 없이: 고르기 모드 · 지도에서 보이게 옮김 · Browser 현재 객체. 없는 ID 는 조용히 무시 · `SEL` 을 되돌려 보내지 않음 |
+| `RELOAD <INP 전체 경로>` | 저장 물음 없이 다시 열기. 지도 확대 범위 유지(새 망이 그 범위와 안 겹치면 전체 보기) · Browser 종류와 고른 것 유지 · 최근 파일 목록 안 바꿈 · 끝나면 고침 표시 없음 |
+| `RUN` | Project › Run Analysis 와 같음. 성공하면 Run Status 창이 저절로 닫힘 · 실패하면 창이 남음 |
+| `ARRANGE` | Window › Arrange 와 같음(주 메뉴에 `WM_COMMAND` 를 보내도 같은 일을 함) |
+| `PING` | `PONG` 을 돌려줌 |
+
+- 해석 중에 온 `WM_CLOSE` 는 해석(과 RUN/RUNFAIL 알림)이 끝난 뒤에 처리합니다.
+
+## 시험 도구
+
+| 도구 | 하는 일 |
+|---|---|
+| `tools\lfmcheck` (`python tools\mklfmcheck.py` → `lazbuild tools\lfmcheck\lfmcheck.lpi`) | LFM 42개를 실제 폼 클래스로 읽어 없는 속성 · 잘못된 값 · 없는 이벤트 처리기를 찾음 |
+| `tools\compare_run.py <net> <작업폴더>` | 원본 · 이식판으로 같은 파일을 해석해 INP · 보고서 · 결과를 비교 |
+| `tools\smoke_run.py` · `smoke_ui.py` · `smoke_dialogs.py` · `smoke_charts.py` | 메뉴를 눌러 창을 캡처(원본 · 이식판 공통) |
+| `tools\linktest.py <exe> <INP/net> <출력> <링크 ID> <노드 ID> [Find 링크 ID] [Find 노드 ID]` | DH 통로 전체: HELLO · SELECT(되돌림 없음 · 화면 캡처) · Find → SEL · 연달아 같은 것 금지 · RELOAD · RUN 두 경로 · Arrange(주 메뉴 WM_COMMAND 와 `ARRANGE`) · CHANGED · 고친 뒤 RELOAD → 저장 물음 없음 · PING · BYE |
+| `tools\linktest.py fail <exe> tools\linktest_fail.inp <출력>` | 해석 실패: RUNFAIL(창이 떠 있는 동안) · Run Status 창 남음 |
+| `tools\linktest.py view <exe> tools\linktest_view.inp <출력>` | RELOAD 확대 범위: 겹치면 유지 · 안 겹치면 전체 보기 |
+
+시험 도구는 APPDATA · TEMP 를 따로 두고 띄우므로 사용자의 `epanet2.ini` 를 건드리지 않습니다.

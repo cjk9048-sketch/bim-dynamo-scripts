@@ -125,6 +125,12 @@
     </ItemGroup>
     <Copy SourceFiles="@(_EpanetGui)" DestinationFolder="$(MSBuildProjectDirectory)\DH.Pipe.bundle\Contents\Epanet\EPANET2.2" SkipUnchangedFiles="true" Condition="Exists('%(FullPath)')" ContinueOnError="true" />
     <Warning Text="원본 EPANET 화면 없음 — $(EpanetGui)Epanet2w.exe (도킹 창 EPANET 이 안 뜬다)" Condition="!Exists('$(EpanetGui)Epanet2w.exe')" />
+    <!-- ★[JACK 1204 «EPANET 커스텀 · 무료로 · 실시간 연동»] 원본 2.2 화면을 Lazarus 로 옮기고 캐드 통로를 넣은 판(civil3d-pipe\epanet-gui · 빌드 결과는 저장소 밖).
+         있으면 같은 폴더에 넣는다 — 캐드는 이것을 먼저 쓴다(EpaDock.ExePath) · 없으면 원본 -->
+    <PropertyGroup>
+      <EpanetDh Condition="'$(EpanetDh)' == ''">$(MSBuildProjectDirectory)\..\..\epanet-gui\bin\Epanet2w_DH.exe</EpanetDh>
+    </PropertyGroup>
+    <Copy SourceFiles="$(EpanetDh)" DestinationFolder="$(MSBuildProjectDirectory)\DH.Pipe.bundle\Contents\Epanet\EPANET2.2" SkipUnchangedFiles="true" Condition="Exists('$(EpanetDh)')" ContinueOnError="true" />
     <Message Importance="high" Text="번들 갱신 — 구성 $(Configuration) · Civil $(CivilYear) → Contents$(_BundleSub)" />
   </Target>
 

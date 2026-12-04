@@ -1,0 +1,85 @@
+object GraphForm: TGraphForm
+  Left = 329
+  Top = 312
+  Caption = 'GraphForm'
+  ClientHeight = 234
+  ClientWidth = 413
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  FormStyle = fsMDIChild
+  Icon.Data = {
+    0000010001001010100000000000280100001600000028000000100000002000
+    00000100040000000000C0000000000000000000000000000000000000000000
+    0000000080000080000000808000800000008000800080800000C0C0C0008080
+    80000000FF0000FF000000FFFF00FF000000FF00FF00FFFF0000FFFFFF00FF8F
+    FF8FFF8FFF8FFF8F8F8F8F8F8F8F8800000000000000FF0FFFFFFFFFFFFFF809
+    FFFFFF4FFFFFFF0F9F99F4F4FFFF8808989898848888FF0FF9FF9FFF4FFFF804
+    FFF4F9FF4FF4FF0F4F4FF9FF4F4F8808484888988488FF0FF4FFFFF9FFFFF80F
+    F4FFFFFF9FFFFF0FFFFFFFFFF9998808888888888888FFFFFFFFFFFFFFFF0000
+    0000000000000000000000000000000000000000000000000000000000000000
+    000000000000000000000000000000000000000000000000000000000000
+  }
+  Position = poDefault
+  Visible = True
+  OnActivate = FormActivate
+  OnClose = FormClose
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  DesignTimePPI = 96
+  object Chart1: TChart
+    Left = 0
+    Top = 0
+    Width = 413
+    Height = 234
+    Align = alClient
+    OnMouseDown = Chart1MouseDown
+    Margins.Left = 1
+    Margins.Right = 1
+    Margins.Top = 1
+    Margins.Bottom = 1
+    AxisList = <
+      item
+        AxisPen.Visible = True
+        AxisPen.Width = 2
+        Grid.Color = clSilver
+        Grid.Style = psSolid
+        Marks.LabelFont.Height = -12
+        Minors = <>
+        Title.Caption = 'Y Axis'
+        Title.LabelFont.Height = -12
+        Title.LabelFont.Orientation = 900
+        Title.Visible = True
+      end
+      item
+        Alignment = calBottom
+        AxisPen.Visible = True
+        AxisPen.Width = 2
+        Grid.Color = clSilver
+        Grid.Style = psSolid
+        Marks.LabelFont.Height = -12
+        Minors = <>
+        Title.Caption = 'X Axis'
+        Title.LabelFont.Height = -12
+        Title.Visible = True
+      end>
+    BackColor = clWhite
+    Foot.Alignment = taRightJustify
+    Legend.Alignment = laTopCenter
+    Legend.Font.Height = -12
+    MarginsExternal.Left = 8
+    MarginsExternal.Right = 8
+    MarginsExternal.Top = 5
+    MarginsExternal.Bottom = 5
+    Title.Font.Height = -13
+    Title.Font.Style = [fsBold]
+    Title.Text.Strings = (
+      'TChart'
+      )
+    Title.Visible = True
+    LeftAxisValuesFormat = '0.0#'
+  end
+end

@@ -1,0 +1,216 @@
+object TableOptionsForm: TTableOptionsForm
+  Left = 291
+  Top = 111
+  HelpContext = 263
+  BorderStyle = bsDialog
+  Caption = 'Table Selection'
+  ClientHeight = 295
+  ClientWidth = 322
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  FormStyle = fsStayOnTop
+  Position = poMainFormCenter
+  OnCreate = FormCreate
+  DesignTimePPI = 96
+  object PageControl1: TPageControl
+    Left = 8
+    Top = 8
+    Width = 305
+    Height = 234
+    ActivePage = TableTypePage
+    TabOrder = 0
+    TabStop = False
+    object TableTypePage: TTabSheet
+      HelpContext = 264
+      Caption = 'Type'
+      object Bevel1: TBevel
+        Left = 8
+        Top = 96
+        Width = 281
+        Height = 9
+        Shape = bsBottomLine
+      end
+      object Label1: TLabel
+        Left = 24
+        Top = 16
+        Width = 172
+        Height = 15
+        Caption = 'Select the type of table to create:'
+      end
+      object NetNodesBtn: TRadioButton
+        Left = 28
+        Top = 42
+        Width = 133
+        Height = 20
+        Caption = 'Network nodes at'
+        TabOrder = 0
+        OnClick = NetNodesBtnClick
+      end
+      object NetLinksBtn: TRadioButton
+        Left = 28
+        Top = 67
+        Width = 133
+        Height = 20
+        Caption = 'Network links at'
+        TabOrder = 1
+        OnClick = NetNodesBtnClick
+      end
+      object NodeSeriesBtn: TRadioButton
+        Left = 28
+        Top = 123
+        Width = 141
+        Height = 20
+        Caption = 'Time series for node'
+        TabOrder = 2
+        OnClick = NetNodesBtnClick
+      end
+      object TimePeriodBox: TComboBox
+        Left = 176
+        Top = 54
+        Width = 100
+        Height = 22
+        Style = csOwnerDrawFixed
+        TabOrder = 4
+      end
+      object LinkSeriesBtn: TRadioButton
+        Left = 28
+        Top = 147
+        Width = 141
+        Height = 20
+        Caption = 'Time series for link'
+        TabOrder = 3
+        OnClick = NetNodesBtnClick
+      end
+      object ObjectIDBox: TEdit
+        Left = 176
+        Top = 136
+        Width = 89
+        Height = 23
+        TabOrder = 5
+      end
+    end
+    object ColumnsPage: TTabSheet
+      HelpContext = 265
+      Caption = 'Columns'
+      object Label2: TLabel
+        Left = 24
+        Top = 16
+        Width = 236
+        Height = 15
+        Caption = 'Select which columns to include in the table:'
+      end
+      object ColumnsListBox: TCheckListBox
+        Left = 78
+        Top = 42
+        Width = 124
+        Height = 123
+        OnClickCheck = ColumnsListBoxClickCheck
+        ItemHeight = 15
+        TabOrder = 0
+        OnClick = ColumnsListBoxClick
+      end
+      object SortedCheckBox: TCheckBox
+        Left = 78
+        Top = 177
+        Width = 160
+        Height = 14
+        Caption = 'Sorted by'
+        TabOrder = 1
+        OnClick = SortedCheckBoxClick
+      end
+    end
+    object FiltersPage: TTabSheet
+      HelpContext = 266
+      Caption = 'Filters'
+      object Label3: TLabel
+        Left = 13
+        Top = 16
+        Width = 231
+        Height = 15
+        Caption = 'Define conditions for selecting table entries:'
+      end
+      object FilterVariableBox: TComboBox
+        Left = 13
+        Top = 42
+        Width = 98
+        Height = 22
+        Style = csOwnerDrawFixed
+        TabOrder = 0
+      end
+      object FilterRelationBox: TComboBox
+        Left = 117
+        Top = 42
+        Width = 85
+        Height = 22
+        Style = csOwnerDrawFixed
+        TabOrder = 1
+      end
+      object FilterValueBox: TEdit
+        Left = 208
+        Top = 42
+        Width = 72
+        Height = 23
+        TabOrder = 2
+      end
+      object FiltersListBox: TListBox
+        Left = 13
+        Top = 68
+        Width = 267
+        Height = 93
+        ItemHeight = 15
+        TabOrder = 3
+      end
+      object FilterAddBtn: TButton
+        Left = 50
+        Top = 169
+        Width = 77
+        Height = 23
+        Caption = 'Add'
+        TabOrder = 4
+        OnClick = FilterAddBtnClick
+      end
+      object FilterDelBtn: TButton
+        Left = 167
+        Top = 169
+        Width = 77
+        Height = 23
+        Caption = 'Delete'
+        TabOrder = 5
+        OnClick = FilterDelBtnClick
+      end
+    end
+  end
+  object CancelBtn: TButton
+    Left = 124
+    Top = 256
+    Width = 75
+    Height = 25
+    Cancel = True
+    Caption = 'Cancel'
+    ModalResult = 2
+    TabOrder = 2
+  end
+  object OKBtn: TButton
+    Left = 34
+    Top = 256
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    Default = True
+    TabOrder = 1
+    OnClick = OKBtnClick
+  end
+  object HelpBtn: TButton
+    Left = 214
+    Top = 256
+    Width = 75
+    Height = 25
+    Caption = '&Help'
+    TabOrder = 3
+    OnClick = HelpBtnClick
+  end
+end

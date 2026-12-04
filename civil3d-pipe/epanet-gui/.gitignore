@@ -1,0 +1,12 @@
+# 빌드 결과
+bin/
+lib/
+*.o
+*.ppu
+*.compiled
+*.rsj
+*.lps
+backup/
+src/epanet2w/Epanet2w.res
+
+tools/__pycache__/

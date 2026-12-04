@@ -1,0 +1,123 @@
+object CalibDataForm: TCalibDataForm
+  Left = 188
+  Top = 112
+  HelpContext = 178
+  BorderStyle = bsDialog
+  Caption = 'Calibration Data'
+  ClientHeight = 243
+  ClientWidth = 384
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  Position = poMainFormCenter
+  OnCreate = FormCreate
+  OnShow = FormShow
+  DesignTimePPI = 96
+  object BtnBrowse: TSpeedButton
+    Left = 319
+    Top = 13
+    Width = 53
+    Height = 47
+    Caption = '&Browse'
+    Glyph.Data = {
+      4E010000424D4E01000000000000760000002800000012000000120000000100
+      040000000000D800000000000000000000001000000010000000000000000000
+      BF0000BF000000BFBF00BF000000BF00BF00BFBF0000C0C0C000808080000000
+      FF0000FF000000FFFF00FF000000FF00FF00FFFF0000FFFFFF00777777777777
+      7777770000007777777777777777770000007777770007777700070000007777
+      770F0777770F0700000077777700087778000700000077777700000000000700
+      00007777770F0000F000070000007777770F0000F00007000000780000000000
+      00000700000070FBFB00000800007700000070BFBFBF00B070077700000070FB
+      FBFB00F070077700000070BFBFBF00B070077700000070FBFBFBFBF077777700
+      000070BFBFBFBFB077777700000070FBF0000008777777000000770007777777
+      777777000000777777777777777777000000
+    }
+    Layout = blGlyphTop
+    OnClick = BtnBrowseClick
+  end
+  object BtnEdit: TSpeedButton
+    Left = 319
+    Top = 80
+    Width = 53
+    Height = 48
+    Caption = '&Edit'
+    Glyph.Data = {
+      66010000424D6601000000000000760000002800000014000000140000000100
+      040000000000F000000000000000000000001000000010000000000000000000
+      8000008000000080800080000000800080008080000080808000C0C0C0000000
+      FF0000FF000000FFFF00FF000000FF00FF00FFFF0000FFFFFF00555555555555
+      5555555500005577777777777777777500005000000000000000007500005088
+      80FFFFFF0FFFF0750000508180F4444F0F44F0750000508880FFFFFF0FFFF075
+      0000508180F4444F0F44F0750000508880FFFFFF0FFFF0750000508180F4444F
+      0F44F0750000508880FF0078088880750000508180F400007844807500005088
+      80FF7008007880750000508180F4408FF80080750000508880FFF70FFF800075
+      0000500000000008FF803007000050EEEEEEEE70880B43000000500000000000
+      00FBB43000005555555555550BFFBB43000055555555555550BFFBB400005555
+      55555555550BFFBB0000
+    }
+    Layout = blGlyphTop
+    OnClick = BtnEditClick
+  end
+  object Bevel1: TBevel
+    Left = 7
+    Top = 188
+    Width = 365
+    Height = 8
+    Shape = bsBottomLine
+  end
+  object BtnOK: TButton
+    Left = 117
+    Top = 208
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    Default = True
+    ModalResult = 1
+    TabOrder = 1
+    OnClick = BtnOKClick
+  end
+  object BtnCancel: TButton
+    Left = 207
+    Top = 208
+    Width = 75
+    Height = 25
+    Cancel = True
+    Caption = 'Cancel'
+    ModalResult = 2
+    TabOrder = 2
+  end
+  object BtnHelp: TButton
+    Left = 297
+    Top = 208
+    Width = 75
+    Height = 25
+    Caption = '&Help'
+    TabOrder = 3
+    OnClick = BtnHelpClick
+  end
+  object StringGrid1: TStringGrid
+    FocusColor = clBlack
+    Left = 7
+    Top = 11
+    Width = 299
+    Height = 169
+    ColCount = 2
+    DefaultColWidth = 100
+    RowCount = 8
+    Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goEditing]
+    ScrollBars = ssNone
+    TabOrder = 0
+    OnClick = StringGrid1Click
+  end
+  object OpenDialog1: TOpenTxtFileDialog
+    Title = ''
+    Options = [ofHideReadOnly]
+    ShowPreview = True
+    WordWrap = False
+    Left = 16
+    Top = 208
+  end
+end

@@ -1,0 +1,26 @@
+object LabelForm: TLabelForm
+  Left = 200
+  Top = 99
+  BorderIcons = []
+  BorderStyle = bsNone
+  ClientHeight = 24
+  ClientWidth = 112
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clBlack
+  Font.Height = -11
+  Font.Name = 'MS Sans Serif'
+  Font.Style = []
+  Position = poDefault
+  OnClose = FormClose
+  OnCreate = FormCreate
+  DesignTimePPI = 96
+  object Edit1: TEdit
+    Left = 1
+    Top = 2
+    Width = 107
+    Height = 20
+    AutoSize = False
+    TabOrder = 0
+    OnKeyPress = Edit1KeyPress
+  end
+end

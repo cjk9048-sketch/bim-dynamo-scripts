@@ -1,0 +1,71 @@
+object DefaultsForm: TDefaultsForm
+  Left = 102
+  Top = 44
+  HelpContext = 163
+  BorderStyle = bsDialog
+  Caption = 'Defaults'
+  ClientHeight = 335
+  ClientWidth = 277
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  KeyPreview = True
+  Position = poMainFormCenter
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  OnKeyDown = FormKeyDown
+  OnShow = FormShow
+  DesignTimePPI = 96
+  object BtnOK: TButton
+    Left = 10
+    Top = 297
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    TabOrder = 1
+    OnClick = BtnOKClick
+  end
+  object BtnCancel: TButton
+    Left = 101
+    Top = 297
+    Width = 75
+    Height = 25
+    Caption = 'Cancel'
+    TabOrder = 2
+    OnClick = BtnCancelClick
+  end
+  object BtnHelp: TButton
+    Left = 191
+    Top = 297
+    Width = 75
+    Height = 25
+    Caption = '&Help'
+    TabOrder = 3
+    OnClick = BtnHelpClick
+  end
+  object CheckDefault: TCheckBox
+    Left = 10
+    Top = 269
+    Width = 250
+    Height = 15
+    Caption = 'Save as defaults for all new projects'
+    TabOrder = 0
+  end
+  object TabControl1: TTabControl
+    Left = 10
+    Top = 8
+    Width = 257
+    Height = 249
+    TabOrder = 4
+    Tabs.Strings = (
+      'ID Labels'
+      'Properties'
+      'Hydraulics'
+    )
+    TabIndex = 0
+    OnChange = TabControl1Change
+  end
+end

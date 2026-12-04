@@ -1,0 +1,75 @@
+object CopyToForm: TCopyToForm
+  Left = 200
+  Top = 108
+  HelpContext = 301
+  BorderIcons = [biSystemMenu]
+  BorderStyle = bsDialog
+  Caption = 'Copy'
+  ClientHeight = 159
+  ClientWidth = 250
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  Position = poMainFormCenter
+  OnCreate = FormCreate
+  DesignTimePPI = 96
+  object DestGroup: TRadioGroup
+    Left = 8
+    Top = 8
+    Width = 105
+    Height = 97
+    Caption = 'Copy To'
+    ItemIndex = 0
+    Items.Strings = (
+      'Clipboard'
+      'File'
+    )
+    TabOrder = 0
+  end
+  object FormatGroup: TRadioGroup
+    Left = 128
+    Top = 8
+    Width = 113
+    Height = 97
+    Caption = 'Copy As'
+    ItemIndex = 0
+    Items.Strings = (
+      'Bitmap'
+      'Metafile'
+      'Data (Text)'
+    )
+    TabOrder = 1
+  end
+  object BtnOK: TButton
+    Left = 8
+    Top = 120
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    Default = True
+    TabOrder = 2
+    OnClick = BtnOKClick
+  end
+  object BtnCancel: TButton
+    Left = 88
+    Top = 120
+    Width = 75
+    Height = 25
+    Cancel = True
+    Caption = 'Cancel'
+    TabOrder = 3
+    OnClick = BtnCancelClick
+  end
+  object BtnHelp: TButton
+    Left = 168
+    Top = 120
+    Width = 75
+    Height = 25
+    Caption = '&Help'
+    TabOrder = 4
+    OnClick = BtnHelpClick
+  end
+end

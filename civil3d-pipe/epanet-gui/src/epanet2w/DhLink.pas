@@ -1,0 +1,332 @@
+unit DhLink;
+
+{-------------------------------------------------------------------}
+{   DH link (not part of the original EPANET2W).                    }
+{                                                                   }
+{   Real-time channel between this EPANET and the DH pipe add-in    }
+{   in Civil 3D, by WM_COPYDATA (dwData = $44480001, UTF-8 text).   }
+{   It is switched on only when the program is started with         }
+{   /dhlink=<receiver window handle in hex>; without it nothing     }
+{   here is hooked and the program behaves as the original.         }
+{                                                                   }
+{   EPANET -> CAD : HELLO <main window>, SEL LINK|NODE <ID>,        }
+{                   SEL NONE, RUN <inp>|<out>, RUNFAIL <status>,    }
+{                   CHANGED, PONG, BYE                              }
+{   CAD -> EPANET : SELECT LINK|NODE <ID>, RELOAD <inp>, RUN,       }
+{                   ARRANGE, PING  (executed by TMainForm.DhCommand)}
+{                                                                   }
+{   A received message is only copied and queued; the window        }
+{   procedure answers 1 at once and the command runs afterwards,    }
+{   so the sender (which waits at most 1 s) is never held up.       }
+{-------------------------------------------------------------------}
+
+{$mode delphi}
+
+interface
+
+uses
+  Windows, Classes, SysUtils, Forms, ExtCtrls;
+
+const
+  DH_COPYDATA_ID = $44480001;
+
+type
+  TDhCommandEvent = procedure(const Cmd: String) of object;
+
+var
+  // Set while a RUN asked for by the CAD is running: the Run Status
+  // window then closes by itself when the run succeeds.
+  DhSilentRun: Boolean = False;
+
+  // Set while a simulation runs. A WM_CLOSE that arrives meanwhile is
+  // held back until the run (and its RUN/RUNFAIL message) has finished.
+  DhRunning: Boolean = False;
+
+  // Set once RUN/RUNFAIL has been sent for the current simulation.
+  DhRunReported: Boolean = False;
+
+// True when started with /dhlink=
+function DhActive: Boolean;
+
+// The input file named on the command line ('' if none). Without
+// /dhlink this is ParamStr(1), as in the original.
+function DhFileParam: String;
+
+// Hooks the main window (receiving) and starts watching HasChanged.
+procedure DhStart(MainWnd: HWND; OnCommand: TDhCommandEvent);
+
+// Sends one line to the CAD window.
+procedure DhSend(const S: String);
+
+// "SEL ..." text for an object (Browser object type & index).
+function DhSelText(ObjType, Index: Integer): String;
+
+// Called whenever the Browser's current object changes: sends SEL when
+// it differs from what was last sent (and not while DhBeginQuiet).
+procedure DhSelected(ObjType, Index: Integer);
+
+// Selection changes made while quiet are not reported.
+procedure DhBeginQuiet;
+procedure DhEndQuiet;
+
+// The CAD already knows this selection (it asked for it).
+procedure DhSetKnown(const SelText: String);
+
+// Sends RUN <temp inp>|<temp out> (Ok) or RUNFAIL <StatusText>.
+procedure DhReportRun(Ok: Boolean; const StatusText: String);
+
+// HasChanged was just reset (RELOAD): the next change sends CHANGED.
+procedure DhChangedReset;
+
+// True (once) if a WM_CLOSE was held back during a run.
+function DhTakePendingClose: Boolean;
+
+implementation
+
+uses
+  LazUTF8, Uglobals;
+
+type
+  TDhLink = class
+  private
+    FTarget: HWND;
+    FMainWnd: HWND;
+    FQueue: TStringList;
+    FOnCommand: TDhCommandEvent;
+    FTimer: TTimer;
+    FRetry: TTimer;
+    FLastChanged: Boolean;
+    FLastSel: String;
+    FQuiet: Integer;
+    procedure ProcessQueue(Data: PtrInt);
+    procedure WatchChanged(Sender: TObject);
+    procedure RetryQueue(Sender: TObject);
+  public
+    constructor Create(ATarget: HWND);
+    destructor Destroy; override;
+  end;
+
+var
+  Link: TDhLink = nil;
+  OldProc: Pointer = nil;   // the main form's LCL window procedure
+  Parsed: Boolean = False;
+  PendingClose: Boolean = False;
+  TargetWnd: HWND = 0;
+  FileArg: String = '';
+
+procedure ParseParams;
+var
+  I: Integer;
+  S: String;
+begin
+  if Parsed then Exit;
+  Parsed := True;
+  for I := 1 to ParamCount do
+  begin
+    S := ParamStr(I);
+    if SameText(Copy(S, 1, 8), '/dhlink=') then
+      TargetWnd := HWND(StrToInt64Def('$' + Copy(S, 9, MaxInt), 0))
+    else if FileArg = '' then
+      FileArg := S;
+  end;
+end;
+
+function DhActive: Boolean;
+begin
+  ParseParams;
+  Result := TargetWnd <> 0;
+end;
+
+function DhFileParam: String;
+begin
+  ParseParams;
+  Result := FileArg;
+end;
+
+{ Window procedure put in front of the main form's LCL procedure }
+
+function DhWndProc(Wnd: HWND; Msg: UINT; WParam: WPARAM;
+  LParam: LPARAM): LRESULT; stdcall;
+var
+  CDS: PCopyDataStruct;
+  Raw: RawByteString;
+begin
+  if (Msg = WM_CLOSE) and DhRunning then
+  begin
+    PendingClose := True;
+    Result := 0;
+    Exit;
+  end;
+  if (Msg = WM_COPYDATA) and (Link <> nil) then
+  begin
+    CDS := PCopyDataStruct(LParam);
+    if (CDS <> nil) and (CDS^.dwData = DH_COPYDATA_ID) then
+    begin
+      SetLength(Raw, CDS^.cbData);
+      if CDS^.cbData > 0 then
+        Move(CDS^.lpData^, Raw[1], CDS^.cbData);
+      SetCodePage(Raw, CP_UTF8, False);
+      // strip a trailing #0 and line breaks
+      while (Raw <> '') and (Raw[Length(Raw)] in [#0, #10, #13]) do
+        SetLength(Raw, Length(Raw) - 1);
+      Link.FQueue.Add(String(Raw));
+      Application.QueueAsyncCall(Link.ProcessQueue, 0);
+      Result := 1;
+      Exit;
+    end;
+  end;
+  Result := CallWindowProcW(OldProc, Wnd, Msg, WParam, LParam);
+end;
+
+{ TDhLink }
+
+constructor TDhLink.Create(ATarget: HWND);
+begin
+  inherited Create;
+  FTarget := ATarget;
+  FQueue := TStringList.Create;
+end;
+
+destructor TDhLink.Destroy;
+begin
+  FTimer.Free;
+  FRetry.Free;
+  FQueue.Free;
+  inherited Destroy;
+end;
+
+procedure TDhLink.ProcessQueue(Data: PtrInt);
+// Commands wait while a simulation runs or a modal window (a dialog,
+// the Run Status window ...) is up, so that e.g. RELOAD never runs in
+// the middle of a simulation; PING is answered at once.
+var
+  Cmd: String;
+  I: Integer;
+begin
+  while FQueue.Count > 0 do
+  begin
+    if DhRunning or (Application.ModalLevel > 0) then
+    begin
+      for I := FQueue.Count - 1 downto 0 do
+        if SameText(FQueue[I], 'PING') then
+        begin
+          FQueue.Delete(I);
+          DhSend('PONG');
+        end;
+      if FQueue.Count > 0 then FRetry.Enabled := True;
+      Exit;
+    end;
+    Cmd := FQueue[0];
+    FQueue.Delete(0);
+    if Assigned(FOnCommand) then FOnCommand(Cmd);
+  end;
+end;
+
+procedure TDhLink.RetryQueue(Sender: TObject);
+begin
+  FRetry.Enabled := False;
+  ProcessQueue(0);
+end;
+
+procedure TDhLink.WatchChanged(Sender: TObject);
+// CHANGED is sent once each time HasChanged goes from False to True.
+begin
+  if HasChanged and not FLastChanged then DhSend('CHANGED');
+  FLastChanged := HasChanged;
+end;
+
+procedure DhStart(MainWnd: HWND; OnCommand: TDhCommandEvent);
+begin
+  if not DhActive or (Link <> nil) then Exit;
+  Link := TDhLink.Create(TargetWnd);
+  Link.FMainWnd := MainWnd;
+  Link.FOnCommand := OnCommand;
+  OldProc := Pointer(GetWindowLongPtrW(MainWnd, GWLP_WNDPROC));
+  SetWindowLongPtrW(MainWnd, GWLP_WNDPROC, LONG_PTR(@DhWndProc));
+  Link.FLastChanged := HasChanged;
+  Link.FTimer := TTimer.Create(nil);
+  Link.FTimer.Interval := 250;
+  Link.FTimer.OnTimer := Link.WatchChanged;
+  Link.FTimer.Enabled := True;
+  Link.FRetry := TTimer.Create(nil);
+  Link.FRetry.Interval := 200;
+  Link.FRetry.Enabled := False;
+  Link.FRetry.OnTimer := Link.RetryQueue;
+end;
+
+procedure DhSend(const S: String);
+var
+  CDS: TCopyDataStruct;
+  U: UTF8String;
+  Res: DWORD_PTR;
+begin
+  if Link = nil then Exit;
+  U := UTF8String(S);
+  CDS.dwData := DH_COPYDATA_ID;
+  CDS.cbData := Length(U);
+  if Length(U) > 0 then CDS.lpData := PAnsiChar(U) else CDS.lpData := nil;
+  Res := 0;
+  SendMessageTimeoutW(Link.FTarget, WM_COPYDATA, WPARAM(Link.FMainWnd),
+    LPARAM(@CDS), SMTO_ABORTIFHUNG, 1000, @Res);
+end;
+
+function DhSelText(ObjType, Index: Integer): String;
+begin
+  if (Index < 0) or (ObjType < JUNCS) or (ObjType > VALVES) or
+     (Index >= Network.Lists[ObjType].Count) then
+    Result := 'SEL NONE'
+  else if ObjType >= PIPES then
+    Result := 'SEL LINK ' + GetID(ObjType, Index)
+  else
+    Result := 'SEL NODE ' + GetID(ObjType, Index);
+end;
+
+procedure DhSelected(ObjType, Index: Integer);
+var
+  S: String;
+begin
+  if (Link = nil) or (Link.FQuiet > 0) then Exit;
+  S := DhSelText(ObjType, Index);
+  if S = Link.FLastSel then Exit;
+  Link.FLastSel := S;
+  DhSend(S);
+end;
+
+procedure DhBeginQuiet;
+begin
+  if Link <> nil then Inc(Link.FQuiet);
+end;
+
+procedure DhEndQuiet;
+begin
+  if (Link <> nil) and (Link.FQuiet > 0) then Dec(Link.FQuiet);
+end;
+
+procedure DhSetKnown(const SelText: String);
+begin
+  if Link <> nil then Link.FLastSel := SelText;
+end;
+
+procedure DhReportRun(Ok: Boolean; const StatusText: String);
+begin
+  if Link = nil then Exit;
+  DhRunReported := True;
+  if Ok then DhSend('RUN ' + TempInputFile + '|' + TempOutputFile)
+  else DhSend('RUNFAIL ' + StatusText);
+end;
+
+procedure DhChangedReset;
+begin
+  if Link <> nil then Link.FLastChanged := HasChanged;
+end;
+
+function DhTakePendingClose: Boolean;
+begin
+  Result := PendingClose;
+  PendingClose := False;
+end;
+
+finalization
+  FreeAndNil(Link);
+
+end.

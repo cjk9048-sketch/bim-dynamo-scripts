@@ -1,0 +1,205 @@
+object ContourOptionsForm: TContourOptionsForm
+  Left = 257
+  Top = 108
+  HelpContext = 231
+  BorderStyle = bsDialog
+  Caption = 'Contour Plot Options'
+  ClientHeight = 303
+  ClientWidth = 366
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  Position = poMainFormCenter
+  OnCreate = FormCreate
+  DesignTimePPI = 96
+  object BtnOK: TButton
+    Left = 98
+    Top = 266
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    Default = True
+    ModalResult = 1
+    TabOrder = 5
+    OnClick = BtnOKClick
+  end
+  object BtnCancel: TButton
+    Left = 188
+    Top = 266
+    Width = 75
+    Height = 25
+    Cancel = True
+    Caption = 'Cancel'
+    ModalResult = 2
+    TabOrder = 6
+    OnClick = BtnCancelClick
+  end
+  object BtnHelp: TButton
+    Left = 278
+    Top = 266
+    Width = 75
+    Height = 25
+    Caption = '&Help'
+    TabOrder = 7
+    OnClick = BtnHelpClick
+  end
+  object LegendGroup: TGroupBox
+    Left = 12
+    Top = 13
+    Width = 189
+    Height = 84
+    Caption = 'Legend'
+    TabOrder = 0
+    object LgndDisplay: TCheckBox
+      Left = 5
+      Top = -2
+      Width = 122
+      Height = 25
+      Caption = 'Display Legend'
+      TabOrder = 0
+    end
+    object LgndModify: TButton
+      Left = 38
+      Top = 30
+      Width = 113
+      Height = 25
+      Caption = 'Modify Legend...'
+      TabOrder = 1
+      OnClick = LgndModifyClick
+    end
+  end
+  object StyleGroup: TGroupBox
+    Left = 216
+    Top = 13
+    Width = 140
+    Height = 84
+    Caption = 'Style'
+    TabOrder = 2
+    object StyleFilled: TRadioButton
+      Left = 5
+      Top = -2
+      Width = 114
+      Height = 25
+      Caption = 'Filled Contours'
+      TabOrder = 0
+      OnClick = StyleFilledClick
+    end
+    object StyleLines: TRadioButton
+      Left = 5
+      Top = 31
+      Width = 114
+      Height = 25
+      Caption = 'Line Contours'
+      TabOrder = 1
+      OnClick = StyleLinesClick
+    end
+  end
+  object NetworkGroup: TGroupBox
+    Left = 12
+    Top = 114
+    Width = 188
+    Height = 135
+    Caption = 'Network Backdrop'
+    TabOrder = 1
+    object Label1: TLabel
+      Left = 5
+      Top = 5
+      Width = 62
+      Height = 15
+      Caption = 'Foreground'
+    end
+    object Label2: TLabel
+      Left = 5
+      Top = 42
+      Width = 64
+      Height = 15
+      Caption = 'Background'
+    end
+    object Label3: TLabel
+      Left = 5
+      Top = 83
+      Width = 45
+      Height = 15
+      Caption = 'Link Size'
+    end
+    object LinkSize: TSpinEdit
+      Left = 84
+      Top = 83
+      Width = 33
+      Height = 24
+      MaxValue = 5
+      MinValue = 1
+      TabOrder = 0
+      Value = 1
+    end
+    object ForeColorBox: TColorBox
+      Left = 84
+      Top = 2
+      Width = 89
+      Height = 22
+      TabOrder = 1
+    end
+    object BackColorBox: TColorBox
+      Left = 84
+      Top = 39
+      Width = 89
+      Height = 22
+      TabOrder = 2
+    end
+  end
+  object ContourGroup: TGroupBox
+    Left = 218
+    Top = 114
+    Width = 135
+    Height = 135
+    Caption = 'Contour Lines'
+    TabOrder = 3
+    object Label4: TLabel
+      Left = 5
+      Top = 8
+      Width = 52
+      Height = 15
+      Caption = 'Thickness'
+    end
+    object Label5: TLabel
+      Left = 8
+      Top = 41
+      Width = 27
+      Height = 45
+      Caption = 'Lines per Level'
+      Layout = tlCenter
+      WordWrap = True
+    end
+    object NumLines: TSpinEdit
+      Left = 84
+      Top = 53
+      Width = 33
+      Height = 24
+      MaxValue = 10
+      MinValue = 1
+      TabOrder = 1
+      Value = 1
+    end
+    object LineSize: TSpinEdit
+      Left = 84
+      Top = 7
+      Width = 33
+      Height = 24
+      MaxValue = 10
+      MinValue = 1
+      TabOrder = 0
+      Value = 1
+    end
+  end
+  object DefaultBox: TCheckBox
+    Left = 12
+    Top = 266
+    Width = 59
+    Height = 20
+    Caption = 'Default'
+    TabOrder = 4
+  end
+end

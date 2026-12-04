@@ -1,0 +1,97 @@
+object SourceForm: TSourceForm
+  Left = 197
+  Top = 143
+  HelpContext = 245
+  BorderStyle = bsDialog
+  Caption = 'Water Quality Source Editor'
+  ClientHeight = 214
+  ClientWidth = 309
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  Position = poScreenCenter
+  OnCreate = FormCreate
+  DesignTimePPI = 96
+  object Label1: TLabel
+    Left = 15
+    Top = 15
+    Width = 77
+    Height = 15
+    Caption = 'Source Quality'
+  end
+  object Label2: TLabel
+    Left = 15
+    Top = 52
+    Width = 68
+    Height = 15
+    Caption = 'Time Pattern'
+  end
+  object Bevel1: TBevel
+    Left = 193
+    Top = 7
+    Width = 9
+    Height = 195
+    Shape = bsLeftLine
+  end
+  object Edit2: TEdit
+    Left = 103
+    Top = 52
+    Width = 73
+    Height = 23
+    TabOrder = 1
+  end
+  object RadioGroup1: TRadioGroup
+    Left = 15
+    Top = 89
+    Width = 161
+    Height = 113
+    Caption = 'Source Type'
+    Items.Strings = (
+      'Concentration'
+      'Mass Booster'
+      'Set Point Booster'
+      'Flow Paced Booster'
+    )
+    TabOrder = 2
+  end
+  object BtnOK: TButton
+    Left = 215
+    Top = 15
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    Default = True
+    TabOrder = 3
+    OnClick = BtnOKClick
+  end
+  object BtnCancel: TButton
+    Left = 215
+    Top = 52
+    Width = 75
+    Height = 25
+    Cancel = True
+    Caption = 'Cancel'
+    TabOrder = 4
+    OnClick = BtnCancelClick
+  end
+  object BtnHelp: TButton
+    Left = 215
+    Top = 89
+    Width = 75
+    Height = 25
+    Caption = '&Help'
+    TabOrder = 5
+    OnClick = BtnHelpClick
+  end
+  object NumEdit1: TNumEdit
+    Left = 104
+    Top = 16
+    Width = 73
+    Height = 23
+    TabOrder = 0
+    Style = esPosNumber
+  end
+end

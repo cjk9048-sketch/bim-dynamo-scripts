@@ -1,0 +1,192 @@
+object PreferencesForm: TPreferencesForm
+  Left = 260
+  Top = 108
+  HelpContext = 153
+  BorderStyle = bsDialog
+  Caption = 'Preferences'
+  ClientHeight = 327
+  ClientWidth = 275
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  Position = poMainFormCenter
+  OnCreate = FormCreate
+  DesignTimePPI = 96
+  object PageControl1: TPageControl
+    Left = 7
+    Top = 8
+    Width = 260
+    Height = 266
+    ActivePage = TabSheet1
+    TabOrder = 0
+    TabStop = False
+    object TabSheet1: TTabSheet
+      HelpContext = 137
+      Caption = 'General'
+      object CheckBlinking: TCheckBox
+        Left = 41
+        Top = 19
+        Width = 156
+        Height = 16
+        Caption = 'Blinking Map Hiliter'
+        TabOrder = 0
+      end
+      object CheckFlyOvers: TCheckBox
+        Left = 41
+        Top = 56
+        Width = 156
+        Height = 15
+        Caption = 'Flyover Map Labeling'
+        TabOrder = 1
+      end
+      object CheckAutoBackup: TCheckBox
+        Left = 41
+        Top = 130
+        Width = 156
+        Height = 15
+        Caption = 'Automatic Backup File'
+        TabOrder = 3
+      end
+      object CheckConfirmDelete: TCheckBox
+        Left = 41
+        Top = 93
+        Width = 156
+        Height = 16
+        Caption = 'Confirm Deletions'
+        TabOrder = 2
+      end
+      object CheckClearFileList: TCheckBox
+        Left = 41
+        Top = 168
+        Width = 97
+        Height = 17
+        Caption = 'Clear File List'
+        TabOrder = 4
+      end
+    end
+    object TabSheet2: TTabSheet
+      HelpContext = 142
+      Caption = 'Formats'
+      object Label1: TLabel
+        Left = 41
+        Top = 19
+        Width = 86
+        Height = 15
+        Caption = 'Node Parameter'
+      end
+      object Label2: TLabel
+        Left = 160
+        Top = 19
+        Width = 48
+        Height = 15
+        Caption = 'Decimals'
+      end
+      object Label3: TLabel
+        Left = 41
+        Top = 85
+        Width = 79
+        Height = 15
+        Caption = 'Link Parameter'
+      end
+      object Label4: TLabel
+        Left = 160
+        Top = 85
+        Width = 48
+        Height = 15
+        Caption = 'Decimals'
+      end
+      object NodeVarBox: TComboBox
+        Left = 41
+        Top = 37
+        Width = 94
+        Height = 22
+        Style = csOwnerDrawFixed
+        TabOrder = 0
+        OnChange = NodeVarBoxChange
+      end
+      object NodeVarSpin: TSpinEdit
+        Left = 160
+        Top = 35
+        Width = 42
+        Height = 24
+        MaxValue = 6
+        MinValue = 0
+        TabOrder = 1
+        Value = 0
+        OnChange = NodeVarSpinChange
+      end
+      object LinkVarBox: TComboBox
+        Left = 41
+        Top = 104
+        Width = 94
+        Height = 22
+        Style = csOwnerDrawFixed
+        TabOrder = 2
+        OnChange = LinkVarBoxChange
+      end
+      object LinkVarSpin: TSpinEdit
+        Left = 160
+        Top = 102
+        Width = 42
+        Height = 24
+        MaxValue = 6
+        MinValue = 0
+        TabOrder = 3
+        Value = 0
+        OnChange = LinkVarSpinChange
+      end
+      object Panel1: TPanel
+        Left = 14
+        Top = 149
+        Width = 224
+        Height = 45
+        BevelOuter = bvNone
+        Color = clWindow
+        ParentBackground = False
+        TabOrder = 4
+        object Label6: TLabel
+          Left = 0
+          Top = 0
+          Width = 34
+          Height = 15
+          Align = alClient
+          Alignment = taCenter
+          Caption = 'Label6'
+          Layout = tlCenter
+        end
+      end
+    end
+  end
+  object BtnOK: TButton
+    Left = 10
+    Top = 290
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    Default = True
+    TabOrder = 1
+    OnClick = BtnOKClick
+  end
+  object BtnCancel: TButton
+    Left = 100
+    Top = 290
+    Width = 75
+    Height = 25
+    Cancel = True
+    Caption = 'Cancel'
+    TabOrder = 2
+    OnClick = BtnCancelClick
+  end
+  object BtnHelp: TButton
+    Left = 190
+    Top = 290
+    Width = 75
+    Height = 25
+    Caption = '&Help'
+    TabOrder = 3
+    OnClick = BtnHelpClick
+  end
+end

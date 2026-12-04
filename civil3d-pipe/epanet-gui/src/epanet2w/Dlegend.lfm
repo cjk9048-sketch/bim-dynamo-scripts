@@ -1,0 +1,209 @@
+object LegendForm: TLegendForm
+  Left = 218
+  Top = 116
+  HelpContext = 217
+  BorderStyle = bsDialog
+  Caption = 'Legend Editor'
+  ClientHeight = 199
+  ClientWidth = 338
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  Position = poMainFormCenter
+  OnCreate = FormCreate
+  DesignTimePPI = 96
+  object Box0: TShape
+    Left = 4
+    Top = 6
+    Width = 11
+    Height = 29
+    OnMouseDown = BoxMouseDown
+  end
+  object Box1: TShape
+    Tag = 1
+    Left = 4
+    Top = 34
+    Width = 11
+    Height = 30
+    OnMouseDown = BoxMouseDown
+  end
+  object Box2: TShape
+    Tag = 2
+    Left = 4
+    Top = 63
+    Width = 11
+    Height = 30
+    OnMouseDown = BoxMouseDown
+  end
+  object Box3: TShape
+    Tag = 3
+    Left = 4
+    Top = 92
+    Width = 11
+    Height = 31
+    OnMouseDown = BoxMouseDown
+  end
+  object Box4: TShape
+    Tag = 4
+    Left = 4
+    Top = 122
+    Width = 11
+    Height = 29
+    OnMouseDown = BoxMouseDown
+  end
+  object Hiliter: TShape
+    Left = 92
+    Top = 145
+    Width = 15
+    Height = 13
+    Brush.Style = bsClear
+    Pen.Style = psDot
+    Shape = stRoundRect
+    Visible = False
+  end
+  object NameLabel: TLabel
+    Left = 22
+    Top = 7
+    Width = 60
+    Height = 15
+    Caption = 'NameLabel'
+  end
+  object UnitsLabel: TLabel
+    Left = 22
+    Top = 141
+    Width = 55
+    Height = 15
+    Caption = 'UnitsLabel'
+  end
+  object Bevel1: TBevel
+    Left = 232
+    Top = 8
+    Width = 2
+    Height = 185
+    Shape = bsLeftLine
+  end
+  object Edit1: TEdit
+    Left = 22
+    Top = 25
+    Width = 71
+    Height = 23
+    TabOrder = 0
+  end
+  object Edit2: TEdit
+    Left = 22
+    Top = 54
+    Width = 71
+    Height = 23
+    TabOrder = 1
+  end
+  object Edit3: TEdit
+    Left = 22
+    Top = 85
+    Width = 71
+    Height = 23
+    TabOrder = 2
+  end
+  object Edit4: TEdit
+    Left = 22
+    Top = 115
+    Width = 71
+    Height = 23
+    TabOrder = 3
+  end
+  object BtnIntervals: TButton
+    Left = 112
+    Top = 25
+    Width = 105
+    Height = 23
+    Caption = '&Equal Intervals'
+    TabOrder = 4
+    OnClick = BtnIntervalsClick
+  end
+  object BtnColorRamp: TButton
+    Left = 112
+    Top = 85
+    Width = 105
+    Height = 23
+    Caption = 'Color Ramp ...'
+    TabOrder = 6
+    OnClick = BtnColorRampClick
+  end
+  object BtnReverse: TButton
+    Left = 112
+    Top = 115
+    Width = 105
+    Height = 23
+    Caption = '&Reverse Colors'
+    TabOrder = 7
+    OnClick = BtnReverseClick
+  end
+  object Panel1: TPanel
+    Left = 7
+    Top = 163
+    Width = 210
+    Height = 24
+    BevelOuter = bvNone
+    BorderStyle = bsSingle
+    Caption = 'Click on color you wish to change'
+    Color = clInfoBk
+    ParentBackground = False
+    TabOrder = 10
+  end
+  object BtnOK: TButton
+    Left = 250
+    Top = 9
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    Default = True
+    ModalResult = 1
+    TabOrder = 8
+    OnClick = BtnOKClick
+  end
+  object BtnCancel: TButton
+    Left = 251
+    Top = 49
+    Width = 75
+    Height = 25
+    Cancel = True
+    Caption = 'Cancel'
+    ModalResult = 2
+    TabOrder = 9
+    OnClick = BtnCancelClick
+  end
+  object BtnQuantiles: TButton
+    Left = 112
+    Top = 54
+    Width = 105
+    Height = 25
+    Caption = 'Equal &Quantiles'
+    TabOrder = 5
+    OnClick = BtnQuantilesClick
+  end
+  object BtnHelp: TButton
+    Left = 251
+    Top = 89
+    Width = 75
+    Height = 25
+    Caption = 'Help'
+    TabOrder = 11
+    OnClick = BtnHelpClick
+  end
+  object CheckFramed: TCheckBox
+    Left = 251
+    Top = 168
+    Width = 81
+    Height = 17
+    Caption = 'Framed'
+    TabOrder = 12
+    OnClick = CheckFramedClick
+  end
+  object ColorDialog1: TColorDialog
+    Options = [cdFullOpen, cdSolidColor]
+    Left = 264
+    Top = 120
+  end
+end

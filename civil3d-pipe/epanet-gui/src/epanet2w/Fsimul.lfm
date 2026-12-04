@@ -1,0 +1,50 @@
+object SimulationForm: TSimulationForm
+  Left = 224
+  Top = 236
+  BorderIcons = []
+  BorderStyle = bsDialog
+  Caption = 'Run Status'
+  ClientHeight = 94
+  ClientWidth = 223
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  Position = poMainFormCenter
+  OnActivate = FormActivate
+  OnCreate = FormCreate
+  DesignTimePPI = 96
+  object StatusLabel: TLabel
+    Left = 7
+    Top = 7
+    Width = 209
+    Height = 42
+    Alignment = taCenter
+    AutoSize = False
+    Layout = tlCenter
+    WordWrap = True
+  end
+  object OKbtn: TButton
+    Left = 74
+    Top = 59
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    Default = True
+    ModalResult = 1
+    TabOrder = 0
+    OnClick = OKbtnClick
+  end
+  object CancelBtn: TButton
+    Left = 150
+    Top = 59
+    Width = 75
+    Height = 25
+    Cancel = True
+    Caption = 'Cancel'
+    TabOrder = 1
+    OnClick = CancelBtnClick
+  end
+end

@@ -1,0 +1,2220 @@
+object MainForm: TMainForm
+  Left = 302
+  Top = 184
+  Caption = 'EPANET 2'
+  ClientHeight = 418
+  ClientWidth = 678
+  Color = clBtnFace
+  Font.Charset = ANSI_CHARSET
+  Font.Color = clBlack
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  FormStyle = fsMDIForm
+  Icon.Data = {
+    0000010001002020100000000000E80200001600000028000000200000004000
+    0000010004000000000080020000000000000000000000000000000000000000
+    0000000080000080000000808000800000008000800080800000C0C0C0008080
+    80000000FF0000FF000000FFFF00FF000000FF00FF00FFFF0000FFFFFF000000
+    0000000000000000000000000000000000000000EEEE0EEEE000000000000000
+    000000EEEEEE0EEEEEE00000000000000000EEEEEEEE0EEEEEEEE00000000000
+    00EEEEEEEEEE0EEEEEEEEEE0000000000EEEEEEEEEE000EEEEEEEEEE00000000
+    0EEEEEEEEEE000EEEEEEEEEEE0000000EEEEEEEEEEE0000EEEEEEEEEE000000E
+    EEEEEEEEEE00000EEEEEEEEEEE00000EEEEEEEEEEE000000EEEEEEEEEE0000EE
+    EEEEEEEEE00EEE00EEEEEEEEEEE000EEEEEEEEEE00EEEEE00EEEEEEEEEE000EE
+    EEEEEEE00E00000E00EEEEEEEEE000EEEEEEE000000000000E00EEEEEEE000EE
+    EEEE00EE000000000EE00EEEEEE00EEEE0000EEE000000000EEE0000EEEE0000
+    0000EEEE000000000EEEE000000000000000EEEEE0000000EEEEE00000000000
+    000EEEEEE0000000EEEEEE0000000000000E000E000E0E000E000E0000000000
+    000000000000E0000000000000000000000000000000E0000000000000000000
+    000EEEEEEE00000EEEEEEE0000000000000EEEEEEE00000EEEEEEE0000000000
+    000EEEEEEE00000EEEEEEE00000000000000EEEEEE00000EEEEEE00000000000
+    0000EEEEEEE000EEEEEEE0000000000000000EEEEEEEEEEEEEEE000000000000
+    000000EEEEEEEEEEEEE00000000000000000000EEEEEEEEEEE00000000000000
+    00000000EEEEEEEEE0000000000000000000000000000000000000000000FFFF
+    FFFFFFF087FFFFC081FFFF00807FFC00801FF801C00FF801C007F001E007E003
+    E003E0023003C0041001C0080801C0100401C0701301C0C01181878010F0FF00
+    207FFF00407FFE00003FFEEC1BBFFFFE3FFFFFFE3FFFFE03603FFE03603FFE03
+    E03FFF03E07FFF01C07FFF8000FFFFC001FFFFE003FFFFF007FFFFFFFFFF
+  }
+  Menu = MainMenu1
+  OnClose = FormClose
+  OnCloseQuery = FormCloseQuery
+  OnCreate = FormCreate
+  OnShow = FormShow
+  DesignTimePPI = 96
+  object ProgressPanel: TPanel
+    Left = 0
+    Top = 394
+    Width = 678
+    Height = 24
+    Align = alBottom
+    Alignment = taLeftJustify
+    BevelOuter = bvLowered
+    TabOrder = 1
+    object ProgressBar: TProgressBar
+      Left = 112
+      Top = 4
+      Width = 193
+      Height = 17
+      Step = 1
+      TabOrder = 0
+    end
+  end
+  object StatusPanel: TPanel
+    Left = 0
+    Top = 367
+    Width = 678
+    Height = 27
+    Align = alBottom
+    BevelOuter = bvNone
+    TabOrder = 0
+    object StatusBarPanel1: TPanel
+      Left = 109
+      Top = 0
+      Width = 49
+      Height = 27
+      Align = alLeft
+      BevelOuter = bvLowered
+      Caption = 'GPM'
+      ParentShowHint = False
+      ShowHint = False
+      TabOrder = 0
+    end
+    object StatusBarPanel2: TPanel
+      Left = 183
+      Top = 0
+      Width = 56
+      Height = 27
+      Align = alLeft
+      BevelOuter = bvLowered
+      Caption = '100%'
+      ParentShowHint = False
+      ShowHint = False
+      TabOrder = 1
+    end
+    object StatusBarPanel3: TPanel
+      Left = 158
+      Top = 0
+      Width = 25
+      Height = 27
+      Align = alLeft
+      Alignment = taLeftJustify
+      BevelOuter = bvLowered
+      TabOrder = 2
+      object RunStatusBox: TPaintBox
+        Left = 1
+        Top = 1
+        Width = 23
+        Height = 25
+        Align = alClient
+        ParentShowHint = False
+        ShowHint = False
+        OnPaint = RunStatusBoxPaint
+      end
+    end
+    object StatusBarPanel4: TPanel
+      Left = 239
+      Top = 0
+      Width = 439
+      Height = 27
+      Align = alClient
+      Alignment = taLeftJustify
+      BevelOuter = bvLowered
+      Caption = '  X, Y:'
+      TabOrder = 3
+    end
+    object StatusBarPanel5: TPanel
+      Left = 0
+      Top = 0
+      Width = 109
+      Height = 27
+      Align = alLeft
+      BevelOuter = bvLowered
+      Caption = 'Auto-Length: Off'
+      ParentShowHint = False
+      PopupMenu = PopupMenu1
+      ShowHint = False
+      TabOrder = 4
+    end
+  end
+  object ControlBar1: TControlBar
+    Left = 0
+    Top = 0
+    Width = 678
+    Height = 30
+    Align = alTop
+    AutoSize = True
+    TabOrder = 2
+    object StdToolBar: TToolBar
+      Left = 11
+      Top = 2
+      Width = 302
+      Height = 22
+      AutoSize = True
+      Caption = 'StdToolBar'
+      Images = ImageList1
+      ParentShowHint = False
+      ShowHint = True
+      TabOrder = 0
+      object TBNew: TToolButton
+        Left = 0
+        Top = 0
+        Hint = 'New'
+        Caption = 'TBNew'
+        ImageIndex = 0
+        OnClick = MnuNewClick
+      end
+      object TBOpen: TToolButton
+        Left = 23
+        Top = 0
+        Hint = 'Open'
+        Caption = 'TBOpen'
+        ImageIndex = 1
+        OnClick = MnuOpenClick
+      end
+      object TBSave: TToolButton
+        Left = 46
+        Top = 0
+        Hint = 'Save'
+        Caption = 'TBSave'
+        ImageIndex = 2
+        OnClick = MnuSaveClick
+      end
+      object TBPrint: TToolButton
+        Left = 69
+        Top = 0
+        Hint = 'Print'
+        Caption = 'TBPrint'
+        ImageIndex = 3
+        OnClick = MnuPrintClick
+      end
+      object TBSep1: TToolButton
+        Left = 92
+        Top = 0
+        Width = 8
+        Caption = 'TBSep1'
+        ImageIndex = 4
+        Style = tbsSeparator
+      end
+      object TBCopy: TToolButton
+        Left = 100
+        Top = 0
+        Hint = 'Copy'
+        Caption = 'TBCopy'
+        ImageIndex = 4
+        OnClick = MnuCopyClick
+      end
+      object TBDelete: TToolButton
+        Left = 123
+        Top = 0
+        Hint = 'Delete'
+        Caption = 'TBDelete'
+        ImageIndex = 5
+        OnClick = TBDeleteClick
+      end
+      object TBFind: TToolButton
+        Left = 146
+        Top = 0
+        Hint = 'Find'
+        Caption = 'TBFind'
+        ImageIndex = 6
+        OnClick = MnuFindClick
+      end
+      object TBSep2: TToolButton
+        Left = 169
+        Top = 0
+        Width = 8
+        Caption = 'TBSep2'
+        ImageIndex = 7
+        Style = tbsSeparator
+      end
+      object TBRun: TToolButton
+        Left = 177
+        Top = 0
+        Hint = 'Run'
+        Caption = 'TBRun'
+        ImageIndex = 7
+        OnClick = MnuProjectRunAnalysisClick
+      end
+      object TBSep3: TToolButton
+        Left = 200
+        Top = 0
+        Width = 8
+        Caption = 'TBSep3'
+        ImageIndex = 8
+        Style = tbsSeparator
+      end
+      object TBQuery: TToolButton
+        Left = 208
+        Top = 0
+        Hint = 'Query'
+        Caption = 'TBQuery'
+        ImageIndex = 8
+        OnClick = MnuQueryClick
+      end
+      object TBGraph: TToolButton
+        Left = 231
+        Top = 0
+        Hint = 'Graph'
+        Caption = 'TBGraph'
+        ImageIndex = 9
+        OnClick = MnuGraphClick
+      end
+      object TBTable: TToolButton
+        Left = 254
+        Top = 0
+        Hint = 'Table'
+        Caption = 'TBTable'
+        ImageIndex = 10
+        OnClick = MnuTableClick
+      end
+      object TBOptions: TToolButton
+        Left = 277
+        Top = 0
+        Hint = 'Options'
+        Caption = 'TBOptions'
+        ImageIndex = 11
+        OnClick = TBOptionsClick
+      end
+    end
+    object MapToolBar: TToolBar
+      Left = 340
+      Top = 2
+      Width = 331
+      Height = 22
+      AutoSize = True
+      Caption = 'MapToolBar'
+      Images = ImageList2
+      ParentShowHint = False
+      ShowHint = True
+      TabOrder = 1
+      object ToolButton1: TToolButton
+        Tag = 11
+        Left = 0
+        Top = 0
+        Hint = 'Select Object'
+        Caption = 'ToolButton1'
+        Down = True
+        Grouped = True
+        ImageIndex = 0
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton14: TToolButton
+        Tag = 17
+        Left = 23
+        Top = 0
+        Hint = 'Select Vertex'
+        AllowAllUp = True
+        Caption = 'ToolButton14'
+        Grouped = True
+        ImageIndex = 1
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton2: TToolButton
+        Tag = 12
+        Left = 46
+        Top = 0
+        Hint = 'Select Region'
+        AllowAllUp = True
+        Caption = 'ToolButton2'
+        Grouped = True
+        ImageIndex = 2
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton3: TToolButton
+        Tag = 13
+        Left = 69
+        Top = 0
+        Hint = 'Pan'
+        AllowAllUp = True
+        Caption = 'ToolButton3'
+        Grouped = True
+        ImageIndex = 3
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton4: TToolButton
+        Tag = 14
+        Left = 92
+        Top = 0
+        Hint = 'Zoom In'
+        AllowAllUp = True
+        Caption = 'ToolButton4'
+        Grouped = True
+        ImageIndex = 4
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton5: TToolButton
+        Tag = 15
+        Left = 115
+        Top = 0
+        Hint = 'Zoom Out'
+        AllowAllUp = True
+        Caption = 'ToolButton5'
+        Grouped = True
+        ImageIndex = 5
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton13: TToolButton
+        Tag = 16
+        Left = 138
+        Top = 0
+        Hint = 'Full Extent'
+        AllowAllUp = True
+        Caption = 'ToolButton13'
+        Grouped = True
+        ImageIndex = 6
+        Style = tbsCheck
+        OnClick = ToolButton13Click
+      end
+      object TBSep4: TToolButton
+        Left = 161
+        Top = 0
+        Width = 8
+        Caption = 'TBSep4'
+        Grouped = True
+        ImageIndex = 6
+        Style = tbsSeparator
+      end
+      object ToolButton6: TToolButton
+        Left = 169
+        Top = 0
+        Hint = 'Add Junction'
+        AllowAllUp = True
+        Caption = 'ToolButton6'
+        Grouped = True
+        ImageIndex = 7
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton7: TToolButton
+        Tag = 1
+        Left = 192
+        Top = 0
+        Hint = 'Add Reservoir'
+        AllowAllUp = True
+        Caption = 'ToolButton7'
+        Grouped = True
+        ImageIndex = 8
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton8: TToolButton
+        Tag = 2
+        Left = 215
+        Top = 0
+        Hint = 'Add Tank'
+        AllowAllUp = True
+        Caption = 'ToolButton8'
+        Grouped = True
+        ImageIndex = 9
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton9: TToolButton
+        Tag = 3
+        Left = 238
+        Top = 0
+        Hint = 'Add Pipe'
+        AllowAllUp = True
+        Caption = 'ToolButton9'
+        Grouped = True
+        ImageIndex = 10
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton10: TToolButton
+        Tag = 4
+        Left = 261
+        Top = 0
+        Hint = 'Add Pump'
+        AllowAllUp = True
+        Caption = 'ToolButton10'
+        Grouped = True
+        ImageIndex = 11
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton11: TToolButton
+        Tag = 5
+        Left = 284
+        Top = 0
+        Hint = 'Add Valve'
+        AllowAllUp = True
+        Caption = 'ToolButton11'
+        Grouped = True
+        ImageIndex = 12
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+      object ToolButton12: TToolButton
+        Tag = 6
+        Left = 307
+        Top = 0
+        Hint = 'Add Label'
+        AllowAllUp = True
+        Caption = 'ToolButton12'
+        Grouped = True
+        ImageIndex = 13
+        Style = tbsCheck
+        OnClick = ToolButton1Click
+      end
+    end
+  end
+  object MainMenu1: TMainMenu
+    Left = 186
+    Top = 137
+    object MnuFile: TMenuItem
+      Caption = '&File'
+      OnClick = MnuFileClick
+      object MnuNew: TMenuItem
+        Caption = '&New'
+        OnClick = MnuNewClick
+      end
+      object MnuOpen: TMenuItem
+        Caption = '&Open...'
+        OnClick = MnuOpenClick
+      end
+      object MnuSave: TMenuItem
+        Caption = '&Save'
+        OnClick = MnuSaveClick
+      end
+      object MnuSaveAs: TMenuItem
+        Caption = 'Save &As...'
+        OnClick = MnuSaveAsClick
+      end
+      object N1: TMenuItem
+        Caption = '-'
+      end
+      object MnuImport: TMenuItem
+        Caption = '&Import'
+        object MnuImportMap: TMenuItem
+          Caption = '&Map...'
+          OnClick = MnuImportMapClick
+        end
+        object MnuImportScenario: TMenuItem
+          Caption = '&Scenario...'
+          OnClick = MnuImportScenarioClick
+        end
+        object MnuImportNetwork: TMenuItem
+          Caption = '&Network...'
+          OnClick = MnuImportNetworkClick
+        end
+      end
+      object MnuExport: TMenuItem
+        Caption = '&Export'
+        object MnuExportMap: TMenuItem
+          Caption = '&Map...'
+          OnClick = MnuExportMapClick
+        end
+        object MnuExportScenario: TMenuItem
+          Caption = '&Scenario...'
+          OnClick = MnuExportScenarioClick
+        end
+        object MnuExportNetwork: TMenuItem
+          Caption = '&Network...'
+          OnClick = MnuExportNetworkClick
+        end
+      end
+      object N10: TMenuItem
+        Caption = '-'
+      end
+      object MnuPageSetup: TMenuItem
+        Caption = 'Pa&ge Setup...'
+        OnClick = MnuPageSetupClick
+      end
+      object MnuPrintPreview: TMenuItem
+        Caption = 'Print Pre&view'
+        OnClick = MnuPrintPreviewClick
+      end
+      object MnuPrint: TMenuItem
+        Caption = '&Print'
+        OnClick = MnuPrintClick
+      end
+      object N11: TMenuItem
+        Caption = '-'
+      end
+      object MnuPreferences: TMenuItem
+        Caption = 'Pr&eferences...'
+        OnClick = MnuPreferencesClick
+      end
+      object N2: TMenuItem
+        Caption = '-'
+      end
+      object MRU1: TMenuItem
+        OnClick = MRUClick
+      end
+      object MRU2: TMenuItem
+        Tag = 1
+        OnClick = MRUClick
+      end
+      object MRU3: TMenuItem
+        Tag = 2
+        OnClick = MRUClick
+      end
+      object MRU4: TMenuItem
+        Tag = 3
+        OnClick = MRUClick
+      end
+      object MRUSep: TMenuItem
+        Caption = '-'
+      end
+      object MnuExit: TMenuItem
+        Caption = 'E&xit'
+        OnClick = MnuExitClick
+      end
+    end
+    object MnuEdit: TMenuItem
+      Caption = '&Edit'
+      OnClick = MnuEditClick
+      object MnuCopy: TMenuItem
+        Caption = '&Copy To...'
+        Enabled = False
+        OnClick = MnuCopyClick
+      end
+      object N3: TMenuItem
+        Caption = '-'
+      end
+      object MnuSelectObject: TMenuItem
+        Caption = '&Select Object'
+        OnClick = MnuSelectObjectClick
+      end
+      object MnuSelectVertex: TMenuItem
+        Caption = 'Select &Vertex'
+        OnClick = MnuSelectVertexClick
+      end
+      object MnuSelectRegion: TMenuItem
+        Caption = 'Select &Region'
+        OnClick = MnuSelectRegionClick
+      end
+      object MnuSelectAll: TMenuItem
+        Caption = 'Select &All'
+        OnClick = MnuSelectAllClick
+      end
+      object N16: TMenuItem
+        Caption = '-'
+      end
+      object MnuGroupEdit: TMenuItem
+        Caption = 'Group &Edit...'
+        Enabled = False
+        OnClick = MnuGroupEditClick
+      end
+    end
+    object MnuView: TMenuItem
+      Caption = '&View'
+      object MnuDimensions: TMenuItem
+        Tag = 16
+        Caption = '&Dimensions...'
+        OnClick = MnuDimensionsClick
+      end
+      object MnuBackdrop: TMenuItem
+        Caption = '&Backdrop'
+        OnClick = MnuBackdropClick
+        object MnuBackdropLoad: TMenuItem
+          Caption = '&Load...'
+          OnClick = MnuBackdropLoadClick
+        end
+        object MnuBackdropUnload: TMenuItem
+          Caption = '&Unload'
+          OnClick = MnuBackdropUnloadClick
+        end
+        object MnuBackdropAlign: TMenuItem
+          Caption = '&Align'
+          OnClick = MnuBackdropAlignClick
+        end
+        object N15: TMenuItem
+          Caption = '-'
+        end
+        object MnuBackdropShow: TMenuItem
+          Caption = '&Show'
+          OnClick = MnuBackdropShowClick
+        end
+      end
+      object N5: TMenuItem
+        Caption = '-'
+      end
+      object MnuPan: TMenuItem
+        Tag = 13
+        Caption = '&Pan'
+        OnClick = MapActionClick
+      end
+      object MnuZoomIn: TMenuItem
+        Tag = 14
+        Caption = 'Zoom &In'
+        OnClick = MapActionClick
+      end
+      object MnuZoomOut: TMenuItem
+        Tag = 15
+        Caption = 'Zoom &Out'
+        OnClick = MapActionClick
+      end
+      object MnuFullExtent: TMenuItem
+        Tag = 16
+        Caption = 'Full &Extent'
+        OnClick = MapActionClick
+      end
+      object N14: TMenuItem
+        Caption = '-'
+      end
+      object MnuFind: TMenuItem
+        Caption = '&Find...'
+        OnClick = MnuFindClick
+      end
+      object MnuQuery: TMenuItem
+        Caption = '&Query...'
+        OnClick = MnuQueryClick
+      end
+      object N12: TMenuItem
+        Caption = '-'
+      end
+      object MnuOVMap: TMenuItem
+        Caption = 'Over&view Map'
+        OnClick = MnuOVMapClick
+      end
+      object MnuLegends: TMenuItem
+        Caption = '&Legends'
+        OnClick = MnuLegendsClick
+        object MnuNodeLegend: TMenuItem
+          Caption = '&Node'
+          OnClick = MnuNodeLegendClick
+        end
+        object MnuLinkLegend: TMenuItem
+          Caption = '&Link'
+          OnClick = MnuLinkLegendClick
+        end
+        object MnuTimeLegend: TMenuItem
+          Caption = '&Time'
+          OnClick = MnuTimeLegendClick
+        end
+        object N6: TMenuItem
+          Caption = '-'
+        end
+        object MnuModifyLegend: TMenuItem
+          Caption = '&Modify'
+          OnClick = MnuModifyLegendClick
+          object MnuModifyNodeLegend: TMenuItem
+            Caption = '&Node'
+            OnClick = MnuModifyNodeLegendClick
+          end
+          object MnuModifyLinkLegend: TMenuItem
+            Caption = '&Link'
+            OnClick = MnuModifyLinkLegendClick
+          end
+        end
+      end
+      object MnuToolbars: TMenuItem
+        Caption = '&Toolbars'
+        object MnuStdToolbar: TMenuItem
+          Caption = '&Standard'
+          Checked = True
+          OnClick = MnuStdToolbarClick
+        end
+        object MnuMapToolbar: TMenuItem
+          Caption = '&Map'
+          Checked = True
+          OnClick = MnuMapToolbarClick
+        end
+      end
+      object N7: TMenuItem
+        Caption = '-'
+      end
+      object MnuViewOptions: TMenuItem
+        Caption = '&Options...'
+        OnClick = MnuViewOptionsClick
+      end
+    end
+    object MnuProject: TMenuItem
+      Caption = '&Project'
+      object MnuProjectDescription: TMenuItem
+        Caption = '&Summary...'
+        OnClick = MnuProjectSummaryClick
+      end
+      object MnuProjectDefaults: TMenuItem
+        Caption = '&Defaults...'
+        OnClick = MnuProjectDefaultsClick
+      end
+      object MnuProjectCalibData: TMenuItem
+        Caption = '&Calibration Data...'
+        OnClick = MnuProjectCalibDataClick
+      end
+      object N9: TMenuItem
+        Caption = '-'
+      end
+      object MnuAnalysisOptions: TMenuItem
+        Caption = 'Analysis &Options...'
+        OnClick = MnuAnalysisOptionsClick
+      end
+      object MnuProjectRunAnalysis: TMenuItem
+        Caption = '&Run Analysis'
+        OnClick = MnuProjectRunAnalysisClick
+      end
+    end
+    object MnuReport: TMenuItem
+      Caption = '&Report'
+      OnClick = MnuReportClick
+      object MnuReportStatus: TMenuItem
+        Caption = '&Status'
+        OnClick = MnuReportStatusClick
+      end
+      object MnuReportEnergy: TMenuItem
+        Caption = '&Energy'
+        OnClick = MnuReportEnergyClick
+      end
+      object MnuReportCalibration: TMenuItem
+        Caption = '&Calibration'
+        OnClick = MnuReportCalibrationClick
+      end
+      object MnuReportReaction: TMenuItem
+        Caption = '&Reaction'
+        OnClick = MnuReportReactionClick
+      end
+      object MnuReportFull: TMenuItem
+        Caption = '&Full...'
+        OnClick = MnuReportFullClick
+      end
+      object N13: TMenuItem
+        Caption = '-'
+      end
+      object MnuGraph: TMenuItem
+        Caption = '&Graph...'
+        OnClick = MnuGraphClick
+      end
+      object MnuTable: TMenuItem
+        Caption = '&Table...'
+        OnClick = MnuTableClick
+      end
+      object N8: TMenuItem
+        Caption = '-'
+      end
+      object MnuReportOptions: TMenuItem
+        Caption = '&Options...'
+        OnClick = MnuReportOptionsClick
+      end
+    end
+    object MnuWindow: TMenuItem
+      Caption = '&Window'
+      OnClick = MnuWindowClick
+      object MnuArrange: TMenuItem
+        Caption = '&Arrange'
+        OnClick = MnuArrangeClick
+      end
+      object MnuCloseAll: TMenuItem
+        Caption = '&Close All'
+        OnClick = MnuCloseAllClick
+      end
+    end
+    object MnuHelp: TMenuItem
+      Caption = '&Help'
+      object MnuHelpTopics: TMenuItem
+        Caption = '&Help Topics'
+        OnClick = MnuHelpTopicsClick
+      end
+      object MnuHelpUnits: TMenuItem
+        Caption = '&Units'
+        OnClick = MnuHelpUnitsClick
+      end
+      object MnuHelpTutorial: TMenuItem
+        Caption = '&Tutorial'
+        OnClick = MnuHelpTutorialClick
+      end
+      object N4: TMenuItem
+        Caption = '-'
+      end
+      object MnuAbout: TMenuItem
+        Caption = '&About...'
+        OnClick = MnuAboutClick
+      end
+    end
+  end
+  object SaveDialog: TSaveDialog
+    Title = ''
+    Options = [ofOverwritePrompt, ofHideReadOnly]
+    Left = 369
+    Top = 189
+  end
+  object ImageList: TImageList
+    Height = 22
+    Masked = False
+    Width = 22
+    Left = 264
+    Top = 136
+    Bitmap = {
+      494C010103000500A80016001600FFFFFFFFFE00FFFFFFFFFFFFFFFF424D3600
+      000000000000360000002800000058000000160000000100200000000000401E
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000FFFF0000C6C6C600FFFF0000FFFF
+      0000C6C6C60084848400C6C6C600FFFF0000FFFFFF00FFFF0000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000FFFF0000C6C6C600FFFF0000FFFF0000C6C6C6008484
+      8400C6C6C600FFFF0000FFFFFF00FFFF00000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000FFFF0000C6C6C600C6C6
+      C600FFFFFF00C6C6C600FFFFFF00FFFF0000C6C6C600FFFF0000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000FFFF0000C6C6C600C6C6C600FFFFFF00C6C6
+      C600FFFFFF00FFFF0000C6C6C600FFFF00000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000FFFF0000C6C6C600FFFF0000FFFF
+      FF00C6C6C60084848400C6C6C600FFFF0000C6C6C60000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000FFFF0000C6C6C600FFFF0000FFFFFF00C6C6C6008484
+      8400C6C6C600FFFF0000C6C6C600000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000FFFFFF0084848400FFFF0000C6C6
+      C600C6C6C600FFFFFF00C6C6C600FFFF0000FFFFFF0000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000FFFFFF0084848400FFFF0000C6C6C600C6C6C600FFFF
+      FF00C6C6C600FFFF0000FFFFFF00000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000FFFF0000FFFF0000C6C6C600FFFF
+      FF00FFFFFF00FFFFFF00C6C6C600FFFF0000FFFF000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000FFFF0000FFFF0000C6C6C600FFFFFF00FFFFFF00FFFF
+      FF00C6C6C600FFFF0000FFFF0000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000FFFF0000FFFF0000C6C6
+      C600C6C6C600FFFFFF00FFFF000084848400FFFF000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000FFFF0000FFFF0000C6C6C600C6C6C600FFFF
+      FF00FFFF000084848400FFFF0000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000FFFF0000C6C6C600FFFF
+      0000FFFF0000FFFFFF00FFFF0000FFFF00000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000FFFF0000C6C6C600FFFF0000FFFF0000FFFF
+      FF00FFFF0000FFFF000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000008484
+      84008484840084848400C6C6C600FFFFFF00C6C6C600C6C6C600000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000084848400848484008484
+      8400C6C6C600FFFFFF00C6C6C600C6C6C6000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000848484008484840084848400C6C6C600FFFF
+      FF00C6C6C600C6C6C60000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000008484
+      84008484840084848400C6C6C600FFFFFF00C6C6C600C6C6C600000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000084848400848484008484
+      8400C6C6C600FFFFFF00C6C6C600C6C6C6000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000848484008484840084848400C6C6C600FFFF
+      FF00C6C6C600C6C6C60000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000084848400848484008484840084848400FFFFFF0084848400000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000848484008484
+      84008484840084848400FFFFFF00848484000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000008484840084848400848484008484
+      8400FFFFFF008484840000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000008484
+      8400C6C6C600C6C6C600FFFFFF00FFFFFF00C6C6C60000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000084848400C6C6C600C6C6
+      C600FFFFFF00FFFFFF00C6C6C600000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000084848400C6C6C600C6C6C600FFFFFF00FFFF
+      FF00C6C6C6000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000000000000000000084848400C6C6
+      C600C6C6C600C6C6C600FFFFFF00FFFFFF00C6C6C60000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000084848400C6C6C600C6C6C600C6C6
+      C600FFFFFF00FFFFFF00C6C6C600000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000C6C6C600C6C6C600C6C6C600FFFFFF00FFFF
+      FF00C6C6C6000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000008484840084848400848484008484
+      8400848484008484840084848400848484008484840084848400C6C6C600C6C6
+      C600C6C6C600FFFFFF00FFFFFF00C6C6C6000000000000000000000000000000
+      0000000000000000000084848400848484008484840084848400848484008484
+      840084848400848484008484840084848400C6C6C600C6C6C600C6C6C600FFFF
+      FF00FFFFFF00C6C6C60000000000000000000000000000000000000000000000
+      0000848484008484840084848400848484008484840084848400848484008484
+      840084848400000000000000000000000000C6C6C600FFFFFF00FFFFFF00C6C6
+      C600000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000C6C6C600C6C6C600C6C6C600C6C6
+      C600C6C6C600C6C6C600C6C6C600C6C6C600C6C6C600C6C6C600C6C6C600FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00C6C6C6000000000000000000000000000000
+      00000000000000000000C6C6C600C6C6C600C6C6C600C6C6C600C6C6C600C6C6
+      C600C6C6C600C6C6C600C6C6C600C6C6C600C6C6C600FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00C6C6C60000000000000000000000000000000000000000000000
+      0000C6C6C600C6C6C600C6C6C600C6C6C600C6C6C600C6C6C600C6C6C600C6C6
+      C600C6C6C60000000000000000000000000000000000FFFFFF00FFFFFF00C6C6
+      C600000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00C6C6C600000000000000000000000000000000000000
+      00000000000000000000FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00C6C6C6000000000000000000000000000000000000000000000000000000
+      0000FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF000000000000000000000000000000000000000000C6C6C6000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000FFFFFF00C6C6C600FFFFFF00C6C6
+      C600FFFFFF00C6C6C600FFFFFF00C6C6C600FFFFFF00C6C6C600FFFFFF00C6C6
+      C600FFFFFF000000000000000000000000000000000000000000000000000000
+      00000000000000000000FFFFFF00C6C6C600FFFFFF00C6C6C600FFFFFF00C6C6
+      C600FFFFFF00C6C6C600FFFFFF00C6C6C600FFFFFF00C6C6C600FFFFFF000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000FFFFFF00C6C6C600FFFFFF00C6C6C600FFFFFF00C6C6C600FFFFFF00C6C6
+      C600FFFFFF00C6C6C60000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000084848400C6C6C600FFFFFF00C6C6C60000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000008484
+      8400C6C6C600FFFFFF00C6C6C600000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000084848400C6C6C600FFFF
+      FF00C6C6C6000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000848484000000FF008484
+      84000000FF00848484000000FF00848484000000FF00848484000000FF008484
+      8400000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000848484000000FF00848484000000FF008484
+      84000000FF00848484000000FF00848484000000FF0084848400000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000848484000000FF00848484000000FF00848484000000FF008484
+      84000000FF00848484000000FF00848484000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000FFFFFF000000
+      FF00FFFFFF000000FF00FFFFFF000000FF00FFFFFF000000FF00FFFFFF000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000FFFFFF000000FF00FFFFFF000000
+      FF00FFFFFF000000FF00FFFFFF000000FF00FFFFFF0000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000FFFFFF000000FF00FFFFFF000000FF00FFFFFF000000
+      FF00FFFFFF000000FF00FFFFFF00000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000
+    }
+  end
+  object FontDialog: TFontDialog
+    Font.Charset = DEFAULT_CHARSET
+    Font.Color = clWindowText
+    Font.Height = -13
+    Font.Name = 'MS Sans Serif'
+    Font.Style = []
+    Options = [fdAnsiOnly]
+    Left = 528
+    Top = 192
+  end
+  object thePrinter: TPrintControl
+    Left = 536
+    Top = 136
+  end
+  object OpenPictureDialog: TOpenPictureDialog
+    Filter = 'All (*.bmp;*.emf;*.wmf)|*.bmp;*.emf;*.wmf|Bitmaps (*.bmp)|*.bmp|Enhanced Metafiles (*.emf)|*.emf|Metafiles (*.wmf)|*.wmf'
+    Options = [ofHideReadOnly, ofFileMustExist]
+    Title = 'Open a Backdrop Map'
+    Left = 280
+    Top = 192
+  end
+  object PopupMenu1: TPopupMenu
+    OnPopup = PopupMenu1Popup
+    Left = 464
+    Top = 136
+    object PopupAutoLength: TMenuItem
+      Caption = 'Auto-Length On'
+      OnClick = PopupAutoLengthClick
+    end
+  end
+  object OpenTextFileDialog: TOpenTxtFileDialog
+    Title = ''
+    Options = [ofHideReadOnly, ofFileMustExist]
+    OnPreview = OpenTextFileDialogPreview
+    ShowPreview = True
+    WordWrap = False
+    Left = 184
+    Top = 192
+  end
+  object ImageList1: TImageList
+    Left = 328
+    Top = 136
+    Bitmap = {
+      494C01010C001800A40010001000FFFFFFFFFF10FFFFFFFFFFFFFFFF424D3600
+      0000000000003600000028000000400000004000000001002000000000000040
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000000000007F7F7F000000
+      000000000000000000007F7F7F000000000000000000000000007F7F7F000000
+      000000000000000000007F7F7F00000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000FF000000FF00
+      00000000000000000000000000000000000000000000000000007F7F7F000000
+      00007F7F7F00000000007F7F7F00000000007F7F7F00000000007F7F7F000000
+      00007F7F7F00000000007F7F7F00000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000FF000000000000000000
+      0000000000000000000000000000000000007F7F7F007F7F7F00000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF000000
+      00000000000000000000000000000000000000000000000000000000FF000000
+      FF000000000000000000000000000000000000000000FF000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000FFFFFF00000000000000
+      0000FFFFFF000000000000000000FFFFFF000000000000000000FFFFFF000000
+      00000000000000000000FFFFFF000000000000000000FFFFFF00000000000000
+      0000FFFFFF000000000000000000000000000000000000000000FFFFFF000000
+      00000000000000000000000000000000000000000000000000000000FF000000
+      FF000000000000000000000000000000000000000000FF000000000000000000
+      000000000000000000000000000000000000000000007F7F7F00000000000000
+      FF00000000000000000000000000000000000000000000000000FF0000000000
+      00000000000000000000000000000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000FF000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000FF00000000000000FF000000FF0000000000FF00000000000000FF00
+      00000000000000000000000000000000000000000000FFFFFF00000000000000
+      0000FFFFFF000000000000000000FFFFFF000000000000000000FFFFFF000000
+      00000000000000000000FFFFFF000000000000000000FFFFFF00000000000000
+      0000FFFFFF000000000000000000000000000000000000000000FFFFFF000000
+      00000000000000000000000000000000000000000000000000000000FF000000
+      00000000000000000000000000000000000000000000FF000000000000000000
+      0000000000000000000000000000000000007F7F7F007F7F7F00000000007F7F
+      7F000000FF007F7F7F000000FF007F7F7F000000FF007F7F7F007F7F7F00FF00
+      00007F7F7F007F7F7F007F7F7F007F7F7F0000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF000000
+      00000000000000000000000000000000000000000000000000000000FF000000
+      FF0000000000000000000000000000000000FF00000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000FF0000000000000000000000FF0000000000000000000000
+      0000FF00000000000000000000000000000000000000FFFFFF00000000000000
+      0000FFFFFF000000000000000000FFFFFF000000000000000000FFFFFF000000
+      00000000000000000000FFFFFF000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF0000000000FFFFFF00FFFFFF000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      FF000000FF000000000000000000FF0000000000000000000000000000000000
+      000000000000000000000000000000000000000000007F7F7F0000000000FF00
+      0000000000000000000000000000FF000000000000000000FF00000000000000
+      00000000FF0000000000000000000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF000000000000000000FFFFFF00000000000000
+      0000FFFFFF00FFFFFF00FFFFFF0000000000C0C0C00000000000FFFFFF000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000FF000000FF000000000000000000FF00000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000FF00000000000000FF00000000000000000000000000FF00000000000000
+      FF00FF0000000000FF00000000000000000000000000FFFFFF00000000000000
+      0000FFFFFF000000000000000000FFFFFF000000000000000000FFFFFF000000
+      00000000000000000000FFFFFF000000000000000000FFFFFF0000000000C0C0
+      C00000000000FFFFFF0000000000C0C0C00000000000C0C0C000000000000000
+      0000000000000000000080000000800000000000FF000000FF00000000000000
+      00000000FF000000FF00000000000000000000000000FF000000000000000000
+      0000000000000000000000000000000000007F7F7F007F7F7F00000000007F7F
+      7F00FF0000007F7F7F00FF0000007F7F7F007F7F7F007F7F7F000000FF007F7F
+      7F007F7F7F00FF0000000000FF007F7F7F0000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF000000000000000000FFFFFF00FFFFFF000000
+      0000C0C0C00000000000C0C0C00000000000C0C0C00000000000C0C0C000C0C0
+      C000C0C0C0000000000080000000800000000000FF000000FF00000000000000
+      00000000FF000000FF00000000000000000000000000FF000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000FF00000000000000000000000000000000000000000000000000
+      000000000000FF000000000000000000000000000000FF000000FF000000FF00
+      0000FF000000FF000000FF000000FF000000FF000000FF000000FF000000FF00
+      0000FF000000FF000000FF000000000000000000000000000000000000000000
+      000000000000C0C0C00000000000C0C0C00000000000C0C0C000C0C0C000C0C0
+      C000C0C0C000C0C0C0008000000080000000000000000000FF000000FF000000
+      FF000000FF0000000000000000000000000000000000FF000000000000000000
+      000000000000000000000000000000000000000000007F7F7F00000000000000
+      000000000000FF00000000000000000000000000000000000000000000000000
+      00000000000000000000FF0000000000000000000000BFBFBF00BFBFBF00FF00
+      0000FF000000FF000000FF000000FF000000FF000000FF000000FF000000FF00
+      0000FF000000BFBFBF00BFBFBF00000000000000000000000000000000000000
+      00000000000000000000C0C0C00000000000C0C0C000C0C0C000C0C0C000C0C0
+      C000C0C0C000C0C0C00080000000800000000000000000000000000000000000
+      00000000000000000000000000000000000000000000FF000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000C0C0C000C0C0C000C0C0C000C0C0C000C0C0
+      C000C0C0C0000000000080000000800000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000FF000000FF00
+      0000000000000000000000000000000000007F7F7F007F7F7F00000000007F7F
+      7F007F7F7F007F7F7F007F7F7F007F7F7F007F7F7F007F7F7F007F7F7F007F7F
+      7F007F7F7F007F7F7F007F7F7F007F7F7F000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000080000000800000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000808080000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000FFFF00000000008080
+      8000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000080000000800000008000000080000000800000008000
+      0000800000008000000080000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000FFFFFF00000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000000000000000000000FFFF000000
+      0000808080000000000000000000000000000000000000000000000000000000
+      0000000000000000000080000000FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF0080000000000000000000000000000000000000000000
+      0000FFFFFF000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000FFFFFF00000000000000
+      000000000000000000000000000000000000000000000000000000000000FFFF
+      FF00000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000FFFF0000FFFF00FFFFFF0000FFFF0000FF
+      FF00000000008080800000000000000000000000000000000000000000000000
+      0000000000000000000080000000FFFFFF000000000000000000000000000000
+      000000000000FFFFFF0080000000000000000000000000000000000000000000
+      000000000000FFFFFF0000000000000000000000000000000000000000000000
+      000000000000FFFFFF00000000000000000000000000FFFFFF00000000000000
+      000000000000000000000000000000000000000000000000000000000000FFFF
+      FF00000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000FFFFFF0000FFFF00000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000080000000FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF0080000000000000000000000000000000000000000000
+      000000000000FFFFFF0000000000000000000000000000000000000000000000
+      0000FFFFFF000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000FFFF00FFFFFF0000FFFF000000
+      00008080800000000000000000000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF0080000000FFFFFF000000000000000000000000000000
+      000000000000FFFFFF0080000000000000000000000000000000000000000000
+      00000000000000000000FFFFFF00000000000000000000000000000000000000
+      0000FFFFFF000000000000000000000000000000000000000000FFFFFF000000
+      00000000000000000000000000000000000000000000FFFFFF00000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000FFFF00FFFFFF0000FF
+      FF000000000080808000000000000000000000000000FFFFFF00000000000000
+      0000000000000000000080000000FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF0080000000000000000000000000000000000000000000
+      0000000000000000000000000000FFFFFF00000000000000000000000000FFFF
+      FF00000000000000000000000000000000000000000000000000FFFFFF000000
+      00000000000000000000000000000000000000000000FFFFFF00000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000FFFFFF0000FFFF00FFFFFF0000FFFF00FFFFFF0000FFFF00FFFF
+      FF0000FFFF0000000000808080000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF0080000000FFFFFF000000000000000000FFFFFF008000
+      0000800000008000000080000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000FFFFFF000000
+      0000000000000000000000000000000000000000000000000000FFFFFF000000
+      00000000000000000000000000000000000000000000FFFFFF00000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000FFFFFF0000FFFF00FFFFFF0000FFFF00000000000000
+      00000000000000000000000000000000000000000000FFFFFF00000000000000
+      0000000000000000000080000000FFFFFF00FFFFFF00FFFFFF00FFFFFF008000
+      0000FFFFFF008000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000000000000000FFFFFF00000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000FFFF00FFFFFF0000FFFF00FFFFFF0000FFFF000000
+      00008080800000000000000000000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF00FFFFFF0080000000FFFFFF00FFFFFF00FFFFFF00FFFFFF008000
+      0000800000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000FFFFFF000000
+      000000000000000000000000000000000000000000000000000000000000FFFF
+      FF000000000000000000000000000000000000000000FFFFFF00000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000FFFF00FFFFFF0000FFFF00FFFFFF0000FF
+      FF000000000080808000000000000000000000000000FFFFFF00000000000000
+      0000FFFFFF000000000080000000800000008000000080000000800000008000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000FFFFFF000000000000000000FFFFFF000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000FFFFFF00FFFFFF00FFFFFF0000FFFF00FFFF
+      FF00FFFFFF0000000000808080000000000000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF0000000000FFFFFF00000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000FFFFFF00000000000000000000000000000000000000
+      0000FFFFFF000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000FFFFFF0000FFFF00FFFFFF00FFFF
+      FF0000FFFF00FFFFFF00000000008080800000000000FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000FFFFFF0000000000000000000000000000000000000000000000
+      000000000000FFFFFF0000000000000000000000000000000000000000000000
+      0000FFFFFF000000000000000000000000000000000000000000FFFFFF000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000000000000000000000000000FFFF
+      FF00000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000FFFFFF00000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000008080000080
+      8000000000000000000000000000000000000000000000000000C0C0C000C0C0
+      C000000000000080800000000000000000000000000000000000C0C0C000C0C0
+      C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C0000000
+      0000C0C0C000000000000000000000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00000000000000000000000000000000000000000000000000008080000080
+      8000008080000080800000808000008080000080800000808000008080000000
+      0000000000000000000000000000000000000000000000000000008080000080
+      8000000000000000000000000000000000000000000000000000C0C0C000C0C0
+      C000000000000080800000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000C0C0C0000000000000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00000000000000000000000000000000000000000000FFFF00000000000080
+      8000008080000080800000808000008080000080800000808000008080000080
+      8000000000000000000000000000000000000000000000000000008080000080
+      8000000000000000000000000000000000000000000000000000C0C0C000C0C0
+      C0000000000000808000000000000000000000000000C0C0C000C0C0C000C0C0
+      C000C0C0C000C0C0C000C0C0C00000FFFF0000FFFF0000FFFF00C0C0C000C0C0
+      C00000000000000000000000000000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF000000000000000000000000000000000000000000FFFFFF0000FFFF000000
+      0000008080000080800000808000008080000080800000808000008080000080
+      8000008080000000000000000000000000000000000000000000008080000080
+      8000000000000000000000000000000000000000000000000000000000000000
+      00000000000000808000000000000000000000000000C0C0C000C0C0C000C0C0
+      C000C0C0C000C0C0C000C0C0C000808080008080800080808000C0C0C000C0C0
+      C00000000000C0C0C0000000000000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00000000000000000000000000000000000000000000FFFF00FFFFFF0000FF
+      FF00000000000080800000808000008080000080800000808000008080000080
+      8000008080000080800000000000000000000000000000000000008080000080
+      8000008080000080800000808000008080000080800000808000008080000080
+      8000008080000080800000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000C0C0C000C0C0C00000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF000000000000000000000000000000000000000000FFFFFF0000FFFF00FFFF
+      FF0000FFFF000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000008080000080
+      8000000000000000000000000000000000000000000000000000000000000000
+      00000080800000808000000000000000000000000000C0C0C000C0C0C000C0C0
+      C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C0000000
+      0000C0C0C00000000000C0C0C00000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00000000000000000000000000000000000000000000FFFF00FFFFFF0000FF
+      FF00FFFFFF0000FFFF00FFFFFF0000FFFF00FFFFFF0000FFFF00000000000000
+      0000000000000000000000000000000000000000000000000000008080000000
+      0000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0
+      C000000000000080800000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000000000000000000000000000C0C0
+      C00000000000C0C0C0000000000000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF000000000000000000000000000000000000000000FFFFFF0000FFFF00FFFF
+      FF0000FFFF00FFFFFF0000FFFF00FFFFFF0000FFFF00FFFFFF00000000000000
+      0000000000000000000000000000000000000000000000000000008080000000
+      0000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0
+      C00000000000008080000000000000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF000000
+      0000C0C0C00000000000C0C0C00000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00000000000000000000000000000000000000000000FFFF00FFFFFF0000FF
+      FF00000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000008080000000
+      0000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0
+      C000000000000080800000000000000000000000000000000000000000000000
+      0000FFFFFF000000000000000000000000000000000000000000FFFFFF000000
+      000000000000000000000000000000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF0000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000008080000000
+      0000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0
+      C000000000000080800000000000000000000000000000000000000000000000
+      0000FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF0000000000000000000000000000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF0000000000FFFFFF000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000008080000000
+      0000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0
+      C000000000000000000000000000000000000000000000000000000000000000
+      000000000000FFFFFF000000000000000000000000000000000000000000FFFF
+      FF0000000000000000000000000000000000000000000000000000000000FFFF
+      FF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF0000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000008080000000
+      0000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0C000C0C0
+      C00000000000C0C0C00000000000000000000000000000000000000000000000
+      000000000000FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFFFF00FFFF
+      FF00FFFFFF000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000424D3E000000000000003E000000
+      2800000040000000400000000100010000000000000200000000000000000000
+      000000000000000000000000FFFFFF0000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      00000000000000000000000000000000FFFFDDDDFFFFFFFFFFC8D5550000000F
+      FFB800000000000FCFBFDFFF0000000FCFBC8FDF0000000FFFBCD4AF0000000F
+      DFBF00000000000FCF7CDB770000000FE6FC8EB70000000FF37FD5A300000004
+      33BC00000000000033BCDBFB0000000087BF9BFD0000F800FFB8DFFF0000FC00
+      FFC80000FFFFFE04FFFFFFFFFFFFFFFFFFFFFFFFFFFFFF1FFFFFFFFFFFFFFF0F
+      FC01FFF907C1FC07FC01E7FF07C1FC03FC01C3F307C1FE030001C3E70101FE07
+      0001E1C70001F0030001F08F0201F0010001F81F0201F8030003FC3F8003F807
+      0007F81FC107FC03000FF09FC107FC0100FFC1C7E38FFE0001FF83E3E38FFE00
+      03FF8FF1E38FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC001C007
+      C007001F80018003C007000F80010001C007000780010001C007000380010001
+      C007000180010000C007000080010000C007001F80018000C007001F8001C000
+      C007001F8001E001C0078FF18001E007C00FFFF98001F007C01FFF758001F003
+      C03FFF8F8001F803FFFFFFFFFFFFFFFF00000000000000000000000000000000
+      000000000000
+    }
+  end
+  object ImageList2: TImageList
+    Left = 392
+    Top = 136
+    Bitmap = {
+      494C01010E001800B00010001000FFFFFFFFFF10FFFFFFFFFFFFFFFF424D3600
+      0000000000003600000028000000400000004000000001002000000000000040
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      0000000000000000000000000000000000000000000000000000000000000000
+      000000000000000000000000000000000000424D3E000000000000003E000000
+      2800000040000000400000000100010000000000000200000000000000000000
+      000000000000000000000000FFFFFF00FFFFFFFF00000000DFFDFFFF00000000
+      CFF9FFFF00000000D7F5FC3F00000000DBEDFE7F00000000DDDDFE7F00000000
+      DEBDFE7F00000000DF7DFE7F00000000DF7DFE7F00000000DEBDFE7F00000000
+      DDDDFE7F00000000DBEDFE7F00000000D7F5E66700000000CFF9E00700000000
+      DFFDFFFF00000000FFFFFFFF00000000FFFFFFFFFFFFFFFFFFFFE007FFFFFFFF
+      8001EFF7FFFFFFFFBFFDEFF7FFFFF0FFBFFDEFF7FFFFEF7FBE0DEFF7FFFFDFBF
+      BFFDEFF7DFFDBFDFB03DC003DFFDBFDFBFFDBFFDC001BFDFBFFDBFFDDFFDBFC0
+      8001BFFDDFFDBFFEBFFDBFFDFFFFDFFEBFFDBFFDFFFFEFFEBFFDBFFDFFFFF000
+      FFFFC003FFFFFFFFFFFFFFFFFFFFFFFFFFF9FFF9FFFFFFFFFFF1FFF18FF1FFFF
+      FFE3FFE39FF9F81FFFC7FFC7AFF5F7EFE08FE08FF00FEFF7DF1FDF1FF7EFDFFB
+      BF9FBF9FF7EFDFFB7BDF7FDFF7EFDFFB7BDF7FDFF7EFDFFB60DF60DFF7EFDFFB
+      7BDF7FDFF7EFDFFB7BDF7FDFF00FEFF7BFBFBFBFAFF5F7EFDF7FDF7F9FF9F81F
+      E0FFE0FF8FF1FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF7FF1FF8FF7F
+      FF9FF3FF0000FE3FFF9FF5FF1FF8FD5FFF3FF6FFBFF7FF7FF73FF701BFEFFF7F
+      F27FF7FBBF1FEF7BF07FF7F71F1FDF7DF00FF7EF1F1F8000F01FF7DF1FEFDF7D
+      F03FF7BFEFF7EF7BF07FF77FF1F8FF7FF0FFF6FFF000FD5FF1FFF5FFF1F8FE3F
+      F3FFF3FFFFFFFF7FF7FFF7FFFFFFFFFF00000000000000000000000000000000
+      000000000000
+    }
+  end
+  object PageSetupDialog: TPageSetupDialogEx
+    BoldFont = False
+    HelpContext = 0
+    Left = 448
+    Top = 192
+  end
+end

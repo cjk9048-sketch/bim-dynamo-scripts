@@ -30,14 +30,21 @@ internal static class EpaDock
     private static PaletteSet? _ps;
     private static Host? _host;
 
-    /// <summary>EPANET 실행 파일 — 묶음의 Contents\Epanet\EPANET2.2\Epanet2w.exe(2027 은 한 칸 위).</summary>
+    /// <summary>
+    /// EPANET 실행 파일 — 묶음의 Contents\Epanet\EPANET2.2\(2027 은 한 칸 위).
+    /// ★[JACK 1204 «EPANET 커스텀 · 무료로 · 실시간 연동»] 커스텀 판(Epanet2w_DH.exe — 원본 2.2 화면을 Lazarus 로 옮기고 캐드 통로를 넣은 것)이 있으면 그것을, 없으면 원본(Epanet2w.exe).
+    /// </summary>
     internal static string ExePath()
     {
         string dir = Path.GetDirectoryName(typeof(EpaDock).Assembly.Location) ?? "";
-        foreach (string p in new[] { Path.Combine(dir, "Epanet", "EPANET2.2", "Epanet2w.exe"), Path.Combine(dir, "..", "Epanet", "EPANET2.2", "Epanet2w.exe") })
-            if (File.Exists(p)) return Path.GetFullPath(p);
+        foreach (string exe in new[] { "Epanet2w_DH.exe", "Epanet2w.exe" })
+            foreach (string p in new[] { Path.Combine(dir, "Epanet", "EPANET2.2", exe), Path.Combine(dir, "..", "Epanet", "EPANET2.2", exe) })
+                if (File.Exists(p)) return Path.GetFullPath(p);
         return Path.Combine(dir, "Epanet", "EPANET2.2", "Epanet2w.exe");
     }
+
+    /// <summary>커스텀 EPANET(캐드 통로 있음)인가.</summary>
+    internal static bool IsCustom(string exe) => Path.GetFileName(exe).Equals("Epanet2w_DH.exe", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>도킹 창을 열고 그 INP 를 EPANET 으로 연다(이미 다른 파일이 열려 있으면 닫고 — 저장 물음은 EPANET 이 묻는다).</summary>
     internal static void Open(string inpPath)
@@ -150,7 +157,8 @@ internal static class EpaDock
             _area.SizeChanged += (_, _) => Track();
             _findT.Tick += (_, _) => Safe("주 창 찾기", FindTick);
             _follow.Tick += (_, _) => Track();
-            _arrange.Tick += (_, _) => { _arrange.Stop(); if (_hw != IntPtr.Zero && _arrangeId != 0) W.PostMessage(_hw, W.WM_COMMAND, (IntPtr)_arrangeId, IntPtr.Zero); };
+            // 도킹 폭이 바뀌면 EPANET 의 창들을 다시 깐다(Window › Arrange) — 커스텀은 통로 ARRANGE · 원본은 메뉴 명령
+            _arrange.Tick += (_, _) => { _arrange.Stop(); if (_hw == IntPtr.Zero) return; if (_dh) Safe("다시 깔기", () => SendLink("ARRANGE")); else if (_arrangeId != 0) W.PostMessage(_hw, W.WM_COMMAND, (IntPtr)_arrangeId, IntPtr.Zero); };
             _poll.Tick += (_, _) => Safe("지켜보기", Poll);
             _wait.Tick += (_, _) => Safe("닫고 다시 켜기", WaitTick);
         }
@@ -178,9 +186,186 @@ internal static class EpaDock
         /// <summary>다음에 EPANET 이 뜨면 Run 을 저절로(연동).</summary>
         internal void AutoRunNext() => _autoRun = true;
 
-        /// <summary>실시간 연동: 저장 물음 없이 닫고(도면이 모양의 주인 · EPANET 에서 고친 값은 Run 때 이미 받음) 새 INP 로 다시 열어 Run.</summary>
+        // ── 커스텀 EPANET 통로(WM_COPYDATA · 계획_EPANET커스텀_실시간연동.md 2절)
+        private const int WM_COPYDATA = 0x004A;
+        private const long DhTag = 0x44480001;
+        private System.Windows.Interop.HwndSource? _link;
+        private bool _dh;
+        private IntPtr _helloHw;
+
+        /// <summary>받는 창(보이지 않는 메시지 전용 창)을 만든다 — 그 핸들을 /dhlink= 로 넘긴다.</summary>
+        private IntPtr LinkHandle()
+        {
+            if (_link == null)
+            {
+                // 메시지 전용 창(HWND_MESSAGE) — 화면 · 작업 표시줄에 안 나옴. 안 되면 보이지 않는 보통 창
+                try { _link = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("DHEpaLink") { Width = 0, Height = 0, WindowStyle = 0, ParentWindow = new IntPtr(-3) }); }
+                catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 메시지 전용 창 안 됨 — " + ex.Message); _link = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("DHEpaLink") { Width = 0, Height = 0, WindowStyle = 0 }); }
+                _link.AddHook(LinkHook);
+            }
+            return _link.Handle;
+        }
+
+        private IntPtr LinkHook(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg != WM_COPYDATA) return IntPtr.Zero;
+            try
+            {
+                var cds = Marshal.PtrToStructure<W.COPYDATASTRUCT>(lParam);
+                if (cds.dwData.ToInt64() != DhTag || cds.cbData <= 0 || cds.lpData == IntPtr.Zero) return IntPtr.Zero;
+                var buf = new byte[cds.cbData];
+                Marshal.Copy(cds.lpData, buf, 0, cds.cbData);
+                string text = Encoding.UTF8.GetString(buf).TrimEnd('\0', '\r', '\n');
+                handled = true;
+                // 받는 일은 짧게 — 처리는 디스패처에 넘긴다(EPANET 이 SendMessageTimeout 으로 기다리고 있다)
+                Dispatcher.BeginInvoke(new Action(() => Safe("통로 " + text.Split(' ')[0], () => OnLink(text))));
+                return new IntPtr(1);
+            }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 통로 받기 — " + ex.Message); return IntPtr.Zero; }
+        }
+
+        /// <summary>EPANET → 캐드 글 처리.</summary>
+        private void OnLink(string text)
+        {
+            int sp = text.IndexOf(' ');
+            string verb = sp < 0 ? text : text[..sp], arg = sp < 0 ? "" : text[(sp + 1)..].Trim();
+            switch (verb)
+            {
+                case "HELLO":
+                    try { _helloHw = new IntPtr(Convert.ToInt64(arg, 16)); } catch { }
+                    PipeLog.Line($"[EPANET 도킹] 통로 HELLO — 주 창 {arg}");
+                    break;
+                case "SEL":
+                {
+                    int s2 = arg.IndexOf(' ');
+                    string kind = s2 < 0 ? arg : arg[..s2], id = s2 < 0 ? "" : arg[(s2 + 1)..].Trim();
+                    if (kind == "NONE" || id.Length == 0) { EpaDockLink.ClearHighlight(); break; }
+                    EpaDockLink.Highlight(kind == "LINK" ? "Pipe" : "Junction", id);
+                    Say($"EPANET 에서 고름 → 도면 강조: {(kind == "LINK" ? "Link" : "Node")} {id}");
+                    break;
+                }
+                case "RUN":
+                {
+                    var parts = arg.Split('|');
+                    if (parts.Length == 2) AcceptRun(parts[0], parts[1]);
+                    break;
+                }
+                case "RUNFAIL":
+                    Say("EPANET 해석 실패 — " + arg);
+                    PipeLog.Line("[EPANET 도킹] 해석 실패 — " + arg);
+                    break;
+                case "CHANGED":
+                    Say("EPANET 에서 고침 — Run 하면 도면에 들어감");
+                    break;
+                case "BYE":
+                    PipeLog.Line("[EPANET 도킹] 통로 BYE");
+                    break;
+            }
+        }
+
+        /// <summary>캐드 → EPANET 글 보내기(1초 안에 답이 없으면 그만 — 캐드가 안 멈춤). 돌려줌 = 받았는가.</summary>
+        internal bool SendLink(string text) => SendLinkR(text) == 1;
+
+        /// <summary>보내기 — 1 받음 · 0 거절 · -1 바쁨(시간 넘김).</summary>
+        private int SendLinkR(string text)
+        {
+            if (!_dh || _hw == IntPtr.Zero || !Alive || _link == null) return 0;
+            byte[] bytes = Encoding.UTF8.GetBytes(text);
+            IntPtr mem = Marshal.AllocHGlobal(bytes.Length);
+            try
+            {
+                Marshal.Copy(bytes, 0, mem, bytes.Length);
+                var cds = new W.COPYDATASTRUCT { dwData = new IntPtr(DhTag), cbData = bytes.Length, lpData = mem };
+                int r = W.SendCopyData(_hw, _link.Handle, ref cds);
+                if (r != 1) PipeLog.Line($"[EPANET 도킹] 통로 보내기 안 됨({(r < 0 ? "바쁨" : "거절")}) — {text.Split(' ')[0]}");
+                return r;
+            }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 통로 보내기 — " + ex.Message); return 0; }
+            finally { Marshal.FreeHGlobal(mem); }
+        }
+
+        private string _retryPath = "";
+        private int _retryN;
+        private DispatcherTimer? _retryT;
+
+        /// <summary>
+        /// EPANET 해석(임시 INP · 결과 파일) 받기 — 보낸 관망 표식이 맞으면 우리 폴더로 떠 두고(시각 이름 · 최근 5번만) 받을 일로 넣는다.
+        /// 원본 EPANET 은 임시 폴더 지켜보기(Poll)가, 커스텀 EPANET 은 RUN 알림이 부른다.
+        /// </summary>
+        private bool AcceptRun(string inpPath, string outPath)
+        {
+            var cur = EpaDockLink.Cur;
+            if (cur == null || !File.Exists(inpPath) || !File.Exists(outPath)) return false;
+            string inpText;
+            using (var src = new FileStream(inpPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var rd = new StreamReader(src, HydroRunner.InpEncoding())) inpText = rd.ReadToEnd();
+            if (EpaDockInp.TokenOf(inpText) != cur.Token)
+            {
+                Say("EPANET 의 해석이 보낸 관망이 아님(EPANET 에서 다른 파일을 열었음?) — 도면에 안 넣음 · [다시 보내기]");
+                return false;
+            }
+            long len = new FileInfo(outPath).Length;
+            string? why = Keep(cur, inpText, outPath);
+            if (why != null) { PipeLog.Line($"[EPANET 도킹] 결과 못 씀 — {Path.GetFileName(outPath)} · {why}"); Say("EPANET 해석을 못 읽음 — " + why); return false; }
+            PipeLog.Line($"[EPANET 도킹] 해석 받음(통로) — {Path.GetFileName(outPath)} {len:N0} B");
+            return true;
+        }
+
+        /// <summary>
+        /// 다 쓴 결과 → 우리 폴더로 떠 둔다(시각 이름 — 받아 가기 전에 다음 Run 이 와도 안 덮임) · 온전한지(끝 표식 · 절점 수) 확인 · 받을 일로 넣음.
+        /// 돌려줌 = null(받음) · 못 받은 까닭.
+        /// </summary>
+        private string? Keep(EpaDockLink.Map cur, string inpText, string outPath)
+        {
+            string stem = Path.Combine(Path.GetDirectoryName(cur.Inp)!, Path.GetFileNameWithoutExtension(cur.Inp) + "_EPANET해석_" + DateTime.Now.ToString("HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture));
+            string outCopy = stem + ".out";
+            using (var src = new FileStream(outPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (var dst = new FileStream(outCopy, FileMode.Create, FileAccess.Write)) src.CopyTo(dst);
+            try
+            {
+                var of = EpaOutFile.Read(outCopy);
+                var d = EpaDockInp.Read(inpText);
+                if (of.Periods == 0 || of.NodeCount != d.NodeIds.Count()) throw new InvalidDataException($"결과의 절점 {of.NodeCount} ≠ INP {d.NodeIds.Count()}");
+            }
+            catch (System.Exception ex)
+            {
+                try { File.Delete(outCopy); } catch { }
+                return ex.Message;
+            }
+            File.WriteAllText(stem + ".inp", inpText, HydroRunner.InpEncoding());
+            // 복사본이 쌓이지 않게 이 INP 의 해석은 최근 5번만 남긴다(재검토 1204)
+            try
+            {
+                string pre = Path.GetFileNameWithoutExtension(cur.Inp) + "_EPANET해석_";
+                foreach (string f in Directory.GetFiles(Path.GetDirectoryName(cur.Inp)!, pre + "*.out").OrderByDescending(File.GetLastWriteTimeUtc).Skip(5)) { try { File.Delete(f); File.Delete(Path.ChangeExtension(f, ".inp")); } catch { } }
+            }
+            catch { }
+            EpaDock.PutRun(new Run(cur.Token, inpText, outCopy));
+            Say("EPANET 해석 받음 — 도면에 반영하는 중…");
+            return null;
+        }
+
+        /// <summary>실시간 연동: 커스텀 EPANET 이면 열린 채로 다시 읽기(RELOAD · 확대 유지) + RUN · 원본이면 저장 물음 없이 닫고 새 INP 로 다시 열어 Run.</summary>
         internal void Reload(string path)
         {
+            _retryT?.Stop();
+            if (_dh && IsAlive)
+            {
+                int r = SendLinkR("RELOAD " + path);
+                if (r == 1) { _retryN = 0; SendLink("RUN"); return; }
+                // 바쁨(해석 · 그리기 중) = 죽이지 않고 1.5초 뒤 다시(다섯 번까지) — 검토 1204
+                if (r < 0 && _retryN < 5)
+                {
+                    _retryN++; _retryPath = path;
+                    _retryT ??= new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+                    _retryT.Tick -= RetryTick; _retryT.Tick += RetryTick;
+                    _retryT.Start();
+                    Say($"EPANET 이 바쁨 — 잠시 뒤 다시 적용({_retryN}/5)");
+                    return;
+                }
+                PipeLog.Line($"[EPANET 도킹] 통로 RELOAD 안 됨({(r < 0 ? "계속 바쁨" : "거절")}) → 다시 열기");
+            }
+            _retryN = 0;
             _autoRun = true;
             if (Alive)
             {
@@ -191,6 +376,8 @@ internal static class EpaDock
             }
             Start(path);
         }
+
+        private void RetryTick(object? s, EventArgs e) { _retryT?.Stop(); Safe("다시 적용", () => Reload(_retryPath)); }
 
         private static Button Btn(string text, string tip, Action run)
         {
@@ -292,14 +479,23 @@ internal static class EpaDock
             Directory.CreateDirectory(_tmp);
             string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DHPipe", "EPANET-도킹설정");
             Directory.CreateDirectory(appData);
-            var psi = new ProcessStartInfo(exe, "\"" + path + "\"") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! };
+            // 커스텀 EPANET = 캐드 통로(받는 창 핸들을 넘김) · 원본 = 지금 방식(창 · 임시 파일 지켜보기)
+            _dh = IsCustom(exe);
+            IntPtr linkHw = IntPtr.Zero;
+            if (_dh)
+            {
+                try { linkHw = LinkHandle(); }
+                catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 받는 창 못 만듦 → 통로 없이 — " + ex.Message); _dh = false; }
+            }
+            string args = "\"" + path + "\"" + (_dh ? " /dhlink=" + linkHw.ToInt64().ToString("X", System.Globalization.CultureInfo.InvariantCulture) : "");
+            var psi = new ProcessStartInfo(exe, args) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! };
             psi.Environment["TMP"] = _tmp; psi.Environment["TEMP"] = _tmp; psi.Environment["APPDATA"] = appData;
             var pr = Process.Start(psi);
             if (pr == null) { Say("EPANET 을 못 띄움"); return; }
             _pr?.Dispose();
             _pr = pr;
             try { Job.Bind(_pr); } catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 작업 묶음 — " + ex.Message); }
-            PipeLog.Line($"[EPANET 도킹] 실행 pid {_pr.Id} · {path} · TEMP {_tmp}");
+            PipeLog.Line($"[EPANET 도킹] 실행 pid {_pr.Id} · {(_dh ? "커스텀(통로)" : "원본")} · {path} · TEMP {_tmp}");
             _tries = 0; _findT.Start();
         }
 
@@ -307,7 +503,7 @@ internal static class EpaDock
         {
             _findT.Stop(); _follow.Stop(); _arrange.Stop(); _poll.Stop();
             _seek?.Stop(); _hide?.Stop();
-            _hw = IntPtr.Zero; _shown = false; _top = false; _closing = false; _hungSaid = false; _sawPrompt = false; _dlg.Clear(); _title = "";
+            _hw = IntPtr.Zero; _helloHw = IntPtr.Zero; _shown = false; _top = false; _closing = false; _hungSaid = false; _sawPrompt = false; _dlg.Clear(); _title = "";
             _outStamp = default; _outSeen = default; _bad.Clear();
             _last = System.Drawing.Rectangle.Empty;
         }
@@ -316,10 +512,11 @@ internal static class EpaDock
         {
             _tries++;
             if (!Alive) { _findT.Stop(); Gone(quiet: false); return; }
-            IntPtr h = W.FindMain(_pr!.Id);
+            // 커스텀(Lazarus) 창은 창 종류 이름이 원본(TMainForm)과 다르다 → HELLO 로 받은 핸들 · 5초 넘게 HELLO 가 없으면 메뉴 있는 가장 큰 창
+            IntPtr h = _dh ? (_helloHw != IntPtr.Zero ? _helloHw : (_tries > 50 ? W.FindMenuWindow(_pr!.Id) : IntPtr.Zero)) : W.FindMain(_pr!.Id);
             if (h == IntPtr.Zero) { if (_tries > 300) { _findT.Stop(); _hint.Text = "EPANET 주 창을 못 찾음"; PipeLog.Line("[EPANET 도킹] 주 창 못 찾음"); } return; }
             // 스타일 바꾸기(SetWindowLong)는 상대 창에 메시지를 보내고 기다린다 → EPANET 이 입력을 받을 수 있을 때만(아니면 다음 번에 — 재검토 1204)
-            try { if (!_pr.WaitForInputIdle(0)) return; } catch { }
+            try { if (!_pr!.WaitForInputIdle(0)) return; } catch { }
             _findT.Stop();
             _hw = h;
             IntPtr menu = W.GetMenu(h);
@@ -327,13 +524,14 @@ internal static class EpaDock
             _findId = W.FindMenuId(menu, "Find...");
             _runId = W.FindMenuId(menu, "Run Analysis");
             // 연동: 다시 연 뒤 Run 을 저절로(결과가 도면까지 돌아오게) — 결과를 받으면 알림 창(Run Status)도 저절로 닫음
-            if (_autoRun && _runId != 0)
+            if (_autoRun && (_dh || _runId != 0))
             {
-                _autoRun = false; _autoClose = true;
+                _autoRun = false; _autoClose = !_dh;      // 커스텀은 통로 RUN 이 알림 창을 안 띄움
                 var go = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
-                go.Tick += (_, _) => { go.Stop(); if (_hw != IntPtr.Zero) W.PostMessage(_hw, W.WM_COMMAND, (IntPtr)_runId, IntPtr.Zero); };
+                go.Tick += (_, _) => { go.Stop(); Safe("자동 Run", () => { if (_hw == IntPtr.Zero) return; if (_dh) SendLink("RUN"); else W.PostMessage(_hw, W.WM_COMMAND, (IntPtr)_runId, IntPtr.Zero); }); };
                 go.Start();
             }
+            if (_dh) Say("EPANET(커스텀) 연결 — 고르기 · 해석 결과가 도면과 바로 이어짐");
             int st = W.GetWindowLong(h, W.GWL_STYLE);
             // 제목줄 · 테두리만 없앤 독립 창(메뉴줄은 남음) — 캐드와 엮지 않는다(엮으면 클릭이 안 감 — 시험 1 ~ 3판)
             W.SetWindowLong(h, W.GWL_STYLE, (st & ~(W.WS_CAPTION | W.WS_THICKFRAME | W.WS_SYSMENU | W.WS_MINIMIZEBOX | W.WS_MAXIMIZEBOX | W.WS_CHILD)) | W.WS_POPUP);
@@ -417,6 +615,7 @@ internal static class EpaDock
         private void Poll()
         {
             if (!Alive || _hw == IntPtr.Zero) return;
+            if (_dh) return;      // 커스텀 EPANET 은 고르기(SEL) · 해석(RUN)을 통로로 알려 준다 — 지켜보면 두 번 받는다
             // ② EPANET 에서 고른 것 = 속성 창 제목(«Junction 11» · «Pipe 110» …) — 속성 창이 열려 있을 때만 바뀐다(Uinput.UpdateEditor)
             foreach (var d in W.Tops(_pr!.Id))
             {
@@ -470,36 +669,14 @@ internal static class EpaDock
                     Say("EPANET 의 해석이 보낸 관망이 아님(EPANET 에서 다른 파일을 열었음?) — 도면에 안 넣음 · [다시 보내기]");
                     return;
                 }
-                // 다 쓴 결과 → 우리 폴더로 떠 둔다(시각 이름 — 받아 가기 전에 다음 Run 이 와도 안 덮임) · 온전한지(끝 표식 · 절점 수) 확인
-                string stem = Path.Combine(Path.GetDirectoryName(cur.Inp)!, Path.GetFileNameWithoutExtension(cur.Inp) + "_EPANET해석_" + DateTime.Now.ToString("HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture));
-                string outCopy = stem + ".out";
-                using (var src = new FileStream(o.F, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
-                using (var dst = new FileStream(outCopy, FileMode.Create, FileAccess.Write)) src.CopyTo(dst);
-                try
-                {
-                    var of = EpaOutFile.Read(outCopy);
-                    var d = EpaDockInp.Read(inpText);
-                    if (of.Periods == 0 || of.NodeCount != d.NodeIds.Count()) throw new InvalidDataException($"결과의 절점 {of.NodeCount} ≠ INP {d.NodeIds.Count()}");
-                }
-                catch (System.Exception ex)
+                string? why = Keep(cur, inpText, o.F);
+                if (why != null)
                 {
                     _bad.Add((o.F, o.T, o.L));
-                    try { File.Delete(outCopy); } catch { }
-                    PipeLog.Line($"[EPANET 도킹] 결과 후보 건너뜀 — {Path.GetFileName(o.F)} · {ex.Message}");
+                    PipeLog.Line($"[EPANET 도킹] 결과 후보 건너뜀 — {Path.GetFileName(o.F)} · {why}");
                     continue;
                 }
-                File.WriteAllText(stem + ".inp", inpText, HydroRunner.InpEncoding());
-                // 복사본이 쌓이지 않게 이 INP 의 해석은 최근 5번만 남긴다(재검토 1204)
-                try
-                {
-                    string pre = Path.GetFileNameWithoutExtension(cur.Inp) + "_EPANET해석_";
-                    var olds = Directory.GetFiles(Path.GetDirectoryName(cur.Inp)!, pre + "*.out").OrderByDescending(File.GetLastWriteTimeUtc).Skip(5);
-                    foreach (string f in olds) { try { File.Delete(f); File.Delete(Path.ChangeExtension(f, ".inp")); } catch { } }
-                }
-                catch { }
                 _outStamp = stamp;
-                EpaDock.PutRun(new Run(cur.Token, inpText, outCopy));
-                Say("EPANET 해석 받음 — 도면에 반영하는 중…");
                 // 연동이 누른 Run 이면 결과 알림 창(Run Status)의 OK 를 저절로
                 if (_autoClose)
                 {
@@ -516,7 +693,15 @@ internal static class EpaDock
         // ── 도면 → EPANET: 찾기 창(Map Finder)
         internal void Find(bool node, string id)
         {
-            if (_hw == IntPtr.Zero || _findId == 0 || !Alive || _closing) return;
+            if (_hw == IntPtr.Zero || !Alive || _closing) return;
+            // 커스텀 EPANET = 찾기 창 없이 바로 고름(되돌려 보내는 SEL 없음 — 되먹임 막기는 EPANET 쪽)
+            if (_dh)
+            {
+                bool ok = SendLink((node ? "SELECT NODE " : "SELECT LINK ") + id);
+                Say(ok ? $"도면에서 고른 것 → EPANET 에서 고름: {(node ? "Node" : "Link")} {id}" : "EPANET 에 고르기를 못 보냄(바쁨)");
+                return;
+            }
+            if (_findId == 0) return;
             _seek?.Stop(); _hide?.Stop();          // 앞 찾기의 차례가 뒤 찾기의 창을 닫지 않게
             W.PostMessage(_hw, W.WM_COMMAND, (IntPtr)_findId, IntPtr.Zero);         // View › Find… — 창을 띄움
             int step = 0;
@@ -643,6 +828,33 @@ internal static class EpaDock
         [DllImport("user32.dll")] private static extern IntPtr GetSubMenu(IntPtr m, int pos);
         [DllImport("user32.dll")] private static extern uint GetMenuItemID(IntPtr m, int pos);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetMenuString(IntPtr m, uint item, StringBuilder s, int n, uint flags);
+
+        // 통로(WM_COPYDATA) — 64비트 캐드 ↔ 32비트 EPANET 사이도 윈도우가 옮겨 준다
+        [StructLayout(LayoutKind.Sequential)] public struct COPYDATASTRUCT { public IntPtr dwData; public int cbData; public IntPtr lpData; }
+        [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW", SetLastError = true)] private static extern IntPtr SendMessageTimeoutCds(IntPtr h, uint m, IntPtr w, ref COPYDATASTRUCT l, uint flags, uint timeout, out IntPtr result);
+        [StructLayout(LayoutKind.Sequential)] private struct RECT { public int L, T, R, B; }
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr h, out RECT r);
+
+        /// <summary>글 보내기 — 상대가 멈췄거나 1초 안에 답이 없으면 그만(캐드가 안 멈춤). 돌려줌 = 1 받음 · 0 거절(모르는 상대) · -1 바쁨(시간 넘김 · 응답 없음).</summary>
+        public static int SendCopyData(IntPtr to, IntPtr from, ref COPYDATASTRUCT cds)
+        {
+            IntPtr ok = SendMessageTimeoutCds(to, 0x004A, from, ref cds, 0x2 /*SMTO_ABORTIFHUNG*/, 1000, out IntPtr res);
+            if (ok == IntPtr.Zero) return Marshal.GetLastWin32Error() is 1460 /*ERROR_TIMEOUT*/ or 0 ? -1 : 0;      // 응답 없음(SMTO_ABORTIFHUNG)은 오류 번호 0
+            return res != IntPtr.Zero ? 1 : 0;
+        }
+
+        /// <summary>그 프로그램의 보이는 창 중 메뉴가 있는 가장 큰 창(커스텀 EPANET 의 주 창 — HELLO 를 못 받았을 때).</summary>
+        public static IntPtr FindMenuWindow(int pid)
+        {
+            IntPtr best = IntPtr.Zero; long area = 0;
+            foreach (var h in Tops(pid))
+            {
+                if (!IsWindowVisible(h) || GetMenu(h) == IntPtr.Zero || !GetWindowRect(h, out var r)) continue;
+                long a = (long)(r.R - r.L) * (r.B - r.T);
+                if (a > area) { area = a; best = h; }
+            }
+            return best;
+        }
 
         public static string Cls(IntPtr h) { if (h == IntPtr.Zero) return ""; var s = new StringBuilder(128); GetClassName(h, s, 128); return s.ToString(); }
         public static string Txt(IntPtr h) { if (h == IntPtr.Zero) return ""; var s = new StringBuilder(256); GetWindowText(h, s, 256); return s.ToString(); }

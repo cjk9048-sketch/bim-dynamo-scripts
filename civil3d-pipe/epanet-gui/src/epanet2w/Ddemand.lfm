@@ -1,0 +1,73 @@
+object DemandsForm: TDemandsForm
+  Left = 211
+  Top = 95
+  HelpContext = 216
+  BorderStyle = bsDialog
+  Caption = 'DemandsForm'
+  ClientHeight = 232
+  ClientWidth = 313
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  Position = poOwnerFormCenter
+  OnCreate = FormCreate
+  OnShow = FormShow
+  DesignTimePPI = 96
+  object Button1: TButton
+    Left = 29
+    Top = 193
+    Width = 75
+    Height = 25
+    Caption = 'OK'
+    TabOrder = 1
+    OnClick = Button1Click
+  end
+  object Button2: TButton
+    Left = 119
+    Top = 193
+    Width = 75
+    Height = 25
+    Cancel = True
+    Caption = 'Cancel'
+    TabOrder = 2
+    OnClick = Button2Click
+  end
+  object Button3: TButton
+    Left = 209
+    Top = 193
+    Width = 75
+    Height = 25
+    Caption = '&Help'
+    TabOrder = 3
+    OnClick = Button3Click
+  end
+  object Panel1: TPanel
+    Left = 0
+    Top = 0
+    Width = 313
+    Height = 177
+    Align = alTop
+    BevelOuter = bvNone
+    BorderStyle = bsSingle
+    TabOrder = 0
+    object StringGrid1: TStringGrid
+      FocusColor = clBlack
+      Left = 0
+      Top = 0
+      Width = 309
+      Height = 173
+      Align = alClient
+      BorderStyle = bsNone
+      ColCount = 4
+      DefaultColWidth = 24
+      RowCount = 11
+      Options = [goFixedVertLine, goFixedHorzLine, goVertLine, goHorzLine, goRangeSelect, goEditing, goTabs]
+      TabOrder = 0
+      OnKeyPress = StringGrid1KeyPress
+      OnSetEditText = StringGrid1SetEditText
+    end
+  end
+end

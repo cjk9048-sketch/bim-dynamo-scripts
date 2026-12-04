@@ -1,0 +1,82 @@
+object FindForm: TFindForm
+  Left = 243
+  Top = 250
+  HelpContext = 191
+  BorderStyle = bsDialog
+  Caption = 'Map Finder'
+  ClientHeight = 151
+  ClientWidth = 235
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  FormStyle = fsStayOnTop
+  KeyPreview = True
+  Position = poDesigned
+  OnClose = FormClose
+  OnCreate = FormCreate
+  OnKeyPress = FormKeyPress
+  OnShow = FormShow
+  DesignTimePPI = 96
+  object RadioGroup1: TRadioGroup
+    Left = 7
+    Top = 7
+    Width = 90
+    Height = 98
+    Caption = 'Find'
+    ItemIndex = 0
+    Items.Strings = (
+      'Node'
+      'Link'
+      'Sources'
+    )
+    TabOrder = 0
+    OnClick = RadioGroup1Click
+  end
+  object GroupBox1: TGroupBox
+    Left = 110
+    Top = 7
+    Width = 115
+    Height = 50
+    Caption = 'ID'
+    TabOrder = 1
+    object Edit1: TEdit
+      Left = 6
+      Top = -1
+      Width = 97
+      Height = 23
+      TabOrder = 0
+      OnChange = Edit1Change
+    end
+  end
+  object Button1: TButton
+    Left = 15
+    Top = 120
+    Width = 75
+    Height = 25
+    Caption = '&Find'
+    Default = True
+    TabOrder = 2
+    OnClick = Button1Click
+  end
+  object GroupBox2: TGroupBox
+    Left = 112
+    Top = 64
+    Width = 113
+    Height = 81
+    Caption = 'Adjacent Links'
+    TabOrder = 3
+    object ListBox1: TListBox
+      Left = 6
+      Top = -1
+      Width = 97
+      Height = 56
+      Color = clBtnFace
+      ItemHeight = 15
+      TabOrder = 0
+      OnClick = ListBox1Click
+    end
+  end
+end

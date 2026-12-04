@@ -1,0 +1,177 @@
+object CalibReportForm: TCalibReportForm
+  Left = 184
+  Top = 175
+  Caption = 'Calibration Report'
+  ClientHeight = 336
+  ClientWidth = 528
+  Color = clBtnFace
+  Font.Charset = DEFAULT_CHARSET
+  Font.Color = clWindowText
+  Font.Height = -12
+  Font.Name = 'Segoe UI'
+  Font.Style = []
+  FormStyle = fsMDIChild
+  Icon.Data = {
+    0000010001001010100000000000280100001600000028000000100000002000
+    00000100040000000000C0000000000000000000000000000000000000000000
+    0000000080000080000000808000800000008000800080800000C0C0C0008080
+    80000000FF0000FF000000FFFF00FF000000FF00FF00FFFF0000FFFFFF000000
+    0000000000000000000000000000000FFFFFFFFFFF00000F000000000F00000F
+    FFFFFFFFFF00000F0000000FFF00000FFFFFFFFFFF00000F000000000F00000F
+    FFFFFFFFFF00000F0000000FFF00000FFFFFFFFFFF00000F000000000F00000F
+    FFFFFFFFFF00000000000000000000000000000000000000000000000000FFFF
+    0000C0010000C0010000C0010000C0010000C0010000C0010000C0010000C001
+    0000C0010000C0010000C0010000C0010000C0010000FFFF0000FFFF0000
+  }
+  KeyPreview = True
+  Position = poDefault
+  Visible = True
+  OnActivate = FormActivate
+  OnClose = FormClose
+  OnCreate = FormCreate
+  OnDestroy = FormDestroy
+  OnKeyDown = FormKeyDown
+  DesignTimePPI = 96
+  object PageControl1: TPageControl
+    Left = 0
+    Top = 0
+    Width = 528
+    Height = 336
+    ActivePage = TabSheet1
+    Align = alClient
+    TabOrder = 0
+    object TabSheet1: TTabSheet
+      Caption = 'Statistics'
+      object Memo1: TMemo
+        Left = 0
+        Top = 0
+        Width = 520
+        Height = 306
+        Align = alClient
+        Font.Charset = ANSI_CHARSET
+        Font.Color = clWindowText
+        Font.Height = -12
+        Font.Name = 'Courier New'
+        Font.Style = []
+        ParentFont = False
+        ReadOnly = True
+        ScrollBars = ssBoth
+        TabOrder = 0
+      end
+    end
+    object TabSheet2: TTabSheet
+      Caption = 'Correlation Plot'
+      object Chart1: TChart
+        Left = 0
+        Top = 0
+        Width = 520
+        Height = 306
+        Align = alClient
+        Margins.Left = 1
+        Margins.Right = 1
+        Margins.Top = 1
+        Margins.Bottom = 1
+        AxisList = <
+          item
+            AxisPen.Visible = True
+            AxisPen.Width = 2
+            Grid.Visible = False
+            Marks.LabelFont.Height = -12
+            Minors = <>
+            Title.Caption = 'Computed'
+            Title.LabelFont.Height = -12
+            Title.LabelFont.Orientation = 900
+            Title.Visible = True
+          end
+          item
+            Alignment = calBottom
+            AxisPen.Visible = True
+            AxisPen.Width = 2
+            Grid.Visible = False
+            Marks.LabelFont.Height = -12
+            Minors = <>
+            Title.Caption = 'Observed'
+            Title.LabelFont.Height = -12
+            Title.Visible = True
+          end>
+        BackColor = clWhite
+        Legend.Visible = True
+        Legend.Alignment = laTopRight
+        Legend.Font.Height = -12
+        MarginsExternal.Left = 16
+        MarginsExternal.Right = 16
+        MarginsExternal.Top = 9
+        MarginsExternal.Bottom = 9
+        Title.Font.Height = -13
+        Title.Font.Style = [fsBold]
+        Title.Text.Strings = (
+          'Correlation Plot'
+          )
+        Title.Visible = True
+        AllowZoom = False
+        AllowPanning = pmNone
+      end
+    end
+    object TabSheet3: TTabSheet
+      Caption = 'Mean Comparisons'
+      object Chart2: TChart
+        Left = 0
+        Top = 0
+        Width = 520
+        Height = 306
+        Align = alClient
+        Margins.Left = 1
+        Margins.Right = 1
+        Margins.Top = 1
+        Margins.Bottom = 1
+        AxisList = <
+          item
+            AxisPen.Visible = True
+            AxisPen.Width = 2
+            Grid.Color = clSilver
+            Grid.Style = psSolid
+            Marks.LabelFont.Height = -12
+            Minors = <>
+            Title.LabelFont.Height = -12
+            Title.LabelFont.Orientation = 900
+            Title.Visible = True
+          end
+          item
+            Alignment = calBottom
+            AxisPen.Visible = True
+            AxisPen.Width = 2
+            Grid.Visible = False
+            Marks.LabelFont.Height = -12
+            Minors = <>
+            Title.Caption = 'Location'
+            Title.LabelFont.Height = -12
+            Title.Visible = True
+          end>
+        BackColor = clWhite
+        Legend.Visible = True
+        Legend.Alignment = laBottomCenter
+        Legend.SymbolWidth = 27
+        MarginsExternal.Left = 16
+        MarginsExternal.Right = 16
+        MarginsExternal.Top = 9
+        MarginsExternal.Bottom = 9
+        Title.Font.Height = -13
+        Title.Font.Style = [fsBold]
+        Title.Text.Strings = (
+          'TChart'
+          )
+        Title.Visible = True
+        AllowZoom = False
+        AllowPanning = pmNone
+        object Series3: TBarSeries
+          BarBrush.Color = 8421631
+          Title = 'Computed'
+        end
+        object Series4: TBarSeries
+          BarBrush.Color = clSkyBlue
+          Title = 'Observed'
+        end
+      end
+    end
+  end
+end
