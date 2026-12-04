@@ -30,6 +30,8 @@ internal static class EpaMode
     private const string PdKey = "EPAPD";
     /// <summary>배수지 · 탱크 기호를 절점 동그라미보다 얼마나 크게.</summary>
     private const double SymK = 2.5;
+    /// <summary>이보다 객체가 많은 관망은 그릴 때 객체 자료(OD)를 적지 않는다(적는 데 걸리는 시간이 그리는 시간만큼 든다).</summary>
+    private const int OdMaxObjects = 5000;
 
     /// <summary>모드를 켜기 전의 점 모양(PDMODE · PDSIZE) — 적어 둔 것이 없으면 null.</summary>
     internal static (int Mode, double Size)? OriginalPd(Database db)
@@ -332,7 +334,12 @@ internal static class EpaMode
             foreach (var rp in s.Raw.Pipes) if (rp.Pts.Count >= 2) { need.Add(rp.Pts[0]); need.Add(rp.Pts[^1]); }
             need.AddRange(s.P.Loose);
             var glNotes = new List<string>();
-            var elev = HydroOps.ElevFunc(db, tr, s.P, need, glNotes);
+            // ★[JACK 1204 «EPANET 은 객체가 많아도 금방 열리는데 우리는 엄청 오래 걸림» · 잰 값(절점 13,746): 서버 지반고 받기 21초 + 넣어 두기 3초]
+            //   INP 에서 온 관망은 절점마다 표고가 이미 있다(넣은 값) → 서버에서 지반고를 받을 까닭이 없다. 절점의 9할 넘게 표고가 있으면 받지 않는다
+            //   (도면의 지표면 · 이미 받아 둔 등고선은 그대로 쓴다).
+            int withElev = s.P.Edits.Nodes.Values.Count(e => e.Elev != null);
+            bool skipFetch = withElev > 0 && withElev >= 0.9 * (need.Count / 2.0 + 1) * 0.5;
+            var elev = HydroOps.ElevFunc(db, tr, s.P, skipFetch ? null : need, glNotes);
             s.Built = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.EffDepth, s.P.Book);
             s.Built.Notes.AddRange(glNotes);
             // 관에 안 붙은 절점(먼저 찍어 둔 것) — 관이 붙으면 같은 자리라 같은 이름을 받는다
@@ -709,10 +716,11 @@ internal static class EpaMode
         // 객체 자료(OD) 표 «EPANET» — 객체마다 지금 값을 적는다(기존 OD 는 그대로)
         var swOd = System.Diagnostics.Stopwatch.StartNew();
         s.OdWritten.Clear(); s.OdTouch.Clear();
-        int odN = EpaOd.Write(db, tr, s);
+        // ★[JACK 1204 · 잰 값(객체 28,541): 그릴 때마다 OD 적기 5 ~ 7초] 큰 관망은 그릴 때 OD 를 적지 않는다(값은 EPANET 속성 창에서 · 고친 객체의 OD 는 그때 적는다)
+        int odN = ids.Count > OdMaxObjects ? 0 : EpaOd.Write(db, tr, s);
         long tOd = swOd.ElapsedMilliseconds;
         tr.Commit();
-        PipeLog.Line($"[EPANET] 객체 자료(OD) {odN}개 적음 — {tOd} ms");
+        PipeLog.Line(ids.Count > OdMaxObjects ? $"[EPANET] 객체 자료(OD) 건너뜀 — 객체 {ids.Count:N0}개(한도 {OdMaxObjects:N0})" : $"[EPANET] 객체 자료(OD) {odN}개 적음 — {tOd} ms");
         PipeLog.Line($"[EPANET] 모형에 그림 — 객체 {ids.Count} · {swDraw.ElapsedMilliseconds} ms");
         if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
     }
