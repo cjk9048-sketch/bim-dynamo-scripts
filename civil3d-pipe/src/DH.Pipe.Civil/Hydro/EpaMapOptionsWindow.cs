@@ -8,7 +8,7 @@ namespace DH.Pipe.Civil;
 /// <summary>
 /// ★[JACK 1203 «옵션에서 노드 크기 줄이고 키우고 노드 값 띄우는 것 — 구현이 하나도 안 되어 있어»]
 /// EPANET 의 Map Options 창(View › Options · 모형 빈 곳의 오른쪽 단추 › Options) — 왼쪽에 쪽 이름, 오른쪽에 그 쪽의 값.
-/// 쪽 차례 · 이름 · 처음 값은 EPANET 과 같다. 바탕색(Background)은 캐드의 화면 색을 따르므로 쪽을 두지 않는다.
+/// 쪽 차례 · 이름 · 처음 값은 EPANET 과 같다. 바탕색(Background)도 EPANET 과 같은 네 가지 — 고른 색이 EPANET 모드 동안 모형 화면의 바탕색(모드를 끄면 쓰던 색으로).
 /// </summary>
 internal sealed class EpaMapOptionsWindow : Window
 {
@@ -24,6 +24,7 @@ internal sealed class EpaMapOptionsWindow : Window
         var w = new EpaMapOptionsWindow(s.P.Map);
         if (EpaStyle.ShowModal(w) != true) return;
         s.SaveDirty = true; s.DrawDirty = true;
+        EpaBackground.Apply(s.P.Map.Background);
     }
 
     private EpaMapOptionsWindow(EpaMapOptions o)
@@ -72,6 +73,20 @@ internal sealed class EpaMapOptionsWindow : Window
         arr.Children.Add(Row("Arrow Style", style));
         arr.Children.Add(Row("Arrow Size", Spin(arrowSize, 1, 9, v => arrowSize = v)));
         _pages["Flow Arrows"] = arr;
+        // Background — EPANET 과 같은 네 가지 색(고른 색이 EPANET 모드 동안 모형 화면의 바탕색)
+        int back = Math.Clamp(o.Background, 0, EpaBackground.Colors.Length - 1);
+        var bg = new StackPanel { Margin = new Thickness(40, 4, 0, 0) };
+        bg.Children.Add(new TextBlock { Text = "Background color:", Foreground = Ink, Margin = new Thickness(0, 0, 0, 8) });
+        for (int i = 0; i < EpaBackground.Colors.Length; i++)
+        {
+            int k = i; var c = EpaBackground.Colors[i];
+            var rb = new RadioButton { GroupName = "epaBackground", IsChecked = k == back, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 16, 0) };
+            rb.Checked += (_, _) => back = k;
+            var sw = new Border { Width = 44, Height = 22, Background = new SolidColorBrush(Color.FromRgb(c.R, c.G, c.B)), BorderBrush = Brushes.Black, BorderThickness = new Thickness(1) };
+            sw.MouseLeftButtonDown += (_, _) => rb.IsChecked = true;
+            bg.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12), Children = { rb, sw } });
+        }
+        _pages["Background"] = bg;
 
         var list = new ListBox { Width = 110, Margin = new Thickness(8, 8, 0, 8) };
         foreach (string k in _pages.Keys) list.Items.Add(k);
@@ -90,6 +105,7 @@ internal sealed class EpaMapOptionsWindow : Window
             _o.NodeSize = nodeSize; _o.LinkSize = linkSize; _o.FontSize = font; _o.ArrowSize = arrowSize;
             _o.NodeIds = nIds; _o.NodeValues = nVals; _o.LinkIds = lIds; _o.LinkValues = lVals; _o.Arrows = arrows;
             _o.ShowLabels = showLabels; _o.SymTanks = symT; _o.SymPumps = symP; _o.SymValves = symV;
+            _o.Background = back;
             DialogResult = true;
         }, isDefault: true));
         buttons.Children.Add(B("Cancel", () => DialogResult = false, isCancel: true));

@@ -34,6 +34,8 @@ internal sealed class EpaMapOptions
     public bool SymTanks { get; set; } = true;
     public bool SymPumps { get; set; } = true;
     public bool SymValves { get; set; } = true;
+    /// <summary>★[JACK 1204 «Map Options › Background 를 복원 · 디폴트는 흰색»] 바탕색 — 0 흰색 · 1 옅은 노랑 · 2 옅은 회색 · 3 검정(EPANET 과 같은 넷).</summary>
+    public int Background { get; set; }
 }
 
 /// <summary>도면에 저장하는 관망해석 자료 한 벌(불러온 관 · 계량기 · 도로 · 공급 점 + 설정).</summary>

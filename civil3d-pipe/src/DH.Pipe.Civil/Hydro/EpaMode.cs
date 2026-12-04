@@ -114,6 +114,7 @@ internal static class EpaMode
         try { using var trL = doc.Database.TransactionManager.StartTransaction(); ShowCadLayers(doc.Database, trL, false); trL.Commit(); } catch { }
         // ★[JACK 1204 «EPANET 모드일 때는 처음에 모형 탭에 아무것도 없어야»] 도면의 원래 것(관망이 아닌 레이어)을 끈다 — 모드를 끄면 다시 켠다
         if (!PipeLog.Headless) EpaHide.Hide(doc.Database);
+        EpaBackground.Apply(s.P.Map.Background);      // ★[JACK 1204] 바탕색 = Map Options › Background(기본 흰색) · 모드를 끄면 쓰던 색으로
         Rebuild(doc, s);
         Draw(doc, s);
         // 화면 없는 Civil(accoreconsole)에는 리본 · 도킹 창 부품이 없다 — 그 함수를 부르기만 해도 프로세스가 죽는다(자가 시험 ⑮에서 확인)
@@ -272,6 +273,7 @@ internal static class EpaMode
         Sweep(doc.Database);
         try { using var trL = doc.Database.TransactionManager.StartTransaction(); ShowCadLayers(doc.Database, trL, true); trL.Commit(); } catch { }
         EpaHide.Show(doc.Database, forget: true);
+        EpaBackground.Restore();
         if (!PipeLog.Headless) try { doc.Editor.Regen(); } catch { }
         if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
         if (!PipeLog.Headless) ShowUi(false);
