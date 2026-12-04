@@ -59,6 +59,8 @@ internal static class EpaMode
         public Dictionary<string, ObjectId> Ent = new();
         /// <summary>마지막으로 «전부 다시 그린» 때의 관망 · 보기 설정의 지문 — 같으면 색만 고친다(<see cref="Recolor"/>).</summary>
         public string DrawSig = "";
+        /// <summary>기호에 가려져 점 객체까지 숨긴 절점의 자리(mm).</summary>
+        public HashSet<(long, long)> HiddenPts = new();
         /// <summary>가압장 · 밸브 기호 객체 → 그 관의 이름표(«L:이름») — 색만 고칠 때 쓴다.</summary>
         public Dictionary<ObjectId, string> SymOf = new();
         public bool SaveDirty, DrawDirty;
@@ -835,7 +837,8 @@ internal static class EpaMode
         long tOd = swOd.ElapsedMilliseconds;
         tr.Commit();
         PipeLog.Line(ids.Count > OdMaxObjects ? $"[EPANET] 객체 자료(OD) 건너뜀 — 객체 {ids.Count:N0}개(한도 {OdMaxObjects:N0})" : $"[EPANET] 객체 자료(OD) {odN}개 적음 — {tOd} ms");
-        try { ResizeFills(s, r); } catch { }      // 처음 그릴 때도 기호에 가려질 절점 동그라미를 숨긴다
+        s.HiddenPts = new();      // 새로 만든 점은 모두 보이는 상태
+        try { ResizeFills(s, r, db); } catch { }      // 처음 그릴 때도 기호에 가려질 절점(동그라미 + 점)을 숨긴다
         PipeLog.Line($"[EPANET] 모형에 그림 — 객체 {ids.Count} · {swDraw.ElapsedMilliseconds} ms");
         if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
     }
@@ -998,7 +1001,7 @@ internal static class EpaMode
     }
 
     /// <summary>절점 채움의 크기를 지금 반지름에 맞춘다.</summary>
-    private static void ResizeFills(State s, double r)
+    private static void ResizeFills(State s, double r, Database? db = null)
     {
         if (s.Fills.Count == 0) return;
         try
@@ -1007,18 +1010,31 @@ internal static class EpaMode
             var none = new IntegerCollection();
             // ★[JACK 1204 «가끔 줌아웃하면 배수지나 가압장 심볼 위로 절점이 올라오는데 모두 고쳐»] 기호는 화면에 맞춘 크기라 멀리서 보면 이웃 절점과 겹친다
             //   → 배수지 · 탱크 · 가압장 · 밸브 기호에 가려질 자리의 절점 동그라미는 그리지 않는다(가까이 보면 다시 나온다). 그리는 차례에 기대지 않는다.
-            var tops = new List<(P2 At, double Reach)>();
-            foreach (var (_, k0, a0) in s.Fills) if (k0 is 'R' or 'K') tops.Add((a0, (2.2 * SymK + 1) * r));
-            foreach (var sc in s.Scaled) if (sc.Item2 is 'B' or 'U' or 'V') tops.Add((sc.Item3, 3.2 * r));
+            // ★[JACK 1204 스샷 «어떨 때는 절점 안이 비어 보이고 어떨 때는 채워져» · ai-e6 가 짚은 원인] 전에는 배수지 둘레를 «원»으로 보고 숨겨서
+            //   납작한 네모 기호의 위아래 바깥 절점까지 숨겼고, 숨겨도 점 객체(동그라미)는 남아 «속 빈 고리»로 보였다.
+            //   → ① 실제 기호 모양(배수지 = 네모 · 탱크 = 그 바깥 네모 · 가압장 / 밸브 = 원)과 겹칠 때만 숨긴다 ② 숨기는 절점은 점 객체도 함께 숨긴다(채워졌거나 아예 없거나).
+            double sq = SymK * r;
+            var tops = new List<(P2 At, double Hx, double Hy, bool Round)>();
+            foreach (var (_, k0, a0) in s.Fills)
+            {
+                if (k0 == 'R') tops.Add((a0, 2.2 * sq + r, 1.3 * sq + r, false));
+                else if (k0 == 'K') tops.Add((a0, 2.3 * sq + r, 2.0 * sq + r, false));
+            }
+            foreach (var sc in s.Scaled) if (sc.Item2 is 'B' or 'U' or 'V') tops.Add((sc.Item3, 3.2 * r, 3.2 * r, true));
+            bool Covered(P2 at)
+            {
+                foreach (var (ta, hx, hy, round) in tops)
+                {
+                    double dx = Math.Abs(at.X - ta.X), dy = Math.Abs(at.Y - ta.Y);
+                    if (round ? dx * dx + dy * dy < hx * hx : dx < hx && dy < hy) return true;
+                }
+                return false;
+            }
+            var hide = new HashSet<(long, long)>();
             foreach (var (e, kind, at) in s.Fills)
             {
                 double rk = s.FillK.TryGetValue(e, out double fk) ? r * fk : r;
-                if (kind is 'D' or 'O')
-                    foreach (var (ta, reach) in tops)
-                    {
-                        double dx = at.X - ta.X, dy = at.Y - ta.Y;
-                        if (dx * dx + dy * dy < reach * reach) { rk = 0; break; }
-                    }
+                if (kind is 'D' or 'O' && tops.Count > 0 && Covered(at)) { rk = 0; hide.Add(((long)Math.Round(at.X * 1000), (long)Math.Round(at.Y * 1000))); }
                 if (kind == 'D' && e.NumberOfVertices == 2) ShapeDisc(e, at, rk);
                 else if (kind == 'O' && e.NumberOfVertices == 2) ShapeRing(e, at, rk);
                 else if (kind == 'R' && e.NumberOfVertices == 2)
@@ -1031,8 +1047,31 @@ internal static class EpaMode
                 else if (kind == 'K' && e.NumberOfVertices == 3) ShapeTank(e, at, SymK * r);
                 tm.UpdateTransient(e, none);
             }
+            if (db != null) SyncHiddenPoints(s, db, hide);
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 절점 채움 크기 — " + ex.Message); }
+    }
+
+    /// <summary>기호에 가려진 절점의 점 객체를 숨기고, 다시 드러난 것은 보인다 — 바뀐 것만 연다.</summary>
+    private static void SyncHiddenPoints(State s, Database db, HashSet<(long, long)> hide)
+    {
+        if (hide.SetEquals(s.HiddenPts)) return;
+        try
+        {
+            bool show = s.P.Map.ShowJunctions;
+            using var tr = db.TransactionManager.StartTransaction();
+            foreach (var (tag, (at, isRes)) in s.NodeAt)
+            {
+                if (isRes) continue;
+                var key = ((long)Math.Round(at.X * 1000), (long)Math.Round(at.Y * 1000));
+                bool was = s.HiddenPts.Contains(key), now = hide.Contains(key);
+                if (was == now || !s.Ent.TryGetValue(tag, out var id) || id.IsNull || id.IsErased) continue;
+                if (tr.GetObject(id, OpenMode.ForWrite, false, true) is Entity e) e.Visible = show && !now;
+            }
+            tr.Commit();
+            s.HiddenPts = hide;
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 가려진 절점 숨기기 — " + ex.Message); }
     }
 
     private static double ViewSize()
@@ -1098,7 +1137,7 @@ internal static class EpaMode
             }
             Declutter(tr, s, r, th);
             tr.Commit();
-            ResizeFills(s, r);
+            ResizeFills(s, r, db);
             s.NodeR = r; s.DrawnView = view;
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 기호 크기 맞추기 — " + ex.Message); s.DrawnView = view; }
