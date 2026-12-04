@@ -34,6 +34,23 @@ public sealed partial class PipeCommands
         try { doc.Editor.Regen(); } catch { }
     });
 
+    /// <summary>
+    /// ★[JACK 1204 «연동하기 상태 시 모형탭에서 만든 관로를 실시간으로 도킹창의 EPANET 으로»] 도면의 바뀜(관망 레이어의 새 선 · 설계 평면선 고침 · 지움)을
+    /// EPANET 에 적용 — 새 선을 관으로 넣고 INP 를 다시 만들어 EPANET 을 다시 열고 Run. 연동하기 상태에서 한가할 때 저절로 부른다.
+    /// (원본 EPANET 에는 바깥에서 관을 넣는 통로가 없어 «다시 열기»로 한다 — 커스텀 EPANET 이 되면 다시 열지 않고 바로)
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPADOCKSYNC", CommandFlags.Modal)]
+    public void EpaDockSync() => Run("EPANET 실시간 적용", doc =>
+    {
+        if (!EpaDockLink.Linked || !ReferenceEquals(EpaDockLink.Doc, doc)) return;
+        int added = EpaDockLink.TakeNewLines(doc);
+        string path = EpaDockLink.Prepare(doc, out string summary);
+        Say($"EPANET 연동 — 도면 바뀜 적용{(added > 0 ? $" · 새 관 {added}개" : "")} · {summary}");
+        if (PipeLog.Headless) return;
+        EpaDock.Reload(path);
+        EpaDock.Status($"연동 — 도면 바뀜 적용{(added > 0 ? $" · 새 관 {added}개" : "")} · Run 자동");
+    });
+
     /// <summary>도면에 그린 수리검토 결과(색 · 글)를 지운다.</summary>
     [CommandMethod("DH_PIPE", "DHEPADOCKCLEAR", CommandFlags.Modal)]
     public void EpaDockClear() => Run("수리검토 결과 지우기", doc =>

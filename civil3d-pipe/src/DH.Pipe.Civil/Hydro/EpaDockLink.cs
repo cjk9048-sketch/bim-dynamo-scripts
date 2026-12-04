@@ -119,6 +119,22 @@ internal static class EpaDockLink
             }
             map.Nodes.Add(nm);
         }
+        // ★[JACK 1204 «연동하기 상태 시 모형탭에서 만든 관로를 실시간으로 EPANET 에»] 지켜볼 것 — 관망에 든 설계 평면선(DWG 원본)의 손잡이 · 그 레이어
+        var srcHandles = new HashSet<string>();
+        var netLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var trH = db.TransactionManager.StartOpenCloseTransaction())
+            foreach (var rp in s.P.Pipes)
+            {
+                if (!rp.Source.StartsWith("DWG:", StringComparison.Ordinal)) continue;
+                string h = rp.Source[4..];
+                srcHandles.Add(h);
+                try
+                {
+                    if (db.TryGetObjectId(new Handle(Convert.ToInt64(h, 16)), out var oid) && !oid.IsErased && trH.GetObject(oid, OpenMode.ForRead) is Entity he) netLayers.Add(he.Layer);
+                }
+                catch { }
+            }
+        _srcHandles = srcHandles; _netLayers = netLayers;
         string inp = EpaDockInp.WithToken(EpaDockInp.WithVertices(net.ToInp(), verts), map.Token);
         string dir = WorkDir(doc);
         Directory.CreateDirectory(dir);
@@ -171,7 +187,96 @@ internal static class EpaDockLink
         LastNote = "";
         _lastSentSel = "";
         EpaDock.TakeRun();      // 앞 보내기 때 받아 둔 해석은 버린다
+        WatchDb(doc.Database);
+        lock (_newIds) _newIds.Clear();
+        _dirty = false;
         if (!PipeLog.Headless) Hook();
+    }
+
+    // ───────────────────────────────────────────────────────── 실시간 연동(연동하기 · 연동 끊기)
+    /// <summary>
+    /// ★[JACK 1204 «모형탭에서 만든 관로를 실시간으로 도킹창의 EPANET 으로 적용 — 무조건은 아니고 연동하기 · 연동 끊기 단추로 연동하기 상태일 때»]
+    /// 켜 두면: 관망에 든 설계 평면선을 고치거나 지우거나, 그 레이어에 새 선 · 폴리선을 그리면 — 명령이 끝나고 1초 뒤 INP 를 다시 만들어 EPANET 을 다시 열고 Run(DHEPADOCKSYNC).
+    /// 새 선은 «관망의 관과 같은 레이어»에 그린 것만 관으로(제 판단 — 설계 도면의 다른 선 · 도로 · 등고선이 섞이지 않게).
+    /// </summary>
+    internal static bool Linked { get; private set; }
+    private static HashSet<string> _srcHandles = new();
+    private static HashSet<string> _netLayers = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly List<ObjectId> _newIds = new();
+    private static Database? _watchDb;
+    private static bool _dirty, _syncAsked;
+    private static DateTime _dirtyAt, _syncAt;
+
+    internal static void SetLinked(bool on)
+    {
+        Linked = on;
+        PipeLog.Line("[EPANET 도킹] 연동 " + (on ? "켬" : "끔"));
+        if (on && Doc != null && !PipeLog.Headless) { _dirty = true; _dirtyAt = DateTime.UtcNow.AddSeconds(-5); }      // 켜는 순간 한 번 맞춤
+    }
+
+    /// <summary>지켜보는 도면에서 생긴 «새 선» 수(시험용).</summary>
+    internal static int PendingNew { get { lock (_newIds) return _newIds.Count; } }
+    internal static bool Dirty => _dirty;
+
+    private static void WatchDb(Database db)
+    {
+        if (ReferenceEquals(_watchDb, db)) return;
+        if (_watchDb != null) { try { _watchDb.ObjectAppended -= OnAppended; _watchDb.ObjectModified -= OnModified; _watchDb.ObjectErased -= OnErased; } catch { } }
+        _watchDb = db;
+        db.ObjectAppended += OnAppended; db.ObjectModified += OnModified; db.ObjectErased += OnErased;
+    }
+
+    private static bool IsLineLike(DBObject o) => o is Line or Autodesk.AutoCAD.DatabaseServices.Polyline or Polyline2d or Polyline3d;
+
+    private static void OnAppended(object? sender, ObjectEventArgs e)
+    {
+        try
+        {
+            if (!Linked || !IsLineLike(e.DBObject) || e.DBObject is not Entity ent) return;
+            if (ent.OwnerId != SymbolUtilityServices.GetBlockModelSpaceId(ent.Database) || !_netLayers.Contains(ent.Layer)) return;
+            lock (_newIds) _newIds.Add(ent.ObjectId);
+            _dirty = true; _dirtyAt = DateTime.UtcNow;
+        }
+        catch { }
+    }
+
+    private static void OnModified(object? sender, ObjectEventArgs e)
+    {
+        try
+        {
+            if (!Linked || e.DBObject.IsErased || !IsLineLike(e.DBObject)) return;
+            if (!_srcHandles.Contains(e.DBObject.Handle.ToString())) return;
+            _dirty = true; _dirtyAt = DateTime.UtcNow;
+        }
+        catch { }
+    }
+
+    private static void OnErased(object? sender, ObjectErasedEventArgs e)
+    {
+        try
+        {
+            if (!Linked || e.DBObject == null || !_srcHandles.Contains(e.DBObject.Handle.ToString())) return;
+            _dirty = true; _dirtyAt = DateTime.UtcNow;
+        }
+        catch { }
+    }
+
+    /// <summary>모아 둔 «새 선»(관망 레이어에 그린 것)을 관으로 넣는다 — DHEPADOCKSYNC 안. 돌려줌 = 넣은 관 수.</summary>
+    internal static int TakeNewLines(Document doc)
+    {
+        List<ObjectId> ids;
+        lock (_newIds) { ids = _newIds.Where(i => !i.IsNull && !i.IsErased).Distinct().ToList(); _newIds.Clear(); }
+        _dirty = false; _syncAsked = false;
+        if (ids.Count == 0) return 0;
+        var db = doc.Database;
+        var p = HydroOps.Load(db);
+        var have = new HashSet<string>(p.Pipes.Select(q => q.Source));
+        var add = HydroOps.FromEntities(db, ids, p.Defaults.PipeDia > 0 ? p.Defaults.PipeDia : 150).Where(r => !have.Contains(r.Source)).ToList();
+        if (add.Count == 0) return 0;
+        p.Pipes.AddRange(add);
+        HydroOps.Save(db, p);
+        PipeLog.Line($"[EPANET 도킹] 연동 — 새 관 {add.Count}개 넣음(관경 = 객체 속성 → 레이어 이름의 숫자 → 기본값)");
+        return add.Count;
     }
 
     /// <summary>연동을 끊는다(도면을 닫을 때).</summary>
@@ -443,6 +548,12 @@ internal static class EpaDockLink
                 if (!_applyAsked || (DateTime.UtcNow - _applyAt).TotalSeconds > 5) { _applyAsked = true; _applyAt = DateTime.UtcNow; doc.SendStringToExecute("DHEPADOCKAPPLY ", true, false, false); }
             }
             else _applyAsked = false;
+            // 실시간 연동: 도면이 바뀌고 1초가 지났으면(명령이 끝나 한가함) EPANET 에 다시 적용 — 보낸 명령이 묻히면 5초 뒤 다시
+            if (Linked && _dirty && (DateTime.UtcNow - _dirtyAt).TotalSeconds > 1 && (!_syncAsked || (DateTime.UtcNow - _syncAt).TotalSeconds > 5))
+            {
+                _syncAsked = true; _syncAt = DateTime.UtcNow;
+                doc.SendStringToExecute("DHEPADOCKSYNC ", true, false, false);
+            }
             // ② EPANET 에서 고른 것이 화면 밖이면 옮긴다(배율은 그대로)
             if (_panTo is { } pts)
             {
@@ -469,7 +580,8 @@ internal static class EpaDockLink
                             if (hit != null) break;
                         }
                     string key = (hitNode ? "N:" : "L:") + hit;
-                    if (hit != null && key != _lastSentSel) { _lastSentSel = key; EpaDock.Find(hitNode, hit); }
+                    if (hit != null && key != _lastSentSel) { _lastSentSel = key; PipeLog.Line($"[EPANET 도킹] 도면에서 고름 → EPANET 찾기 {(hitNode ? "Node" : "Link")} {hit}"); EpaDock.Find(hitNode, hit); }
+                    else if (hit == null && _lastSentSel != "-") { _lastSentSel = "-"; PipeLog.Line($"[EPANET 도킹] 도면에서 고른 것 {r.Value.Count}개가 보낸 관망에 없음(설계 평면선 · 결과 그림이 아님)"); }
                 }
                 else _lastSentSel = "";
             }

@@ -80,6 +80,14 @@ internal static class EpaDock
         _host?.Stop(force: false);
     }
 
+    /// <summary>실시간 연동: EPANET 을 저장 물음 없이 닫고 새 INP 로 다시 연 뒤 Run 을 저절로 누른다(결과 알림 창도 저절로 닫음).</summary>
+    internal static void Reload(string inpPath)
+    {
+        if (PipeLog.Headless) return;
+        if (_ps == null || _host == null) { Open(inpPath); _host?.AutoRunNext(); return; }
+        _host.Reload(inpPath);
+    }
+
     /// <summary>도면에서 고른 것을 EPANET 에서 찾는다(찾기 창).</summary>
     internal static void Find(bool node, string id) => _host?.Find(node, id);
 
@@ -120,6 +128,14 @@ internal static class EpaDock
         {
             var bar = new DockPanel { Background = new SolidColorBrush(Color.FromRgb(0x2B, 0x30, 0x36)), Height = 30, LastChildFill = true };
             var btns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 4, 3) };
+            // ★[JACK 1204 «EPANET 연동하기 · 연동 끊기 단추 — 연동하기 상태 시 모형탭의 관로가 실시간으로»]
+            _linkBtn = Btn("EPANET 연동하기", "켜면 모형 탭에서 관로를 그리거나 · 고치거나 · 지울 때마다 EPANET 에 바로 적용(다시 열고 Run) · 끄면 [다시 보내기] 때만", () =>
+            {
+                EpaDockLink.SetLinked(!EpaDockLink.Linked);
+                ShowLink();
+                Say(EpaDockLink.Linked ? "연동 중 — 모형 탭의 관로 바뀜이 EPANET 에 바로 적용됨(EPANET 에서 고친 값은 Run 해야 남음)" : "연동 끊음 — [다시 보내기] 때만 적용");
+            });
+            btns.Children.Add(_linkBtn);
             btns.Children.Add(Btn("다시 보내기", "도면의 지금 관망으로 INP 를 다시 만들어 EPANET 으로 엶(설계 평면선을 고친 뒤)", () => Send("DHEPADOCK")));
             btns.Children.Add(Btn("결과 지우기", "도면에 그린 수리검토 결과(색 · 글)를 지움", () => Send("DHEPADOCKCLEAR")));
             btns.Children.Add(Btn("EPANET 닫기", "EPANET 을 닫음(저장 물음은 EPANET 이 물음 · 닫는 중에 한 번 더 누르면 강제로)", () => Stop(force: _closing)));
@@ -144,6 +160,36 @@ internal static class EpaDock
         {
             try { a(); }
             catch (System.Exception ex) { PipeLog.Line($"[EPANET 도킹] {what} — {ex.Message}"); Say($"{what} 실패 — {ex.Message}"); }
+        }
+
+        private readonly Button _linkBtn;
+        private bool _autoRun, _autoClose;
+        private uint _runId;
+
+        /// <summary>연동 단추의 글 · 색을 지금 상태로.</summary>
+        internal void ShowLink()
+        {
+            bool on = EpaDockLink.Linked;
+            _linkBtn.Content = on ? "● 연동 중 — 끊기" : "EPANET 연동하기";
+            _linkBtn.Background = on ? new SolidColorBrush(Color.FromRgb(0x2E, 0x9E, 0x5B)) : SystemColors.ControlBrush;
+            _linkBtn.Foreground = on ? Brushes.White : SystemColors.ControlTextBrush;
+        }
+
+        /// <summary>다음에 EPANET 이 뜨면 Run 을 저절로(연동).</summary>
+        internal void AutoRunNext() => _autoRun = true;
+
+        /// <summary>실시간 연동: 저장 물음 없이 닫고(도면이 모양의 주인 · EPANET 에서 고친 값은 Run 때 이미 받음) 새 INP 로 다시 열어 Run.</summary>
+        internal void Reload(string path)
+        {
+            _autoRun = true;
+            if (Alive)
+            {
+                _pending = path;
+                try { _pr!.Kill(); } catch { }
+                _waitN = 0; _wait.Start();
+                return;
+            }
+            Start(path);
         }
 
         private static Button Btn(string text, string tip, Action run)
@@ -279,6 +325,15 @@ internal static class EpaDock
             IntPtr menu = W.GetMenu(h);
             _arrangeId = W.FindMenuId(menu, "Arrange");
             _findId = W.FindMenuId(menu, "Find...");
+            _runId = W.FindMenuId(menu, "Run Analysis");
+            // 연동: 다시 연 뒤 Run 을 저절로(결과가 도면까지 돌아오게) — 결과를 받으면 알림 창(Run Status)도 저절로 닫음
+            if (_autoRun && _runId != 0)
+            {
+                _autoRun = false; _autoClose = true;
+                var go = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+                go.Tick += (_, _) => { go.Stop(); if (_hw != IntPtr.Zero) W.PostMessage(_hw, W.WM_COMMAND, (IntPtr)_runId, IntPtr.Zero); };
+                go.Start();
+            }
             int st = W.GetWindowLong(h, W.GWL_STYLE);
             // 제목줄 · 테두리만 없앤 독립 창(메뉴줄은 남음) — 캐드와 엮지 않는다(엮으면 클릭이 안 감 — 시험 1 ~ 3판)
             W.SetWindowLong(h, W.GWL_STYLE, (st & ~(W.WS_CAPTION | W.WS_THICKFRAME | W.WS_SYSMENU | W.WS_MINIMIZEBOX | W.WS_MAXIMIZEBOX | W.WS_CHILD)) | W.WS_POPUP);
@@ -445,6 +500,14 @@ internal static class EpaDock
                 _outStamp = stamp;
                 EpaDock.PutRun(new Run(cur.Token, inpText, outCopy));
                 Say("EPANET 해석 받음 — 도면에 반영하는 중…");
+                // 연동이 누른 Run 이면 결과 알림 창(Run Status)의 OK 를 저절로
+                if (_autoClose)
+                {
+                    _autoClose = false;
+                    IntPtr sim = W.Tops(_pr!.Id).FirstOrDefault(h => W.Cls(h) == "TSimulationForm" && W.IsWindowVisible(h));
+                    IntPtr ok = sim == IntPtr.Zero ? IntPtr.Zero : W.Kids(sim).FirstOrDefault(h => W.Cls(h) == "TButton" && W.Txt(h).Replace("&", "").Equals("OK", StringComparison.OrdinalIgnoreCase));
+                    if (ok != IntPtr.Zero) W.Click(ok);
+                }
                 PipeLog.Line($"[EPANET 도킹] 해석 받음 — {Path.GetFileName(o.F)} {o.L:N0} B");
                 return;
             }

@@ -1743,6 +1743,48 @@ public sealed class SelfTest
             EpaDockLink.Forget();
         });
 
+        // ★[JACK 1204 «연동하기 상태 시 모형탭에서 만든 관로를 실시간으로 EPANET 에»] 연동 중 관망 레이어에 새 선 → 관으로 받아 다시 보냄(EPANET 다시 열기는 화면에서만)
+        Step("㉛ EPANET 실시간 연동(새 선 → 관)", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            string lay = "DHP시험_평면선";
+            string handle;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                CivilUtil.EnsureLayer(db, tr, lay, 2);
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline { Layer = lay };
+                pl.AddVertexAt(0, new Point2d(7000, 7000), 0, 0, 0); pl.AddVertexAt(1, new Point2d(7100, 7000), 0, 0, 0);
+                ms.AppendEntity(pl); tr.AddNewlyCreatedDBObject(pl, true);
+                handle = pl.Handle.ToString();
+                tr.Commit();
+            }
+            var p = new HydroProject { IncludeRoutes = false };
+            p.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(7000, 7000), Q(7100, 7000) }, DiaMm = 200, Rough = 130, Source = "DWG:" + handle, Label = lay });
+            p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(7000, 7000), Head = 50 });
+            HydroOps.Save(db, p);
+            EpaDockLink.Prepare(doc, out _);
+            int links0 = EpaDockLink.Cur!.Links.Count;
+            EpaDockLink.SetLinked(true);
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var a = new Autodesk.AutoCAD.DatabaseServices.Polyline { Layer = lay };        // 관망 레이어 = 관으로
+                a.AddVertexAt(0, new Point2d(7100, 7000), 0, 0, 0); a.AddVertexAt(1, new Point2d(7100, 7080), 0, 0, 0);
+                var b = new Line(new Point3d(7000, 7200, 0), new Point3d(7100, 7200, 0)) { Layer = "0" };       // 다른 레이어 = 안 받음
+                ms.AppendEntity(a); tr.AddNewlyCreatedDBObject(a, true);
+                ms.AppendEntity(b); tr.AddNewlyCreatedDBObject(b, true);
+                tr.Commit();
+            }
+            int pending = EpaDockLink.PendingNew;
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            int links1 = EpaDockLink.Cur!.Links.Count, pipes = HydroOps.Load(db).Pipes.Count;
+            Check("㉛ 연동 중 관망 레이어에 그린 선만 관으로 받아 다시 보냄", pending == 1 && pipes == 2 && links0 == 1 && links1 == 2 && !EpaDockLink.Dirty,
+                $"모은 새 선 {pending}(관망 레이어 것만) · 저장된 관 {pipes} · 보낸 관 {links0} → {links1}");
+            EpaDockLink.SetLinked(false);
+            EpaDockLink.Forget();
+        });
+
         // ★[JACK 1204 스샷 «자동 분할을 끄나 켜나 선 끝을 기존 관로로 옮겨도 안 끊어져»] 외톨이 관(X: — 공급 점과 안 이어진 선)의 끝점 옮기기
         Step("㉚ 외톨이 관 끝점 옮기기(자동 분할 켬 · 끔)", () =>
         {
