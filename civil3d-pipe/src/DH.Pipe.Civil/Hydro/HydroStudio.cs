@@ -425,9 +425,30 @@ internal sealed class HydroStudio : Window
         AutoRoads();
     }
 
+    /// <summary>
+    /// ★[JACK 1204 «작성기에서 도면에서 불러오기 하면 그때 원래 있었던 객체와 배경 · 원지반 등에서 고를 수 있게 · 골라서 가져왔으면 다시 아무것도 없어야»]
+    /// 도면에서 고르거나 찍는 동안만 원래 것을 보인다(EPANET 모드가 가려 둔 레이어) — Dispose 에서 다시 가린다.
+    /// </summary>
+    private sealed class Reveal : IDisposable
+    {
+        private readonly Document _d; private readonly bool _on;
+        internal Reveal(Document d)
+        {
+            _d = d; _on = EpaMode.Of(d) != null && !PipeLog.Headless;
+            if (!_on) return;
+            try { using (d.LockDocument()) EpaHide.Show(d.Database, forget: false); d.Editor.Regen(); } catch { }
+        }
+        public void Dispose()
+        {
+            if (!_on) return;
+            try { using (_d.LockDocument()) EpaHide.Hide(_d.Database); _d.Editor.Regen(); } catch { }
+        }
+    }
+
     private void PickEntities()
     {
         using (_doc.Editor.StartUserInteraction(this))
+        using (new Reveal(_doc))
         {
             // ★[JACK 1203] Ctrl = 연결된 것 모두 · Alt = 같은 레이어의 선 · 폴리선 모두 · 커서 옆 두 줄 라벨(NetPick)
             var ids = NetPick.Pick(_doc);
@@ -791,6 +812,7 @@ internal sealed class HydroStudio : Window
         double q = Math.Max(0, Num(_demand, 100)) / Cmd;
         int n = 0;
         using (_doc.Editor.StartUserInteraction(this))
+        using (new Reveal(_doc))
             while (true)
             {
                 var r = _doc.Editor.GetPoint(new PromptPointOptions($"\n수요점 자리({q * Cmd:0.##} ㎥/d) <Enter = 끝>: ") { AllowNone = true });
@@ -832,6 +854,7 @@ internal sealed class HydroStudio : Window
     private void PickSource()
     {
         using (_doc.Editor.StartUserInteraction(this))
+        using (new Reveal(_doc))
         {
             var r = _doc.Editor.GetPoint("\n공급 점(배수지 · 수원) 자리: ");
             if (r.Status != PromptStatus.OK) return;
@@ -1113,6 +1136,7 @@ internal sealed class HydroStudio : Window
     {
         int next = (int)DemPoints().Select(m => NetImport.Number(m.Key)).DefaultIfEmpty(0).Max() + 1, n = 0, cut = 0, far = 0;
         using (_doc.Editor.StartUserInteraction(this))
+        using (new Reveal(_doc))
             while (true)
             {
                 var r = _doc.Editor.GetPoint(new PromptPointOptions($"\n수요점 {next}번 자리 <Enter = 끝>: ") { AllowNone = true });

@@ -1656,6 +1656,28 @@ public sealed class SelfTest
             PipeStore.SetText(db, "HYDRO", keep);
         });
 
+        // EPANET 모드: 도면의 원래 레이어를 끄고(관망 레이어는 둠) 다시 켠다 — 원래 꺼져 있던 것은 그대로
+        Step("㉘ EPANET 모드에서 도면의 원래 것 가리기", () =>
+        {
+            ObjectId a, b, c;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForWrite);
+                ObjectId Make(string n, bool off) { if (lt.Has(n)) return lt[n]; var lr = new LayerTableRecord { Name = n, IsOff = off }; var id = lt.Add(lr); tr.AddNewlyCreatedDBObject(lr, true); return id; }
+                a = Make("DHP가림_켜짐", false); b = Make("DHP가림_꺼짐", true); c = Make("DHP-EPA-가림시험", false);
+                tr.Commit();
+            }
+            bool Off(ObjectId id) { using var tr = db.TransactionManager.StartOpenCloseTransaction(); return ((LayerTableRecord)tr.GetObject(id, OpenMode.ForRead)).IsOff; }
+            EpaHide.Hide(db);
+            bool h1 = Off(a) && Off(b) && !Off(c);
+            EpaHide.Show(db, forget: false);
+            bool s1 = !Off(a) && Off(b);
+            EpaHide.Hide(db);
+            EpaHide.Show(db, forget: true);
+            bool s2 = !Off(a) && Off(b) && !Off(c);
+            Check("㉘ 가리면 원래 레이어만 꺼짐 · 다시 보이면 우리가 끈 것만 켜짐(원래 꺼진 것은 그대로)", h1 && s1 && s2, $"가림 {h1} · 잠깐 보임 {s1} · 끝 {s2}");
+        });
+
         Finish(dir);
     }
 

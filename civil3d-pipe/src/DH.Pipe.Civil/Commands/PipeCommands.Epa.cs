@@ -234,6 +234,7 @@ public sealed partial class PipeCommands
     {
         if (Epa(doc) is not { } s) return;
         if (HydroOps.DrawingEpsg(doc.Database) == 0) { Say("도면 좌표계 없음 → 좌표계부터 지정(그 뒤 Backdrop 을 다시)"); EpaMode.Send("DHEPAGL"); return; }
+        EpaHide.KeepLayer(doc.Database, BasemapLayer);      // 모드 안에서 일부러 까는 배경은 가리지 않는다
         Say("위성지도 — 넣을 범위의 두 구석을 찍음");
         doc.SendStringToExecute("DHMAP ", true, false, true);
     });
