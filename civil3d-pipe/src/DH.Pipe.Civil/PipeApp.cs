@@ -28,6 +28,7 @@ public sealed class PipeApp : IExtensionApplication
         {
             PlanDecoWindow.Hook();
             EpaMode.Init();
+            EpaBackground.Leftover();      // 지난번 EPANET 모드의 바탕색이 남았으면 되돌림 · 캐드 닫기 / 도면 바꾸기 때 바탕색을 맞춤
             if (ComponentManager.Ribbon != null) BuildRibbon();
             else AcadApp.Idle += OnIdleBuild;
             AcadApp.SystemVariableChanged += OnSysVar;
