@@ -152,21 +152,22 @@ internal sealed class HydroNetView : FrameworkElement
         foreach (var d in Dots) dc.DrawEllipse(new SolidColorBrush(d.C), null, T(d.At), d.R * dotK, d.R * dotK);
         if (Reservoirs.Count > 0)
         {
-            // EPANET 의 Reservoir 기호: 위가 넓은 물통(위 띠 + 아래 몸통)
-            var fill = new SolidColorBrush(Color.FromRgb(0x3D, 0x8B, 0xFF)); var edge = new Pen(Brushes.White, 1.2);
+            // ★[JACK 1204 «탱크 모양으로 찍혔어 — 레저버로»] EPANET 의 Reservoir 기호 = 위가 트인 네모 통(ㄷ 을 세운 꼴)에 물이 찬 모양.
+            //   (위가 넓고 아래가 좁은 것은 Tank 기호다)
+            var water = new SolidColorBrush(Color.FromRgb(0x3D, 0x8B, 0xFF)); var wall = new Pen(Brushes.White, 2) { LineJoin = PenLineJoin.Miter };
+            const double rs = 9;
             foreach (var at in Reservoirs)
             {
                 var c = T(at);
+                dc.DrawRectangle(water, null, new Rect(c.X - rs, c.Y - rs / 2, rs * 2, rs * 1.5));
                 var g = new StreamGeometry();
                 using (var k = g.Open())
                 {
-                    k.BeginFigure(new Point(c.X - 11, c.Y - 9), true, true);
-                    k.LineTo(new Point(c.X + 11, c.Y - 9), true, false); k.LineTo(new Point(c.X + 11, c.Y - 4), true, false); k.LineTo(new Point(c.X + 7, c.Y - 4), true, false);
-                    k.LineTo(new Point(c.X + 7, c.Y + 8), true, false); k.LineTo(new Point(c.X - 7, c.Y + 8), true, false); k.LineTo(new Point(c.X - 7, c.Y - 4), true, false);
-                    k.LineTo(new Point(c.X - 11, c.Y - 4), true, false);
+                    k.BeginFigure(new Point(c.X - rs, c.Y - rs), false, false);
+                    k.LineTo(new Point(c.X - rs, c.Y + rs), true, false); k.LineTo(new Point(c.X + rs, c.Y + rs), true, false); k.LineTo(new Point(c.X + rs, c.Y - rs), true, false);
                 }
                 g.Freeze();
-                dc.DrawGeometry(fill, edge, g);
+                dc.DrawGeometry(null, wall, g);
             }
         }
         if (Labels.Count > 0)
