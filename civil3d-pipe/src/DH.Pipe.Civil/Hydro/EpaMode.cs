@@ -1258,7 +1258,7 @@ internal static class EpaMode
                 var tab = ribbon.FindTab(TabId);
                 if (on && tab == null) { tab = BuildTab(); ribbon.Tabs.Add(tab); }
                 if (!on && tab != null) ribbon.Tabs.Remove(tab);
-                if (on && tab != null) tab.IsActive = true;
+                if (on && tab != null) { tab.IsActive = true; SyncJoinButton(); }
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 리본 — " + ex.Message); }
@@ -1317,7 +1317,7 @@ internal static class EpaMode
         {
             bool dark = true;
             try { dark = Convert.ToInt32(AcadApp.GetSystemVariable("COLORTHEME")) == 0; } catch { }
-            return EpaIcons.Get(name, dark, 1.8);      // JACK 1203: 1.5 배에서 다시 20 % 더
+            return EpaIcons.Get(name, dark, 1.62);     // JACK 1203: 1.5 배에서 다시 20 % 더(1.8) → JACK 1204 «전체적으로 10 % 만 줄여»
         }
         catch { return null; }
     }
@@ -1336,7 +1336,7 @@ internal static class EpaMode
         {
             // ★[JACK 1203 «아래 EPANET 단추들은 지금보다 50 %씩 더 키워»] 그림을 1.5 배(24 픽셀)로 · 단추 폭도 그만큼
             Text = name, ShowText = false, ShowImage = true, LargeImage = Icon(icon), Image = Icon(icon),
-            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical, MinWidth = 44,
+            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical, MinWidth = 40,
             ToolTip = new RibbonToolTip { Title = name, Content = tip, IsHelpEnabled = false },
             CommandHandler = run, CommandParameter = name,
         };
@@ -1350,7 +1350,7 @@ internal static class EpaMode
         var list = items.Select(q => (q.Text, q.Run == null ? (Action?)null : () => q.Run.Execute(q.Text))).ToList();
         return new RibbonButton
         {
-            Text = title, ShowText = true, ShowImage = false, Size = RibbonItemSize.Standard, MinWidth = 64,      // ★[JACK 1203 «File 부분 단추가 너무 딱딱 붙어 — 여유 있게»]
+            Text = title, ShowText = true, ShowImage = false, Size = RibbonItemSize.Standard, MinWidth = 58,      // ★[JACK 1203 «File 부분 단추가 너무 딱딱 붙어 — 여유 있게»]
             CommandHandler = new Pop(list), CommandParameter = title,
         };
     }
@@ -1380,11 +1380,51 @@ internal static class EpaMode
             var ribbon = ComponentManager.Ribbon;
             if (ribbon == null || _spacer == null) return;
             // 단추 묶음의 너비(어림): 그림 단추 26개 · 구분선 · 글 단추 3개 · 칸 테두리
-            const double content = 26 * 52 + 6 * 10 + 4 * 76 + 3 * 14;
+            const double content = 26 * 47 + 6 * 10 + 4 * 76 + 3 * 14;
             double w = Math.Max(0, (ribbon.ActualWidth - content) / 2 - 12);
             if (Math.Abs(_spacer.Width - w) > 4) { _spacer.Width = w; _spacer.MinWidth = w; }
         }
         catch { }
+    }
+
+    // ★[JACK 1204 «리본에 옵션 단추 — 클릭 시는 자동 분할(노드 합성) · 체크 해제는 캐드처럼 자유롭게»] 켜고 끄는 단추(도면마다 HydroProject.AutoJoin)
+    private static RibbonToggleButton? _joinBtn;
+
+    private static RibbonToggleButton JoinButton()
+    {
+        _joinBtn = new RibbonToggleButton
+        {
+            Text = "자동\n분할", ShowText = true, ShowImage = true, LargeImage = PipeIcons.Glyph("branch", 32), Image = PipeIcons.Glyph("branch", 16),
+            Size = RibbonItemSize.Large, Orientation = System.Windows.Controls.Orientation.Vertical, IsChecked = Current?.P.AutoJoin ?? true,
+            ToolTip = new RibbonToolTip
+            {
+                Title = "자동 분할(절점 합치기)", IsHelpEnabled = false,
+                Content = "켬: 캐드로 그린 선 · 옮긴 끝점이 절점이나 관에 닿으면 그 절점에 붙고, 관 위면 그 관을 끊어 분기 · 절점을 만듦\n끔: 캐드처럼 자유롭게 — 붙이지 않음(정확히 겹친 끝점만 하나로)",
+            },
+            CommandHandler = new JoinCmd(),
+        };
+        return _joinBtn;
+    }
+
+    /// <summary>지금 도면의 «자동 분할»을 단추에 보인다(모드에 들어갈 때 · 도면을 바꿀 때).</summary>
+    private static void SyncJoinButton()
+    {
+        try { if (_joinBtn != null && Current is { } s && _joinBtn.IsChecked != s.P.AutoJoin) _joinBtn.IsChecked = s.P.AutoJoin; } catch { }
+    }
+
+    private sealed class JoinCmd : ICommand
+    {
+        public event EventHandler? CanExecuteChanged { add { } remove { } }
+        public bool CanExecute(object? parameter) => true;
+        public void Execute(object? parameter)
+        {
+            var s = Current;
+            if (s == null) return;
+            s.P.AutoJoin = !s.P.AutoJoin;
+            s.SaveDirty = true;
+            if (_joinBtn != null) _joinBtn.IsChecked = s.P.AutoJoin;
+            try { AcadApp.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\n[EPANET] 자동 분할 " + (s.P.AutoJoin ? "켬 — 닿은 절점 · 관에 붙임" : "끔 — 캐드처럼 자유롭게") + "\n"); } catch { }
+        }
     }
 
     private static RibbonTab BuildTab()
@@ -1404,7 +1444,8 @@ internal static class EpaMode
         var rows = new RibbonRowPanel();
         Cmd C(string cmd, Dictionary<string, string>? args = null) => new(cmd, args);
         // ★[JACK 1203 스샷 «아이콘이 위로 치우쳐 있는데 세로 중심»] 두 줄(메뉴 + 아이콘)이 칸의 위쪽에 붙어 아래가 비었다 → 맨 위에 얇은 빈 줄을 둬 가운데로 내린다
-        rows.Items.Add(new RibbonLabel { Text = " ", Height = 12, MinHeight = 12 });
+        //   ★[JACK 1204 스샷 «여전히 위로 치우쳐 — 중심으로»] 잰 것(스샷): 묶음의 가운데가 칸의 가운데보다 약 10 px 위 → 빈 줄을 12 → 24 로(10 % 줄인 몫 포함)
+        rows.Items.Add(new RibbonLabel { Text = " ", Height = 24, MinHeight = 24 });
         rows.Items.Add(new RibbonRowBreak());
         rows.Items.Add(Menu("File",
             ("New", C("DHEPANEW")),
@@ -1516,6 +1557,7 @@ internal static class EpaMode
             Btn("평면도로\n관로 보내기", "고른 것 가운데 관로만 평면도(보통의 캐드 객체 · 3D 선)로 보냄 — 모드를 끄면 보임. 관의 객체 자료(OD) «EPANET»에 넣은 값 · 해석 결과 · 양 끝 절점의 표고 · 수두 · 압력(동수경사선용)", "toplan", "DHEPATOCAD"),
             Btn("좌표계", "좌표계 — ① 도면 좌표계(기준) ② 불러온 자료의 좌표계. 절점 GL 이 엉뚱하거나 위성지도와 안 맞을 때 여기서", "coord", "DHEPAGL"),
             Btn("INP 생성", "지금 관망을 EPANET 입력 파일(.inp)로 내보냄 — EPANET 에서 그대로 열림", "inp", "DHEPAINP"),
+            JoinButton(),
             Btn("EPANET\n모드 끄기", "탭 · 브라우저 · 모형의 관망 객체를 모두 없앰(자료는 도면에 남음)", "off", "DHEPANET"));
         if (!_sizeHooked)
         {

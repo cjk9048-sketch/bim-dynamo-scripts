@@ -116,11 +116,11 @@ internal static class EpaUndo
                 var p = JsonSerializer.Deserialize<HydroProject>(Unzip(target), Opt);
                 if (p == null) { Say(doc, "기록을 못 읽음"); return; }
                 // 보기는 지금 것 그대로(되돌리기는 관망 자료만)
-                p.NodeView = s.P.NodeView; p.LinkView = s.P.LinkView; p.Legends = s.P.Legends; p.Map = s.P.Map; p.Prefs = s.P.Prefs;
+                p.NodeView = s.P.NodeView; p.LinkView = s.P.LinkView; p.Legends = s.P.Legends; p.Map = s.P.Map; p.Prefs = s.P.Prefs; p.AutoJoin = s.P.AutoJoin;
                 s.P = p;
                 s.Res = null; s.Status = "";
                 s.Moved.Clear(); s.Reverted = false; s.Erased.Clear(); s.NewEnts.Clear(); s.LinkTouched.Clear();
-                b.Restoring = true;
+                b.Restoring = true;      // 저장하면서 되돌린 관 모양이 설계 평면선에도 간다(HydroOps.Save → DesignLink · 지웠던 평면선은 되살림)
                 try { HydroOps.Save(db, p); } finally { b.Restoring = false; }
                 b.LastCmd = -2;
                 EpaMode.Rebuild(doc, s);
@@ -198,14 +198,14 @@ internal static class EpaUndo
     /// <summary>보기용 항목을 뺀 자료의 지문 — 보기만 바뀐 저장을 가려낸다.</summary>
     private static string DataSig(HydroProject p)
     {
-        var (nv, lv, lg, map, pf, cs) = (p.NodeView, p.LinkView, p.Legends, p.Map, p.Prefs, p.CsAsked);
+        var (nv, lv, lg, map, pf, cs, aj) = (p.NodeView, p.LinkView, p.Legends, p.Map, p.Prefs, p.CsAsked, p.AutoJoin);
         try
         {
-            p.NodeView = ""; p.LinkView = ""; p.Legends = new(); p.Map = new(); p.Prefs = new(); p.CsAsked = false;
+            p.NodeView = ""; p.LinkView = ""; p.Legends = new(); p.Map = new(); p.Prefs = new(); p.CsAsked = false; p.AutoJoin = true;
             var bytes = JsonSerializer.SerializeToUtf8Bytes(p, Opt);
             return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
         }
-        finally { p.NodeView = nv; p.LinkView = lv; p.Legends = lg; p.Map = map; p.Prefs = pf; p.CsAsked = cs; }
+        finally { p.NodeView = nv; p.LinkView = lv; p.Legends = lg; p.Map = map; p.Prefs = pf; p.CsAsked = cs; p.AutoJoin = aj; }
     }
 
     private static byte[] Zip(string json)

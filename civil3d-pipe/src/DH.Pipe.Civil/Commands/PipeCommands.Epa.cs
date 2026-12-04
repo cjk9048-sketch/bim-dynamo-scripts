@@ -37,18 +37,61 @@ public sealed partial class PipeCommands
     [CommandMethod("DH_PIPE", "DHEPADESIGN", CommandFlags.Modal)]
     public void EpaDesign() => Run("관망해석", doc => EpaEnter(doc, false));
 
-    /// <summary>꺼져 있으면 켜고 · 같은 쪽으로 켜져 있으면 끄고 · 다른 쪽으로 켜져 있으면 켠 채 쪽만 바꾼다.</summary>
+    /// <summary>
+    /// 꺼져 있으면 켜고 · 켜져 있으면 끈다.
+    /// ★[JACK 1204 «홈의 EPANET 과 관로설계의 신설관 수리검토는 엄밀히 말하면 다른 프로젝트» · «홈 EPANET = 켜면 늘 빈 관망» · «부지 · 관로 애드인 레이어에 영향을 주면 안 돼»]
+    ///   홈 [EPANET] = 새 도면(새 페이지)을 열어 그 도면에서 EPANET 모드(빈 관망 · 설계 도면의 자료 · 레이어 · 평면선은 그대로). 그 도면 안에서 다시 누르면 끄고 켠다.
+    ///   관로설계 쪽(DHEPADESIGN — 작성기의 [INP 생성]이 부름) = 이 도면에서(설계 평면선과 상시 연동 — DesignLink).
+    /// </summary>
     private static void EpaEnter(Autodesk.AutoCAD.ApplicationServices.Document doc, bool standalone)
     {
-        bool on = EpaMode.Of(doc) != null, same = EpaMode.Standalone == standalone;
-        EpaMode.Standalone = standalone;
-        string name = standalone ? "EPANET" : "관망해석";
-        if (on && same) { EpaMode.Off(doc); Say(name + " 끔"); PipeApp.UpdateStages(true); return; }
-        if (!on) { if (!PipeLog.Headless) PipeApp.CloseDesignDocks(); EpaMode.On(doc); }
+        if (standalone && !HydroOps.IsHome(doc.Database) && !PipeLog.Headless) { OpenHome(); return; }
+        bool on = EpaMode.Of(doc) != null;
+        EpaMode.Standalone = standalone || HydroOps.IsHome(doc.Database);
+        string name = EpaMode.Standalone ? "EPANET" : "신설관 수리검토";
+        if (on) { EpaMode.Off(doc); Say(name + " 끔"); PipeApp.UpdateStages(true); return; }
+        if (!PipeLog.Headless) PipeApp.CloseDesignDocks();
+        EpaMode.On(doc);
         PipeApp.UpdateStages(true);
         var s = EpaMode.Of(doc)!;
-        Say($"{name} 켬 — 절점 {s.Built?.Net.Nodes.Count ?? 0} · 관 {s.Built?.Net.Pipes.Count ?? 0}" + (standalone ? "" : " · 기존 관 SHP · 계량기 가져오기는 홈의 [EPANET] 에서"));
+        Say($"{name} 켬 — 절점 {s.Built?.Net.Nodes.Count ?? 0} · 관 {s.Built?.Net.Pipes.Count ?? 0}" + (EpaMode.Standalone ? "" : " · 관로를 고치면 설계 평면선에 바로 반영"));
     }
+
+    /// <summary>홈 EPANET — 새 도면을 열고(QNEW 서식 · 없으면 acadiso) 그 도면에서 EPANET 모드를 켠다(명령 밖에서 — 도면을 바꿔야 하므로).</summary>
+    private static void OpenHome()
+    {
+        var dm = AcadApp.DocumentManager;
+        try
+        {
+            dm.ExecuteInApplicationContext(_ =>
+            {
+                try
+                {
+                    string tpl = "";
+                    try { dynamic pref = AcadApp.Preferences; tpl = Convert.ToString(pref.Files.QNewTemplateFile) ?? ""; } catch { }
+                    Autodesk.AutoCAD.ApplicationServices.Document nd;
+                    try { nd = Autodesk.AutoCAD.ApplicationServices.DocumentCollectionExtension.Add(dm, tpl.Length > 0 ? tpl : "acadiso.dwt"); }
+                    catch { nd = Autodesk.AutoCAD.ApplicationServices.DocumentCollectionExtension.Add(dm, "acad.dwt"); }
+                    dm.MdiActiveDocument = nd;
+                    nd.SendStringToExecute("\u0003\u0003DHEPAHOMEON ", true, false, true);
+                }
+                catch (System.Exception ex) { PipeLog.Line("[EPANET] 새 도면 열기 — " + ex.Message); }
+            }, null);
+            Say("EPANET — 새 도면(빈 관망)에서 엶 · 설계 도면은 그대로");
+        }
+        catch (System.Exception ex) { Say("새 도면을 못 엶 — " + ex.Message); }
+    }
+
+    /// <summary>홈 EPANET 의 새 도면에서 — 이 도면을 홈 EPANET 도면으로 적고 모드를 켠다(OpenHome 이 보냄).</summary>
+    [CommandMethod("DH_PIPE", "DHEPAHOMEON", CommandFlags.Modal)]
+    public void EpaHomeOn() => Run("EPANET", doc =>
+    {
+        HydroOps.MarkHome(doc.Database);
+        EpaMode.Standalone = true;
+        if (EpaMode.Of(doc) == null) { EpaMode.On(doc); }
+        PipeApp.UpdateStages(true);
+        Say("EPANET 켬 — 새 도면 · 빈 관망(설계 도면과 따로인 프로젝트)");
+    });
 
     private static EpaMode.State? Epa(Autodesk.AutoCAD.ApplicationServices.Document doc)
     {
@@ -59,7 +102,7 @@ public sealed partial class PipeCommands
 
     private static void EpaAgain(Autodesk.AutoCAD.ApplicationServices.Document doc, EpaMode.State s)
     {
-        HydroOps.Save(doc.Database, s.P);
+        HydroOps.Save(doc.Database, s.P);      // 저장하면서 관 모양을 설계 평면선에도(DesignLink — HydroOps.Save 안)
         s.SaveDirty = false;
         EpaMode.Rebuild(doc, s);
         EpaMode.Draw(doc, s);
@@ -364,6 +407,31 @@ public sealed partial class PipeCommands
         return true;
     }
 
+    /// <summary>그 자리의 절점 이름표(«N:…») — 없으면 null.</summary>
+    private static string? NodeTagAt(EpaMode.State s, P2 at, double tol)
+    {
+        string? best = null; double bd = tol;
+        foreach (var (tag, v) in s.NodeAt) { double d = RawPipe.DistPublic(v.At, at); if (d <= bd) { bd = d; best = tag; } }
+        return best;
+    }
+
+    /// <summary>화면 n 점(px)의 도면 길이(모르면 0).</summary>
+    private static double PxToDwg(double px)
+    {
+        // 화면 없는 Civil(accoreconsole)은 SCREENSIZE 가 아주 작아 «2 px»가 100 m 를 넘었다(자가 시험 ⑲ — 옮긴 절점이 104 m 떨어진 절점에 붙음) → 화면이 없거나 화면 크기가 이상하면 0
+        if (PipeLog.Headless) return 0;
+        try
+        {
+            double view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE"));
+            var sz = (Autodesk.AutoCAD.Geometry.Point2d)AcadApp.GetSystemVariable("SCREENSIZE");
+            return sz.Y >= 200 && view > 0 ? view / sz.Y * px : 0;
+        }
+        catch { return 0; }
+    }
+
+    /// <summary>«닿음»의 거리 — 오차범위와 화면 2 px 가운데 큰 것(객체 스냅으로 찍은 끝점은 0 이므로 늘 닿음 · 떨어져 그린 선은 안 닿음).</summary>
+    private static double JoinReach(EpaMode.State s) => Math.Max(s.P.Options.Tol, PxToDwg(2));
+
     /// <summary>찍은 점을 절점 → 저장된 관(그 자리에서 나눔) → 빈 자리 차례로 붙인다.</summary>
     private static P2 EpaAttach(EpaMode.State s, RawNet stored, P2 at, double r)
     {
@@ -454,7 +522,7 @@ public sealed partial class PipeCommands
             // ★[JACK 1204 «밸브 · 가압장을 관로 위에 설치 시 노드가 안 생겨»] 10 cm 로 붙인 두 절점이 기호(반길이 2.6r · 가림 3.2r)에 가려 숨겨졌다
             //   → 넣는 순간의 화면에서 기호 바깥에 두 절점이 보이게 벌린다(절점 반지름 r 의 8배 · 관 길이의 1/3 까지). 수리 길이는 그대로 나눠 가진다.
             double rNode = 0;
-            try { rNode = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")) * 0.0042 * Math.Clamp(s.P.Map.NodeSize, 1, 9) / 3.0; } catch { }
+            if (!PipeLog.Headless) try { rNode = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")) * 0.0042 * Math.Clamp(s.P.Map.NodeSize, 1, 9) / 3.0; } catch { }      // 화면 없는 Civil = 예전 벌림(0.1 m)
             string what = kind == "V" ? "Valve" : "Pump";
             while (Pick(what + " 자리(관 위) <Enter = 끝>: ") is P2 at)
             {
@@ -659,9 +727,10 @@ public sealed partial class PipeCommands
         var todo = s.NewEnts.Distinct().ToList();
         s.NewEnts.Clear();
         if (todo.Count == 0) return;
-        double r = 0.5;
-        try { r = Math.Max(0.2, Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")) * 0.006); } catch { }
-        double tol = Math.Max(s.P.Options.Tol, 0.05);
+        // ★[JACK 1204 «offset 을 5 m 하면 노드가 근처 아무 데나 붙어 버려»] 전에는 화면 높이의 0.6 %(멀리 보면 수 m) 안의 절점 · 관에 붙였다
+        //   → 자동 분할 켬: 끝점 · 꺾인 점이 절점 · 관에 «닿을» 때만(오차범위 또는 화면 2 px — 객체 스냅으로 찍은 것) · 끔: 붙이지 않음(캐드처럼 자유롭게)
+        bool auto = s.P.AutoJoin;
+        double r = JoinReach(s), tol = r;
         var stored = s.P.ToRaw();
         int made = 0;
         using (var tr = db.TransactionManager.StartTransaction())
@@ -690,11 +759,14 @@ public sealed partial class PipeCommands
                 // 겹친 점은 하나로
                 for (int k = pts.Count - 1; k > 0; k--) if (RawPipe.DistPublic(pts[k], pts[k - 1]) < 1e-6) pts.RemoveAt(k);
                 if (pts.Count < 2) continue;
-                pts[0] = EpaAttach(s, stored, pts[0], r);
-                pts[^1] = EpaAttach(s, stored, pts[^1], r);
-                // 가운데 꺾인 점이 기존 관 · 절점에 닿으면 그 자리에서 나눈다(기존 관도 · 새 관도)
+                if (auto)
+                {
+                    pts[0] = EpaAttach(s, stored, pts[0], r);
+                    pts[^1] = EpaAttach(s, stored, pts[^1], r);
+                }
+                // 가운데 꺾인 점이 기존 관 · 절점에 닿으면 그 자리에서 나눈다(기존 관도 · 새 관도) — 자동 분할을 켰을 때만
                 var cuts = new List<int> { 0 };
-                for (int k = 1; k + 1 < pts.Count; k++)
+                for (int k = 1; auto && k + 1 < pts.Count; k++)
                 {
                     if (EpaSnapNode(s, pts[k], tol) is P2 nn) { pts[k] = nn; cuts.Add(k); continue; }
                     var near = NetRepair.Nearest(stored, pts[k], tol);
@@ -755,7 +827,19 @@ public sealed partial class PipeCommands
                 else if (lobj is Autodesk.AutoCAD.DatabaseServices.Polyline p2) for (int k = 0; k < p2.NumberOfVertices; k++) { var v = p2.GetPoint2dAt(k); np.Add(new P2(v.X, v.Y)); }      // 관 = 평면 폴리선(1204)
                 else continue;
                 for (int k = np.Count - 1; k > 0; k--) if (RawPipe.DistPublic(np[k], np[k - 1]) < 1e-6) np.RemoveAt(k);
-                if (np.Count < 2 || RawPipe.DistPublic(np[0], old[0]) > tol || RawPipe.DistPublic(np[^1], old[^1]) > tol) continue;
+                if (np.Count < 2) continue;
+                bool endA = RawPipe.DistPublic(np[0], old[0]) > tol, endB = RawPipe.DistPublic(np[^1], old[^1]) > tol;
+                if (endA || endB)
+                {
+                    // ★[JACK 1204 «허공에 그린 선도 (자동 분할이) 체크되어 있으면 끝점을 이동해서 관로에 놓으면 자동으로 끊기면서 분기되면서 절점이 생겨야»]
+                    //   관의 끝점(그립)을 옮긴 것 = 그 끝의 절점을 옮긴 것으로 받는다(아래 절점 옮기기 · 닿은 관 나누기로). 끔이면 전처럼 되돌린다
+                    if (s.P.AutoJoin)
+                    {
+                        if (endA && NodeTagAt(s, old[0], tol) is string ta) moves.Add(new KeyValuePair<string, P2>(ta, np[0]));
+                        if (endB && NodeTagAt(s, old[^1], tol) is string tb) moves.Add(new KeyValuePair<string, P2>(tb, np[^1]));
+                    }
+                    continue;
+                }
                 var raw = s.P.RawOf(tag[2..]);
                 // 저장된 관 하나가 통째로 이 관일 때만(나뉜 토막 · 신설 노선은 여기서 못 고친다)
                 if (raw == null || raw.Pts.Count < 2 || RawPipe.DistPublic(raw.Pts[0], old[0]) > tol || RawPipe.DistPublic(raw.Pts[^1], old[^1]) > tol) continue;
@@ -767,12 +851,41 @@ public sealed partial class PipeCommands
             }
             trV.Commit();
         }
-        foreach (var (tag, to) in moves)
+        int joined = 0;
+        foreach (var (tag, to0) in moves)
         {
             if (!s.NodeAt.TryGetValue(tag, out var na)) continue;
-            P2 from = na.At;
+            P2 from = na.At, to = to0;
             if (RawPipe.DistPublic(from, to) < 1e-6) continue;
             if (s.Raw.Pipes.Any(q => q.Source == HydroProject.RouteSource && q.Pts.Count >= 2 && (RawPipe.DistPublic(q.Pts[0], from) <= tol || RawPipe.DistPublic(q.Pts[^1], from) <= tol))) { skipped++; continue; }
+            // ★[JACK 1204 자동 분할] 옮긴 자리가 다른 절점에 닿으면 그 절점으로(관망을 만들 때 하나가 됨) · 다른 관 위면 그 관을 끊어 분기
+            if (s.P.AutoJoin)
+            {
+                double rj = JoinReach(s);
+                P2? hitNode = null;
+                foreach (var (t2, v2) in s.NodeAt) if (t2 != tag && RawPipe.DistPublic(v2.At, to) <= rj) { hitNode = v2.At; break; }
+                if (hitNode is P2 hn) { to = hn; joined++; }
+                else
+                {
+                    var stored = s.P.ToRaw();
+                    int bi = -1; P2 bq = to; double bd = rj;
+                    for (int i = 0; i < stored.Pipes.Count; i++)
+                    {
+                        var q = stored.Pipes[i];
+                        if (q.Pts.Count < 2 || q.Kind.Length > 0) continue;                                                  // 밸브 · 펌프는 안 나눔
+                        if (RawPipe.DistPublic(q.Pts[0], from) <= tol || RawPipe.DistPublic(q.Pts[^1], from) <= tol) continue;     // 이 절점에 붙은 관은 빼고
+                        for (int k = 0; k + 1 < q.Pts.Count; k++)
+                        {
+                            double vx = q.Pts[k + 1].X - q.Pts[k].X, vy = q.Pts[k + 1].Y - q.Pts[k].Y, l2 = vx * vx + vy * vy;
+                            double t = l2 < 1e-12 ? 0 : Math.Clamp(((to.X - q.Pts[k].X) * vx + (to.Y - q.Pts[k].Y) * vy) / l2, 0, 1);
+                            var p = new P2(q.Pts[k].X + vx * t, q.Pts[k].Y + vy * t);
+                            double d = RawPipe.DistPublic(p, to);
+                            if (d <= bd) { bd = d; bi = i; bq = p; }
+                        }
+                    }
+                    if (bi >= 0 && SplitKeep(s, stored, bi, bq)) { s.P.TakePipes(stored); to = bq; joined++; }
+                }
+            }
             double dx = to.X - from.X, dy = to.Y - from.Y;
             // 같이 옮길 자리: 그 절점 + 그 절점에 붙은 밸브 · 펌프의 반대쪽 절점
             var olds = new List<P2> { from };
@@ -803,6 +916,7 @@ public sealed partial class PipeCommands
         HydroOps.Save(doc.Database, s.P);
         EpaAgain(doc, s);
         if (bent > 0) Say($"관 {bent}개의 꺾인 점 고침 — 길이 다시 계산");
+        if (joined > 0) Say($"닿은 절점 · 관에 {joined}곳 붙임(관은 끊어 분기 · 절점 생김 — 자동 분할)");
         if (done > 0 || skipped > 0) Say((done > 0 ? $"절점 {done}개 옮김 — 붙은 관의 길이 · GL 다시 계산" : "") + (skipped > 0 ? $"{(done > 0 ? " · " : "")}신설 노선의 절점 {skipped}개는 노선에서 옮길 것(되돌림)" : ""));
     });
 
@@ -1019,7 +1133,13 @@ public sealed partial class PipeCommands
             if (raw != null && raw.Source == HydroProject.RouteSource) { notes.Add($"{id}: 신설 노선의 관 — 평면도에서 노선을 고침"); continue; }
             var rootPipe = s.P.RawOf(id);
             if (rootPipe != null && rootPipe.Uid != uid) { notes.Add($"{id}: 신설 노선과 닿아 나뉜 토막 — 통째로는 못 지움(노선을 옮기거나 원래 관을 고를 것)"); continue; }
-            if (rootPipe != null) { s.P.Pipes.Remove(rootPipe); s.P.Edits.Pipes.Remove(id); s.P.Names.Forget(inner); done++; }
+            if (rootPipe != null)
+            {
+                s.P.Pipes.Remove(rootPipe); s.P.Edits.Pipes.Remove(id); s.P.Names.Forget(inner); done++;
+                // ★[JACK 1204 «EPANET 에서 삭제한 걸 설계에 반영»] 이 관이 설계 평면선에서 왔고 그 평면선의 토막이 더 없으면 → 그 평면선도 지울 것으로 적는다(DesignLink)
+                if (rootPipe.Source.StartsWith("DWG:", StringComparison.Ordinal) && !s.P.Pipes.Any(q => q.Source == rootPipe.Source) && !s.P.DesignErase.Contains(rootPipe.Source))
+                    s.P.DesignErase.Add(rootPipe.Source);
+            }
         }
         if (done > 0) EpaAgain(doc, s);
         Say((done > 0 ? $"{done}개 지움" : "지운 것 없음") + (notes.Count > 0 ? " · " + string.Join(" · ", notes.Take(3)) : ""));

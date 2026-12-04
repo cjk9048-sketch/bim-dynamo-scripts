@@ -45,6 +45,17 @@ internal sealed class EpaMapOptions
 /// <summary>도면에 저장하는 관망해석 자료 한 벌(불러온 관 · 계량기 · 도로 · 공급 점 + 설정).</summary>
 internal sealed class HydroProject
 {
+    /// <summary>
+    /// ★[JACK 1204 «offset 을 5 m 하면 노드가 근처 아무 데나 붙어 버려 — 리본에 옵션 단추: 켜면 자동 분할(노드 합성) · 끄면 캐드처럼 자유롭게 ·
+    ///   켜져 있으면 허공에 그린 선도 끝점을 옮겨 관로에 놓으면 그 자리에서 끊기며 분기 · 절점이 생겨야»] EPANET 모드에서 캐드로 그린 선 · 옮긴 끝점을 이웃에 붙일지.
+    ///   켬 = 끝점이 절점 · 관에 «닿으면»(오차범위 + 화면 2 px) 그 절점에 붙이거나 그 관을 나눠 붙임 · 끔 = 붙이지 않음(정확히 겹친 끝점만 관망을 만들 때 하나로).
+    /// </summary>
+    public bool AutoJoin { get; set; } = true;
+    /// <summary>
+    /// EPANET 모드에서 «지운» 관의 원본 평면선(«DWG:핸들») — 다음 연동 때 그 평면선을 지운다(DesignLink). 지우기 명령(Delete · 캐드 지우기)만 적는다
+    /// — 작성기에서 불러온 묶음을 빼는 것 같은 다른 사라짐으로는 설계 평면선을 지우지 않는다.
+    /// </summary>
+    public List<string> DesignErase { get; set; } = new();
     public List<RawPipe> Pipes { get; set; } = new();
     public List<RawMeter> Meters { get; set; } = new();
     public List<RoadLine> Roads { get; set; } = new();
@@ -172,6 +183,13 @@ internal sealed class HydroProject
 internal static class HydroOps
 {
     private const string Key = "HYDRO";
+    /// <summary>
+    /// ★[JACK 1204 «홈의 EPANET 과 관로설계의 관망해석은 엄밀히 말하면 다른 프로젝트» · «홈 EPANET = 켜면 늘 빈 관망» · «홈 EPANET 은 부지 · 관로 애드인 레이어에 영향을 주면 안 돼»]
+    /// 홈 EPANET 은 새 도면(새 페이지)에서 연다 — 그 도면에 이 표시를 적는다. 설계 도면의 자료 · 레이어는 건드리지 않고, 설계 평면선과 연동하지 않는다(DesignLink).
+    /// </summary>
+    private const string HomeMark = "EPA_HOME";
+    internal static bool IsHome(Database db) { try { return PipeStore.GetText(db, HomeMark) == "1"; } catch { return false; } }
+    internal static void MarkHome(Database db) => PipeStore.SetText(db, HomeMark, "1");
     private static readonly JsonSerializerOptions Opt = new() { NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
 
     internal static HydroProject Load(Database db)
@@ -184,12 +202,15 @@ internal static class HydroOps
                 var p = JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject();
                 try { int n = SyncFromDrawing(db, p); if (n > 0) Save(db, p); } catch (System.Exception ex) { PipeLog.Line("[관망] 도면 객체 다시 읽기 — " + ex.Message); }
                 ToCmd(p);
+                if (IsHome(db)) p.IncludeRoutes = false;      // 홈 EPANET 도면 — 설계의 신설 노선을 안 받는다
                 EpaUndo.Loaded(db, p);      // 되돌리기의 출발점
                 return p;
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[관망] 저장된 자료 못 읽음 — " + ex.Message); }
-        return ToCmd(new HydroProject());
+        var fresh = ToCmd(new HydroProject());
+        if (IsHome(db)) fresh.IncludeRoutes = false;
+        return fresh;
     }
 
     /// <summary>유량 단위를 CMD(m³/d)로 — 도면마다 한 번(그 뒤에 사용자가 Project Defaults 에서 바꾼 것은 지킨다).</summary>
@@ -202,7 +223,7 @@ internal static class HydroOps
     internal const string SigKey = "SRC:sig";
 
     /// <summary>도면 객체의 꼭짓점(평면) — 선 · 폴리선.</summary>
-    private static List<P2> EntityPts(Transaction tr, Entity ent)
+    internal static List<P2> EntityPts(Transaction tr, Entity ent)
     {
         var pts = new List<P2>();
         switch (ent)
@@ -269,6 +290,13 @@ internal static class HydroOps
     {
         try
         {
+            // ★[JACK 1204 «신설관 수리검토는 항시 설계 모드와 연동»] EPANET 모드의 자료를 저장할 때마다 관 모양을 설계 평면선에(홈 EPANET 도면 · 모드 밖 저장은 안 함)
+            try
+            {
+                foreach (Autodesk.AutoCAD.ApplicationServices.Document d in Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager)
+                    if (d.Database.UnmanagedObject == db.UnmanagedObject) { if (EpaMode.Of(d) is { } es && ReferenceEquals(es.P, p)) DesignLink.Push(d, es); break; }
+            }
+            catch (System.Exception ex) { PipeLog.Line("[수리검토] 연동 — " + ex.Message); }
             string json = JsonSerializer.Serialize(p, Opt);
             PipeStore.SetText(db, Key, json);
             EpaUndo.Saved(db, p, json);      // EPANET 모드의 되돌리기(Ctrl+Z) 기록

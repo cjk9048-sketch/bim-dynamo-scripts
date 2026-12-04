@@ -131,7 +131,8 @@ public sealed class PipeApp : IExtensionApplication
             Panel(tab, "노선계획",
                 GroundSplit(),
                 _bSat = Btn("위성지도\n켜기", "DHPIPESAT", "원지반의 범위에 위성지도를 깔고, 다시 누르면 지웁니다.", "sat"),
-                Btn("관망해석", "DHEPADESIGN", "EPANET 모드를 켜고 끕니다: 켜면 리본 «EPANET» 탭 · 브라우저 · 모형의 관망도가 생기고, 언제든 지금의 노선 · 종단 상태로 수리해석을 합니다. 끄면 모두 사라집니다.", "epanet"));
+                // ★[JACK 1204 «관망해석 → 신설관 수리검토 · 누르면 EPANET 모드로 가지 말고 설계 모드인 채 관망도 작성기»] EPANET 모드로는 작성기의 [INP 생성]에서 넘어간다
+                Btn("신설관\n수리검토", "DHPIPENET", "관망해석 작성기를 엽니다(설계 모드 그대로): 도면에서 관 고르기 · 검증 · 지반고 · 사용량 · [INP 생성]을 누르면 EPANET 모드로 넘어가 해석합니다.", "epanet"));
             Panel(tab, "실시설계",
                 _bPlan = WinBtn("평면도", PipeStage.Plan, "route", "평면도 창을 엽니다: 계획노선 · 측점 · 굽은 점 · 분기 · 밸브 자리 · 포장 구역 · 매개변수."),
                 _bProf = WinBtn("종평면도", PipeStage.Prof, "profsheet", "종평면도 창을 엽니다: 종단(토피) · 수평 · 수직곡관 라벨 · 밸브 자리 · 종평면도 그리기 · 매개변수."),
@@ -252,7 +253,7 @@ public sealed class PipeApp : IExtensionApplication
             Set(_bProf, route, "노선 만들기 — [평면도]");
             Set(_bExist, route, "노선 만들기 — [평면도]");
             Set(_bXsec, prof, "종단 만들기 — [종평면도]");
-            const string leave = "관망해석 모드 끄기 — [관망해석]을 한 번 더";
+            const string leave = "EPANET 모드 끄기 — EPANET 탭의 [EPANET 모드 끄기]";
             Set(_bGround, !epa, leave); Set(_bSat, !epa, leave);
             if (epa) { Set(_bPlan, false, leave); Set(_bProf, false, leave); Set(_bExist, false, leave); Set(_bXsec, false, leave); }
         }
