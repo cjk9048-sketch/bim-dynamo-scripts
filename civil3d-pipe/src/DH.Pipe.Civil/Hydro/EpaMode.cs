@@ -29,7 +29,8 @@ internal static class EpaMode
     internal const string Group = "DHP_EPA", IdApp = "DH_EPA_ID", FlagKey = "EPAMODE", TabId = "DH_EPANET_TAB";
     private const string PdKey = "EPAPD";
     /// <summary>배수지 · 탱크 기호를 절점 동그라미보다 얼마나 크게.</summary>
-    private const double SymK = 2.5;
+    // ★[JACK 1204 «배수지가 그냥 네모 모양 — EPANET 원본처럼»] 원본의 비례 그대로(배수지 폭 = 절점 지름의 2배) → 배수 1
+    private const double SymK = 1.0;
     /// <summary>이보다 객체가 많은 관망은 그릴 때 객체 자료(OD)를 적지 않는다(적는 데 걸리는 시간이 그리는 시간만큼 든다).</summary>
     private const int OdMaxObjects = 5000;
 
@@ -539,7 +540,7 @@ internal static class EpaMode
             var none = new IntegerCollection();
             foreach (var (e, kind, p) in s.Fills)
             {
-                if (kind == 'O' || !at.TryGetValue(((long)Math.Round(p.X * 1000), (long)Math.Round(p.Y * 1000)), out short c)) continue;
+                if (kind is 'O' or 'W' || !at.TryGetValue(((long)Math.Round(p.X * 1000), (long)Math.Round(p.Y * 1000)), out short c)) continue;
                 if (e.ColorIndex == c) continue;
                 e.ColorIndex = c; changed++;
                 try { tm.UpdateTransient(e, none); } catch { }
@@ -627,8 +628,10 @@ internal static class EpaMode
                 e.SetDatabaseDefaults(db);
                 if (color == 257) e.Color = Autodesk.AutoCAD.Colors.Color.FromRgb(255, 255, 255);      // 바탕색과 상관없는 진짜 흰색(7번은 흰 바탕에서 검게 보인다)
                 else e.ColorIndex = color == 256 ? (short)8 : color;
+                // ★[JACK 1204 «선이 절점보다 위로 나와서 절점 위에 선이 보여»] 원본은 관을 먼저 · 절점을 나중에 그린다(절점이 늘 관 위).
+                //   채움을 도면 객체와 같은 판(Main)에 그리면 차례가 보장되지 않는 것으로 보임 → 늘 도면 객체 위의 판(DirectTopmost)에 그린다.
                 // 배수지 · 탱크의 채움은 절점의 채움보다 위에(차례 값이 큰 것이 위)
-                Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.Main, kind is 'R' or 'K' ? 200 : 128, new IntegerCollection());
+                Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectTopmost, kind is 'R' or 'K' or 'W' ? 200 : 128, new IntegerCollection());
                 s.Fills.Add((e, kind, at));
             }
             catch (System.Exception ex) { PipeLog.Line("[EPANET] 절점 채움 — " + ex.Message); try { e.Dispose(); } catch { } }
@@ -753,14 +756,15 @@ internal static class EpaMode
                 {
                     var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                     // ★[JACK 1204 스샷 «배수지가 너무 작게 나와 · 원하고 겹쳐 있어»] 기호를 2.5배로 · 점(동그라미)은 기호와 같은 색이라 기호 안에 묻힌다
-                    box.AddVertexAt(0, new Point2d(n.X - 2.2 * SymK * r, n.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
-                    box.AddVertexAt(1, new Point2d(n.X + 2.2 * SymK * r, n.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
+                    box.AddVertexAt(0, Point2d.Origin, 0, 0, 0); box.AddVertexAt(1, Point2d.Origin, 0, 0, 0);
+                    ShapeRes(box, new P2(n.X, n.Y), SymK * r);
                     Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c == 256 ? (short)8 : c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
                     orderTop.Add(s.Ent["N:" + n.Id]);
                     box.Elevation = zOf[n.Id];
                     // 탱크는 다른 기호(위가 넓은 T 꼴) — EPANET 화면처럼 배수지와 가려 보이게
                     if (n.Tank) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, new P2(n.X, n.Y), SymK * r); }
                     Fill(box, n.Tank ? 'K' : 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? (short)8 : c, "N:" + n.Id);
+                    if (!n.Tank) { var wall = Wall(new P2(n.X, n.Y), SymK * r); wall.Elevation = zOf[n.Id]; Fill(wall, 'W', new P2(n.X, n.Y), 0, 0, 7, "N:" + n.Id); }
                 }
                 else
                 {
@@ -794,12 +798,13 @@ internal static class EpaMode
             if (isRes && mo.SymTanks)
             {
                 var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
-                box.AddVertexAt(0, new Point2d(q.X - 2.2 * SymK * r, q.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
-                box.AddVertexAt(1, new Point2d(q.X + 2.2 * SymK * r, q.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
+                box.AddVertexAt(0, Point2d.Origin, 0, 0, 0); box.AddVertexAt(1, Point2d.Origin, 0, 0, 0);
+                ShapeRes(box, q, SymK * r);
                 Put(Dot(q.X, q.Y, 0), ln, 8, "N:" + id);
                 bool lt2 = s.LooseRes[id].Tank;
                 if (lt2) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, q, SymK * r); }
                 Fill(box, lt2 ? 'K' : 'R', q, 0, 0, 8, "N:" + id);
+                if (!lt2) Fill(Wall(q, SymK * r), 'W', q, 0, 0, 7, "N:" + id);
             }
             else
             {
@@ -925,10 +930,40 @@ internal static class EpaMode
     }
 
     /// <summary>탱크 기호 — 위가 넓고 아래가 좁은 T 꼴(꼭짓점 셋 · 폭으로 모양을 낸다).</summary>
-    private static void ShapeTank(Autodesk.AutoCAD.DatabaseServices.Polyline pl, P2 at, double r)
+    /// <summary>
+    /// 탱크 기호 — 원본 EPANET 의 DrawTank: 윗판(폭 4s · 높이 2s — 절점 자리에서 위로) + 기둥(폭 2s · 높이 2s — 아래로).
+    /// 세로로 선 폴리선 셋(꼭짓점)의 구간 폭으로 그린다.
+    /// </summary>
+    private static void ShapeTank(Autodesk.AutoCAD.DatabaseServices.Polyline pl, P2 at, double s)
     {
-        pl.SetPointAt(0, new Point2d(at.X, at.Y + 2.0 * r)); pl.SetPointAt(1, new Point2d(at.X, at.Y + 0.5 * r)); pl.SetPointAt(2, new Point2d(at.X, at.Y - 2.0 * r));
-        pl.SetStartWidthAt(0, 4.6 * r); pl.SetEndWidthAt(0, 4.6 * r); pl.SetStartWidthAt(1, 1.8 * r); pl.SetEndWidthAt(1, 1.8 * r);
+        pl.SetPointAt(0, new Point2d(at.X, at.Y + 2.0 * s)); pl.SetPointAt(1, new Point2d(at.X, at.Y)); pl.SetPointAt(2, new Point2d(at.X, at.Y - 2.0 * s));
+        pl.SetStartWidthAt(0, 4.0 * s); pl.SetEndWidthAt(0, 4.0 * s); pl.SetStartWidthAt(1, 2.0 * s); pl.SetEndWidthAt(1, 2.0 * s);
+    }
+
+    /// <summary>
+    /// ★[JACK 1204 스샷(원본 EPANET) «배수지가 그냥 네모 모양»] 배수지 기호 — 원본 EPANET 의 DrawReserv: 물 = 채운 네모(폭 4s · 높이 2s · 절점 자리가 가운데).
+    /// 벽(<see cref="ShapeWall"/>)은 따로: 위가 트인 통(물 위로 s 만큼 솟음).
+    /// </summary>
+    private static void ShapeRes(Autodesk.AutoCAD.DatabaseServices.Polyline pl, P2 at, double s)
+    {
+        pl.SetPointAt(0, new Point2d(at.X - 2.0 * s, at.Y)); pl.SetPointAt(1, new Point2d(at.X + 2.0 * s, at.Y));
+        pl.SetStartWidthAt(0, 2.0 * s); pl.SetEndWidthAt(0, 2.0 * s); pl.SetStartWidthAt(1, 2.0 * s); pl.SetEndWidthAt(1, 2.0 * s);
+    }
+
+    /// <summary>배수지의 벽 — 위가 트인 통의 테두리 + 물의 윗선(가는 선 · 바탕과 반대 색).</summary>
+    private static Autodesk.AutoCAD.DatabaseServices.Polyline Wall(P2 at, double s)
+    {
+        var d = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+        for (int i = 0; i < 6; i++) d.AddVertexAt(i, Point2d.Origin, 0, 0, 0);
+        ShapeWall(d, at, s);
+        return d;
+    }
+
+    private static void ShapeWall(Autodesk.AutoCAD.DatabaseServices.Polyline d, P2 at, double s)
+    {
+        double w = 2.0 * s;
+        d.SetPointAt(0, new Point2d(at.X - w, at.Y + w)); d.SetPointAt(1, new Point2d(at.X - w, at.Y - s)); d.SetPointAt(2, new Point2d(at.X + w, at.Y - s));
+        d.SetPointAt(3, new Point2d(at.X + w, at.Y + w)); d.SetPointAt(4, new Point2d(at.X + w, at.Y + s)); d.SetPointAt(5, new Point2d(at.X - w, at.Y + s));
     }
 
     /// <summary>펌프의 토출구 — 몸(동그라미)의 한쪽 어깨에서 흐름 쪽으로 난 네모(EPANET 의 펌프 기호).</summary>
@@ -1017,8 +1052,8 @@ internal static class EpaMode
             var tops = new List<(P2 At, double Hx, double Hy, bool Round)>();
             foreach (var (_, k0, a0) in s.Fills)
             {
-                if (k0 == 'R') tops.Add((a0, 2.2 * sq + r, 1.3 * sq + r, false));
-                else if (k0 == 'K') tops.Add((a0, 2.3 * sq + r, 2.0 * sq + r, false));
+                if (k0 == 'R') tops.Add((a0, 2.0 * sq + r, 2.0 * sq + r, false));
+                else if (k0 == 'K') tops.Add((a0, 2.0 * sq + r, 2.0 * sq + r, false));
             }
             foreach (var sc in s.Scaled) if (sc.Item2 is 'B' or 'U' or 'V') tops.Add((sc.Item3, 3.2 * r, 3.2 * r, true));
             bool Covered(P2 at)
@@ -1037,13 +1072,8 @@ internal static class EpaMode
                 if (kind is 'D' or 'O' && tops.Count > 0 && Covered(at)) { rk = 0; hide.Add(((long)Math.Round(at.X * 1000), (long)Math.Round(at.Y * 1000))); }
                 if (kind == 'D' && e.NumberOfVertices == 2) ShapeDisc(e, at, rk);
                 else if (kind == 'O' && e.NumberOfVertices == 2) ShapeRing(e, at, rk);
-                else if (kind == 'R' && e.NumberOfVertices == 2)
-                {
-                    // 배수지 기호는 절점보다 SymK 배(화면을 확대 · 축소해도 — 전에는 여기서 작은 크기로 되돌아갔다)
-                    double q = SymK * r;
-                    e.SetPointAt(0, new Point2d(at.X - 2.2 * q, at.Y)); e.SetPointAt(1, new Point2d(at.X + 2.2 * q, at.Y));
-                    e.SetStartWidthAt(0, 2.6 * q); e.SetEndWidthAt(0, 2.6 * q); e.SetStartWidthAt(1, 2.6 * q); e.SetEndWidthAt(1, 2.6 * q);
-                }
+                else if (kind == 'R' && e.NumberOfVertices == 2) ShapeRes(e, at, SymK * r);
+                else if (kind == 'W' && e.NumberOfVertices == 6) ShapeWall(e, at, SymK * r);
                 else if (kind == 'K' && e.NumberOfVertices == 3) ShapeTank(e, at, SymK * r);
                 tm.UpdateTransient(e, none);
             }
