@@ -1167,6 +1167,15 @@ public sealed class SelfTest
             int objs = CountOnLayerPrefix(db, "DHP-EPA-");
             string inp = EpaMode.Inp(doc, st);
             Check("⑮ 모형에 관망도 · INP 생성", objs == 9 && inp.Contains("[PIPES]") && inp.Contains("[RESERVOIRS]") && inp.Contains("Units\tCMD"), $"객체 {objs}(관 4 + 절점 5 — 절점의 채움은 화면에만 그리는 그림이라 객체가 아님) · INP {inp.Length}자");
+            // 값만 바뀌면(보는 값 바꾸기 · 시각 넘기기) 객체를 다시 만들지 않고 색만 고친다
+            {
+                var before = st.Ent.ToDictionary(kv => kv.Key, kv => kv.Value);
+                st.P.NodeView = "Elevation"; st.P.LinkView = "Flow";
+                EpaMode.Draw(doc, st);
+                bool same = st.Ent.Count == before.Count && before.All(kv => st.Ent.TryGetValue(kv.Key, out var id2) && id2 == kv.Value && !id2.IsErased);
+                Check("⑮ 값만 바뀌면 객체는 그대로(색만 고침)", same && CountOnLayerPrefix(db, "DHP-EPA-") == objs, $"객체 {before.Count} → {st.Ent.Count} · 같은 객체 {same}");
+                st.P.NodeView = "Pressure"; st.P.LinkView = "Velocity";
+            }
             EpaMode.Off(doc);
             Check("⑮ 끄면 관망 객체 0개 · 자료는 도면에 남음", CountOnLayerPrefix(db, "DHP-EPA-") == 0 && EpaMode.Of(doc) == null && HydroOps.Load(db).Pipes.Count == 4 && HydroOps.Load(db).Edits.Nodes.Count == 2,
                 $"남은 객체 {CountOnLayerPrefix(db, "DHP-EPA-")} · 저장된 관 {HydroOps.Load(db).Pipes.Count} · 넣은 값 {HydroOps.Load(db).Edits.Nodes.Count}");

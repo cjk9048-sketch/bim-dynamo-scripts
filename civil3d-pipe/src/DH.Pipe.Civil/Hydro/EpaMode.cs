@@ -57,6 +57,10 @@ internal static class EpaMode
         public string Report = "";
         /// <summary>이름 → 모형의 객체(목록에서 고르면 그 객체로 간다).</summary>
         public Dictionary<string, ObjectId> Ent = new();
+        /// <summary>마지막으로 «전부 다시 그린» 때의 관망 · 보기 설정의 지문 — 같으면 색만 고친다(<see cref="Recolor"/>).</summary>
+        public string DrawSig = "";
+        /// <summary>가압장 · 밸브 기호 객체 → 그 관의 이름표(«L:이름») — 색만 고칠 때 쓴다.</summary>
+        public Dictionary<ObjectId, string> SymOf = new();
         public bool SaveDirty, DrawDirty;
         /// <summary>관에 안 붙은 절점(먼저 찍어 둔 절점)의 이름 → 자리.</summary>
         public Dictionary<string, P2> LooseIds = new();
@@ -461,11 +465,105 @@ internal static class EpaMode
     }
 
     /// <summary>명령 안이거나 문서를 잠근 채 부른다.</summary>
+    /// <summary>관망의 모양 · 이름 · 보기 설정의 지문(값은 빼고). 색만 고쳐도 되는 설정이 아니면 빈 글.</summary>
+    private static string DrawSigOf(State s)
+    {
+        var net = s.Built?.Net;
+        var mo = s.P.Map;
+        // 값 글 · 흐름 화살표 · 값에 비례한 크기 · 값이 붙는 라벨이 있으면 값이 바뀔 때 모양도 바뀐다 → 색만 고치기 안 함
+        if (net == null || mo.NodeValues || mo.LinkValues || mo.Arrows != "None" || mo.NodeProportional || s.P.Labels.Any(l => (l.MeterType ?? "").Length > 0)) return "";
+        ulong h = 1469598103934665603UL;
+        void Mix(long v) { for (int i = 0; i < 8; i++) { h ^= (byte)(v >> (i * 8)); h *= 1099511628211UL; } }
+        void MixS(string t) { foreach (char ch in t) { h ^= ch; h *= 1099511628211UL; } h ^= 0xFF; h *= 1099511628211UL; }
+        foreach (var n in net.Nodes) { MixS(n.Id); Mix((long)Math.Round(n.X * 1000)); Mix((long)Math.Round(n.Y * 1000)); Mix((long)n.Kind); Mix(n.Tank ? 1 : 0); }
+        foreach (var p in net.Pipes) { MixS(p.Id); MixS(p.From); MixS(p.To); MixS(p.Kind ?? ""); }
+        foreach (var p in s.Raw.Pipes) { Mix(p.Pts.Count); if (p.Pts.Count > 0) { Mix((long)Math.Round(p.Pts[0].X * 1000)); Mix((long)Math.Round(p.Pts[^1].Y * 1000)); } }
+        foreach (var (id, q) in s.LooseIds) { MixS(id); Mix((long)Math.Round(q.X * 1000)); Mix((long)Math.Round(q.Y * 1000)); }
+        string map = System.Text.Json.JsonSerializer.Serialize(mo);
+        return $"{net.Nodes.Count}:{net.Pipes.Count}:{s.Raw.Pipes.Count}:{s.P.Labels.Count}:{h:x}:{(s.P.NodeView == "No View" ? 0 : 1)}{(s.P.LinkView == "No View" ? 0 : 1)}:{map}";
+    }
+
+    /// <summary>
+    /// ★[JACK 1204 «EPANET 은 객체가 많아도 금방인데 우리는 오래 걸림» · 잰 값: 해석 · 시각 · 보기가 바뀔 때마다 객체 2만 8천 개를 지우고 다시 만듦 3 ~ 5초]
+    /// 관망의 모양과 보기 설정이 그대로이고 값만 바뀌었으면(해석 · 시각 넘기기 · 보는 값 바꾸기) 객체는 그대로 두고 색만 고친다.
+    /// 못 하면(객체가 지워졌거나 수가 안 맞음) false — 부르는 쪽이 전부 다시 그린다.
+    /// </summary>
+    private static bool Recolor(Document doc, State s)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var net = s.Built!.Net;
+        var db = doc.Database;
+        var nbr = s.P.LegendOf(true, s.P.NodeView); var lbr = s.P.LegendOf(false, s.P.LinkView);
+        int changed = 0;
+        var at = new Dictionary<(long, long), short>();
+        var linkColor = new Dictionary<string, short>();
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            bool Paint(string tag, short color)
+            {
+                if (!s.Ent.TryGetValue(tag, out var id) || id.IsNull || id.IsErased) return false;
+                var e = (Entity)tr.GetObject(id, OpenMode.ForRead);
+                if (e.ColorIndex != color) { e.UpgradeOpen(); e.ColorIndex = color; changed++; }
+                return true;
+            }
+            foreach (var n in net.Nodes)
+            {
+                short c = 8;
+                if (s.P.NodeView != "No View" && NodeValue(s, n, s.P.NodeView) is double v) c = ColorOf(v, nbr);
+                if (!Paint("N:" + n.Id, c)) { tr.Abort(); return false; }
+                at[((long)Math.Round(n.X * 1000), (long)Math.Round(n.Y * 1000))] = c;
+            }
+            foreach (var hp in net.Pipes)
+            {
+                short c = 8; bool has = false;
+                if (s.P.LinkView != "No View" && LinkValue(s, hp, s.P.LinkView) is double v) { c = ColorOf(v, lbr); has = true; }
+                if (!Paint("L:" + hp.Id, c)) { tr.Abort(); return false; }
+                // 기호: 값이 없으면 제 색(가압장 자홍 · 밸브 초록) — 전부 다시 그릴 때와 같은 규칙
+                if (hp.Kind.Length > 0) linkColor["L:" + hp.Id] = has ? c : (short)(hp.Kind == "Pump" ? 6 : 3);
+            }
+            // 가압장 · 밸브 기호
+            foreach (var (id, tag) in s.SymOf)
+            {
+                if (id.IsNull || id.IsErased || !linkColor.TryGetValue(tag, out short c)) continue;
+                var e = (Entity)tr.GetObject(id, OpenMode.ForRead);
+                if (e.ColorIndex != c) { e.UpgradeOpen(); e.ColorIndex = c; changed++; }
+            }
+            tr.Commit();
+        }
+        // 절점 · 배수지의 채움(화면에만 그리는 그림) — 자리로 찾는다. 테두리 고리는 그대로
+        if (!PipeLog.Headless && s.Fills.Count > 0)
+        {
+            var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
+            var none = new IntegerCollection();
+            foreach (var (e, kind, p) in s.Fills)
+            {
+                if (kind == 'O' || !at.TryGetValue(((long)Math.Round(p.X * 1000), (long)Math.Round(p.Y * 1000)), out short c)) continue;
+                if (e.ColorIndex == c) continue;
+                e.ColorIndex = c; changed++;
+                try { tm.UpdateTransient(e, none); } catch { }
+            }
+        }
+        PipeLog.Line($"[EPANET] 색만 고침 — 바뀐 것 {changed:N0} · {sw.ElapsedMilliseconds} ms");
+        return true;
+    }
+
     internal static void Draw(Document doc, State s)
     {
         var db = doc.Database;
         var swDraw = System.Diagnostics.Stopwatch.StartNew();
-        s.Ent.Clear();
+        // 모양 · 설정이 그대로면 색만 고친다(전부 다시 만들지 않는다)
+        try
+        {
+            string sig = DrawSigOf(s);
+            if (sig.Length > 0 && sig == s.DrawSig && s.Ent.Count > 0 && s.Moved.Count == 0 && !s.Reverted && Recolor(doc, s))
+            {
+                s.DrawDirty = false; s.LinkTouched.Clear();
+                if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
+                return;
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 색만 고치기 — " + ex.Message + " → 전부 다시 그림"); }
+        s.Ent.Clear(); s.SymOf.Clear();
         s.DrawDirty = false;
         s.Drawing = true;
         try { DrawCore(doc, s, db, swDraw); }
@@ -474,6 +572,7 @@ internal static class EpaMode
         foreach (var (tag, id) in s.Ent) s.TagOf[id] = tag;
         foreach (var (id, tag) in s.DecoOf) s.TagOf[id] = tag;
         s.Moved.Clear(); s.Reverted = false; s.LinkTouched.Clear();
+        try { s.DrawSig = DrawSigOf(s); } catch { s.DrawSig = ""; }
     }
 
     private static void DrawCore(Document doc, State s, Database db, System.Diagnostics.Stopwatch swDraw)
@@ -538,7 +637,7 @@ internal static class EpaMode
             var id = ms.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true);
             if (tag.Length > 0) using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, IdApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
             if (tag.StartsWith("N:", StringComparison.Ordinal)) s.DecoOf[id] = tag;
-            if (kind is 'B' or 'U' or 'V') orderTop.Add(id);      // 가압장 · 밸브 기호
+            if (kind is 'B' or 'U' or 'V') { orderTop.Add(id); if (tag.StartsWith("L:", StringComparison.Ordinal)) s.SymOf[id] = tag; }      // 가압장 · 밸브 기호
             ids.Add(id);
             s.Scaled.Add((id, kind, at, a, b));
         }
