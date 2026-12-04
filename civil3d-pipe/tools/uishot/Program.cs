@@ -26,6 +26,7 @@ internal static class Program
         Directory.CreateDirectory(outDir);
         _ = new Application();                       // pack:// 주소 · 기본 꾸밈을 쓸 수 있게
         if (args.Length > 1 && args[1] == "epa") { EpaWindows(outDir); return 0; }      // EPANET 모드의 창(패턴 · 곡선)만
+        if (args.Length > 1 && args[1] == "dock") { DockWindows(outDir); return 0; }    // 도킹 EPANET 연동 표시 · 설명 창(JACK 1205)
         if (args.Length > 1 && args[1] == "icons") { Icons(Path.Combine(outDir, "icons.png")); return 0; }      // 리본 그림만 빨리
 
         // ---------------------------------------------------------------- 시범 자료(엔진 미리보기와 같은 것)
@@ -368,6 +369,28 @@ internal static class Program
         var curs = new List<DH.Pipe.Core.Hydro.HydroCurve> { cur };
         var cw2 = (Window)asm.GetType("DH.Pipe.Civil.EpaCurveWindow")!.GetConstructors(flags)[0].Invoke(new object?[] { curs, cur, "CMD" });
         Shot(cw2, "epa_curve.png");
+    }
+
+    /// <summary>도킹 EPANET 연동 중 모형 탭 왼쪽 위 표시 상자 · «일반 캐드와 다른 점» 창.</summary>
+    private static void DockWindows(string outDir)
+    {
+        var asm = typeof(PipeIcons).Assembly;
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;
+        var t = asm.GetType("DH.Pipe.Civil.EpaDockBadge")!;
+        foreach (var (method, name) in new[] { ("BuildBadge", "dock_badge.png"), ("BuildExplain", "dock_explain.png") })
+        {
+            var w = (Window)t.GetMethod(method, flags)!.Invoke(null, null)!;
+            w.ShowActivated = false; w.Left = -6000; w.Top = -6000; w.WindowStartupLocation = WindowStartupLocation.Manual;
+            w.Show();
+            w.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var root = (FrameworkElement)w.Content;
+            double cw = w.ActualWidth, ch = w.ActualHeight;
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen()) { dc.DrawRectangle(w.Background, null, new Rect(0, 0, cw, ch)); dc.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, cw, ch)); }
+            Save(dv, cw, ch, 1.5, Path.Combine(outDir, name));
+            w.Hide();
+        }
     }
 
     /// <summary>리본 그림 전부: 큰 것(32) · 작은 것(16)과 이름.</summary>

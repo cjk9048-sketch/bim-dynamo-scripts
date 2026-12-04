@@ -123,6 +123,12 @@ Headloss	H-W
         Assert.Equal(s, EpaDockInp.WithVertices(s, links));
         // 꺾인 점이 하나도 없으면 그대로
         Assert.Equal(Sent, EpaDockInp.WithVertices(Sent, new List<(string, IReadOnlyList<P2>)> { ("P2", new List<P2> { new(0, 0), new(1, 1) }) }));
+        // ★[JACK 1205 모양 반영] 읽기: 꺾인 점은 차례대로 · 절점 자리
+        var d = EpaDockInp.Read(s + "\n[COORDINATES]\nN1\t0\t0\nN2\t100\t0\n");
+        Assert.Equal(2, d.Verts["P1"].Count);
+        Assert.Equal(new P2(50, 10), d.Verts["P1"][0]); Assert.Equal(new P2(80, -5), d.Verts["P1"][1]);
+        Assert.False(d.Verts.ContainsKey("P2"));
+        Assert.Equal(new P2(100, 0), d.Coords["N2"]);
     }
 
     [Fact]
@@ -214,6 +220,18 @@ Headloss	H-W
         var split = Net(130, true);
         Assert.Contains("P1", ed2.Apply(split));
         Assert.Equal(150, split.Pipes[0].DiaMm);
+        // ★[JACK 1205 연동 중 분기] 양 끝은 그대로인데 닿은 관에서 둘로 나뉨((0,0)~(40,0) · (40,0)~(100,0)) → 통째로 넣은 값이니 토막 모두에(길이는 빼고)
+        var tee = new HydroNet();
+        tee.Nodes.Add(new HydroNode { Id = "N1", Kind = HydroNodeKind.Junction, X = 0, Y = 0 });
+        tee.Nodes.Add(new HydroNode { Id = "N2", Kind = HydroNodeKind.Junction, X = 40, Y = 0 });
+        tee.Nodes.Add(new HydroNode { Id = "N3", Kind = HydroNodeKind.Junction, X = 100, Y = 0 });
+        tee.Pipes.Add(new HydroPipe { Id = "P1", From = "N1", To = "N2", Length = 40, DiaMm = 150, Source = "DWG:1A" });
+        tee.Pipes.Add(new HydroPipe { Id = "P1_1", From = "N2", To = "N3", Length = 60, DiaMm = 150, Source = "DWG:1A" });
+        var ed3 = new HydroEdits { Inherit = false };
+        ed3.Pipes["P1"] = new HydroEdits.PipeEdit { DiaMm = 300, Length = 100, At = HydroEdits.AtText((0, 0), (100, 0)), Src = "DWG:1A" };
+        Assert.Empty(ed3.Apply(tee));
+        Assert.All(tee.Pipes, p => Assert.Equal(300, p.DiaMm));
+        Assert.Equal(40, tee.Pipes[0].Length); Assert.Equal(60, tee.Pipes[1].Length);
     }
 
     [Fact]

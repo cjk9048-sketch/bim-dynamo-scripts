@@ -218,6 +218,29 @@ public class NetRepairTests
     }
 
     [Fact]
+    public void 도킹_연동은_저장된_관끼리도_T자로_닿으면_나눈다_끄면_안_나눈다()
+    {
+        // ★[JACK 1205 «연동모드일때 단순히 pl로 그리면 분할이 되어야해»] 기존 관 1 (0,0)~(100,0) 의 가운데(40,0)에서 새 선(저장된 관)이 시작
+        RawNet Net()
+        {
+            var n = Stored();
+            n.Pipes.Add(P(100, (40, 0), (40, 50)));
+            n.EnsureUids();
+            return n;
+        }
+        var stored = Net();
+        var on = NetRepair.Build(NetRepair.Join(stored, Array.Empty<RawPipe>(), new RepairOptions { SplitStored = true }), new RepairOptions(), null, 1.5);
+        Assert.Equal(3, stored.Pipes.Count);                                       // 원본(도면의 선)은 그대로
+        Assert.Empty(on.Cut);                                                       // 새 선도 이어져 해석에 들어감
+        Assert.Equal(4, on.Net.Pipes.Count);                                        // 1 → 1 · 1_1 로 나뉨 + 2 + 새 선
+        Assert.Contains(on.Net.Pipes, p => p.Id == "P1" && Math.Abs(p.Length - 40) < 1e-6);
+        Assert.Contains(on.Net.Pipes, p => p.Id == "P1_1" && Math.Abs(p.Length - 60) < 1e-6);
+        // 끄면(EPANET 모드의 자동 분할 끔과 같은 뜻) 나누지 않음 → 새 선은 떨어진 덩어리
+        var off = NetRepair.Build(NetRepair.Join(Net(), Array.Empty<RawPipe>(), new RepairOptions()), new RepairOptions(), null, 1.5);
+        Assert.DoesNotContain(off.Net.Pipes, p => p.Id == "P1_1");
+    }
+
+    [Fact]
     public void 종단이_있는_노선은_절점_표고와_길이를_종단에서_받는다()
     {
         var stored = Stored();

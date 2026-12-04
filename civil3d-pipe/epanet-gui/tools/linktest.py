@@ -340,6 +340,63 @@ def main():
         pump(1.5)
         check(win32gui.GetWindowRect(mw) == r2, 'ARRANGE 명령 = Window|Arrange')
 
+        # Pinned while docked (JACK 1205): the caption and the borders of the
+        # Network Map and the Browser answer HTBORDER, so a drag does nothing
+        # (Arrange above still places them).
+        HTBORDER = 18
+        bw = next((c for c in app.children(main_hwnd) if win32gui.GetWindowText(c) == 'Browser'), None)
+        for name, w in (('Network Map', mw), ('Browser', bw)):
+            if not w:
+                check(False, '%s 창 찾기' % name)
+                continue
+            l, t, r, b = win32gui.GetWindowRect(w)
+            pts = {'제목줄': ((l + r) // 2 - 20, t + 10), '왼쪽 테두리': (l + 1, (t + b) // 2),
+                   '오른쪽 아래 모서리': (r - 2, b - 2)}
+            got = {k: win32gui.SendMessage(w, win32con.WM_NCHITTEST, 0,
+                                           win32api.MAKELONG(x & 0xFFFF, y & 0xFFFF))
+                   for k, (x, y) in pts.items()}
+            check(all(v == HTBORDER for v in got.values()), '%s 고정 — 잡아 끌 곳 없음 %s' % (name, got))
+
+        # CAD-like wheel zoom and wheel-button pan while docked (JACK 1205):
+        # in then out (or there and back) gives the same map as before.
+        from PIL import ImageChops
+
+        def mapshot(name):
+            fn = os.path.join(out, name + '.png')
+            app.shot(main_hwnd, fn)
+            return map_pixels(app, main_hwnd, fn)[0]
+
+        def same(a, b):
+            return small_diff(a, b, 6)
+
+        l, t, r, b = win32gui.GetWindowRect(mw)
+        sx, sy = (l + r) // 2 + 37, (t + b) // 2 - 23          # screen point (off centre)
+        w0 = mapshot('wheel0')
+        win32gui.SendMessage(mw, win32con.WM_MOUSEWHEEL, win32api.MAKELONG(0, 120), win32api.MAKELONG(sx & 0xFFFF, sy & 0xFFFF))
+        pump(1)
+        w1 = mapshot('wheel1')
+        win32gui.SendMessage(mw, win32con.WM_MOUSEWHEEL, win32api.MAKELONG(0, (-120) & 0xFFFF), win32api.MAKELONG(sx & 0xFFFF, sy & 0xFFFF))
+        pump(1)
+        w2 = mapshot('wheel2')
+        check(ImageChops.difference(w0, w1).getbbox() is not None, '휠 올림 → 확대(지도 바뀜)')
+        check(same(w0, w2), '휠 올렸다 내림 → 처음 그대로(커서 밑 점 고정)')
+        cl, ct, cr, cb = win32gui.GetClientRect(mw)
+        x0, y0 = cr // 2, cb // 2
+        MK_MBUTTON = 0x10
+
+        def drag(ax, ay, bx, by):
+            win32gui.SendMessage(mw, win32con.WM_MBUTTONDOWN, MK_MBUTTON, win32api.MAKELONG(ax, ay))
+            win32gui.SendMessage(mw, win32con.WM_MOUSEMOVE, MK_MBUTTON, win32api.MAKELONG(bx, by))
+            win32gui.SendMessage(mw, win32con.WM_MBUTTONUP, 0, win32api.MAKELONG(bx, by))
+            pump(1)
+        p0 = mapshot('pan0')
+        drag(x0, y0, x0 + 60, y0 + 30)
+        p1 = mapshot('pan1')
+        drag(x0 + 60, y0 + 30, x0, y0)
+        p2 = mapshot('pan2')
+        check(ImageChops.difference(p0, p1).getbbox() is not None, '휠 버튼 끌기 → 지도 이동')
+        check(same(p0, p2), '되돌려 끌면 처음 그대로')
+
         # CHANGED: delete the current object with the Browser's Delete button
         # (a speed button on the 'Data' page at 38,184 30x27) and answer Yes
         def delete_current():
@@ -398,6 +455,20 @@ def main():
         t0 = time.time()
         send(main_hwnd, recv, 'PING')
         check(wait_for(lambda s: s == 'PONG', 3, t0) is not None, 'PING -> PONG')
+
+        # EXPORT (JACK 1205 — changes made in EPANET go to the CAD): CAPS
+        # names it, the network is written with the map, EXPORTED answers
+        caps = [s for t, s in GOT if s.startswith('CAPS ')]
+        check(bool(caps) and 'EXPORT' in caps[0].split()[1:], 'CAPS 에 EXPORT')
+        ex_path = os.path.join(out, 'export_test.inp')
+        if os.path.exists(ex_path):
+            os.remove(ex_path)
+        t0 = time.time()
+        check(send(main_hwnd, recv, 'EXPORT ' + ex_path), 'EXPORT 바로 답')
+        got = wait_for(lambda s: s.startswith('EXPORTED ') or s.startswith('EXPORTFAIL'), 10, t0)
+        check(got == 'EXPORTED ' + ex_path, 'EXPORT → EXPORTED <경로> (%s)' % got)
+        txt = open(ex_path, 'rb').read().decode('cp949', 'replace') if os.path.exists(ex_path) else ''
+        check('[COORDINATES]' in txt and '[PIPES]' in txt and '[JUNCTIONS]' in txt, 'EXPORT 파일 = 지도까지 든 INP')
 
         # close: BYE, no save question
         t0 = time.time()

@@ -147,7 +147,9 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 | EPANET → 캐드 | 언제 |
 |---|---|
 | `HELLO <주 창 핸들 16진>` | 파일을 열고 주 창이 뜬 뒤 한 번(주 창 = 주 메뉴가 달린 `MainForm`) |
-| `CAPS RELOADRUN` | `HELLO` 바로 뒤 한 번 — 처음 명령 묶음 밖에 이 판이 아는 명령. 받지 못하면(옛 판) 캐드는 `RELOAD` 뒤 `RUN` 을 받아질 때까지 다시 보냄 |
+| `CAPS RELOADRUN EXPORT` | `HELLO` 바로 뒤 한 번 — 처음 명령 묶음 밖에 이 판이 아는 명령. 받지 못하면(옛 판) 캐드는 `RELOAD` 뒤 `RUN` 을 받아질 때까지 다시 보냄 · EXPORT 를 모르면 EPANET 에서 고친 것은 Run 때만 캐드로 |
+| `EXPORTED <INP 전체 경로>` | `EXPORT` 를 다 쓴 뒤 |
+| `EXPORTFAIL <까닭>` | `EXPORT` 를 못 씀 |
 | `SEL LINK <ID>` · `SEL NODE <ID>` · `SEL NONE` | 고른 것이 바뀔 때(지도 클릭 · Browser · 찾기 — 모두 `TBrowserForm.UpdateBrowser` 에서). 같은 것을 연달아 보내지 않음 · 파일을 열 때 저절로 고른 것은 보내지 않음 |
 | `RUN <임시 INP 전체 경로>\|<결과 파일 전체 경로>` | 해석 성공(경고 포함) 뒤 — 결과를 읽고 지도를 새로 그린 다음 |
 | `RUNFAIL <상태 글>` | 해석 실패 — Run Status 창에 찍힌 글 그대로, 결과가 정해지는 순간 |
@@ -160,11 +162,15 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 | `SELECT LINK <ID>` · `SELECT NODE <ID>` | 찾기(View › Find)와 같은 일을 창 없이: 고르기 모드 · 지도에서 보이게 옮김 · Browser 현재 객체. 없는 ID 는 조용히 무시 · `SEL` 을 되돌려 보내지 않음 |
 | `RELOAD <INP 전체 경로>` | 저장 물음 없이 다시 열기. 지도 확대 범위 유지(새 망이 그 범위와 안 겹치면 전체 보기) · Browser 종류와 고른 것 유지 · 최근 파일 목록 안 바꿈 · 끝나면 고침 표시 없음 |
 | `RUN` | Project › Run Analysis 와 같음. 성공하면 Run Status 창이 저절로 닫힘 · 실패하면 창이 남음 |
+| `EXPORT <INP 전체 경로>` | 지금 관망을 지도까지(File › Export › Network 와 같음 · 좌표 = Map Dimensions 의 자릿수) 그 파일에 쓰고 `EXPORTED` · 고침 표시를 끔(다음 고침에 `CHANGED` 를 다시 보내게). 캐드는 `CHANGED` 를 받으면 0.4초 모아 보내고, 받은 INP 를 보낸 관망과 견줘 값 · 모양을 도면에 넣음(1205) |
 | `RELOADRUN <INP 전체 경로>` | `RELOAD` 다음 `RUN` 을 한 명령으로(차례로). 큰 관망에서 `RELOAD` 뒤 따로 보낸 `RUN` 은 EPANET 이 다시 읽는 동안 보내는 쪽 1초 제한을 넘겨 사라졌다(2026-12-04 · 관 59,513 · 9번 중 9번 해석 안 됨) — 캐드는 `CAPS` 로 이 명령을 아는 판에만 씀 |
 | `ARRANGE` | Window › Arrange 와 같음(주 메뉴에 `WM_COMMAND` 를 보내도 같은 일을 함) |
 | `PING` | `PONG` 을 돌려줌 |
 
 - 해석 중에 온 `WM_CLOSE` 는 해석(과 RUN/RUNFAIL 알림)이 끝난 뒤에 처리합니다.
+- `/dhlink` 로 띄우면 지도에서 휠 = 캐드처럼 확대 · 축소(커서 밑 점 고정 · 한 칸 1.25배 · 전체 보기 ~ 원본 한도) · 휠 버튼 끌기 = 화면 이동(고른 도구는 그대로). 원본 휠(두 배 · 앞 단계로만)은 혼자 띄울 때 그대로(JACK 1205).
+- `/dhlink` 로 띄우면 Network Map · Browser 창은 마우스로 옮기거나 크기를 바꿀 수 없습니다(`DhPin` — 제목줄 · 크기 테두리가 `HTBORDER` · 창 메뉴의 Move/Size 막음). Arrange · 프로그램이 놓는 자리는 그대로. 도킹 경계 바로 옆이라 잘못 끄는 일이 잦았음(JACK 1205).
+- Lazarus(LCL)는 앱이 뒤로 갈 때 제 창들의 맨 위(TOPMOST)를 스스로 풉니다(`RemoveStayOnTopFlags` — 원본 델파이는 안 그럼). 캐드가 도킹 자리에 맨 위로 겹쳐 둔 창이 캐드 뒤로 숨던 까닭이라, 캐드 쪽(`EpaDock.Track`)이 풀린 것을 보면 다시 겁니다.
 - 같은 `RELOADRUN <파일>` 이 이미 큐에서 기다리고 있으면 새로 온 것은 버립니다(캐드는 한 파일 이름으로 갈아 쓰므로 기다리는 쪽이 실행될 때 최신 내용을 읽음). `RUN` 도 `RUN` · `RELOADRUN` 이 기다리고 있으면 버립니다 — 같은 해석을 거듭하지 않게.
 
 ## 시험 도구

@@ -217,6 +217,66 @@ internal static class EpaOd
         return changed;
     }
 
+    // ───────────────────────── 도킹 EPANET 연동이 쓰는 부분(EpaDockLink)
+    // ★[JACK 1205 «연동중일때는 모형탭의 객체에 OD값에 EPANET 관로에 해당하는 내용의 속성을 만들어줘 거기에 쳐넣어도 EPANET에 반영되게»]
+    //   표 · 칸은 EPANET 모드와 같은 «EPANET» 을 쓴다(한 도면에서 두 길이 같은 표를 본다).
+    internal const int ColId = 1, ColFrom = 10, ColTo = 11, ColLen = FLen, ColDia = FDia, ColRough = FRough, ColLoss = FLoss, ColStatus = FStatus,
+                       ColFlow = 17, ColVel = 18, ColUnitLoss = 19, ColStartElev = 20, ColEndElev = 21, ColStartHead = 22, ColEndHead = 23, ColStartP = 24, ColEndP = 25;
+    /// <summary>관에서 사람이 고칠 수 있는 칸(설명 · 꼬리표 · 길이 · 관경 · 조도 · 부손실 · 상태).</summary>
+    internal static readonly int[] PipeEditable = { FDesc, FTag, FLen, FDia, FRough, FLoss, FStatus };
+    internal static string Fmt(double v, string fmt = "0.####") => F(v, fmt);
+    internal static string FieldName(int f) => f >= 0 && f < Fields.Length ? Fields[f].Name : "?";
+
+    /// <summary>객체들에 줄을 적는다(표는 한 번만 연다 · 명령 안 · 문서 잠금). 돌려줌 = 적은 객체.</summary>
+    internal static HashSet<ObjectId> WriteRows(Database db, Transaction tr, IEnumerable<(ObjectId Id, string[] Vals)> rows)
+    {
+        var done = new HashSet<ObjectId>();
+        using var table = Open(db);
+        if (table == null) return done;
+        foreach (var (id, vals) in rows)
+        {
+            try { Put(table, tr.GetObject(id, OpenMode.ForWrite, false, true), vals); done.Add(id); }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체 자료(OD) 쓰기 — " + ex.Message); }
+        }
+        return done;
+    }
+
+    /// <summary>객체들의 «EPANET» 줄을 읽는다(줄이 없는 객체는 빠짐).</summary>
+    internal static Dictionary<ObjectId, string[]> ReadRows(Database db, IEnumerable<ObjectId> ids)
+    {
+        var res = new Dictionary<ObjectId, string[]>();
+        if (_broken) return res;
+        try
+        {
+            var doc = AcadApp.DocumentManager.MdiActiveDocument;
+            if (doc == null || doc.Database != db) return res;
+            var tables = MapApp.Application.ActiveProject.ODTables;
+            if (!tables.IsTableDefined(Table)) return res;      // 읽기만 — 표가 없으면 만들지 않는다
+            using var table = tables[Table];
+            foreach (var id in ids)
+            {
+                if (id.IsNull || id.IsErased) continue;
+                try
+                {
+                    using var recs = table.GetObjectTableRecords(0, id, MapConst.OpenMode.OpenForRead, false);
+                    foreach (Od.Record rec in recs)
+                    {
+                        var v = new string[Fields.Length];
+                        for (int i = 0; i < v.Length; i++) v[i] = i < rec.Count ? (rec[i].StrValue ?? "").Trim() : "";
+                        res[id] = v;
+                        break;
+                    }
+                }
+                catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체 자료(OD) 읽기 — " + ex.Message); }
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체 자료(OD) 표 읽기 — " + ex.Message); }
+        return res;
+    }
+
+    /// <summary>관 하나의 칸을 넣은 값으로(EPANET 모드 팝업 · OD 와 같은 규칙) — 관 자료(Edits)와 만든 관망을 함께 고친다.</summary>
+    internal static bool ApplyPipe(EpaMode.State s, string pipeId, int field, string text) => Apply(s, "L:" + pipeId, field, text);
+
     /// <summary>OD 의 한 칸을 넣은 값으로(팝업에서 고친 것과 같은 규칙).</summary>
     private static bool Apply(EpaMode.State s, string tag, int field, string text)
     {

@@ -1798,6 +1798,130 @@ public sealed class SelfTest
             Check("㉛ 연동 INP = 한 이름으로 갈아 씀(파일이 안 늘어남) · 짝 표도 새 관망", Path.GetFileNameWithoutExtension(live1) == EpaDockLink.LiveName && live2 == live1
                 && Directory.GetFiles(dirL, "*.inp").Length == files1 && EpaDockLink.Cur!.Links.Count == 3 && mapText.Contains(EpaDockLink.Cur!.Token) && !File.Exists(live2 + ".tmp"),
                 $"{Path.GetFileName(live1)} → {Path.GetFileName(live2)} · INP 파일 {files1} → {Directory.GetFiles(dirL, "*.inp").Length} · 보낸 관 {EpaDockLink.Cur!.Links.Count}");
+            // ★[JACK 1205 «연동모드일때 단순히 pl로 그리면 분할이 되어야해»] 기존 관의 가운데(7050, 7000)에서 PL → 그 관이 둘로 나뉘고 새 선이 이어짐(관 3 → 5)
+            int links3 = EpaDockLink.Cur!.Links.Count;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var d = new Autodesk.AutoCAD.DatabaseServices.Polyline { Layer = lay };
+                d.AddVertexAt(0, new Point2d(7050, 7000), 0, 0, 0); d.AddVertexAt(1, new Point2d(7050, 6950), 0, 0, 0);
+                ms.AppendEntity(d); tr.AddNewlyCreatedDBObject(d, true);
+                tr.Commit();
+            }
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            var lk = EpaDockLink.Cur!.Links;
+            bool splitOk = lk.Count == links3 + 2 && lk.Count(l => l.Handle == handle) == 2
+                && lk.Any(l => l.Pts.Count >= 2 && Math.Abs(l.Pts[0][0] - 7050) < 1e-6 && Math.Abs(l.Pts[0][1] - 7000) < 1e-6 || l.Pts.Count >= 2 && Math.Abs(l.Pts[^1][0] - 7050) < 1e-6 && Math.Abs(l.Pts[^1][1] - 7000) < 1e-6);
+            Check("㉛ 연동 중 기존 관 가운데에서 PL → 그 관이 그 자리에서 나뉘어 분기", splitOk,
+                $"보낸 관 {links3} → {lk.Count} · 처음 선에서 나온 관 {lk.Count(l => l.Handle == handle)}");
+            // ★[JACK 1205 «모형에서 전체를 지워도 INP 에서 지워지지 않아»] 관 선을 모두 지우면 빈 관망을 보냄(전: «관 없음»으로 멈춤)
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                foreach (ObjectId oid in ms) if (tr.GetObject(oid, OpenMode.ForRead) is Entity en && en.Layer == lay) { en.UpgradeOpen(); en.Erase(); }
+                tr.Commit();
+            }
+            string emptyErr = "";
+            try { new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync(); } catch (System.Exception ex) { emptyErr = ex.Message; }
+            string emptyInp = File.ReadAllText(EpaDockLink.Cur!.Inp, DH.Pipe.Core.Hydro.HydroRunner.InpEncoding());
+            Check("㉛ 연동 중 관을 모두 지우면 빈 관망을 보냄", emptyErr.Length == 0 && EpaDockLink.Cur!.Links.Count == 0 && !DH.Pipe.Core.Hydro.EpaDockInp.Read(emptyInp).Pipes.Any(),
+                $"보낸 관 {EpaDockLink.Cur!.Links.Count}{(emptyErr.Length > 0 ? " · " + emptyErr : "")}");
+            EpaDockLink.SetLinked(false);
+            EpaDockLink.Forget();
+        });
+
+        // ★[JACK 1205 «반대로 INP 를 수정했을 때 캐드에 반영이 안 돼» → 값 + 모양 · 절점 옮기면 선이 따라감 · 새 관 = 관망의 관 레이어 · 지운 관 = 그 부분만]
+        //   EPANET 이 지금 관망을 쓴 INP(EXPORTED)를 받는 일 — 화면 없는 Civil 에는 EPANET 이 없으니 보낸 INP 를 EPANET 에서 고친 것처럼 고쳐 넣는다
+        Step("㉜ EPANET 에서 고친 것 받기(값 + 모양)", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            string lay = "DHP시험_받기";
+            string hA, hC;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                CivilUtil.EnsureLayer(db, tr, lay, 4);
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var a = new Autodesk.AutoCAD.DatabaseServices.Polyline { Layer = lay };
+                a.AddVertexAt(0, new Point2d(8000, 8000), 0, 0, 0); a.AddVertexAt(1, new Point2d(8200, 8000), 0, 0, 0);
+                var c = new Autodesk.AutoCAD.DatabaseServices.Polyline { Layer = lay };
+                c.AddVertexAt(0, new Point2d(8100, 8000), 0, 0, 0); c.AddVertexAt(1, new Point2d(8100, 8100), 0, 0, 0);
+                ms.AppendEntity(a); tr.AddNewlyCreatedDBObject(a, true);
+                ms.AppendEntity(c); tr.AddNewlyCreatedDBObject(c, true);
+                hA = a.Handle.ToString(); hC = c.Handle.ToString();
+                tr.Commit();
+            }
+            var p = new HydroProject { IncludeRoutes = false };
+            p.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(8000, 8000), Q(8200, 8000) }, DiaMm = 200, Rough = 110, Source = "DWG:" + hA, Label = lay });
+            p.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(8100, 8000), Q(8100, 8100) }, DiaMm = 150, Rough = 110, Source = "DWG:" + hC, Label = lay });
+            p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(8000, 8000), Head = 60 });
+            HydroOps.Save(db, p);
+            EpaDockLink.Prepare(doc, out _, live: true);
+            EpaDockLink.SetLinked(true);
+            var map = EpaDockLink.Cur!;
+            var a2 = map.Links.First(l => l.Handle == hA && (Math.Abs(l.Pts[0][0] - 8200) < 1e-6 || Math.Abs(l.Pts[^1][0] - 8200) < 1e-6));
+            var a1 = map.Links.First(l => l.Handle == hA && l.Id != a2.Id);
+            var cEnd = map.Nodes.First(nd => Math.Abs(nd.X - 8100) < 1e-6 && Math.Abs(nd.Y - 8100) < 1e-6);
+            string sent = File.ReadAllText(map.Inp, DH.Pipe.Core.Hydro.HydroRunner.InpEncoding());
+            // EPANET 에서 고친 셈: A 뒤 토막 지움 · C 끝 절점 옮김(8150, 8120) · 새 관 NEW1(C 끝 → 새 절점 J99, 꺾인 점 하나, 관경 250) · A 앞 토막 관경 300
+            var outL = new List<string>();
+            string sec = "";
+            var adds = new Dictionary<string, string[]>
+            {
+                ["[JUNCTIONS]"] = new[] { "J99\t0\t0" },
+                ["[PIPES]"] = new[] { $"NEW1\t{cEnd.Id}\tJ99\t150\t250\t110\t0\tOpen" },
+                ["[COORDINATES]"] = new[] { "J99\t8300\t8100" },
+            };
+            bool hadVerts = false;
+            foreach (string raw in sent.Replace("\r", "").Split('\n'))
+            {
+                string line = raw;
+                if (line.StartsWith('['))
+                {
+                    if (adds.TryGetValue(sec, out var ad)) outL.AddRange(ad);
+                    if (sec == "[VERTICES]") outL.Add("NEW1\t8250\t8150");
+                    sec = line.Trim().ToUpperInvariant();
+                    if (sec == "[VERTICES]") hadVerts = true;
+                    if (sec == "[END]" && !hadVerts) { outL.Add("[VERTICES]"); outL.Add("NEW1\t8250\t8150"); }
+                    outL.Add(line);
+                    continue;
+                }
+                var t = line.Split('\t');
+                if (sec == "[PIPES]" && t[0] == a2.Id) continue;
+                if (sec == "[PIPES]" && t[0] == a1.Id && t.Length > 4) { t[4] = "300"; line = string.Join("\t", t); }
+                if (sec == "[COORDINATES]" && t[0] == cEnd.Id) line = $"{cEnd.Id}\t8150\t8120";
+                outL.Add(line);
+            }
+            string back = string.Join("\r\n", outL);
+            string ex = EpaDockLink.ExportPath()!;
+            File.WriteAllText(ex, back, DH.Pipe.Core.Hydro.HydroRunner.InpEncoding());
+            EpaDockLink.PutPull(ex);
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockPull();
+            // 도면: A 는 지워지고 앞 조각(8000~8100)이 새 선 · C 의 끝이 옮겨짐 · NEW1 이 관망의 관 레이어에 새 선(꺾인 점 포함)
+            var lines = new List<List<(double X, double Y)>>();
+            bool aGone, cMoved = false;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                aGone = CivilUtil.FromHandle(db, hA) is var ia && (ia.IsNull || ia.IsErased);
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                foreach (ObjectId oid in ms)
+                    if (tr.GetObject(oid, OpenMode.ForRead) is Autodesk.AutoCAD.DatabaseServices.Polyline pl && pl.Layer == lay)
+                    {
+                        var pts = new List<(double, double)>();
+                        for (int k = 0; k < pl.NumberOfVertices; k++) { var q = pl.GetPoint2dAt(k); pts.Add((q.X, q.Y)); }
+                        lines.Add(pts);
+                        if (pl.Handle.ToString() == hC) cMoved = pts.Any(q => Math.Abs(q.Item1 - 8150) < 0.02 && Math.Abs(q.Item2 - 8120) < 0.02);
+                    }
+                tr.Commit();
+            }
+            static bool Near((double X, double Y) a, double x, double y) => Math.Abs(a.X - x) < 0.02 && Math.Abs(a.Y - y) < 0.02;
+            bool keptA = lines.Any(l => l.Count == 2 && (Near(l[0], 8000, 8000) && Near(l[1], 8100, 8000) || Near(l[1], 8000, 8000) && Near(l[0], 8100, 8000)));
+            bool newOk = lines.Any(l => l.Count == 3 && Near(l[0], 8150, 8120) && Near(l[1], 8250, 8150) && Near(l[2], 8300, 8100));
+            var p2 = HydroOps.Load(db);
+            bool dia300 = p2.Pipes.Any(r => r.Source != "DWG:" + hA && r.Pts.Count == 2 && Math.Abs(r.DiaMm - 300) < 1e-6 && r.Pts.Any(q => Math.Abs(q.X - 8000) < 0.02));
+            bool dia250 = p2.Pipes.Any(r => r.Pts.Count == 3 && Math.Abs(r.DiaMm - 250) < 1e-6);
+            int linksAfter = EpaDockLink.Cur!.Links.Count;
+            Check("㉜ EPANET 에서 지운 토막 = 그 부분만 · 옮긴 절점 = 선이 따라감 · 더한 관 = 새 선 · 고친 관경 = 남은 선에", aGone && keptA && cMoved && newOk && dia300 && dia250 && linksAfter == 3,
+                $"A 지움 {aGone} · 앞 조각 남음 {keptA} · C 끝 옮김 {cMoved} · 새 관 선 {newOk} · 관경 300 {dia300} · 새 관 250 {dia250} · 다시 보낸 관 {linksAfter} · {EpaDockLink.LastNote}");
             EpaDockLink.SetLinked(false);
             EpaDockLink.Forget();
         });

@@ -9,12 +9,13 @@ unit DhLink;
 {   /dhlink=<receiver window handle in hex>; without it nothing     }
 {   here is hooked and the program behaves as the original.         }
 {                                                                   }
-{   EPANET -> CAD : HELLO <main window>, CAPS RELOADRUN,            }
+{   EPANET -> CAD : HELLO <main window>, CAPS RELOADRUN EXPORT,     }
 {                   SEL LINK|NODE <ID>, SEL NONE,                   }
 {                   RUN <inp>|<out>, RUNFAIL <status>,              }
-{                   CHANGED, PONG, BYE                              }
+{                   CHANGED, EXPORTED <inp>, EXPORTFAIL <why>,      }
+{                   PONG, BYE                                       }
 {   CAD -> EPANET : SELECT LINK|NODE <ID>, RELOAD <inp>, RUN,       }
-{                   RELOADRUN <inp>, ARRANGE, PING                  }
+{                   RELOADRUN <inp>, EXPORT <inp>, ARRANGE, PING    }
 {                   (executed by TMainForm.DhCommand)               }
 {                                                                   }
 {   A received message is only copied and queued; the window        }
@@ -82,6 +83,12 @@ procedure DhChangedReset;
 
 // True (once) if a WM_CLOSE was held back during a run.
 function DhTakePendingClose: Boolean;
+
+// Pins a window (the Network Map, the Browser) while docked in the
+// add-in: the mouse can no longer move or resize it -- its caption and
+// borders sit right next to the dock's splitter and were often dragged
+// by mistake. Arrange and the program itself still place it.
+procedure DhPin(Wnd: HWND);
 
 implementation
 
@@ -157,6 +164,12 @@ begin
   Result := False;
   if SameText(Copy(S, 1, 10), 'RELOADRUN ') then
   begin
+    for I := 0 to Link.FQueue.Count - 1 do
+      if SameText(Link.FQueue[I], S) then Exit(True);
+  end
+  else if SameText(Copy(S, 1, 7), 'EXPORT ') then
+  begin
+    // the waiting EXPORT writes the network as it is when it runs
     for I := 0 to Link.FQueue.Count - 1 do
       if SameText(Link.FQueue[I], S) then Exit(True);
   end
@@ -354,6 +367,54 @@ function DhTakePendingClose: Boolean;
 begin
   Result := PendingClose;
   PendingClose := False;
+end;
+
+{ Pinned windows }
+
+var
+  PinWnd: array[0..3] of HWND;
+  PinOld: array[0..3] of Pointer;
+  PinCount: Integer = 0;
+
+function PinIndex(Wnd: HWND): Integer;
+var
+  I: Integer;
+begin
+  for I := 0 to PinCount - 1 do
+    if PinWnd[I] = Wnd then Exit(I);
+  Result := -1;
+end;
+
+function DhPinProc(Wnd: HWND; Msg: UINT; WParam: WPARAM;
+  LParam: LPARAM): LRESULT; stdcall;
+var
+  I: Integer;
+begin
+  I := PinIndex(Wnd);
+  if I < 0 then Exit(DefWindowProcW(Wnd, Msg, WParam, LParam));
+  // no Move / Size from the window menu (Alt+Space) either
+  if (Msg = WM_SYSCOMMAND) and
+     (((WParam and $FFF0) = SC_MOVE) or ((WParam and $FFF0) = SC_SIZE)) then
+    Exit(0);
+  Result := CallWindowProcW(PinOld[I], Wnd, Msg, WParam, LParam);
+  // the caption and the sizing borders act as a plain border: a click
+  // still activates the window, a drag does nothing
+  if Msg = WM_NCHITTEST then
+    case Result of
+      HTCAPTION, HTLEFT, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT,
+      HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT:
+        Result := HTBORDER;
+    end;
+end;
+
+procedure DhPin(Wnd: HWND);
+begin
+  if not DhActive or (Wnd = 0) or (PinIndex(Wnd) >= 0) or
+     (PinCount > High(PinWnd)) then Exit;
+  PinWnd[PinCount] := Wnd;
+  PinOld[PinCount] := Pointer(GetWindowLongPtrW(Wnd, GWLP_WNDPROC));
+  Inc(PinCount);
+  SetWindowLongPtrW(Wnd, GWLP_WNDPROC, LONG_PTR(@DhPinProc));
 end;
 
 finalization

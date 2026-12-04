@@ -50,8 +50,26 @@ public sealed partial class PipeCommands
         string path = EpaDockLink.Prepare(doc, out string summary, live: true);      // 연동이 저절로 보내는 파일은 한 이름으로 갈아 씀(폴더에 안 쌓이게)
         Say($"EPANET 연동 — 도면 바뀜 적용{(added > 0 ? $" · 새 관 {added}개" : "")} · {summary}");
         if (PipeLog.Headless) return;
-        EpaDock.Reload(path);
-        EpaDock.Status($"연동 — 도면 바뀜 적용{(added > 0 ? $" · 새 관 {added}개" : "")} · Run 자동");
+        EpaDock.Reload(path);      // ★[JACK 1205] 골격만(해석 안 함) — 해석은 EPANET 에서 Run
+        EpaDock.Status($"연동 — 골격 적용{(added > 0 ? $" · 새 관 {added}개" : "")} · 해석은 EPANET 에서 Run");
+    });
+
+    /// <summary>
+    /// ★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» — 값 + 모양 · 고칠 때마다] EPANET 이 쓴 지금 관망(EXPORTED)을 캐드에 — 값은 관 자료로 · 모양은 도면 선으로.
+    /// 모양이 바뀌면 이름 · 짝 표를 맞추려고 곧바로 다시 보낸다(골격만). 한가할 때 저절로 부른다.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPADOCKPULL", CommandFlags.Modal)]
+    public void EpaDockPull() => Run("EPANET 고친 것 받기", doc =>
+    {
+        string note = EpaDockLink.Pull(doc, out bool reshaped);
+        if (note.Length == 0) return;
+        Say(note);
+        if (reshaped)
+        {
+            string path = EpaDockLink.Prepare(doc, out _, live: true);
+            if (!PipeLog.Headless) EpaDock.Reload(path);
+        }
+        if (!PipeLog.Headless) EpaDock.Status(note);      // (다시 보내기가 LastNote 를 비우므로 받은 글을 그대로)
     });
 
     /// <summary>도면에 그린 수리검토 결과(색 · 글)를 지운다.</summary>

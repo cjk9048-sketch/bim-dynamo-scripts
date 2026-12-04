@@ -30,6 +30,10 @@ public static class EpaDockInp
         public IEnumerable<string> NodeIds => Junctions.Keys.Concat(Reservoirs.Keys).Concat(Tanks);
         /// <summary>선 이름 모두(관 · 펌프 · 밸브).</summary>
         public IEnumerable<string> LinkIds => Pipes.Keys.Concat(Pumps).Concat(Valves);
+        /// <summary>★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» — 모양까지] 절점 자리([COORDINATES]) — 지도가 든 INP(Export › Network)에만 있다.</summary>
+        public Dictionary<string, P2> Coords { get; } = new();
+        /// <summary>관의 가운데 꺾인 점([VERTICES]) — 시작 절점 쪽부터.</summary>
+        public Dictionary<string, List<P2>> Verts { get; } = new();
     }
 
     private static double D(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : 0;
@@ -72,6 +76,12 @@ public static class EpaDockInp
                     break;
                 case "[OPTIONS]":
                     if (t.Length >= 2 && t[0].Equals("Units", StringComparison.OrdinalIgnoreCase)) d.Units = t[1].ToUpperInvariant();
+                    break;
+                case "[COORDINATES]":
+                    if (t.Length >= 3) d.Coords[t[0]] = new P2(D(t[1]), D(t[2]));
+                    break;
+                case "[VERTICES]":
+                    if (t.Length >= 3) { if (!d.Verts.TryGetValue(t[0], out var vl)) d.Verts[t[0]] = vl = new(); vl.Add(new P2(D(t[1]), D(t[2]))); }
                     break;
             }
         }

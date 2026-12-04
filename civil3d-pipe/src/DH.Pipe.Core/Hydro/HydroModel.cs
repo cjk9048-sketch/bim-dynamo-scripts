@@ -153,10 +153,39 @@ public sealed class HydroEdits
         var seen = new HashSet<string>();
         var srcCount = new Dictionary<string, int>();
         foreach (var q in net.Pipes) if (q.Source.Length > 0) srcCount[q.Source] = srcCount.TryGetValue(q.Source, out int c0) ? c0 + 1 : 1;
+        // ★[JACK 1205 «연동모드일때 단순히 pl로 그리면 분할»] 한 원본(설계 평면선)이 닿은 관에서 토막 여럿으로 나뉘었는데 그 원본의 양 끝은 그대로면
+        //   (값을 넣을 때의 양 끝이 토막들의 끝 가운데 둘 다 있음) 그 값은 «통째의 관»에 넣은 것 → 토막 모두에(길이는 빼고).
+        //   양 끝까지 옮겨지고 나뉜 것은 어느 관인지 모름 → 전처럼 안 붙임(주인 잃은 값).
+        var splitOf = new Dictionary<string, (string Id, PipeEdit E)>();
+        foreach (var (id, e0) in Pipes)
+        {
+            if (e0.Src.Length == 0 || !srcCount.TryGetValue(e0.Src, out int n0) || n0 < 2 || ParseAt(e0.At) is not { Count: 2 } at0) continue;
+            var ends = new List<(double X, double Y)>();
+            foreach (var q in net.Pipes)
+                if (q.Source == e0.Src && nodes.TryGetValue(q.From, out var qa) && nodes.TryGetValue(q.To, out var qb)) { ends.Add((qa.X, qa.Y)); ends.Add((qb.X, qb.Y)); }
+            if (ends.Any(x => Near(x, at0[0])) && ends.Any(x => Near(x, at0[1]))) splitOf[e0.Src] = (id, e0);
+        }
         foreach (var p in net.Pipes)
         {
             var e = Pipe(p.Id);
+            bool fromSplit = false;
+            if ((e == null || (e.At.Length > 0 && Pipes.ContainsKey(p.Id) && splitOf.TryGetValue(p.Source, out var own) && ReferenceEquals(own.E, e)))
+                && p.Source.Length > 0 && splitOf.TryGetValue(p.Source, out var sp))
+            {
+                e = sp.E; fromSplit = true;
+                seen.Add(sp.Id);
+            }
             if (e == null) continue;
+            if (fromSplit)
+            {
+                if (p.Kind.Length > 0) continue;
+                if (e.DiaMm is double sd && sd > 0) p.DiaMm = sd;
+                if (e.Rough is double sr && sr > 0) { p.Rough = sr; p.RoughFixed = true; }
+                if (e.Loss is double sk) p.Loss = sk;
+                if (e.Status.Length > 0) p.Status = e.Status;
+                if (e.Extra.Count > 0) { p.Props = new Dictionary<string, string>(p.Props); foreach (var kv in e.Extra) p.Props[kv.Key] = kv.Value; }
+                continue;
+            }
             // 제 이름의 값에 자리 지문이 있으면 지금 관의 양 끝과 견준다(물려받는 토막 값은 안 봄 — 토막은 끝이 원래 관과 다르다)
             if (e.At.Length > 0 && Pipes.ContainsKey(p.Id) && ParseAt(e.At) is { Count: 2 } ends && nodes.TryGetValue(p.From, out var nf) && nodes.TryGetValue(p.To, out var nt))
             {

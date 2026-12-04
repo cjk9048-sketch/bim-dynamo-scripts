@@ -212,6 +212,12 @@ public sealed class RepairOptions
     public double MeterRange { get; set; } = 100;
     /// <summary>가운데끼리 엇갈린 곳도 잇는다(기본 = 잇지 않음 — 위아래로 지나가는 관일 수 있다).</summary>
     public bool JoinCross { get; set; }
+    /// <summary>
+    /// ★[JACK 1205 «연동모드일때 단순히 pl로 그리면 분할이 되어야해»] 저장된 관끼리도 끝이 다른 관의 가운데에 닿으면 그 자리에서 나눈다(Join ②) —
+    /// 도킹 EPANET 연동: 관이 모두 도면의 선(저장된 관)이라 신설 노선끼리만 나누던 규칙으로는 분기가 안 생겼다. 도면의 선은 그대로 두고 관망을 만들 때마다 모양에서 센다.
+    /// 저장하지 않는다(부르는 쪽이 그때그때 켬 — EPANET 모드의 «자동 분할 끔 = 캐드처럼 자유롭게»를 건드리지 않게).
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool SplitStored { get; set; }
 }
 
 /// <summary>
@@ -585,7 +591,7 @@ public static class NetRepair
         int first = net.Pipes.Count;
         foreach (var q in routes) net.Pipes.Add(Copy(q));
         net.Meters.AddRange(stored.Meters); net.Roads.AddRange(stored.Roads); net.Sources.AddRange(stored.Sources);
-        if (net.Pipes.Count == first) return net;
+        if (net.Pipes.Count == first && !o.SplitStored) return net;
         var grid = new Grid(net.Pipes, CellSize(net));
         // ① 노선의 끝 붙이기
         for (int i = first; i < net.Pipes.Count; i++)
@@ -619,7 +625,7 @@ public static class NetRepair
                 foreach (int j in grid.Near(e, o.Tol + 0.5))
                 {
                     if (j == i || j >= n0 || net.Pipes[j].Pts.Count < 2) continue;
-                    if (i < first && j < first) continue;                    // 기존 관끼리는 자동 보정의 일
+                    if (i < first && j < first && !o.SplitStored) continue;  // 기존 관끼리는 자동 보정의 일(도킹 연동은 나눔 — SplitStored)
                     var pr = Project(net.Pipes[j], e);
                     if (pr.D > o.Tol) continue;
                     if (RawPipe.Dist(pr.Q, net.Pipes[j].Pts[0]) <= o.Tol || RawPipe.Dist(pr.Q, net.Pipes[j].Pts[^1]) <= o.Tol) continue;

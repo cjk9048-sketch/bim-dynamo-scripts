@@ -167,6 +167,8 @@ type
     Panning  : Boolean;         //True if user is panning the map
     Vertexing: Boolean;         //True if user is editing a link's vertices
     Zooming  : Boolean;         //True if user if zooming the map
+    DhMidPan : Boolean;         //DH link: panning with the wheel button
+    DhMidCursor: TCursor;       //DH link: cursor before the wheel-button pan
     ZoomRect : TRect;           //Rectangle that defines zoom-in extent
     OldTickCount: DWORD;        //Used to measure a small time delay
     procedure AddVertex;
@@ -209,6 +211,7 @@ type
     procedure MoveLabelRect(const X,Y: Integer);
     procedure MoveVertex(const X,Y: Extended);
     procedure PlacePanel(aPanel: TPanel; X, Y, W, H: Integer);
+    procedure DhWheelZoom(X, Y, Delta: Integer);
     procedure UpdateZoomFactor;
     procedure WMGetMinMaxInfo(var Msg: TWMGetMinMaxInfo);
       message WM_GETMINMAXINFO;
@@ -262,7 +265,7 @@ implementation
 {$R *.lfm}
 
 uses Dcopy, Dlabel, Dmap, Dmapdim, Fmain, Fbrowser, Fovmap, Fproped,
-     Uinput, Uoutput;
+     Uinput, Uoutput, DhLink;
 
 {$IFDEF FPC}
 procedure TMapForm.CreateWnd;
@@ -863,6 +866,21 @@ begin
     begin
       PopupMenu2.Popup(aPoint.X,aPoint.Y);
     end;
+  end
+
+// DH link (docked in the add-in, JACK 1205): the wheel button pans the
+// map as in the CAD, whatever tool is chosen (not part of the original)
+  else if (Button = mbMiddle) and DhLink.DhActive and not Panning
+  and not Fencing and not Linking and not Moving then
+  begin
+    HiliteOff;
+    DhMidPan := True;
+    DhMidCursor := Cursor;
+    Cursor := crFIST;
+    Panning := True;
+    AnchorX := X;
+    AnchorY := Y;
+    ScrollRect := Map.Window.MapRect;
   end;
 end;
 
@@ -926,6 +944,14 @@ procedure TMapForm.FormMouseUp(Sender: TObject; Button: TMouseButton;
 // Completes the operation begun by the MouseDown action.
 //-------------------------------------------------------
 begin
+// DH link: end of a wheel-button pan (the chosen tool is not touched)
+  if (Button = mbMiddle) and DhMidPan then
+  begin
+    DhMidPan := False;
+    EndPanning;
+    Cursor := DhMidCursor;
+    Exit;
+  end;
   if Button = mbLeft then
   begin
     case CurrentTool of
@@ -952,6 +978,14 @@ var
   Pos: TPoint;
 begin
   Pos := ScreenToClient(MousePos);
+// DH link (docked in the add-in, JACK 1205): zoom as in the CAD -- the
+// point under the cursor stays put, a little per notch, both ways
+  if DhLink.DhActive then
+  begin
+    DhWheelZoom(Pos.X, Pos.Y, WheelDelta);
+    Handled := True;
+    Exit;
+  end;
   if WheelDelta > 0 then
   begin
     BeginZooming(Pos.X, Pos.Y);
@@ -1399,6 +1433,52 @@ begin
     RedrawMap;
     OVMapForm.ShowMapExtent;
   end;
+end;
+
+
+procedure TMapForm.DhWheelZoom(X, Y, Delta: Integer);
+//-------------------------------------------------------------
+// DH link (not part of the original): CAD-like wheel zoom. The
+// world point under the cursor stays where it is; 1.25x per notch;
+// from the full extent (100%) up to MAXZOOMRATIO, as the original.
+//-------------------------------------------------------------
+var
+  Wx, Wy, NewPPW, MaxPPW: Extended;
+  Steps, I: Integer;
+begin
+  if Zooming or Panning or Fencing or Linking or Moving then Exit;
+  if not PtInRect(Map.Window.MapRect, Point(X, Y)) then Exit;
+  Steps := Delta div 120;
+  if Steps = 0 then
+    if Delta > 0 then Steps := 1 else Steps := -1;
+  with Map.Window do
+  begin
+    Wx := (X - Poffset.X)/PPW + Woffset.X;
+    Wy := (Poffset.Y - Y)/PPW + Woffset.Y;
+    NewPPW := PPW;
+    for I := 1 to Abs(Steps) do
+      if Steps > 0 then NewPPW := NewPPW*1.25 else NewPPW := NewPPW/1.25;
+    MaxPPW := ZoomFactor[0]*MAXZOOMRATIO/100;
+    if NewPPW > MaxPPW then NewPPW := MaxPPW;
+    if NewPPW <= ZoomFactor[0]*1.000001 then
+    begin
+      // back at the full extent's scale: the first zoom level
+      NewPPW := ZoomFactor[0];
+      ZoomIndex := 0;
+    end
+    else
+    begin
+      if ZoomIndex = 0 then ZoomIndex := 1;
+      ZoomFactor[ZoomIndex] := NewPPW;
+    end;
+    if Abs(NewPPW - PPW) <= 1e-12*PPW then Exit;
+    PPW := NewPPW;
+    Woffset.X := Wx - (X - Poffset.X)/PPW;
+    Woffset.Y := Wy - (Poffset.Y - Y)/PPW;
+  end;
+  Map.RedrawBackdrop;
+  RedrawMap;
+  OVMapForm.ShowMapExtent;
 end;
 
 

@@ -347,6 +347,7 @@ type
     procedure DhShowOnMap(ObjType, Index: Integer);
     procedure DhReload(const Fname: String);
     procedure DhRun;
+    procedure DhExport(const Fname: String);
  public
     { Public declarations }
     MRUList:  TStringList;
@@ -2535,7 +2536,11 @@ begin
   DhLink.DhSend('HELLO ' + IntToHex(PtrUInt(Handle), 8));
   // commands this build understands beyond the first set (an add-in
   // that gets no CAPS falls back to RELOAD followed by RUN)
-  DhLink.DhSend('CAPS RELOADRUN');
+  DhLink.DhSend('CAPS RELOADRUN EXPORT');
+  // docked in the add-in: the Network Map and the Browser stay where
+  // Arrange puts them (the mouse cannot move or resize them)
+  DhLink.DhPin(MapForm.Handle);
+  DhLink.DhPin(BrowserForm.Handle);
 end;
 
 procedure TMainForm.DhCommand(const Cmd: String);
@@ -2578,7 +2583,31 @@ begin
     end;
   end
   else if Verb = 'RUN' then DhRun
+  else if Verb = 'EXPORT' then DhExport(Arg)
   else if Verb = 'ARRANGE' then MnuArrangeClick(Self);
+end;
+
+procedure TMainForm.DhExport(const Fname: String);
+//-----------------------------------------------------------------
+// EXPORT <inp>: writes the network as it is now, with the map
+// (File|Export|Network), for the add-in to take the changes made
+// here (values and shape). The changed flag is then reset, so that
+// the next change sends CHANGED again. Answers EXPORTED <inp>.
+//-----------------------------------------------------------------
+begin
+  if Fname = '' then Exit;
+  try
+    Uexport.ExportDataBase(Fname, True);
+  except
+    on E: Exception do
+    begin
+      DhLink.DhSend('EXPORTFAIL ' + E.Message);
+      Exit;
+    end;
+  end;
+  HasChanged := False;
+  DhLink.DhChangedReset;
+  DhLink.DhSend('EXPORTED ' + Fname);
 end;
 
 procedure TMainForm.DhSelect(IsLink: Boolean; const ID: String);

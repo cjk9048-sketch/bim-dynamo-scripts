@@ -96,12 +96,15 @@ internal static class EpaDock
         _host?.Stop(force: false);
     }
 
-    /// <summary>실시간 연동: EPANET 을 저장 물음 없이 닫고 새 INP 로 다시 연 뒤 Run 을 저절로 누른다(결과 알림 창도 저절로 닫음).</summary>
-    internal static void Reload(string inpPath)
+    /// <summary>
+    /// 실시간 연동: 새 INP 를 EPANET 에 다시 읽힌다(커스텀 = 열린 채로 · 원본 = 저장 물음 없이 닫고 다시 열기).
+    /// ★[JACK 1205 «선 그릴 때마다 런이 수행되는데 그냥 골격화만 진행되게»] 해석(Run)은 <paramref name="run"/> 일 때만 — 연동은 골격만 보낸다.
+    /// </summary>
+    internal static void Reload(string inpPath, bool run = false)
     {
         if (PipeLog.Headless) return;
-        if (_ps == null || _host == null) { Open(inpPath); _host?.AutoRunNext(); return; }
-        _host.Reload(inpPath);
+        if (_ps == null || _host == null) { Open(inpPath); if (run) _host?.AutoRunNext(); return; }
+        _host.Reload(inpPath, run);
     }
 
     /// <summary>도면에서 고른 것을 EPANET 에서 찾는다(찾기 창).</summary>
@@ -145,11 +148,11 @@ internal static class EpaDock
             var bar = new DockPanel { Background = new SolidColorBrush(Color.FromRgb(0x2B, 0x30, 0x36)), Height = 30, LastChildFill = true };
             var btns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 4, 3) };
             // ★[JACK 1204 «EPANET 연동하기 · 연동 끊기 단추 — 연동하기 상태 시 모형탭의 관로가 실시간으로»]
-            _linkBtn = Btn("EPANET 연동하기", "켜면 모형 탭에서 관로를 그리거나 · 고치거나 · 지울 때마다 EPANET 에 바로 적용(다시 열고 Run) · 끄면 [다시 보내기] 때만", () =>
+            _linkBtn = Btn("EPANET 연동하기", "켜면 모형 탭에서 관로를 그리거나 · 고치거나 · 지울 때마다 EPANET 에 골격만 바로 적용(해석은 EPANET 에서 Run) · 끄면 [다시 보내기] 때만", () =>
             {
                 EpaDockLink.SetLinked(!EpaDockLink.Linked);
                 ShowLink();
-                Say(EpaDockLink.Linked ? "연동 중 — 모형 탭의 관로 바뀜이 EPANET 에 바로 적용됨(EPANET 에서 고친 값은 Run 해야 남음)" : "연동 끊음 — [다시 보내기] 때만 적용");
+                Say(EpaDockLink.Linked ? "연동 중 — 모형 탭의 관로 바뀜 = EPANET 골격에 바로 적용 · 해석은 EPANET 에서 Run" : "연동 끊음 — [다시 보내기] 때만 적용");
             });
             btns.Children.Add(_linkBtn);
             btns.Children.Add(Btn("다시 보내기", "도면의 지금 관망으로 INP 를 다시 만들어 EPANET 으로 엶(설계 평면선을 고친 뒤)", () => Send("DHEPADOCK")));
@@ -203,6 +206,31 @@ internal static class EpaDock
         private IntPtr _helloHw;
         /// <summary>이 커스텀 EPANET 이 «다시 읽고 해석»을 한 명령(RELOADRUN)으로 받는가 — HELLO 뒤의 CAPS 글로 안다(옛 판은 안 보냄).</summary>
         private bool _capReloadRun;
+        /// <summary>EXPORT(지금 관망을 INP 로 써 달라)를 받는가 — EPANET 에서 고친 것을 고칠 때마다 캐드에(1205).</summary>
+        private bool _capExport;
+        private DispatcherTimer? _expT;
+        private int _expTry;
+
+        /// <summary>EPANET 이 고쳤다 — 0.4초 모아서(잇단 고침을 한 번에) EXPORT 를 보낸다. 바빠서 못 받으면 0.8초마다 다시(20번).</summary>
+        private void ExportSoon()
+        {
+            _expTry = 0;
+            if (_expT == null)
+            {
+                _expT = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+                _expT.Tick += (_, _) => Safe("EPANET 고친 것 받기", () =>
+                {
+                    _expT!.Stop();
+                    if (!_dh || !IsAlive || !EpaDockLink.Linked) return;
+                    string? path = EpaDockLink.ExportPath();
+                    if (path == null) return;
+                    int r = SendLinkR("EXPORT " + path);
+                    if (r == -1 && ++_expTry < 20) { _expT.Interval = TimeSpan.FromMilliseconds(800); _expT.Start(); return; }
+                    _expT.Interval = TimeSpan.FromMilliseconds(400);
+                });
+            }
+            _expT.Stop(); _expT.Interval = TimeSpan.FromMilliseconds(400); _expT.Start();
+        }
 
         /// <summary>받는 창(보이지 않는 메시지 전용 창)을 만든다 — 그 핸들을 /dhlink= 로 넘긴다.</summary>
         private IntPtr LinkHandle()
@@ -248,7 +276,16 @@ internal static class EpaDock
                     break;
                 case "CAPS":
                     _capReloadRun = (" " + arg + " ").Contains(" RELOADRUN ");
+                    _capExport = (" " + arg + " ").Contains(" EXPORT ");
                     PipeLog.Line($"[EPANET 도킹] 통로 CAPS — {arg}");
+                    break;
+                case "EXPORTED":
+                    // ★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» · 값 + 모양 · 고칠 때마다 바로] EPANET 이 지금 관망을 썼다 → 한가할 때 캐드에 반영(DHEPADOCKPULL)
+                    if (arg.Length > 0) EpaDockLink.PutPull(arg);
+                    break;
+                case "EXPORTFAIL":
+                    PipeLog.Line("[EPANET 도킹] EPANET 이 관망을 못 씀 — " + arg);
+                    Say("EPANET 고친 것 못 받음 — " + arg);
                     break;
                 case "SEL":
                 {
@@ -270,7 +307,9 @@ internal static class EpaDock
                     PipeLog.Line("[EPANET 도킹] 해석 실패 — " + arg);
                     break;
                 case "CHANGED":
-                    Say("EPANET 에서 고침 — Run 하면 도면에 들어감");
+                    // 연동 중 + EXPORT 를 아는 커스텀 = 고칠 때마다 바로 캐드에(0.4초 모아서) · 아니면 전처럼 Run 때
+                    if (_capExport && EpaDockLink.Linked) ExportSoon();
+                    else Say("EPANET 에서 고침 — Run 하면 도면에 들어감");
                     break;
                 case "BYE":
                     PipeLog.Line("[EPANET 도킹] 통로 BYE");
@@ -361,17 +400,18 @@ internal static class EpaDock
         }
 
         /// <summary>실시간 연동: 커스텀 EPANET 이면 열린 채로 다시 읽기(RELOAD · 확대 유지) + RUN · 원본이면 저장 물음 없이 닫고 새 INP 로 다시 열어 Run.</summary>
-        internal void Reload(string path)
+        internal void Reload(string path, bool run = false)
         {
             _retryT?.Stop(); _runT?.Stop();
+            _retryRun = run;
             if (_dh && Alive)
             {
                 // ★[1204 잰 값 — 관 59,513] RELOAD 뒤 곧바로 보낸 RUN 은 EPANET 이 다시 읽는 동안(1초 넘게) «바쁨»으로 돌아와 그대로 버려졌다
                 //   (해석이 저절로 안 돎 · 9번 중 9번). 새 판은 한 명령(RELOADRUN — 바로 답하고 EPANET 이 차례로 함 · 캐드가 안 기다림),
                 //   옛 판(CAPS 를 안 보냄)은 RUN 이 받아질 때까지 다시 보낸다.
                 //   켜지는 중(주 창 · HELLO 전)도 «바쁨»으로 본다 — 끄고 다시 띄우면 큰 관망을 처음부터 또 읽는다(검토 1204).
-                int r = _hw == IntPtr.Zero ? -1 : SendLinkR((_capReloadRun ? "RELOADRUN " : "RELOAD ") + path);
-                if (r == 1) { _retryN = 0; if (!_capReloadRun) RunWhenFree(); return; }
+                int r = _hw == IntPtr.Zero ? -1 : SendLinkR((run && _capReloadRun ? "RELOADRUN " : "RELOAD ") + path);
+                if (r == 1) { _retryN = 0; if (run && !_capReloadRun) RunWhenFree(); return; }
                 // 바쁨(다시 읽기 · 해석 · 그리기 중) = 죽이지 않고 1.5초 뒤 다시 — 커스텀의 다시 읽기 + 해석은 길 수 있어(관 6만 ≈ 14초) 90초까지.
                 //   그래도 바쁘면 그만(죽이지 않음 — 검토 1204: 바쁨을 죽일 까닭으로 보지 말 것)
                 if (r < 0)
@@ -393,7 +433,7 @@ internal static class EpaDock
                 PipeLog.Line("[EPANET 도킹] 통로 RELOAD 거절 → 다시 열기");
             }
             _retryN = 0;
-            _autoRun = true;
+            _autoRun = run;
             if (Alive)
             {
                 _pending = path;
@@ -404,7 +444,8 @@ internal static class EpaDock
             Start(path);
         }
 
-        private void RetryTick(object? s, EventArgs e) { _retryT?.Stop(); Safe("다시 적용", () => Reload(_retryPath)); }
+        private bool _retryRun;
+        private void RetryTick(object? s, EventArgs e) { _retryT?.Stop(); Safe("다시 적용", () => Reload(_retryPath, _retryRun)); }
 
         private int _runTry;
         private DispatcherTimer? _runT;
@@ -566,7 +607,8 @@ internal static class EpaDock
         private void Reset()
         {
             _findT.Stop(); _follow.Stop(); _arrange.Stop(); _poll.Stop();
-            _seek?.Stop(); _hide?.Stop(); _runT?.Stop(); _retryT?.Stop(); _goT?.Stop();      // 앞 프로세스의 다시 보내기 · 자동 Run 이 다음 프로세스로 넘어가지 않게(검토 1204)
+            _seek?.Stop(); _hide?.Stop(); _runT?.Stop(); _retryT?.Stop(); _goT?.Stop(); _expT?.Stop();      // 앞 프로세스의 다시 보내기 · 자동 Run 이 다음 프로세스로 넘어가지 않게(검토 1204)
+            _capExport = false;
             _killedByUs = false;
             _hw = IntPtr.Zero; _helloHw = IntPtr.Zero; _capReloadRun = false; _shown = false; _top = false; _closing = false; _hungSaid = false; _sawPrompt = false; _dlg.Clear(); _title = "";
             _outStamp = default; _outSeen = default; _bad.Clear();
@@ -574,6 +616,26 @@ internal static class EpaDock
         }
 
         private string _startPath = "";
+        private DateTime _topAt, _tbAt;
+
+        /// <summary>
+        /// ★[JACK 1205 «작업표시줄에 EPANET 이 뜨는데 안 뜨게»] EPANET 의 맨 위 창 가운데 작업표시줄 단추가 생기는 것을 도구 창으로 — 단추만 없어지고
+        /// 창 · 클릭은 그대로(1205 실험: 라자루스의 숨은 앱 창(0×0) + 주인을 끊은 주 창 = 단추 둘 → 둘 다 없어짐). 숨겼다 다시 보여야 작업표시줄이 다시 센다.
+        /// 스타일 바꾸기는 상대 창에 메시지를 보내고 기다린다 → EPANET 이 입력을 받을 수 있을 때만 부를 것.
+        /// </summary>
+        private void HideFromTaskbar()
+        {
+            _tbAt = DateTime.UtcNow;
+            foreach (var d in W.Tops(_pr!.Id))
+            {
+                if (!W.OnTaskbar(d)) continue;
+                int ex = W.GetWindowLong(d, W.GWL_EXSTYLE);
+                W.ShowWindowAsync(d, W.SW_HIDE);
+                W.SetWindowLong(d, W.GWL_EXSTYLE, (ex | W.WS_EX_TOOLWINDOW) & ~W.WS_EX_APPWINDOW);
+                if (d == _hw) _shown = false;      // 다음 Track 이 도킹 자리에 다시 보임(SWP_SHOWWINDOW)
+                else W.ShowWindowAsync(d, W.SW_SHOWNA);
+            }
+        }
         private bool _killedByUs;
         private DispatcherTimer? _goT;
 
@@ -638,6 +700,7 @@ internal static class EpaDock
             // 제목줄 · 테두리만 없앤 독립 창(메뉴줄은 남음) — 캐드와 엮지 않는다(엮으면 클릭이 안 감 — 시험 1 ~ 3판)
             W.SetWindowLong(h, W.GWL_STYLE, (st & ~(W.WS_CAPTION | W.WS_THICKFRAME | W.WS_SYSMENU | W.WS_MINIMIZEBOX | W.WS_MAXIMIZEBOX | W.WS_CHILD)) | W.WS_POPUP);
             W.SetWindowLongPtr(h, W.GWLP_HWNDPARENT, IntPtr.Zero);
+            try { HideFromTaskbar(); } catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 작업표시줄 — " + ex.Message); }
             _area.Child = null;
             PipeLog.Line($"[EPANET 도킹] 겹쳐 놓음 — Arrange {_arrangeId} · Find {_findId}");
             _follow.Start(); _poll.Start();
@@ -690,13 +753,27 @@ internal static class EpaDock
                         _dlg.Clear();
                     }
                 }
+                // 작업표시줄 단추가 다시 생겼으면(새 창 · EPANET 이 스타일을 되돌림) 2초에 한 번 다시 없앤다 — EPANET 이 한가할 때만(바쁠 때 스타일 바꾸기는 캐드를 세운다)
+                if ((DateTime.UtcNow - _tbAt).TotalSeconds > 2)
+                {
+                    _tbAt = DateTime.UtcNow;
+                    bool idle = false;
+                    try { idle = _pr!.WaitForInputIdle(0); } catch { }
+                    if (idle && W.Tops(_pr!.Id).Any(W.OnTaskbar)) HideFromTaskbar();
+                }
                 // EPANET 의 대화 · 알림 창도 맨 위로(주 창 뒤에 숨어 EPANET 을 잠그지 않게 — 시험 4 · 5판)
                 if (_top)
                 {
+                    // ★[JACK 1205 스샷 «모형뷰를 누르면 EPANET 쪽 창이 회색»] 커스텀(라자루스) EPANET 은 뒤로 갈 때(WM_ACTIVATEAPP 0) 제 창들의 맨 위를
+                    //   스스로 푼다(LCL RemoveStayOnTopFlags — 원본 델파이 EPANET 은 안 그럼 · 1205 실험으로 확인). 캐드는 «이미 맨 위»로 알고 다시 안 걸어
+                    //   캐드 창 뒤로 가려졌다 → 풀렸으면 다시 건다(0.3초에 한 번까지 — 바쁜 EPANET 에 비동기 요청이 쌓이지 않게).
+                    bool again = (DateTime.UtcNow - _topAt).TotalMilliseconds > 300;
+                    if (again && !W.IsTopmost(_hw)) { _topAt = DateTime.UtcNow; W.SetWindowPos(_hw, W.HWND_TOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS); }
                     _dlg.RemoveWhere(d => !W.IsWindowVisible(d));
                     foreach (var d in W.Tops(_pr.Id))
                     {
-                        if (d == _hw || _dlg.Contains(d) || !W.IsWindowVisible(d) || W.Cls(d) == "TApplication") continue;
+                        if (d == _hw || !W.IsWindowVisible(d) || W.Cls(d) == "TApplication") continue;
+                        if (_dlg.Contains(d) && (!again || W.IsTopmost(d))) continue;
                         W.SetWindowPos(d, W.HWND_TOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS);
                         _dlg.Add(d);
                     }
@@ -897,7 +974,17 @@ internal static class EpaDock
     /// <summary>윈도우 함수.</summary>
     private static class W
     {
-        public const int GWL_STYLE = -16, GWLP_HWNDPARENT = -8;
+        public const int GWL_STYLE = -16, GWL_EXSTYLE = -20, GWLP_HWNDPARENT = -8, WS_EX_TOPMOST = 0x8;
+        public static bool IsTopmost(IntPtr h) => (GetWindowLong(h, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
+        public const int WS_EX_APPWINDOW = 0x40000, WS_EX_TOOLWINDOW = 0x80, SW_SHOWNA = 8;
+        [DllImport("user32.dll")] private static extern IntPtr GetWindow(IntPtr h, uint cmd);
+        /// <summary>작업표시줄 단추가 생기는 창인가(Win32 규칙: 보이는 맨 위 창 가운데 APPWINDOW 이거나 · 주인 창이 없고 TOOLWINDOW 가 아니면).</summary>
+        public static bool OnTaskbar(IntPtr h)
+        {
+            if (!IsWindowVisible(h)) return false;
+            int ex = GetWindowLong(h, GWL_EXSTYLE);
+            return (ex & WS_EX_APPWINDOW) != 0 || (GetWindow(h, 4 /*GW_OWNER*/) == IntPtr.Zero && (ex & WS_EX_TOOLWINDOW) == 0);
+        }
         public const int WS_CHILD = 0x40000000, WS_POPUP = unchecked((int)0x80000000), WS_CAPTION = 0x00C00000, WS_THICKFRAME = 0x00040000,
                          WS_SYSMENU = 0x00080000, WS_MINIMIZEBOX = 0x00020000, WS_MAXIMIZEBOX = 0x00010000;
         public const uint WM_CLOSE = 0x0010, WM_COMMAND = 0x0111, WM_SETTEXT = 0x000C, MF_BYPOSITION = 0x400;

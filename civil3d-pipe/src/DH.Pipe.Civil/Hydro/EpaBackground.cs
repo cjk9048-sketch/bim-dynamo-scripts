@@ -89,9 +89,29 @@ internal static class EpaBackground
             AcadApp.QuitAborted += (_, _) => { _quitting = false; Follow(AcadApp.DocumentManager.MdiActiveDocument); };
             var dm = AcadApp.DocumentManager;
             dm.DocumentActivated += (_, e) => Follow(e.Document);
-            dm.DocumentDestroyed += (_, _) => Follow(AcadApp.DocumentManager.MdiActiveDocument);
+            // ★[JACK 1205 스샷 «닫으려고 하니 에러» — 윈도 기록: AccessViolation · EpaBackground.Set ← Follow ← DocumentDestroyed] 도면이 부서지는 도중에
+            //   COM 설정(Preferences)을 바꾸면 캐드가 죽는다(.NET 에서 못 잡는 오류) → 그 뒤 처음 한가할 때 맞춘다(캐드가 꺼지는 중이면 한가할 때가 안 옴)
+            dm.DocumentDestroyed += (_, _) => FollowLater();
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 바탕색 지켜보기 — " + ex.Message); }
+    }
+
+    private static bool _later;
+
+    /// <summary>처음 한가할 때 지금 도면에 맞춘다(한 번).</summary>
+    private static void FollowLater()
+    {
+        if (_later || _quitting) return;
+        _later = true;
+        void Once(object? sender, EventArgs e)
+        {
+            AcadApp.Idle -= Once;
+            _later = false;
+            if (_quitting) return;
+            try { if (AcadApp.DocumentManager.Count > 0) Follow(AcadApp.DocumentManager.MdiActiveDocument); }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET] 바탕색 맞추기(나중) — " + ex.Message); }
+        }
+        AcadApp.Idle += Once;
     }
 
     /// <summary>바탕색을 그 도면에 맞춘다: EPANET 모드인 도면이면 그 도면의 Background · 아니면 쓰던 색.</summary>
