@@ -39,8 +39,18 @@ internal sealed class EpaMapOptionsWindow : Window
         string arrows = o.Arrows;
 
         // Nodes
-        var nodes = new StackPanel();
-        nodes.Children.Add(Row("Node Size", Spin(nodeSize, 1, 9, v => nodeSize = v)));
+        // ★[JACK 1204 스샷 «원래 EPANET 처럼 스샷에 있는 기능을 똑같이»] Node Size(+ 크기 보기 점) · Proportional to Value · Display Border · Display Junctions
+        bool nProp = o.NodeProportional, nBorder = o.NodeBorder, nJunc = o.ShowJunctions;
+        var nodes = new StackPanel { Margin = new Thickness(30, 0, 0, 0) };
+        var sample = new System.Windows.Shapes.Ellipse { Fill = Brushes.Red, Stroke = Brushes.Black, StrokeThickness = 1, Width = 4 + 2 * nodeSize, Height = 4 + 2 * nodeSize, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 0) };
+        var sizeRow = new StackPanel { Orientation = Orientation.Horizontal };
+        sizeRow.Children.Add(Spin(nodeSize, 1, 9, v => { nodeSize = v; sample.Width = sample.Height = 4 + 2 * v; }));
+        sizeRow.Children.Add(sample);
+        nodes.Children.Add(new GroupBox { Header = "Node Size", Content = sizeRow, Padding = new Thickness(8, 4, 8, 6), Margin = new Thickness(0, 0, 0, 14), HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 130, Foreground = Ink });
+        var cProp = Check("Proportional to Value", nProp, v => nProp = v); cProp.Margin = new Thickness(0, 4, 0, 14);
+        var cBorder = Check("Display Border", nBorder, v => nBorder = v); cBorder.Margin = new Thickness(0, 4, 0, 14);
+        nodes.Children.Add(cProp); nodes.Children.Add(cBorder);
+        nodes.Children.Add(Check("Display Junctions", nJunc, v => nJunc = v));
         _pages["Nodes"] = nodes;
         // Links
         var links = new StackPanel();
@@ -106,6 +116,7 @@ internal sealed class EpaMapOptionsWindow : Window
             _o.NodeIds = nIds; _o.NodeValues = nVals; _o.LinkIds = lIds; _o.LinkValues = lVals; _o.Arrows = arrows;
             _o.ShowLabels = showLabels; _o.SymTanks = symT; _o.SymPumps = symP; _o.SymValves = symV;
             _o.Background = back;
+            _o.NodeProportional = nProp; _o.NodeBorder = nBorder; _o.ShowJunctions = nJunc;
             DialogResult = true;
         }, isDefault: true));
         buttons.Children.Add(B("Cancel", () => DialogResult = false, isCancel: true));

@@ -78,6 +78,8 @@ internal static class EpaMode
         public HashSet<string> LinkTouched = new();
         public HashSet<string> Erased = new();
         /// <summary>절점 기호의 채움(동그라미 · 배수지 네모 · 탱크) — 도면 객체가 아니라 화면에만 그리는 그림(고를 수 없다).</summary>
+        /// <summary>채움마다의 크기 배수(Proportional to Value) — 없으면 1.</summary>
+        public Dictionary<Autodesk.AutoCAD.DatabaseServices.Polyline, double> FillK = new();
         public List<(Autodesk.AutoCAD.DatabaseServices.Polyline Ent, char Kind, P2 At)> Fills = new();      // 캐드의 지우기(Delete 키 · ERASE)로 지운 관망 객체의 이름표
         /// <summary>우리가 그리는 중(이때의 객체 변화는 사용자가 끈 것이 아니다).</summary>
         public bool Drawing;
@@ -478,7 +480,8 @@ internal static class EpaMode
         var ids = new ObjectIdCollection();
         void Put(Entity e, ObjectId layer, short color, string tag)
         {
-            e.LayerId = layer; e.ColorIndex = color;
+            // ★[JACK 1204 «No View 상태에서는 원조 EPANET 처럼 회색조»] 값으로 칠하지 않는 관 · 절점은 회색(8번)
+            e.LayerId = layer; e.ColorIndex = color == 256 && (layer == ll || layer == ln) ? (short)8 : color;
             var id = ms.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true);
             using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, IdApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
             ids.Add(id);
@@ -512,7 +515,7 @@ internal static class EpaMode
             {
                 e.SetDatabaseDefaults(db);
                 if (color == 257) e.Color = Autodesk.AutoCAD.Colors.Color.FromRgb(255, 255, 255);      // 바탕색과 상관없는 진짜 흰색(7번은 흰 바탕에서 검게 보인다)
-                else e.ColorIndex = color == 256 ? (short)7 : color;
+                else e.ColorIndex = color == 256 ? (short)8 : color;
                 Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.Main, 128, new IntegerCollection());
                 s.Fills.Add((e, kind, at));
             }
@@ -639,20 +642,33 @@ internal static class EpaMode
                     // ★[JACK 1204 스샷 «배수지가 너무 작게 나와 · 원하고 겹쳐 있어»] 기호를 2.5배로 · 점(동그라미)은 기호와 같은 색이라 기호 안에 묻힌다
                     box.AddVertexAt(0, new Point2d(n.X - 2.2 * SymK * r, n.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
                     box.AddVertexAt(1, new Point2d(n.X + 2.2 * SymK * r, n.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
-                    Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c == 256 ? (short)(n.Tank ? 4 : 5) : c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
+                    Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c == 256 ? (short)8 : c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
                     box.Elevation = zOf[n.Id];
                     // 탱크는 다른 기호(위가 넓은 T 꼴) — EPANET 화면처럼 배수지와 가려 보이게
                     if (n.Tank) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, new P2(n.X, n.Y), SymK * r); }
-                    Fill(box, n.Tank ? 'K' : 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? (short)(n.Tank ? 4 : 5) : c, "N:" + n.Id);
+                    Fill(box, n.Tank ? 'K' : 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? (short)8 : c, "N:" + n.Id);
                 }
                 else
                 {
-                    Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c, "N:" + n.Id);
-                    var disc = Disc(new P2(n.X, n.Y), r); disc.Elevation = zOf[n.Id];
-                    Fill(disc, 'D', new P2(n.X, n.Y), 0, 0, c, "N:" + n.Id);
-                    // ★[JACK 1204 «노드에 얇은 흰색 테두리»] 동그라미 바로 바깥에 가는 흰 고리(화면에만 그리는 그림)
-                    var ring = Ring(new P2(n.X, n.Y), r); ring.Elevation = zOf[n.Id];
-                    Fill(ring, 'O', new P2(n.X, n.Y), 0, 0, 7, "N:" + n.Id);      // 7번 = 검은 바탕에서 흰색 · 흰 바탕에서 검정(원조 EPANET 의 테두리와 같음)
+                    // ★[JACK 1204 스샷(원조 EPANET 의 Map Options › Nodes) «스샷에 있는 기능을 똑같이»]
+                    //   Display Junctions(끄면 절점을 안 그림) · Proportional to Value(값의 구간이 높을수록 크게) · Display Border(바탕과 반대 색의 가는 테두리)
+                    var dot = Dot(n.X, n.Y, zOf[n.Id]);
+                    if (!mo.ShowJunctions) dot.Visible = false;
+                    Put(dot, ln, c, "N:" + n.Id);
+                    if (mo.ShowJunctions)
+                    {
+                        double pk = 1;
+                        if (mo.NodeProportional && s.P.NodeView != "No View" && NodeValue(s, n, s.P.NodeView) is double pv) { int step = 0; while (step < nbr.Length && pv >= nbr[step]) step++; pk = 1 + 0.4 * step; }
+                        var disc = Disc(new P2(n.X, n.Y), r * pk); disc.Elevation = zOf[n.Id];
+                        Fill(disc, 'D', new P2(n.X, n.Y), 0, 0, c, "N:" + n.Id);
+                        if (pk != 1) s.FillK[disc] = pk;
+                        if (mo.NodeBorder)
+                        {
+                            var ring = Ring(new P2(n.X, n.Y), r * pk); ring.Elevation = zOf[n.Id];
+                            Fill(ring, 'O', new P2(n.X, n.Y), 0, 0, 7, "N:" + n.Id);      // 7번 = 검은 바탕에서 흰색 · 흰 바탕에서 검정
+                            if (pk != 1) s.FillK[ring] = pk;
+                        }
+                    }
                 }
                 s.NodeAt["N:" + n.Id] = (new P2(n.X, n.Y), n.Kind == HydroNodeKind.Reservoir);
                 if (mo.NodeIds) Label(n.Id, new P2(n.X, n.Y), 1.5, 0.4);
@@ -846,6 +862,7 @@ internal static class EpaMode
     /// <summary>화면에만 그린 절점 채움을 지운다(다시 그리기 전 · 모드를 끌 때 · 다른 도면으로 갈 때).</summary>
     internal static void ClearFills(State s)
     {
+        s.FillK.Clear();
         if (s.Fills.Count == 0) return;
         try
         {
@@ -867,14 +884,17 @@ internal static class EpaMode
             var none = new IntegerCollection();
             foreach (var (e, kind, at) in s.Fills)
             {
-                if (kind == 'D' && e.NumberOfVertices == 2) ShapeDisc(e, at, r);
-                else if (kind == 'O' && e.NumberOfVertices == 2) ShapeRing(e, at, r);
+                double rk = s.FillK.TryGetValue(e, out double fk) ? r * fk : r;
+                if (kind == 'D' && e.NumberOfVertices == 2) ShapeDisc(e, at, rk);
+                else if (kind == 'O' && e.NumberOfVertices == 2) ShapeRing(e, at, rk);
                 else if (kind == 'R' && e.NumberOfVertices == 2)
                 {
-                    e.SetPointAt(0, new Point2d(at.X - 2.2 * r, at.Y)); e.SetPointAt(1, new Point2d(at.X + 2.2 * r, at.Y));
-                    e.SetStartWidthAt(0, 2.6 * r); e.SetEndWidthAt(0, 2.6 * r); e.SetStartWidthAt(1, 2.6 * r); e.SetEndWidthAt(1, 2.6 * r);
+                    // 배수지 기호는 절점보다 SymK 배(화면을 확대 · 축소해도 — 전에는 여기서 작은 크기로 되돌아갔다)
+                    double q = SymK * r;
+                    e.SetPointAt(0, new Point2d(at.X - 2.2 * q, at.Y)); e.SetPointAt(1, new Point2d(at.X + 2.2 * q, at.Y));
+                    e.SetStartWidthAt(0, 2.6 * q); e.SetEndWidthAt(0, 2.6 * q); e.SetStartWidthAt(1, 2.6 * q); e.SetEndWidthAt(1, 2.6 * q);
                 }
-                else if (kind == 'K' && e.NumberOfVertices == 3) ShapeTank(e, at, r);
+                else if (kind == 'K' && e.NumberOfVertices == 3) ShapeTank(e, at, SymK * r);
                 tm.UpdateTransient(e, none);
             }
         }
