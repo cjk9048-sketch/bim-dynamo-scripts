@@ -100,7 +100,7 @@ public sealed class EpaOutFile
     private static string Text(byte[] b)
     {
         int n = Array.IndexOf(b, (byte)0);
-        return Encoding.ASCII.GetString(b, 0, n < 0 ? b.Length : n).Trim();
+        return HydroRunner.InpEncoding().GetString(b, 0, n < 0 ? b.Length : n).Trim();      // 이름은 엔진에 넘긴 INP 와 같은 글자표(한글 이름)
     }
 
     /// <summary>시각(초) → «시:분»(EPANET 의 Time 목록과 같은 꼴 — 0:00 · 1:00 …).</summary>

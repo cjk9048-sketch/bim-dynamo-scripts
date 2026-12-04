@@ -50,6 +50,6 @@ public class HydroNamesTests
         names.Apply(net);
         Assert.Equal(new[] { "R10", "A-1", "J10" }, net.Nodes.Select(n => n.Id));
         Assert.Equal(new[] { "P10", "V10" }, net.Pipes.Select(p => p.Id));
-        Assert.True(HydroNames.Valid("A-1")); Assert.False(HydroNames.Valid("가")); Assert.False(HydroNames.Valid(""));
+        Assert.True(HydroNames.Valid("A-1")); Assert.True(HydroNames.Valid("가")); Assert.False(HydroNames.Valid(new string('가', 16))); Assert.False(HydroNames.Valid(""));
     }
 }

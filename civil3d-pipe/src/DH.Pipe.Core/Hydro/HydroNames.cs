@@ -42,18 +42,29 @@ public sealed class HydroNames
     public void Set(string inner, string id) { Map[inner] = id; _backNode = _backLink = null; }
     public void Forget(string inner) { if (Map.Remove(inner)) _backNode = _backLink = null; }
 
-    /// <summary>EPANET 이 받는 이름: 31자 안 · 공백 · «;» · 따옴표 없음. 한글 따위(영문 숫자 기호가 아닌 글)는 엔진의 글자 수 셈이 달라져 받지 않는다.</summary>
-    public static bool Valid(string id) => id.Length is > 0 and <= 31 && id.All(c => c > 32 && c < 127 && c != ';' && c != '"');
+    /// <summary>
+    /// EPANET 이 받는 이름: 31 «바이트» 안 · 공백 · «;» · 따옴표 없음.
+    /// ★[JACK 1204 «디스크립션이나 등등 한글 깨짐»] 한글 이름도 받는다 — EPANET 프로그램처럼 윈도우의 글자표(한국어 = CP949 · 한글 2바이트)로 세고 적는다
+    /// (전에는 엔진에 UTF-8 로 넘겨 글자 수 셈이 달라졌고, 그래서 한글 이름을 «_» 로 바꿨다).
+    /// </summary>
+    public static bool Valid(string id) => id.Length > 0 && id.All(Ok) && Bytes(id) <= 31;
 
-    /// <summary>파일에서 온 이름을 쓸 수 있는 꼴로 — 못 쓰는 글자는 «_» · 31자로 자름 · 겹치면 끝에 번호(★검토 1203 높음: 못 쓰는 이름이면 넣은 값을 잃었다).</summary>
+    private static bool Ok(char c) => c > 32 && c != 127 && c != ';' && c != '"';
+    private static int Bytes(string s) => HydroRunner.InpEncoding().GetByteCount(s);
+
+    /// <summary>파일에서 온 이름을 쓸 수 있는 꼴로 — 못 쓰는 글자(공백 · «;» · 따옴표)는 «_» · 31바이트로 자름 · 겹치면 끝에 번호.</summary>
     public static string Safe(string id, ISet<string> used)
     {
-        var chars = (id ?? "").Trim().Select(c => c > 32 && c < 127 && c != ';' && c != '"' ? c : '_').ToArray();
-        string s = new string(chars);
+        string s = new string((id ?? "").Trim().Select(c => Ok(c) ? c : '_').ToArray());
         if (s.Length == 0) s = "_";
-        if (s.Length > 31) s = s[..31];
+        while (Bytes(s) > 31) s = s[..^1];
         string pick = s;
-        for (int k = 2; used.Contains(pick); k++) { string tail = "_" + k.ToString(System.Globalization.CultureInfo.InvariantCulture); pick = (s.Length + tail.Length > 31 ? s[..(31 - tail.Length)] : s) + tail; }
+        for (int k = 2; used.Contains(pick); k++)
+        {
+            string tail = "_" + k.ToString(System.Globalization.CultureInfo.InvariantCulture), head = s;
+            while (Bytes(head) + tail.Length > 31) head = head[..^1];
+            pick = head + tail;
+        }
         used.Add(pick);
         return pick;
     }

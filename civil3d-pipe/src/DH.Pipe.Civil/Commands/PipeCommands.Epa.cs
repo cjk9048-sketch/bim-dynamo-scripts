@@ -327,7 +327,7 @@ public sealed partial class PipeCommands
             if (d.ShowDialog() != true) return;
             path = d.FileName;
         }
-        File.WriteAllText(path, text, new System.Text.UTF8Encoding(false));
+        File.WriteAllText(path, text, HydroRunner.InpEncoding());
         Say($"INP 생성 — {Path.GetFileName(path)} (절점 {s.Built.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count})");
     });
 
@@ -806,7 +806,7 @@ public sealed partial class PipeCommands
         // 이름이 .inp 면 글 꼴로(EPANET 의 Save As 와 같다)
         if (path.EndsWith(".inp", StringComparison.OrdinalIgnoreCase))
         {
-            File.WriteAllText(path, EpaMode.Inp(doc, s), new System.Text.UTF8Encoding(false));
+            File.WriteAllText(path, EpaMode.Inp(doc, s), HydroRunner.InpEncoding());
             Say("저장 — " + Path.GetFileName(path));
             return;
         }

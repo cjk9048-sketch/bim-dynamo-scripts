@@ -165,8 +165,8 @@ public sealed class EpaNetFile
         }
     }
 
-    // 원본(옛 델파이)은 ANSI 글 — 서유럽 코드쪽. 영문 · 숫자는 어느 쪽이든 같다
-    private static readonly Encoding Ansi = Encoding.Latin1;
+    // ★[JACK 1204 «디스크립션이나 등등 한글 깨짐»] 원본(델파이)의 ANSI 글 = 윈도우의 글자표(한국어 = CP949). 전에는 서유럽 글자표로 읽어 한글이 깨졌다
+    private static readonly Encoding Ansi = HydroRunner.InpEncoding();
 
     public static EpaNetFile Read(byte[] bytes)
     {

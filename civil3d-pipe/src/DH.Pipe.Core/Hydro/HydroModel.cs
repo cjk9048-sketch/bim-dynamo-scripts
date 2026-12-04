@@ -463,6 +463,18 @@ public sealed class HydroCriteria
 /// </summary>
 public static class HydroRunner
 {
+    /// <summary>EPANET 프로그램이 INP 를 읽고 쓰는 글자표 — 윈도우의 ANSI 코드 페이지(한국어 윈도우 = 949). 못 구하면 949.</summary>
+    public static System.Text.Encoding InpEncoding()
+    {
+        try
+        {
+            System.Text.Encoding.RegisterProvider(System.Text.CodePagesEncodingProvider.Instance);
+            int cp = System.Globalization.CultureInfo.CurrentCulture.TextInfo.ANSICodePage;
+            return System.Text.Encoding.GetEncoding(cp > 0 ? cp : 949);
+        }
+        catch { try { return System.Text.Encoding.GetEncoding(949); } catch { return new System.Text.UTF8Encoding(false); } }
+    }
+
     public static HydroResult Run(HydroNet net, string exePath, string workDir, int timeoutMs = 60000)
     {
         var issues = net.Validate();
@@ -470,7 +482,11 @@ public static class HydroRunner
         if (!File.Exists(exePath)) return new HydroResult { Error = "해석 도우미 없음 — " + exePath };
         Directory.CreateDirectory(workDir);
         string inp = Path.Combine(workDir, "net.inp"), outp = Path.Combine(workDir, "net.out.txt");
-        File.WriteAllText(inp, net.ToInp(), new System.Text.UTF8Encoding(false));
+        // ★[JACK 1204 «똑같은 INP 인데 EPANET 은 Run Successful · 우리는 해석 못 함» · 원인(그 실행의 INP 와 보고서로 확인): Error 252 invalid ID name]
+        //   EPANET 의 이름 한도는 31 «바이트». EPANET 프로그램은 INP 를 윈도우의 글자표(한국어 = CP949 · 한글 2바이트)로 읽고 쓰는데,
+        //   우리는 엔진에 넘기는 INP 를 UTF-8(한글 3바이트)로 적었다 → 한글 11자짜리 패턴 이름이 22바이트 → 33바이트가 돼 한도를 넘었다.
+        //   → EPANET 과 같은 글자표로 적는다.
+        File.WriteAllText(inp, net.ToInp(), InpEncoding());
         if (File.Exists(outp)) File.Delete(outp);
         var psi = new System.Diagnostics.ProcessStartInfo(exePath) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exePath)! };
         // EPANET 과 같은 차례(수리 → 수질 → 보고)로 풀고 이진 결과 파일을 남기게 한다 — 시간 모의 · 수질 · 에너지까지 그 파일에서 읽는다

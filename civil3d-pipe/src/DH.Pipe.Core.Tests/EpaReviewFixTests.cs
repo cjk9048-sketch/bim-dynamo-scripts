@@ -11,7 +11,8 @@ public class EpaReviewFixTests
     {
         var used = new HashSet<string>();
         Assert.Equal("A.1", HydroNames.Safe("A.1", used));              // 점 · 기호는 EPANET 이 받는다
-        Assert.Equal("___1", HydroNames.Safe("배수지1", used));          // 한글은 못 쓴다 → «_»
+        Assert.Equal("배수지1", HydroNames.Safe("배수지1", used));       // 한글 이름은 그대로(EPANET 과 같은 글자표로 센다)
+        Assert.True(System.Text.Encoding.GetEncoding(949).GetByteCount(HydroNames.Safe(new string('가', 20), used)) <= 31);      // 31 «바이트»로 자름
         Assert.Equal("a_b", HydroNames.Safe("a b", used));
         Assert.Equal("a_b_2", HydroNames.Safe("a;b", used));            // 겹치면 번호
         Assert.True(HydroNames.Valid("N-1.5#A")); Assert.False(HydroNames.Valid("a b")); Assert.False(HydroNames.Valid("a;b"));

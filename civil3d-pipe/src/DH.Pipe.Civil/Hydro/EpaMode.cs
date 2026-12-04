@@ -485,6 +485,8 @@ internal static class EpaMode
         var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
         ObjectId ll = CivilUtil.EnsureLayer(db, tr, LLink, 7), ln = CivilUtil.EnsureLayer(db, tr, LNode, 7), lc = CivilUtil.EnsureLayer(db, tr, LCut, 30);
         var ids = new ObjectIdCollection();
+        // ★[JACK 1204 «객체가 겹칠 때 순위 — 무조건 배수지 · 탱크 · 가압장 · 밸브가 가장 위 · 그다음 절점 · 그다음 관로»] 그리는 차례를 맞추려고 종류별로 모아 둔다
+        var orderLow = new ObjectIdCollection(); var orderMid = new ObjectIdCollection(); var orderTop = new ObjectIdCollection();
         void Put(Entity e, ObjectId layer, short color, string tag)
         {
             // ★[JACK 1204 «No View 상태에서는 원조 EPANET 처럼 회색조»] 값으로 칠하지 않는 관 · 절점은 회색(8번)
@@ -493,6 +495,7 @@ internal static class EpaMode
             using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, IdApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
             ids.Add(id);
             s.Ent[tag] = id;
+            if (layer == ll || layer == lc) orderLow.Add(id); else if (layer == ln) orderMid.Add(id);
         }
         // 기호 크기 — 관망 크기에 맞춤(EPANET 의 Node Size 3 쯤으로 보이게)
         double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
@@ -523,7 +526,8 @@ internal static class EpaMode
                 e.SetDatabaseDefaults(db);
                 if (color == 257) e.Color = Autodesk.AutoCAD.Colors.Color.FromRgb(255, 255, 255);      // 바탕색과 상관없는 진짜 흰색(7번은 흰 바탕에서 검게 보인다)
                 else e.ColorIndex = color == 256 ? (short)8 : color;
-                Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.Main, 128, new IntegerCollection());
+                // 배수지 · 탱크의 채움은 절점의 채움보다 위에(차례 값이 큰 것이 위)
+                Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.Main, kind is 'R' or 'K' ? 200 : 128, new IntegerCollection());
                 s.Fills.Add((e, kind, at));
             }
             catch (System.Exception ex) { PipeLog.Line("[EPANET] 절점 채움 — " + ex.Message); try { e.Dispose(); } catch { } }
@@ -534,6 +538,7 @@ internal static class EpaMode
             var id = ms.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true);
             if (tag.Length > 0) using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, IdApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
             if (tag.StartsWith("N:", StringComparison.Ordinal)) s.DecoOf[id] = tag;
+            if (kind is 'B' or 'U' or 'V') orderTop.Add(id);      // 가압장 · 밸브 기호
             ids.Add(id);
             s.Scaled.Add((id, kind, at, a, b));
         }
@@ -650,6 +655,7 @@ internal static class EpaMode
                     box.AddVertexAt(0, new Point2d(n.X - 2.2 * SymK * r, n.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
                     box.AddVertexAt(1, new Point2d(n.X + 2.2 * SymK * r, n.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
                     Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c == 256 ? (short)8 : c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
+                    orderTop.Add(s.Ent["N:" + n.Id]);
                     box.Elevation = zOf[n.Id];
                     // 탱크는 다른 기호(위가 넓은 T 꼴) — EPANET 화면처럼 배수지와 가려 보이게
                     if (n.Tank) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, new P2(n.X, n.Y), SymK * r); }
@@ -712,6 +718,15 @@ internal static class EpaMode
             var lt3 = new DBText { TextString = lb.Text + meter, Height = Math.Max(1e-6, basis * 0.0013 * Math.Clamp(lb.FontSize, 4, 40)), Position = new Point3d(lb.X, lb.Y, 0) };
             Extra(lt3, 'M', new P2(lb.X, lb.Y), lb.FontSize, 0, 7, "B:" + li.ToString(CultureInfo.InvariantCulture));
         }
+        // 겹칠 때의 차례: 관로(맨 아래) → 절점 → 배수지 · 탱크 · 가압장 · 밸브(맨 위)
+        try
+        {
+            var dot = (DrawOrderTable)tr.GetObject(ms.DrawOrderTableId, OpenMode.ForWrite);
+            if (orderLow.Count > 0) dot.MoveToBottom(orderLow);
+            if (orderMid.Count > 0) dot.MoveToTop(orderMid);
+            if (orderTop.Count > 0) dot.MoveToTop(orderTop);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 그리는 차례 — " + ex.Message); }
         CivilUtil.MakeGroup(db, tr, Group, ids, "DH 관로 — EPANET 모드");
         // 객체 자료(OD) 표 «EPANET» — 객체마다 지금 값을 적는다(기존 OD 는 그대로)
         var swOd = System.Diagnostics.Stopwatch.StartNew();
@@ -721,6 +736,7 @@ internal static class EpaMode
         long tOd = swOd.ElapsedMilliseconds;
         tr.Commit();
         PipeLog.Line(ids.Count > OdMaxObjects ? $"[EPANET] 객체 자료(OD) 건너뜀 — 객체 {ids.Count:N0}개(한도 {OdMaxObjects:N0})" : $"[EPANET] 객체 자료(OD) {odN}개 적음 — {tOd} ms");
+        try { ResizeFills(s, r); } catch { }      // 처음 그릴 때도 기호에 가려질 절점 동그라미를 숨긴다
         PipeLog.Line($"[EPANET] 모형에 그림 — 객체 {ids.Count} · {swDraw.ElapsedMilliseconds} ms");
         if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
     }
@@ -890,9 +906,20 @@ internal static class EpaMode
         {
             var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
             var none = new IntegerCollection();
+            // ★[JACK 1204 «가끔 줌아웃하면 배수지나 가압장 심볼 위로 절점이 올라오는데 모두 고쳐»] 기호는 화면에 맞춘 크기라 멀리서 보면 이웃 절점과 겹친다
+            //   → 배수지 · 탱크 · 가압장 · 밸브 기호에 가려질 자리의 절점 동그라미는 그리지 않는다(가까이 보면 다시 나온다). 그리는 차례에 기대지 않는다.
+            var tops = new List<(P2 At, double Reach)>();
+            foreach (var (_, k0, a0) in s.Fills) if (k0 is 'R' or 'K') tops.Add((a0, (2.2 * SymK + 1) * r));
+            foreach (var sc in s.Scaled) if (sc.Item2 is 'B' or 'U' or 'V') tops.Add((sc.Item3, 3.2 * r));
             foreach (var (e, kind, at) in s.Fills)
             {
                 double rk = s.FillK.TryGetValue(e, out double fk) ? r * fk : r;
+                if (kind is 'D' or 'O')
+                    foreach (var (ta, reach) in tops)
+                    {
+                        double dx = at.X - ta.X, dy = at.Y - ta.Y;
+                        if (dx * dx + dy * dy < reach * reach) { rk = 0; break; }
+                    }
                 if (kind == 'D' && e.NumberOfVertices == 2) ShapeDisc(e, at, rk);
                 else if (kind == 'O' && e.NumberOfVertices == 2) ShapeRing(e, at, rk);
                 else if (kind == 'R' && e.NumberOfVertices == 2)
