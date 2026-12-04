@@ -240,6 +240,16 @@ internal static class EpaMode
                         if (s.Cmd.Length > 0 && !s.Cmd.StartsWith("DHEPA", StringComparison.OrdinalIgnoreCase)) s.LinkTouched.Add(tag);
                     }
                 }
+                else if (tag.StartsWith("X:", StringComparison.Ordinal) && e.DBObject is Autodesk.AutoCAD.DatabaseServices.Polyline xp)
+                {
+                    // ★[JACK 1204 스샷 «자동 분할을 끄나 켜나 선 끝을 기존 관로로 옮겨도 안 끊어져»] 공급 점과 안 이어진 «외톨이 관»(주황 · DHP-EPA-Unconnected)도
+                    //   손잡이로 고친 꼴을 받는다 — 전에는 L: · N: 만 봐서 끝점을 관 위로 옮겨도 자료에 안 들어갔다(DHEPAMOVE 가 붙이고 · 끊는다)
+                    var raw = s.Raw.Pipes.FirstOrDefault(q => "P" + q.Uid == tag[2..]);
+                    if (raw == null) return;
+                    bool same = xp.NumberOfVertices == raw.Pts.Count;
+                    for (int k = 0; same && k < raw.Pts.Count; k++) { var v = xp.GetPoint2dAt(k); if (Math.Abs(v.X - raw.Pts[k].X) > 1e-4 || Math.Abs(v.Y - raw.Pts[k].Y) > 1e-4) same = false; }
+                    if (!same && s.Cmd.Length > 0 && !s.Cmd.StartsWith("DHEPA", StringComparison.OrdinalIgnoreCase)) { s.Reverted = true; s.LinkTouched.Add(tag); }
+                }
                 return;
             }
         }
@@ -607,6 +617,8 @@ internal static class EpaMode
         var ids = new ObjectIdCollection();
         // ★[JACK 1204 «객체가 겹칠 때 순위 — 무조건 배수지 · 탱크 · 가압장 · 밸브가 가장 위 · 그다음 절점 · 그다음 관로»] 그리는 차례를 맞추려고 종류별로 모아 둔다
         var orderLow = new ObjectIdCollection(); var orderMid = new ObjectIdCollection(); var orderTop = new ObjectIdCollection();
+        // ★[JACK 1204 스샷 «끝점을 잡아 옮기고 싶어도 관망해석 관로가 찍혀서 안 돼»] 외톨이 관(아직 안 이은 선 — 지금 손보는 선)은 이음 관 위 · 절점 아래 — 끝점이 관 위에 겹쳐도 이 선이 먼저 잡히게
+        var orderCut = new ObjectIdCollection();
         void Put(Entity e, ObjectId layer, short color, string tag)
         {
             // ★[JACK 1204 «No View 상태에서는 원조 EPANET 처럼 회색조»] 값으로 칠하지 않는 관 · 절점은 회색(8번)
@@ -615,7 +627,7 @@ internal static class EpaMode
             using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, IdApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
             ids.Add(id);
             s.Ent[tag] = id;
-            if (layer == ll || layer == lc) orderLow.Add(id); else if (layer == ln) orderMid.Add(id);
+            if (layer == ll) orderLow.Add(id); else if (layer == lc) orderCut.Add(id); else if (layer == ln) orderMid.Add(id);
         }
         // 기호 크기 — 관망 크기에 맞춤(EPANET 의 Node Size 3 쯤으로 보이게)
         double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
@@ -846,6 +858,7 @@ internal static class EpaMode
         {
             var dot = (DrawOrderTable)tr.GetObject(ms.DrawOrderTableId, OpenMode.ForWrite);
             if (orderLow.Count > 0) dot.MoveToBottom(orderLow);
+            if (orderCut.Count > 0) dot.MoveToTop(orderCut);
             if (orderMid.Count > 0) dot.MoveToTop(orderMid);
             if (orderTop.Count > 0) dot.MoveToTop(orderTop);
         }

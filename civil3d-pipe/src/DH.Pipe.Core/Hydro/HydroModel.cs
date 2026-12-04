@@ -44,6 +44,8 @@ public sealed class HydroPipe
     public double DiaMm { get; set; }
     /// <summary>조도(Hazen-Williams C).</summary>
     public double Rough { get; set; } = 110;
+    /// <summary>★[검토 1204] 이 관에 조도를 따로 넣었는가(넣은 값 Edits) — 그러면 INP 의 «일괄 조도»(Options.RoughAll)보다 이 관의 값이 앞선다(전에는 일괄 조도가 덮어 넣은 값이 사라졌다).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public bool RoughFixed { get; set; }
     /// <summary>원본(도면 객체 핸들 · 노선 이름) · 그 원본 안의 측점 범위 — 결과를 도면으로 되돌릴 때 쓴다.</summary>
     public string Source { get; set; } = "";
     public double StaFrom { get; set; }
@@ -71,6 +73,11 @@ public sealed class HydroEdits
         public string Tag { get; set; } = "";
         /// <summary>EPANET 속성 창의 나머지 줄(Demand Pattern · Emitter Coeff. · Initial Quality …) — 이름 → 값.</summary>
         public Dictionary<string, string> Extra { get; set; } = new();
+        /// <summary>
+        /// ★[검토 1204] 값을 넣을 때의 자리(«x,y» · m) — 비어 있으면 안 봄. 이름이 자리 차례 · 측점으로 매겨져 설계 평면선을 고치면 같은 이름이 다른 절점을 가리킬 수 있다
+        /// → 지금 그 이름의 절점이 이 자리(0.5 m 안)가 아니면 덮어쓰지 않고 «주인 잃은 값»으로 알린다.
+        /// </summary>
+        public string At { get; set; } = "";
         public bool IsEmpty => Elev == null && Demand == null && Description.Length == 0 && Tag.Length == 0 && Extra.Count == 0;
     }
 
@@ -85,8 +92,29 @@ public sealed class HydroEdits
         public string Tag { get; set; } = "";
         /// <summary>EPANET 속성 창의 나머지 줄(Bulk Coeff. · Wall Coeff. · Pattern · Effic. Curve …) — 이름 → 값.</summary>
         public Dictionary<string, string> Extra { get; set; } = new();
+        /// <summary>★[검토 1204] 값을 넣을 때 관의 양 끝(«x1,y1;x2,y2» · m) — 비어 있으면 안 봄. 지금 그 이름의 관 양 끝이 다르면(0.5 m 넘게 · 방향 무관) 덮어쓰지 않고 «주인 잃은 값»으로.</summary>
+        public string At { get; set; } = "";
+        /// <summary>★[재검토 1204] 값을 넣을 때 관의 원본(«DWG:손잡이» 등 — HydroPipe.Source). 양 끝이 옮겨졌어도(설계 평면선의 IP 를 끈 경우) 그 원본에서 나온 관이 하나뿐이면 같은 관으로 보고 지문을 새 자리로.</summary>
+        public string Src { get; set; } = "";
         public bool IsEmpty => Extra.Count == 0 && Length == null && DiaMm == null && Rough == null && Loss == null && Status.Length == 0 && Description.Length == 0 && Tag.Length == 0;
     }
+
+    /// <summary>자리 지문 글(«x,y» · «x1,y1;x2,y2»).</summary>
+    public static string AtText(params (double X, double Y)[] pts) => string.Join(";", pts.Select(p => p.X.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "," + p.Y.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)));
+
+    private static List<(double X, double Y)> ParseAt(string at)
+    {
+        var res = new List<(double, double)>();
+        foreach (string part in at.Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var xy = part.Split(',');
+            if (xy.Length == 2 && double.TryParse(xy[0], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double x)
+                && double.TryParse(xy[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double y)) res.Add((x, y));
+        }
+        return res;
+    }
+
+    private static bool Near((double X, double Y) a, (double X, double Y) b) => Math.Abs(a.X - b.X) <= 0.5 && Math.Abs(a.Y - b.Y) <= 0.5;
 
     public Dictionary<string, NodeEdit> Nodes { get; set; } = new();
     public Dictionary<string, PipeEdit> Pipes { get; set; } = new();
@@ -117,15 +145,27 @@ public sealed class HydroEdits
         foreach (var (id, e) in Nodes)
         {
             if (!nodes.TryGetValue(id, out var n)) { if (!e.IsEmpty) lost.Add(id); continue; }
+            if (e.At.Length > 0 && ParseAt(e.At) is { Count: 1 } na && !Near(na[0], (n.X, n.Y))) { if (!e.IsEmpty) lost.Add(id); continue; }      // 이름이 다른 자리로 옮겨 감
             if (e.Elev is double z) n.Elev = z;
             if (e.Demand is double q && n.Kind == HydroNodeKind.Junction) n.Demand = q;
             if (!n.Tank) foreach (var (k, v) in e.Extra) n.Props[k] = v;      // 탱크의 속성은 공급 점 자료에 있다
         }
         var seen = new HashSet<string>();
+        var srcCount = new Dictionary<string, int>();
+        foreach (var q in net.Pipes) if (q.Source.Length > 0) srcCount[q.Source] = srcCount.TryGetValue(q.Source, out int c0) ? c0 + 1 : 1;
         foreach (var p in net.Pipes)
         {
             var e = Pipe(p.Id);
             if (e == null) continue;
+            // 제 이름의 값에 자리 지문이 있으면 지금 관의 양 끝과 견준다(물려받는 토막 값은 안 봄 — 토막은 끝이 원래 관과 다르다)
+            if (e.At.Length > 0 && Pipes.ContainsKey(p.Id) && ParseAt(e.At) is { Count: 2 } ends && nodes.TryGetValue(p.From, out var nf) && nodes.TryGetValue(p.To, out var nt))
+            {
+                var f = (nf.X, nf.Y); var t = (nt.X, nt.Y);
+                bool same = (Near(ends[0], f) && Near(ends[1], t)) || (Near(ends[0], t) && Near(ends[1], f));
+                // 끝이 옮겨졌어도 같은 원본에서 나온 관이 이것 하나뿐이면 같은 관(설계 평면선을 고친 경우) — 지문을 새 자리로
+                if (!same && e.Src.Length > 0 && p.Source == e.Src && srcCount.TryGetValue(p.Source, out int sc) && sc == 1) { e.At = AtText(f, t); same = true; }
+                if (!same) { seen.Add(p.Id); if (!e.IsEmpty) lost.Add(p.Id); continue; }
+            }
             if (p.Kind.Length > 0) { if (e.Loss is double vk) p.Loss = vk; seen.Add(p.Id); continue; }      // 밸브의 부손실(★검토 1203: 다시 만들면 사라졌다)
             // 관의 나머지 줄(Bulk · Wall Coeff.) — 관 자료의 묶음을 더럽히지 않게 새 묶음에
             if (e.Extra.Count > 0) { p.Props = new Dictionary<string, string>(p.Props); foreach (var kv in e.Extra) p.Props[kv.Key] = kv.Value; }
@@ -133,7 +173,7 @@ public sealed class HydroEdits
             // 나뉜 토막은 길이를 물려받지 않는다(길이는 토막마다 다르다)
             if (e.Length is double l && l > 0 && Pipes.ContainsKey(p.Id)) p.Length = l;
             if (e.DiaMm is double d && d > 0) p.DiaMm = d;
-            if (e.Rough is double r && r > 0) p.Rough = r;
+            if (e.Rough is double r && r > 0) { p.Rough = r; p.RoughFixed = true; }
             if (e.Loss is double k) p.Loss = k;
             if (e.Status.Length > 0) p.Status = e.Status;
         }
@@ -278,7 +318,7 @@ public sealed class HydroNet
             foreach (var n in emit) sb.AppendLine($"{n.Id}\t{n.Props["Emitter"].Trim()}");
         }
         sb.AppendLine().AppendLine("[PIPES]");
-        foreach (var p in Pipes.Where(p => p.Kind.Length == 0)) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(Options.RoughAll > 0 ? Options.RoughAll : p.Rough)}\t{F(Math.Max(0, p.Loss))}\t{(p.Status is "Closed" or "CV" ? p.Status : "Open")}");
+        foreach (var p in Pipes.Where(p => p.Kind.Length == 0)) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(Options.RoughAll > 0 && !p.RoughFixed ? Options.RoughAll : p.Rough)}\t{F(Math.Max(0, p.Loss))}\t{(p.Status is "Closed" or "CV" ? p.Status : "Open")}");
         // 펌프 · 밸브(선 꼴의 객체 — 길이 없음)
         var pumps = Pipes.Where(p => p.Kind == "Pump").ToList();
         if (pumps.Count > 0)

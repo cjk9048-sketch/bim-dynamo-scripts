@@ -1688,6 +1688,101 @@ public sealed class SelfTest
             Check("㉘ 가리면 원래 레이어만 꺼짐 · 다시 보이면 우리가 끈 것만 켜짐(원래 꺼진 것은 그대로)", h1 && s1 && s2, $"가림 {h1} · 잠깐 보임 {s1} · 끝 {s2}");
         });
 
+        // ★[JACK 1204 «골격화는 캐드 · 해석은 도킹 EPANET · 화면 둘로 나눠 연동 · 3단계까지»] 보내기(INP · 짝 표) → EPANET 이 해석 때 쓰는 INP · 결과 파일 받기
+        //   (화면 없는 Civil 에는 EPANET 화면이 없다 — EPANET 의 해석은 같은 엔진(도우미)으로 대신 돌려 그 결과 파일을 쓴다)
+        Step("㉙ EPANET 도킹 연동(보내기 · 결과 받기)", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            string handle;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                pl.AddVertexAt(0, new Point2d(5000, 5000), 0, 0, 0); pl.AddVertexAt(1, new Point2d(5050, 5030), 0, 0, 0); pl.AddVertexAt(2, new Point2d(5100, 5000), 0, 0, 0);
+                ms.AppendEntity(pl); tr.AddNewlyCreatedDBObject(pl, true);
+                handle = pl.Handle.ToString();
+                tr.Commit();
+            }
+            var p = new HydroProject { IncludeRoutes = false };
+            p.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(5000, 5000), Q(5050, 5030), Q(5100, 5000) }, DiaMm = 200, Rough = 130, Source = "DWG:" + handle });
+            p.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(5100, 5000), Q(5200, 5000) }, DiaMm = 150, Rough = 130 });
+            p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(5000, 5000), Head = 60, Label = "Reservoir1" });
+            HydroOps.Save(db, p);
+            // ① 보내기
+            string path = EpaDockLink.Prepare(doc, out string sum);
+            var map = EpaDockLink.Cur!;
+            string sent = File.ReadAllText(path, DH.Pipe.Core.Hydro.HydroRunner.InpEncoding());
+            bool sendOk = File.Exists(path) && File.Exists(Path.ChangeExtension(path, ".map.json")) && map.Links.Count == 2 && map.Links.Count(l => l.Handle == handle) == 1
+                && sent.Contains("[VERTICES]") && sent.Contains("\t5050\t5030") && map.Nodes.Count == 3;
+            Check("㉙ 보내기 — INP · 짝 표 · 관의 꺾인 점 · 설계 평면선 손잡이", sendOk,
+                $"{sum} · 짝 표 관 {map.Links.Count} · 절점 {map.Nodes.Count} · 손잡이 {map.Links.Count(l => l.Handle == handle)} · 꺾인 점 {sent.Contains("[VERTICES]")}");
+            // ③ EPANET 에서 관경을 바꾸고 해석한 셈 — 같은 엔진으로 돌려 결과 파일(이진)을 얻는다
+            var st = new EpaMode.State { P = HydroOps.Load(db) };
+            EpaMode.Rebuild(doc, st);
+            var net = st.Built!.Net;
+            var target = net.Pipes.First(q => q.Kind.Length == 0 && Math.Abs(q.DiaMm - 150) < 1e-6);
+            target.DiaMm = 250;
+            string runDir = Path.Combine(Path.GetTempPath(), "dhpipe-epadock-test", "run");
+            var res0 = DH.Pipe.Core.Hydro.HydroRunner.Run(net, HydroOps.RunnerPath(), runDir);
+            // 보낸 관망이 아닌 해석(표식 없음 — 사용자가 따로 연 관망 등)은 안 받는다
+            bool refused = false;
+            try { EpaDockLink.Apply(doc, net.ToInp(), Path.Combine(runDir, "net.out")); } catch (InvalidOperationException) { refused = true; }
+            Check("㉙ 표식 없는(보낸 관망이 아닌) 해석은 안 받음 · 자료 그대로", refused && HydroOps.Load(db).Edits.Pipes.Count == 0 && CivilUtil.GroupCount(db, EpaDockLink.Group) == 0, $"거절 {refused} · 넣은 값 {HydroOps.Load(db).Edits.Pipes.Count}");
+            // EPANET 이 해석 때 쓰는 INP: 꺾인 점이 없고(ExportDataBase(…, False)) [TITLE] 의 메모 줄(표식)은 그대로 다시 쓴다
+            string back = DH.Pipe.Core.Hydro.EpaDockInp.WithToken(net.ToInp(), map.Token);
+            var r = EpaDockLink.Apply(doc, back, Path.Combine(runDir, "net.out"));
+            var p2 = HydroOps.Load(db);
+            bool edited = p2.Edits.Pipes.TryGetValue(target.Id, out var pe) && pe.DiaMm == 250 && pe.At.Length > 0;
+            int drawn = CivilUtil.GroupCount(db, EpaDockLink.Group);
+            Check("㉙ 결과 받기 — EPANET 에서 바꾼 관경은 자료로 · 수압 · 유속 · 판정은 도면에", res0.Ok && r.Changed == 1 && edited && drawn >= 8 && r.Added == 0 && r.Removed == 0,
+                $"해석 {res0.Ok} {res0.Error} · 받은 값 {r.Changed} · 관경 {(pe?.DiaMm?.ToString() ?? "없음")} · 그린 객체 {drawn} · {r.Note}");
+            var r2 = EpaDockLink.Apply(doc, back, Path.Combine(runDir, "net.out"));
+            Check("㉙ 같은 해석을 다시 받으면 고친 값 0 · 그림은 지우고 다시(개수 같음)", r2.Changed == 0 && CivilUtil.GroupCount(db, EpaDockLink.Group) == drawn, $"받은 값 {r2.Changed} · 그린 객체 {CivilUtil.GroupCount(db, EpaDockLink.Group)}");
+            int cleared = EpaDockLink.ClearResults(db);
+            Check("㉙ 결과 지우기 = 0개", cleared == drawn && CivilUtil.GroupCount(db, EpaDockLink.Group) == 0, $"지운 객체 {cleared}");
+            EpaDockLink.Forget();
+        });
+
+        // ★[JACK 1204 스샷 «자동 분할을 끄나 켜나 선 끝을 기존 관로로 옮겨도 안 끊어져»] 외톨이 관(X: — 공급 점과 안 이어진 선)의 끝점 옮기기
+        Step("㉚ 외톨이 관 끝점 옮기기(자동 분할 켬 · 끔)", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            EpaMode.On(doc);
+            var st = EpaMode.Of(doc)!;
+            st.P.Pipes.Clear(); st.P.Meters.Clear(); st.P.Sources.Clear(); st.P.Loose.Clear(); st.P.Edits = new(); st.P.IncludeRoutes = false; st.P.AutoJoin = true;
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(6000, 6000), Q(6200, 6000) }, DiaMm = 200, Rough = 100 });
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(6100, 6050), Q(6100, 6120) }, DiaMm = 150, Rough = 100 });      // 외톨이
+            st.P.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(6000, 6000), Head = 50 });
+            EpaMode.Rebuild(doc, st); EpaMode.Draw(doc, st);
+            void Grip(string tag, int k, double x, double y)
+            {
+                st.Cmd = "GRIP_STRETCH";      // 캐드 명령 안에서 손잡이로 옮긴 셈
+                using (var trM = db.TransactionManager.StartTransaction()) { ((Autodesk.AutoCAD.DatabaseServices.Polyline)trM.GetObject(st.Ent[tag], OpenMode.ForWrite)).SetPointAt(k, new Point2d(x, y)); trM.Commit(); }
+                st.Cmd = "";
+            }
+            string x1 = st.Ent.Keys.FirstOrDefault(k => k.StartsWith("X:", StringComparison.Ordinal)) ?? "";
+            int before = st.Built!.Net.Pipes.Count;
+            if (x1.Length > 0) Grip(x1, 0, 6100, 6000);         // 끝점을 관 한가운데로
+            bool seen = st.LinkTouched.Contains(x1);
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaMove();
+            bool joined = st.Built!.Net.Nodes.Any(n => Math.Abs(n.X - 6100) < 1e-6 && Math.Abs(n.Y - 6000) < 1e-6);
+            Check("㉚ 켬: 외톨이 관 끝점을 관 위로 옮기면 그 관을 끊고 이어짐(절점 생김)", x1.Length > 0 && seen && before == 1 && st.Built.Net.Pipes.Count == 3 && joined && !st.Ent.Keys.Any(k => k.StartsWith("X:", StringComparison.Ordinal)),
+                $"외톨이 {x1} · 감지 {seen} · 관 {before} → {st.Built.Net.Pipes.Count} · 이음 절점 {joined}");
+            // 끔: 옮긴 자리로만(붙이지 · 끊지 않음 — 캐드처럼)
+            st.P.AutoJoin = false;
+            st.P.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(6150, 6080), Q(6150, 6150) }, DiaMm = 100, Rough = 100 });
+            EpaMode.Rebuild(doc, st); EpaMode.Draw(doc, st);
+            string x2 = st.Ent.Keys.FirstOrDefault(k => k.StartsWith("X:", StringComparison.Ordinal)) ?? "";
+            int mid = st.Built!.Net.Pipes.Count;
+            if (x2.Length > 0) Grip(x2, 0, 6150, 6010);
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaMove();
+            bool movedOnly = st.P.Pipes.Any(q => q.Pts.Count == 2 && Math.Abs(q.Pts[0].X - 6150) < 1e-6 && Math.Abs(q.Pts[0].Y - 6010) < 1e-6 && Math.Abs(q.Pts[^1].Y - 6150) < 1e-6);
+            Check("㉚ 끔: 옮긴 자리로만(안 붙음 · 안 끊음)", x2.Length > 0 && movedOnly && st.Built!.Net.Pipes.Count == mid && st.Ent.Keys.Any(k => k.StartsWith("X:", StringComparison.Ordinal)),
+                $"외톨이 {x2} · 옮김 {movedOnly} · 관 {mid} → {st.Built!.Net.Pipes.Count}");
+            st.P.Pipes.Clear(); st.P.Sources.Clear(); st.P.Edits = new(); st.P.AutoJoin = true;
+            EpaMode.Off(doc);
+        });
+
         Finish(dir);
     }
 

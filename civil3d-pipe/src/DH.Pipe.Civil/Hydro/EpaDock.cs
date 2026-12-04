@@ -1,0 +1,641 @@
+using System.Diagnostics;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Threading;
+using Autodesk.AutoCAD.Windows;
+using DH.Grading.Civil;
+using DH.Pipe.Core.Hydro;
+using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
+
+namespace DH.Pipe.Civil;
+
+/// <summary>
+/// ★[JACK 1204 «도킹 팝업에서 EPANET 을 구동해서 도킹 팝업창과 캐드 모형탭을 연동»] 원본 EPANET 2.2(Epanet2w.exe · 32비트 Delphi)을 도킹 창 자리에 띄운다.
+///   시험 1 ~ 5판(시험_EPANET도킹\자문요청_EPANET도킹_클릭안됨.md)에서 잰 것:
+///   · 자식 창(SetParent) · 캐드에 딸린 창(GWLP_HWNDPARENT = 캐드)으로 엮으면 EPANET 이 클릭을 못 받는다(1 ~ 3판)
+///   · 엮지 않은 독립 창을 도킹 자리에 겹쳐 두고(0.1초마다 자리 맞춤) 캐드 · EPANET 이 앞일 때만 맨 위(topmost) → 클릭이 된다(4판)
+///   · 그때 EPANET 의 대화 · 알림 창(Run Status …)이 맨 위 주 창 뒤에 숨어 EPANET 을 잠갔다 → 그 창들도 맨 위로(5판 — JACK «5판 잘됨»)
+///   · 캐드가 어떻게 꺼지든 EPANET 도 꺼지게 작업 묶음(Job · KILL_ON_JOB_CLOSE)
+///   연동: EPANET 에서 고른 것 = 속성 창(Property Editor) 제목 «Junction 11» 읽기 · 도면에서 고른 것 → EPANET 찾기 창(Map Finder) 조작 ·
+///   EPANET 해석 = 이 EPANET 전용 TEMP 폴더의 임시 INP · 이진 결과 파일(Run 마다 새 이름 — Fmain.RunSimulation) 지켜보기.
+///   검토(1204) 반영: 전용 TEMP · APPDATA(다른 EPANET 과 임시 파일 · 설정이 안 섞임) · 보낸 관망 표식이 맞는 해석만 · 창 다루기는 비동기(캐드가 안 멈춤) ·
+///   닫기는 EPANET 이 실제로 꺼질 때까지 따라감 · 찾기 단추는 WM_COMMAND(BN_CLICKED).
+/// </summary>
+internal static class EpaDock
+{
+    private static PaletteSet? _ps;
+    private static Host? _host;
+
+    /// <summary>EPANET 실행 파일 — 묶음의 Contents\Epanet\EPANET2.2\Epanet2w.exe(2027 은 한 칸 위).</summary>
+    internal static string ExePath()
+    {
+        string dir = Path.GetDirectoryName(typeof(EpaDock).Assembly.Location) ?? "";
+        foreach (string p in new[] { Path.Combine(dir, "Epanet", "EPANET2.2", "Epanet2w.exe"), Path.Combine(dir, "..", "Epanet", "EPANET2.2", "Epanet2w.exe") })
+            if (File.Exists(p)) return Path.GetFullPath(p);
+        return Path.Combine(dir, "Epanet", "EPANET2.2", "Epanet2w.exe");
+    }
+
+    /// <summary>도킹 창을 열고 그 INP 를 EPANET 으로 연다(이미 다른 파일이 열려 있으면 닫고 — 저장 물음은 EPANET 이 묻는다).</summary>
+    internal static void Open(string inpPath)
+    {
+        if (PipeLog.Headless) return;
+        if (_ps == null)
+        {
+            _host = new Host();
+            _ps = new PaletteSet("EPANET", new Guid("3B7F2C1A-6D4E-4F8B-9A21-5C3E7D9B1E44"))
+            {
+                Style = PaletteSetStyles.ShowAutoHideButton | PaletteSetStyles.ShowCloseButton | PaletteSetStyles.Snappable,
+                DockEnabled = DockSides.Left | DockSides.Right,
+                MinimumSize = new System.Drawing.Size(480, 400),
+            };
+            _ps.AddVisual("EPANET", _host);
+            // ★[재검토 1204 높음] 숨김은 닫기가 아니다 — 다른 DH 도킹 창(평면도 · 종평면도 …)을 열면 DhDock 이 이 창을 숨기는데, 그때 EPANET 을 닫으면
+            //   «설계 평면선 고치기 → 다시 보내기» 흐름이 끊긴다 → EPANET 은 숨기기만(자리 맞춤이 감춤) · 다시 보이기 = DHEPADOCKSHOW · 캐드가 끝나면 작업 묶음이 끔
+            _ps.StateChanged += (_, _) => _host?.Track();
+            AcadApp.BeginQuit += (_, _) => _host?.Quitting();
+            // 화면을 둘로 — 처음에는 캐드 창 폭의 약 45 %(그 뒤는 JACK 이 끌어 바꾼 폭을 캐드가 기억)
+            try { var r = AcadApp.MainWindow.DeviceIndependentSize; _ps.Size = new System.Drawing.Size((int)Math.Clamp(r.Width * 0.45, 600, 2200), (int)Math.Max(600, r.Height - 200)); } catch { }
+        }
+        DhDock.ShowRight(_ps, "EPANET");
+        _host!.OpenFile(inpPath);
+    }
+
+    /// <summary>EPANET 이 살아 있으면 도킹 창을 다시 보인다(다른 도킹 창이 숨겼을 때). 돌려줌 = 보였는가.</summary>
+    internal static bool ShowIfAlive()
+    {
+        if (PipeLog.Headless || _ps == null || _host == null || !_host.IsAlive) return false;
+        DhDock.ShowRight(_ps, "EPANET");
+        _host.Track();
+        return true;
+    }
+
+    /// <summary>EPANET 을 닫는다(저장 물음은 EPANET 이 · 닫는 중에 한 번 더 부르면 강제로).</summary>
+    internal static void Close()
+    {
+        TakeRun();
+        _host?.Stop(force: false);
+    }
+
+    /// <summary>도면에서 고른 것을 EPANET 에서 찾는다(찾기 창).</summary>
+    internal static void Find(bool node, string id) => _host?.Find(node, id);
+
+    /// <summary>도킹 창 위 띠의 글.</summary>
+    internal static void Status(string text) => _host?.Say(text);
+
+    internal sealed record Run(string Token, string Inp, string Out);
+    private static Run? _run;
+    internal static void PutRun(Run r) => _run = r;
+    internal static bool HasRun => _run != null;
+    /// <summary>받아 갈 EPANET 해석이 있으면 꺼내 준다(한 번).</summary>
+    internal static Run? TakeRun() { var r = _run; _run = null; return r; }
+
+    // ───────────────────────────────────────────────────────── 도킹 창 안
+    private sealed class Host : DockPanel
+    {
+        private readonly TextBlock _say = new() { Margin = new Thickness(8, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis };
+        private readonly Border _area = new() { Background = new SolidColorBrush(Color.FromRgb(0x5A, 0x5F, 0x66)) };
+        private readonly TextBlock _hint = new() { Text = "EPANET 켜는 중…", Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, TextAlignment = TextAlignment.Center };
+        private readonly DispatcherTimer _findT = new() { Interval = TimeSpan.FromMilliseconds(100) };
+        private readonly DispatcherTimer _follow = new() { Interval = TimeSpan.FromMilliseconds(100) };
+        private readonly DispatcherTimer _arrange = new() { Interval = TimeSpan.FromMilliseconds(300) };
+        private readonly DispatcherTimer _poll = new() { Interval = TimeSpan.FromMilliseconds(500) };
+        private readonly DispatcherTimer _wait = new() { Interval = TimeSpan.FromMilliseconds(300) };
+        private DispatcherTimer? _seek, _hide;
+        private Process? _pr;
+        private IntPtr _hw;
+        private int _tries, _waitN;
+        private uint _arrangeId, _findId;
+        private System.Drawing.Rectangle _last = System.Drawing.Rectangle.Empty;
+        private bool _shown, _top, _closing, _hungSaid;
+        private readonly HashSet<IntPtr> _dlg = new();
+        private string _pending = "", _title = "", _tmp = "";
+        private (DateTime, long) _outStamp, _outSeen;
+        private readonly HashSet<(string, DateTime, long)> _bad = new();
+
+        public Host()
+        {
+            var bar = new DockPanel { Background = new SolidColorBrush(Color.FromRgb(0x2B, 0x30, 0x36)), Height = 30, LastChildFill = true };
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 3, 4, 3) };
+            btns.Children.Add(Btn("다시 보내기", "도면의 지금 관망으로 INP 를 다시 만들어 EPANET 으로 엶(설계 평면선을 고친 뒤)", () => Send("DHEPADOCK")));
+            btns.Children.Add(Btn("결과 지우기", "도면에 그린 수리검토 결과(색 · 글)를 지움", () => Send("DHEPADOCKCLEAR")));
+            btns.Children.Add(Btn("EPANET 닫기", "EPANET 을 닫음(저장 물음은 EPANET 이 물음 · 닫는 중에 한 번 더 누르면 강제로)", () => Stop(force: _closing)));
+            DockPanel.SetDock(btns, Dock.Right);
+            bar.Children.Add(btns);
+            bar.Children.Add(_say);
+            DockPanel.SetDock(bar, Dock.Top);
+            Children.Add(bar);
+            _area.Child = _hint;
+            Children.Add(_area);
+            Say("EPANET 에서 고친 뒤 Run 해야 도면에 들어감 · 속성 창을 열어 두면 고른 것이 도면에 따라옴");
+            _area.SizeChanged += (_, _) => Track();
+            _findT.Tick += (_, _) => Safe("주 창 찾기", FindTick);
+            _follow.Tick += (_, _) => Track();
+            _arrange.Tick += (_, _) => { _arrange.Stop(); if (_hw != IntPtr.Zero && _arrangeId != 0) W.PostMessage(_hw, W.WM_COMMAND, (IntPtr)_arrangeId, IntPtr.Zero); };
+            _poll.Tick += (_, _) => Safe("지켜보기", Poll);
+            _wait.Tick += (_, _) => Safe("닫고 다시 켜기", WaitTick);
+        }
+
+        /// <summary>타이머 안의 일은 늘 감싼다(처리 안 된 디스패처 예외는 캐드를 끝낼 수 있다 — 검토 1204).</summary>
+        private void Safe(string what, Action a)
+        {
+            try { a(); }
+            catch (System.Exception ex) { PipeLog.Line($"[EPANET 도킹] {what} — {ex.Message}"); Say($"{what} 실패 — {ex.Message}"); }
+        }
+
+        private static Button Btn(string text, string tip, Action run)
+        {
+            var b = new Button { Content = text, ToolTip = tip, Margin = new Thickness(4, 0, 0, 0), Padding = new Thickness(8, 0, 8, 0), FontSize = 12 };
+            b.Click += (_, _) => { try { run(); } catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 단추 — " + ex.Message); } };
+            return b;
+        }
+
+        private static void Send(string cmd)
+        {
+            try { AcadApp.DocumentManager.MdiActiveDocument?.SendStringToExecute("\u0003\u0003" + cmd + " ", true, false, true); } catch { }
+        }
+
+        internal void Say(string text) { try { _say.Text = text; _say.ToolTip = text; } catch { } }
+
+        private bool Alive => _pr != null && !_pr.HasExited;
+        internal bool IsAlive => Alive && _hw != IntPtr.Zero;
+        private bool _sawPrompt;
+
+        // ── 켜기 · 바꿔 열기
+        internal void OpenFile(string path)
+        {
+            if (Alive)
+            {
+                // 다른 파일이 열려 있다 → 닫고(저장 물음은 EPANET 이) 꺼지면 새 파일로 다시 켠다
+                _pending = path;
+                AskClose();
+                _waitN = 0; _wait.Start();
+                Say("EPANET 을 닫고 새 INP 로 다시 여는 중… (저장 물음이 뜨면 답하기)");
+                return;
+            }
+            Start(path);
+        }
+
+        /// <summary>EPANET 주 창에 닫기를 보낸다(주 창을 아직 못 찾았으면 찾아서).</summary>
+        private void AskClose()
+        {
+            if (!Alive) return;
+            if (_hw == IntPtr.Zero) _hw = W.FindMain(_pr!.Id);
+            if (_hw == IntPtr.Zero) return;
+            W.SetWindowPos(_hw, W.HWND_NOTOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS);
+            W.PostMessage(_hw, W.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+            _closing = true; _sawPrompt = false;
+        }
+
+        private void WaitTick()
+        {
+            _waitN++;
+            if (!Alive)
+            {
+                _wait.Stop();
+                Gone(quiet: true);
+                if (_pending.Length > 0) { string p = _pending; _pending = ""; Start(p); }
+                return;
+            }
+            if (_hw == IntPtr.Zero && _waitN % 5 == 0) AskClose();      // 켜지는 중이라 주 창을 못 찾았던 경우
+            // 저장 물음(모달)이 떴다가 사라졌는데 아직 살아 있으면 = 사용자가 «취소» → 닫기를 그만둔다(2분 동안 못 쓰지 않게 — 재검토 1204)
+            if (_hw != IntPtr.Zero)
+            {
+                bool enabled = W.IsWindowEnabled(_hw);
+                if (!enabled) _sawPrompt = true;
+                else if (_sawPrompt && _waitN > 3)
+                {
+                    _wait.Stop(); _pending = ""; _closing = false; _sawPrompt = false;
+                    Say("닫기 취소됨 — EPANET 그대로");
+                    return;
+                }
+            }
+            if (_waitN > 400) { _wait.Stop(); _pending = ""; _closing = false; Say("EPANET 이 안 닫힘(저장 물음에서 취소?) → 지금 파일 그대로 · [EPANET 닫기] 두 번 = 강제로 닫기"); }
+        }
+
+        private void Start(string path)
+        {
+            string exe = ExePath();
+            if (!File.Exists(exe)) { Say("EPANET 실행 파일 없음 — " + exe); _hint.Text = "EPANET 실행 파일 없음\n" + exe; PipeLog.Line("[EPANET 도킹] 실행 파일 없음 — " + exe); return; }
+            Reset();
+            _hint.Text = "EPANET 켜는 중…"; _area.Child = _hint;
+            // ★[검토 1204] 이 EPANET 만의 TEMP(임시 INP · 결과가 다른 EPANET 의 것과 안 섞이고 %TEMP% 전체를 훑지 않음) ·
+            //   APPDATA(설정 파일 epanet2.ini — Uutils.GetAppDataDir 이 환경변수 APPDATA 를 씀 · 도킹 자리 크기가 사용자 EPANET 설정에 안 남게)
+            string root = Path.Combine(Path.GetTempPath(), "DHPipe-EPANET");
+            // 지난 것 지우기 — 이름 앞의 캐드 번호(pid)가 살아 있는 다른 캐드의 것은 안 지움(캐드를 둘 띄운 경우 — 재검토 1204)
+            try
+            {
+                foreach (string old in Directory.Exists(root) ? Directory.GetDirectories(root) : Array.Empty<string>())
+                {
+                    string nm = Path.GetFileName(old);
+                    int us = nm.IndexOf('_');
+                    if (us > 0 && int.TryParse(nm[..us], out int opid) && opid != Environment.ProcessId)
+                    {
+                        bool live = false;
+                        try { using var op = Process.GetProcessById(opid); live = !op.HasExited; } catch { }
+                        if (live) continue;
+                    }
+                    try { Directory.Delete(old, true); } catch { }
+                }
+            }
+            catch { }
+            _tmp = Path.Combine(root, Environment.ProcessId + "_" + DateTime.Now.ToString("yyMMdd_HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture));
+            Directory.CreateDirectory(_tmp);
+            string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DHPipe", "EPANET-도킹설정");
+            Directory.CreateDirectory(appData);
+            var psi = new ProcessStartInfo(exe, "\"" + path + "\"") { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe)! };
+            psi.Environment["TMP"] = _tmp; psi.Environment["TEMP"] = _tmp; psi.Environment["APPDATA"] = appData;
+            var pr = Process.Start(psi);
+            if (pr == null) { Say("EPANET 을 못 띄움"); return; }
+            _pr?.Dispose();
+            _pr = pr;
+            try { Job.Bind(_pr); } catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 작업 묶음 — " + ex.Message); }
+            PipeLog.Line($"[EPANET 도킹] 실행 pid {_pr.Id} · {path} · TEMP {_tmp}");
+            _tries = 0; _findT.Start();
+        }
+
+        private void Reset()
+        {
+            _findT.Stop(); _follow.Stop(); _arrange.Stop(); _poll.Stop();
+            _seek?.Stop(); _hide?.Stop();
+            _hw = IntPtr.Zero; _shown = false; _top = false; _closing = false; _hungSaid = false; _sawPrompt = false; _dlg.Clear(); _title = "";
+            _outStamp = default; _outSeen = default; _bad.Clear();
+            _last = System.Drawing.Rectangle.Empty;
+        }
+
+        private void FindTick()
+        {
+            _tries++;
+            if (!Alive) { _findT.Stop(); Gone(quiet: false); return; }
+            IntPtr h = W.FindMain(_pr!.Id);
+            if (h == IntPtr.Zero) { if (_tries > 300) { _findT.Stop(); _hint.Text = "EPANET 주 창을 못 찾음"; PipeLog.Line("[EPANET 도킹] 주 창 못 찾음"); } return; }
+            // 스타일 바꾸기(SetWindowLong)는 상대 창에 메시지를 보내고 기다린다 → EPANET 이 입력을 받을 수 있을 때만(아니면 다음 번에 — 재검토 1204)
+            try { if (!_pr.WaitForInputIdle(0)) return; } catch { }
+            _findT.Stop();
+            _hw = h;
+            IntPtr menu = W.GetMenu(h);
+            _arrangeId = W.FindMenuId(menu, "Arrange");
+            _findId = W.FindMenuId(menu, "Find...");
+            int st = W.GetWindowLong(h, W.GWL_STYLE);
+            // 제목줄 · 테두리만 없앤 독립 창(메뉴줄은 남음) — 캐드와 엮지 않는다(엮으면 클릭이 안 감 — 시험 1 ~ 3판)
+            W.SetWindowLong(h, W.GWL_STYLE, (st & ~(W.WS_CAPTION | W.WS_THICKFRAME | W.WS_SYSMENU | W.WS_MINIMIZEBOX | W.WS_MAXIMIZEBOX | W.WS_CHILD)) | W.WS_POPUP);
+            W.SetWindowLongPtr(h, W.GWLP_HWNDPARENT, IntPtr.Zero);
+            _area.Child = null;
+            PipeLog.Line($"[EPANET 도킹] 겹쳐 놓음 — Arrange {_arrangeId} · Find {_findId}");
+            _follow.Start(); _poll.Start();
+            Track();
+        }
+
+        /// <summary>도킹 자리(_area)의 화면 자리에 EPANET 을 맞춘다 · 맨 위 다루기. 창 다루기는 모두 비동기(SWP_ASYNCWINDOWPOS) — EPANET 이 바빠도 캐드가 안 멈춤.</summary>
+        internal void Track()
+        {
+            try
+            {
+                if (_hw == IntPtr.Zero) return;
+                if (!Alive) { Gone(quiet: false); return; }
+                if (W.IsHungAppWindow(_hw))
+                {
+                    if (!_hungSaid) { _hungSaid = true; Say("EPANET 응답 없음 — 기다리는 중"); }
+                    if (_top) { _top = false; W.SetWindowPos(_hw, W.HWND_NOTOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS); }      // 멈춘 창이 다른 창을 가리지 않게
+                    return;
+                }
+                if (_hungSaid) { _hungSaid = false; Say("EPANET 다시 응답함"); }
+                IntPtr acad = AcadApp.MainWindow.Handle;
+                var src = PresentationSource.FromVisual(_area);
+                bool visible = src != null && _area.IsVisible && _area.ActualWidth > 20 && _area.ActualHeight > 20 && !W.IsIconic(acad);
+                if (!visible) { if (_shown) { W.ShowWindowAsync(_hw, W.SW_HIDE); _shown = false; } return; }
+                var p0 = _area.PointToScreen(new Point(0, 0));
+                var p1 = _area.PointToScreen(new Point(_area.ActualWidth, _area.ActualHeight));
+                var r = new System.Drawing.Rectangle((int)Math.Round(p0.X), (int)Math.Round(p0.Y), (int)Math.Round(p1.X - p0.X), (int)Math.Round(p1.Y - p0.Y));
+                if (r != _last || !_shown)
+                {
+                    W.SetWindowPos(_hw, IntPtr.Zero, r.X, r.Y, r.Width, r.Height, W.SWP_NOZORDER | W.SWP_NOACTIVATE | W.SWP_SHOWWINDOW | W.SWP_FRAMECHANGED | W.SWP_ASYNCWINDOWPOS);
+                    if (r.Size != _last.Size) { _arrange.Stop(); _arrange.Start(); }
+                    _last = r; _shown = true;
+                }
+                // 맨 위: 캐드나 EPANET 이 앞이고 캐드에 모달 창이 없을 때만(다른 프로그램 · 캐드 대화창을 가리지 않게)
+                IntPtr fg = W.GetForegroundWindow();
+                W.GetWindowThreadProcessId(fg, out uint fpid);
+                bool ours = (fpid == Environment.ProcessId || fpid == _pr!.Id) && W.IsWindowEnabled(acad);      // 닫는 중에도(저장 물음이 캐드 뒤에 숨지 않게 — 재검토 1204)
+                if (ours != _top)
+                {
+                    _top = ours;
+                    if (ours) W.SetWindowPos(_hw, W.HWND_TOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS);
+                    else
+                    {
+                        // 맨 위를 풀면 «보통 창들 맨 위»에 놓인다(Win32) → 앞 창 바로 뒤로 넣어 그 창(캐드 대화창 · 다른 프로그램)을 가리지 않게
+                        foreach (var d in _dlg.Append(_hw))
+                        {
+                            W.SetWindowPos(d, W.HWND_NOTOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS);
+                            if (fg != IntPtr.Zero && fpid != _pr.Id) W.SetWindowPos(d, fg, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS);
+                        }
+                        _dlg.Clear();
+                    }
+                }
+                // EPANET 의 대화 · 알림 창도 맨 위로(주 창 뒤에 숨어 EPANET 을 잠그지 않게 — 시험 4 · 5판)
+                if (_top)
+                {
+                    _dlg.RemoveWhere(d => !W.IsWindowVisible(d));
+                    foreach (var d in W.Tops(_pr.Id))
+                    {
+                        if (d == _hw || _dlg.Contains(d) || !W.IsWindowVisible(d) || W.Cls(d) == "TApplication") continue;
+                        W.SetWindowPos(d, W.HWND_TOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS);
+                        _dlg.Add(d);
+                    }
+                }
+            }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 자리 맞춤 — " + ex.Message); }
+        }
+
+        /// <summary>EPANET 이 꺼졌다 — 정리.</summary>
+        private void Gone(bool quiet)
+        {
+            Reset();
+            _area.Child = _hint; _hint.Text = "EPANET 꺼짐 — [다시 보내기]로 다시 열기";
+            if (!quiet) Say("EPANET 꺼짐");
+        }
+
+        // ── 고른 것 · 해석 지켜보기
+        private void Poll()
+        {
+            if (!Alive || _hw == IntPtr.Zero) return;
+            // ② EPANET 에서 고른 것 = 속성 창 제목(«Junction 11» · «Pipe 110» …) — 속성 창이 열려 있을 때만 바뀐다(Uinput.UpdateEditor)
+            foreach (var d in W.Tops(_pr!.Id))
+            {
+                if (W.Cls(d) != "TPropEditForm" || !W.IsWindowVisible(d)) continue;
+                string t = W.Txt(d);
+                if (t == _title) break;
+                _title = t;
+                int sp = t.IndexOf(' ');
+                if (sp > 0)
+                {
+                    string kind = t[..sp], id = t[(sp + 1)..].Trim();
+                    if (kind is "Junction" or "Reservoir" or "Tank" or "Pipe" or "Pump" or "Valve" && id.Length > 0) EpaDockLink.Highlight(kind, id);
+                }
+                break;
+            }
+            // ③ EPANET 의 해석 = 이 EPANET 의 TEMP 폴더 — Run 마다 옛 것을 지우고 새 이름으로 만든다(Fmain.RunSimulation)
+            //   → 가장 새 결과(이진 · 표식) + 그보다 먼저 쓴 가장 새 INP([TITLE] · 보낸 관망 표식이 지금 것)
+            var cur = EpaDockLink.Cur;
+            if (cur == null || _tmp.Length == 0 || !Directory.Exists(_tmp)) return;
+            var outs = new List<(string F, DateTime T, long L)>();
+            var inps = new List<(string F, DateTime T)>();
+            foreach (string f in Directory.EnumerateFiles(_tmp))
+            {
+                try
+                {
+                    var info = new FileInfo(f);
+                    if (!info.Exists || info.Length < 16) continue;
+                    using var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    var head = new byte[8]; int n = fs.Read(head, 0, 8);
+                    if (n >= 4 && BitConverter.ToInt32(head, 0) == EpaOutFile.Magic) outs.Add((f, info.LastWriteTimeUtc, info.Length));
+                    else if (n >= 7 && Encoding.ASCII.GetString(head, 0, 7) == "[TITLE]") inps.Add((f, info.LastWriteTimeUtc));
+                }
+                catch { }
+            }
+            if (outs.Count == 0 || inps.Count == 0) return;
+            // 엔진의 수리 임시 파일도 같은 표식으로 시작한다 — 새 것부터 차례로 보고 «온전한 결과»인 첫 것을 쓴다
+            foreach (var o in outs.OrderByDescending(o => o.T))
+            {
+                var stamp = (o.T, o.L);
+                if (stamp == _outStamp) return;                 // 이미 받은 해석
+                if (_bad.Contains((o.F, o.T, o.L))) continue;   // 전에 못 읽은 것 — 다시 안 봄
+                if (stamp != _outSeen) { _outSeen = stamp; return; }      // 쓰는 중일 수 있다 — 다음 번에 같으면(다 썼으면) 받는다
+                var inp = inps.Where(i => i.T <= o.T.AddSeconds(1)).OrderByDescending(i => i.T).FirstOrDefault();
+                if (inp.F == null) return;
+                string inpText;
+                using (var src = new FileStream(inp.F, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var rd = new StreamReader(src, HydroRunner.InpEncoding())) inpText = rd.ReadToEnd();
+                if (EpaDockInp.TokenOf(inpText) != cur.Token)
+                {
+                    _bad.Add((o.F, o.T, o.L));
+                    Say("EPANET 의 해석이 보낸 관망이 아님(EPANET 에서 다른 파일을 열었음?) — 도면에 안 넣음 · [다시 보내기]");
+                    return;
+                }
+                // 다 쓴 결과 → 우리 폴더로 떠 둔다(시각 이름 — 받아 가기 전에 다음 Run 이 와도 안 덮임) · 온전한지(끝 표식 · 절점 수) 확인
+                string stem = Path.Combine(Path.GetDirectoryName(cur.Inp)!, Path.GetFileNameWithoutExtension(cur.Inp) + "_EPANET해석_" + DateTime.Now.ToString("HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture));
+                string outCopy = stem + ".out";
+                using (var src = new FileStream(o.F, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var dst = new FileStream(outCopy, FileMode.Create, FileAccess.Write)) src.CopyTo(dst);
+                try
+                {
+                    var of = EpaOutFile.Read(outCopy);
+                    var d = EpaDockInp.Read(inpText);
+                    if (of.Periods == 0 || of.NodeCount != d.NodeIds.Count()) throw new InvalidDataException($"결과의 절점 {of.NodeCount} ≠ INP {d.NodeIds.Count()}");
+                }
+                catch (System.Exception ex)
+                {
+                    _bad.Add((o.F, o.T, o.L));
+                    try { File.Delete(outCopy); } catch { }
+                    PipeLog.Line($"[EPANET 도킹] 결과 후보 건너뜀 — {Path.GetFileName(o.F)} · {ex.Message}");
+                    continue;
+                }
+                File.WriteAllText(stem + ".inp", inpText, HydroRunner.InpEncoding());
+                // 복사본이 쌓이지 않게 이 INP 의 해석은 최근 5번만 남긴다(재검토 1204)
+                try
+                {
+                    string pre = Path.GetFileNameWithoutExtension(cur.Inp) + "_EPANET해석_";
+                    var olds = Directory.GetFiles(Path.GetDirectoryName(cur.Inp)!, pre + "*.out").OrderByDescending(File.GetLastWriteTimeUtc).Skip(5);
+                    foreach (string f in olds) { try { File.Delete(f); File.Delete(Path.ChangeExtension(f, ".inp")); } catch { } }
+                }
+                catch { }
+                _outStamp = stamp;
+                EpaDock.PutRun(new Run(cur.Token, inpText, outCopy));
+                Say("EPANET 해석 받음 — 도면에 반영하는 중…");
+                PipeLog.Line($"[EPANET 도킹] 해석 받음 — {Path.GetFileName(o.F)} {o.L:N0} B");
+                return;
+            }
+        }
+
+        // ── 도면 → EPANET: 찾기 창(Map Finder)
+        internal void Find(bool node, string id)
+        {
+            if (_hw == IntPtr.Zero || _findId == 0 || !Alive || _closing) return;
+            _seek?.Stop(); _hide?.Stop();          // 앞 찾기의 차례가 뒤 찾기의 창을 닫지 않게
+            W.PostMessage(_hw, W.WM_COMMAND, (IntPtr)_findId, IntPtr.Zero);         // View › Find… — 창을 띄움
+            int step = 0;
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+            _seek = t;
+            t.Tick += (_, _) =>
+            {
+                step++;
+                try
+                {
+                    if (!Alive) { t.Stop(); return; }
+                    IntPtr ff = W.Tops(_pr!.Id).FirstOrDefault(h => W.Cls(h) == "TFindForm" && W.IsWindowVisible(h));
+                    if (ff == IntPtr.Zero) { if (step > 15) t.Stop(); return; }
+                    t.Stop();
+                    var kids = W.Kids(ff);
+                    IntPtr radio = kids.FirstOrDefault(h => W.Cls(h) == "TGroupButton" && W.Txt(h).Replace("&", "") == (node ? "Node" : "Link"));
+                    IntPtr edit = kids.FirstOrDefault(h => W.Cls(h) == "TEdit");
+                    IntPtr btn = kids.FirstOrDefault(h => W.Cls(h) == "TButton" && W.Txt(h).Replace("&", "").StartsWith("Find", StringComparison.OrdinalIgnoreCase));
+                    if (edit == IntPtr.Zero || btn == IntPtr.Zero) { PipeLog.Line("[EPANET 도킹] 찾기 창 부품 못 찾음"); return; }
+                    // 단추 누르기 = 부모에 WM_COMMAND(BN_CLICKED) — BM_CLICK 은 대화창이 앞이 아니면 안 먹을 수 있다(검토 1204) · 보내 놓고 안 기다림
+                    if (radio != IntPtr.Zero) W.Click(radio);
+                    W.SetText(edit, id);
+                    W.Click(btn);
+                    // 찾은 뒤 찾기 창은 숨긴다(닫기 = 숨기기 · 강조는 지도에 남음)
+                    var hide = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
+                    _hide = hide;
+                    hide.Tick += (_, _) => { hide.Stop(); W.PostMessage(ff, W.WM_CLOSE, IntPtr.Zero, IntPtr.Zero); };
+                    hide.Start();
+                    Say($"도면에서 고른 것 → EPANET 에서 찾음: {(node ? "Node" : "Link")} {id}");
+                }
+                catch (System.Exception ex) { t.Stop(); PipeLog.Line("[EPANET 도킹] 찾기 — " + ex.Message); }
+            };
+            t.Start();
+        }
+
+        // ── 끄기
+        /// <summary>EPANET 을 닫는다 — 닫기를 보내고 실제로 꺼질 때까지 따라간다(저장 물음 · 취소). force = 강제로 끔.</summary>
+        internal void Stop(bool force)
+        {
+            try
+            {
+                _pending = "";
+                if (!Alive) { Gone(quiet: true); return; }
+                if (force)
+                {
+                    try { _pr!.Kill(); } catch { }
+                    PipeLog.Line("[EPANET 도킹] 강제로 닫음");
+                    Say("EPANET 강제로 닫음");
+                    return;      // 꺼진 것은 다음 자리 맞춤 · 기다리기에서 정리
+                }
+                AskClose();
+                _waitN = 0; _wait.Start();
+                Say("EPANET 닫는 중… (저장 물음이 뜨면 답하기 · [EPANET 닫기] 한 번 더 = 강제로)");
+                PipeLog.Line("[EPANET 도킹] 닫기");
+            }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 닫기 — " + ex.Message); }
+        }
+
+        /// <summary>캐드가 끝나려 함 — EPANET 은 작업 묶음이 캐드와 함께 끈다(여기서 닫으면 캐드 종료를 취소해도 EPANET 이 꺼져 버린다). 맨 위만 푼다(종료 물음을 안 가리게).</summary>
+        internal void Quitting()
+        {
+            try { if (_hw != IntPtr.Zero && Alive) W.SetWindowPos(_hw, W.HWND_NOTOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS); _top = false; } catch { }
+        }
+    }
+
+    /// <summary>캐드가 쥔 작업 묶음 — 캐드가 끝나면(비정상 종료 포함) 묶음 안의 EPANET 도 꺼진다(시험 1판: 캐드가 꺼진 뒤 EPANET 이 «1400 잘못된 창 핸들» 창을 끝없이 띄움).</summary>
+    private static class Job
+    {
+        private static IntPtr _job;
+        [StructLayout(LayoutKind.Sequential)] private struct BASIC { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
+        [StructLayout(LayoutKind.Sequential)] private struct IO { public ulong a, b, c, d, e, f; }
+        [StructLayout(LayoutKind.Sequential)] private struct EXT { public BASIC Basic; public IO Io; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CreateJobObject(IntPtr a, string? name);
+        [DllImport("kernel32.dll")] private static extern bool SetInformationJobObject(IntPtr job, int cls, ref EXT info, uint size);
+        [DllImport("kernel32.dll")] private static extern bool AssignProcessToJobObject(IntPtr job, IntPtr proc);
+
+        public static void Bind(Process p)
+        {
+            if (_job == IntPtr.Zero)
+            {
+                var j = CreateJobObject(IntPtr.Zero, null);
+                if (j == IntPtr.Zero) throw new InvalidOperationException("CreateJobObject " + Marshal.GetLastWin32Error());
+                var info = new EXT(); info.Basic.LimitFlags = 0x2000;      // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                if (!SetInformationJobObject(j, 9, ref info, (uint)Marshal.SizeOf<EXT>())) throw new InvalidOperationException("SetInformationJobObject " + Marshal.GetLastWin32Error());
+                _job = j;
+            }
+            if (!AssignProcessToJobObject(_job, p.Handle)) throw new InvalidOperationException("AssignProcessToJobObject " + Marshal.GetLastWin32Error());
+        }
+    }
+
+    /// <summary>윈도우 함수.</summary>
+    private static class W
+    {
+        public const int GWL_STYLE = -16, GWLP_HWNDPARENT = -8;
+        public const int WS_CHILD = 0x40000000, WS_POPUP = unchecked((int)0x80000000), WS_CAPTION = 0x00C00000, WS_THICKFRAME = 0x00040000,
+                         WS_SYSMENU = 0x00080000, WS_MINIMIZEBOX = 0x00020000, WS_MAXIMIZEBOX = 0x00010000;
+        public const uint WM_CLOSE = 0x0010, WM_COMMAND = 0x0111, WM_SETTEXT = 0x000C, MF_BYPOSITION = 0x400;
+        public const int SW_HIDE = 0;
+        public const uint SWP_NOSIZE = 0x1, SWP_NOMOVE = 0x2, SWP_NOZORDER = 0x4, SWP_NOACTIVATE = 0x10, SWP_FRAMECHANGED = 0x20, SWP_SHOWWINDOW = 0x40, SWP_ASYNCWINDOWPOS = 0x4000;
+        public static readonly IntPtr HWND_TOPMOST = new(-1), HWND_NOTOPMOST = new(-2);
+
+        private delegate bool EnumProc(IntPtr h, IntPtr l);
+        [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc f, IntPtr l);
+        [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumProc f, IntPtr l);
+        [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+        [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int i);
+        [DllImport("user32.dll")] public static extern int SetWindowLong(IntPtr h, int i, int v);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")] public static extern IntPtr SetWindowLongPtr(IntPtr h, int i, IntPtr v);
+        [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int hh, uint flags);
+        [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h, int cmd);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern IntPtr GetParent(IntPtr h);
+        [DllImport("user32.dll")] private static extern int GetDlgCtrlID(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint flags, uint timeout, out IntPtr result);
+        [DllImport("user32.dll")] public static extern IntPtr GetMenu(IntPtr h);
+        [DllImport("user32.dll")] private static extern int GetMenuItemCount(IntPtr m);
+        [DllImport("user32.dll")] private static extern IntPtr GetSubMenu(IntPtr m, int pos);
+        [DllImport("user32.dll")] private static extern uint GetMenuItemID(IntPtr m, int pos);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetMenuString(IntPtr m, uint item, StringBuilder s, int n, uint flags);
+
+        public static string Cls(IntPtr h) { if (h == IntPtr.Zero) return ""; var s = new StringBuilder(128); GetClassName(h, s, 128); return s.ToString(); }
+        public static string Txt(IntPtr h) { if (h == IntPtr.Zero) return ""; var s = new StringBuilder(256); GetWindowText(h, s, 256); return s.ToString(); }
+
+        /// <summary>글 넣기 — 다른 프로그램의 칸이라 오래 걸리면(멈춤) 1초에 그만.</summary>
+        public static void SetText(IntPtr h, string text) => SendMessageTimeout(h, WM_SETTEXT, IntPtr.Zero, text, 0x2 /*SMTO_ABORTIFHUNG*/, 1000, out _);
+
+        /// <summary>단추 누르기 = 부모 창에 WM_COMMAND(BN_CLICKED · 컨트롤 번호) — VCL 이 그 단추의 Click 으로 받는다. 보내 놓고 안 기다림.</summary>
+        public static void Click(IntPtr button)
+        {
+            IntPtr parent = GetParent(button);
+            int id = GetDlgCtrlID(button);
+            PostMessage(parent, WM_COMMAND, (IntPtr)(id & 0xFFFF), button);      // HIWORD = BN_CLICKED(0)
+        }
+
+        public static List<IntPtr> Tops(int pid)
+        {
+            var list = new List<IntPtr>();
+            EnumWindows((h, _) => { GetWindowThreadProcessId(h, out uint p); if (p == pid) list.Add(h); return true; }, IntPtr.Zero);
+            return list;
+        }
+
+        public static List<IntPtr> Kids(IntPtr parent)
+        {
+            var list = new List<IntPtr>();
+            EnumChildWindows(parent, (h, _) => { list.Add(h); return true; }, IntPtr.Zero);
+            return list;
+        }
+
+        public static IntPtr FindMain(int pid)
+        {
+            IntPtr found = IntPtr.Zero;
+            EnumWindows((h, _) =>
+            {
+                GetWindowThreadProcessId(h, out uint p);
+                if (p != pid || !IsWindowVisible(h)) return true;
+                if (Cls(h) == "TMainForm") { found = h; return false; }
+                return true;
+            }, IntPtr.Zero);
+            return found;
+        }
+
+        /// <summary>메뉴(하위까지)에서 글이 name 인 항목의 명령 번호 — 없으면 0(«&» · 단축키 글은 빼고 견줌).</summary>
+        public static uint FindMenuId(IntPtr menu, string name)
+        {
+            if (menu == IntPtr.Zero) return 0;
+            int n = GetMenuItemCount(menu);
+            for (int i = 0; i < n; i++)
+            {
+                IntPtr sub = GetSubMenu(menu, i);
+                if (sub != IntPtr.Zero) { uint r = FindMenuId(sub, name); if (r != 0) return r; continue; }
+                var s = new StringBuilder(128);
+                GetMenuString(menu, (uint)i, s, 128, MF_BYPOSITION);
+                if (s.ToString().Split('\t')[0].Replace("&", "").Equals(name, StringComparison.OrdinalIgnoreCase)) return GetMenuItemID(menu, i);
+            }
+            return 0;
+        }
+    }
+}

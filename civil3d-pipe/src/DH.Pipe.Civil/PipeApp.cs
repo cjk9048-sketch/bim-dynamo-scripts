@@ -132,7 +132,7 @@ public sealed class PipeApp : IExtensionApplication
                 GroundSplit(),
                 _bSat = Btn("위성지도\n켜기", "DHPIPESAT", "원지반의 범위에 위성지도를 깔고, 다시 누르면 지웁니다.", "sat"),
                 // ★[JACK 1204 «관망해석 → 신설관 수리검토 · 누르면 EPANET 모드로 가지 말고 설계 모드인 채 관망도 작성기»] EPANET 모드로는 작성기의 [INP 생성]에서 넘어간다
-                Btn("신설관\n수리검토", "DHPIPENET", "관망해석 작성기를 엽니다(설계 모드 그대로): 도면에서 관 고르기 · 검증 · 지반고 · 사용량 · [INP 생성]을 누르면 EPANET 모드로 넘어가 해석합니다.", "epanet"));
+                Btn("신설관\n수리검토", "DHPIPENET", "관망해석 작성기를 엽니다(설계 모드 그대로): 도면에서 관 고르기 · 검증 · 지반고 · 사용량 · [INP 생성]을 누르면 오른쪽 도킹 창의 EPANET 으로 열려 해석합니다(결과는 도면에).", "epanet"));
             Panel(tab, "실시설계",
                 _bPlan = WinBtn("평면도", PipeStage.Plan, "route", "평면도 창을 엽니다: 계획노선 · 측점 · 굽은 점 · 분기 · 밸브 자리 · 포장 구역 · 매개변수."),
                 _bProf = WinBtn("종평면도", PipeStage.Prof, "profsheet", "종평면도 창을 엽니다: 종단(토피) · 수평 · 수직곡관 라벨 · 밸브 자리 · 종평면도 그리기 · 매개변수."),

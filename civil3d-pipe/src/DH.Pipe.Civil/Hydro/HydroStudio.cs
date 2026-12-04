@@ -633,7 +633,9 @@ internal sealed class HydroStudio : Window
                 p.Children.Add(Row(PipeUi.Lab("수두(m)"), _head, B("공급 점 찍기", "배수지 · 수원 자리를 도면에서 찍음 — 가장 가까운 절점이 수두 고정 점", PickSource, true), B("지우기", "공급 점을 모두 지움", () => { _p.Sources.Clear(); Rebuild(); Go(4); })));
                 p.Children.Add(_sumInp);
                 p.Children.Add(Row(PipeUi.Lab("공식"), _headloss, PipeUi.Lab("첨두부하율"), _mult, PipeUi.Lab("조도계수"), _rough));
-                p.Children.Add(Row(B("INP 생성", "지금 자료로 절점 · 관을 만들고 이 창을 닫은 뒤 바로 EPANET 모드로 — 파일은 안 만듦(값 · 해석은 거기서)", () => { Build(); if (EpaMode.Of(_doc) != null) { After = "DHEPANET"; AfterArgs = new() { ["on"] = "1" }; } else { After = "DHEPADESIGN"; AfterArgs = new(); } Close(); }, true),
+                // ★[JACK 1204 «골격화는 캐드에서 하고 그걸 도킹 팝업에서 구동하는 EPANET 으로 보내서 화면을 둘로 나눠 연동»] 설계 쪽 [INP 생성] = INP 파일 → 도킹 창의 원본 EPANET(DHEPADOCK).
+                //   홈 EPANET 모드 안에서 연 작성기(File › New)는 전처럼 그 모드로 돌아간다
+                p.Children.Add(Row(B("INP 생성", "지금 자료로 INP 를 만들어 오른쪽 도킹 창의 EPANET 으로 엶 — EPANET 에서 Run 하면 수압 · 유속이 도면에 · 고친 관경도 받음", () => { Build(); if (EpaMode.Of(_doc) != null) { After = "DHEPANET"; AfterArgs = new() { ["on"] = "1" }; } else { After = "DHEPADOCK"; AfterArgs = new(); } Close(); }, true),
                     B("INP 저장", "EPANET 입력 파일(.inp)로 저장 — EPANET 프로그램에서도 열림", SaveInp)));
                 ShowCases();
                 break;

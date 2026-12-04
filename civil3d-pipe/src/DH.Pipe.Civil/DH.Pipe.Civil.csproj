@@ -115,6 +115,16 @@
       <_EpanetPayload Include="$(MSBuildProjectDirectory)\..\DH.Pipe.Epanet\bin\Release\net48\epanet2.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(_EpanetPayload)" DestinationFolder="$(MSBuildProjectDirectory)\DH.Pipe.bundle\Contents\Epanet" SkipUnchangedFiles="true" Condition="Exists('%(FullPath)')" ContinueOnError="true" />
+    <!-- ★[JACK 1204] 도킹 창에 띄우는 원본 EPANET 2.2 화면(비설치판 · 공식판과 같은 파일 · «자유롭게 복사 · 배포») — Contents\Epanet\EPANET2.2.
+         실행 파일 · DLL 은 저장소에 두지 않는다(참고자료 폴더에서 가져온다 · 이 폴더는 .gitignore). 없으면(참고자료 폴더가 없는 PC) 건너뜀 -->
+    <PropertyGroup>
+      <EpanetGui Condition="'$(EpanetGui)' == ''">$(MSBuildProjectDirectory)\..\..\..\참고자료\epanet2.2\</EpanetGui>
+    </PropertyGroup>
+    <ItemGroup>
+      <_EpanetGui Include="$(EpanetGui)Epanet2w.exe;$(EpanetGui)epanet2.dll;$(EpanetGui)EPANET2.chm;$(EpanetGui)Tutorial.chm;$(EpanetGui)notes.txt" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_EpanetGui)" DestinationFolder="$(MSBuildProjectDirectory)\DH.Pipe.bundle\Contents\Epanet\EPANET2.2" SkipUnchangedFiles="true" Condition="Exists('%(FullPath)')" ContinueOnError="true" />
+    <Warning Text="원본 EPANET 화면 없음 — $(EpanetGui)Epanet2w.exe (도킹 창 EPANET 이 안 뜬다)" Condition="!Exists('$(EpanetGui)Epanet2w.exe')" />
     <Message Importance="high" Text="번들 갱신 — 구성 $(Configuration) · Civil $(CivilYear) → Contents$(_BundleSub)" />
   </Target>
 

@@ -1,0 +1,512 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using Autodesk.AutoCAD.ApplicationServices;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.EditorInput;
+using Autodesk.AutoCAD.Geometry;
+using DH.Pipe.Core.Geom;
+using DH.Pipe.Core.Hydro;
+using AcadApp = Autodesk.AutoCAD.ApplicationServices.Application;
+
+namespace DH.Pipe.Civil;
+
+/// <summary>
+/// ★[JACK 1204 «캐드 모형탭에 구현하려니 자잘한 버그와 오류가 너무 많아 → 골격화는 캐드에서 하고 그걸 도킹 팝업에서 구동하는 EPANET 으로 보내서
+///   화면을 둘로 나눠 연동해서 설계» · «3단계까지 모두 진행»] 도킹 창의 원본 EPANET 과 도면을 잇는 도면 쪽 일.
+///   ① 보내기: 지금 관망 자료 → INP(관의 꺾인 점 · 보낸 관망의 표식) + 짝 표(EPANET 이름 ↔ 도면 자리 · 설계 평면선 손잡이) — 도면 폴더의 «도면이름_수리검토»
+///   ② 고르기 잇기: EPANET 에서 고른 것 → 도면에서 강조(화면 그림 · 고르기는 안 바꿈) / 도면에서 고른 관 → EPANET 찾기 창으로 찾음
+///   ③ 결과 받기: EPANET 에서 해석(Run)하면 그 해석의 INP · 결과 파일 → 고친 값(관경 · 조도 · 수요 …)은 우리 자료로, 수압 · 유속 · 판정은 도면에 색 · 글로
+///   모양(관을 더하고 지우는 것)은 캐드에서만 — EPANET 에서 더하거나 지운 것은 세어서 알리기만 한다(제 판단: 설계 평면선과 상시 연동은 모양을 캐드가 쥐어야 꼬이지 않음).
+///   검토(1204) 반영: 보낸 관망 표식 · 넣은 값의 자리 지문 · 결과 반영은 명령 안(되돌리기 묶음) · 강조는 이어진 도면에서만 · 시간 모의는 가장 나쁜 값.
+/// </summary>
+internal static class EpaDockLink
+{
+    internal const string Group = "DHP_EPADOCK", XApp = "DH_EPADOCK";
+    internal const string LPipe = "DHP-수리검토-관", LNode = "DHP-수리검토-절점", LText = "DHP-수리검토-글";
+
+    internal sealed class LinkMap
+    {
+        public string Id { get; set; } = "";
+        public string Kind { get; set; } = "Pipe";
+        public List<double[]> Pts { get; set; } = new();
+        /// <summary>설계 평면선 손잡이(«DWG:» 원본일 때) — 도면에서 고르면 EPANET 에서 찾는 데 쓴다.</summary>
+        public string Handle { get; set; } = "";
+        /// <summary>관망의 관 원본(HydroPipe.Source) — 받은 값의 원본 기준(HydroEdits.PipeEdit.Src).</summary>
+        public string Src { get; set; } = "";
+    }
+    internal sealed class NodeMap
+    {
+        public string Id { get; set; } = "";
+        public string Kind { get; set; } = "Junction";
+        public double X { get; set; }
+        public double Y { get; set; }
+        /// <summary>배수지 · 탱크면 그 공급 점의 번호(HydroProject.Sources) — 없으면 -1.</summary>
+        public int Src { get; set; } = -1;
+    }
+    internal sealed class Map
+    {
+        public int Version { get; set; } = 1;
+        /// <summary>보낸 관망의 표식(INP [TITLE] 둘째 줄 «DHDOCK …») — 이것이 맞는 해석만 받는다.</summary>
+        public string Token { get; set; } = "";
+        public string Drawing { get; set; } = "";
+        public string Inp { get; set; } = "";
+        public string Units { get; set; } = "";
+        public DateTime Made { get; set; }
+        public List<LinkMap> Links { get; set; } = new();
+        public List<NodeMap> Nodes { get; set; } = new();
+    }
+
+    /// <summary>지금 이어진 도면(하나) · 짝 표 · 마지막으로 EPANET 과 맞춘 INP(다음 견주기의 기준).</summary>
+    internal static Document? Doc { get; private set; }
+    internal static Map? Cur { get; private set; }
+    internal static EpaDockInp.Data? Sent { get; private set; }
+    /// <summary>마지막 결과 요약(도킹 창 띠에 보임).</summary>
+    internal static string LastNote { get; private set; } = "";
+    private static readonly Dictionary<string, LinkMap> _links = new();
+    private static readonly Dictionary<string, NodeMap> _nodes = new();
+    private static readonly Dictionary<string, List<string>> _byHandle = new();
+    private static bool _hooked;
+
+    private static double Dist(P2 a, P2 b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+    private static P2 Pt(double[] q) => new(q[0], q[1]);
+
+    // ───────────────────────────────────────────────────────── ① 보내기
+    /// <summary>지금 관망 자료로 INP · 짝 표를 쓰고 이 도면을 연동 대상으로 삼는다. 명령 안에서 부른다. 돌려줌 = INP 경로.</summary>
+    internal static string Prepare(Document doc, out string summary)
+    {
+        // ★[검토 1204] 모형 탭 EPANET 모드가 켜진 도면은 그 모드가 자료를 메모리에 쥐고 있어 둘이 갈린다 → 거절
+        if (EpaMode.Of(doc) != null) throw new InvalidOperationException("EPANET 모드가 켜져 있음 → 모드를 끄고 다시");
+        var db = doc.Database;
+        var s = new EpaMode.State { P = HydroOps.Load(db) };
+        EpaMode.Rebuild(doc, s);
+        // 관망을 만들며 붙은 이름(EPANET 의 ID)을 도면에 저장 — 받은 «고친 값»이 같은 이름에 붙게
+        HydroOps.Save(db, s.P);
+        var b = s.Built!;
+        var net = b.Net;
+        if (net.Pipes.Count == 0) throw new InvalidOperationException("관 없음 → 신설관 수리검토 작성기에서 관부터 고르기");
+        var map = new Map { Token = Guid.NewGuid().ToString("N")[..12], Drawing = db.Filename ?? "", Units = HydroOptions.UnitName(net.Options.FlowUnits), Made = DateTime.Now };
+        var nodeAt = new Dictionary<string, P2>();
+        foreach (var n in net.Nodes) nodeAt[n.Id] = new P2(n.X, n.Y);
+        var verts = new List<(string Id, IReadOnlyList<P2> Pts)>();
+        for (int k = 0; k < net.Pipes.Count; k++)
+        {
+            var hp = net.Pipes[k];
+            var pts = new List<P2>();
+            string handle = "";
+            if (k < b.PipeOf.Count && b.PipeOf[k] >= 0 && b.PipeOf[k] < s.Raw.Pipes.Count)
+            {
+                var rp = s.Raw.Pipes[b.PipeOf[k]];
+                pts.AddRange(rp.Pts);
+                if (rp.Source.StartsWith("DWG:", StringComparison.Ordinal)) handle = rp.Source[4..];
+            }
+            if (pts.Count < 2 && nodeAt.TryGetValue(hp.From, out var f0) && nodeAt.TryGetValue(hp.To, out var t0)) pts = new() { f0, t0 };
+            // 관의 점 차례를 From → To 로(EPANET 의 꺾인 점은 Node1 쪽부터)
+            if (pts.Count >= 2 && nodeAt.TryGetValue(hp.From, out var fa) && Dist(pts[^1], fa) < Dist(pts[0], fa)) pts.Reverse();
+            map.Links.Add(new LinkMap { Id = hp.Id, Kind = hp.Kind.Length == 0 ? "Pipe" : hp.Kind, Pts = pts.Select(q => new[] { q.X, q.Y }).ToList(), Handle = handle, Src = hp.Source });
+            if (hp.Kind.Length == 0) verts.Add((hp.Id, pts));
+        }
+        foreach (var n in net.Nodes)
+        {
+            var nm = new NodeMap { Id = n.Id, Kind = n.Kind == HydroNodeKind.Reservoir ? (n.Tank ? "Tank" : "Reservoir") : "Junction", X = n.X, Y = n.Y };
+            // 배수지 절점 = 공급 점에서 가장 가까운 절점 — 공급 점 번호를 적어 둔다(수두 고침을 그 공급 점에)
+            if (nm.Kind != "Junction" && s.P.Sources.Count > 0)
+            {
+                int best = -1; double bd = double.MaxValue;
+                for (int i = 0; i < s.P.Sources.Count; i++) { double d = Dist(s.P.Sources[i].At, new P2(n.X, n.Y)); if (d < bd) { bd = d; best = i; } }
+                nm.Src = best;
+            }
+            map.Nodes.Add(nm);
+        }
+        string inp = EpaDockInp.WithToken(EpaDockInp.WithVertices(net.ToInp(), verts), map.Token);
+        string dir = WorkDir(doc);
+        Directory.CreateDirectory(dir);
+        string path = Unique(Path.Combine(dir, "수리검토_" + DateTime.Now.ToString("yyMMdd_HHmmss", CultureInfo.InvariantCulture)), ".inp");
+        File.WriteAllText(path, inp, HydroRunner.InpEncoding());      // EPANET 프로그램과 같은 글자표(한글 이름 — Error 252 막기)
+        map.Inp = path;
+        File.WriteAllText(Path.ChangeExtension(path, ".map.json"), JsonSerializer.Serialize(map, new JsonSerializerOptions { WriteIndented = true }), new UTF8Encoding(false));
+        // 견주기의 기준은 파일에 쓴 바이트로(글자표에 없는 글자가 «?»가 된 그대로 — 검토 1204)
+        Use(doc, map, File.ReadAllText(path, HydroRunner.InpEncoding()));
+        int fatal = net.Validate().Count(i => i.Fatal);
+        summary = $"절점 {net.Nodes.Count:N0} · 관 {net.Pipes.Count:N0} · 단위 {map.Units}" + (fatal > 0 ? $" · 입력 오류 {fatal}개(EPANET 에서 확인)" : "");
+        PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary}");
+        return path;
+    }
+
+    /// <summary>INP 를 둘 폴더 — 저장된 도면이면 그 옆 «도면이름_수리검토», 아니면 문서\DH관로\수리검토.</summary>
+    internal static string WorkDir(Document doc)
+    {
+        if (PipeLog.Headless) return Path.Combine(Path.GetTempPath(), "dhpipe-epadock-test");      // 화면 없는 시험은 사용자 문서 폴더에 안 쌓음
+        try
+        {
+            string f = doc.Database.Filename ?? "";
+            if (doc.IsNamedDrawing && f.Length > 0 && File.Exists(f))
+                return Path.Combine(Path.GetDirectoryName(f)!, Path.GetFileNameWithoutExtension(f) + "_수리검토");
+        }
+        catch { }
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DH관로", "수리검토");
+    }
+
+    /// <summary>같은 이름이 있으면 _2 · _3 … (덮어쓰지 않음).</summary>
+    private static string Unique(string stem, string ext)
+    {
+        string p = stem + ext;
+        for (int i = 2; File.Exists(p); i++) p = $"{stem}_{i}{ext}";
+        return p;
+    }
+
+    private static void Use(Document doc, Map map, string inpText)
+    {
+        Doc = doc; Cur = map; Sent = EpaDockInp.Read(inpText);
+        _links.Clear(); _nodes.Clear(); _byHandle.Clear();
+        foreach (var l in map.Links)
+        {
+            _links[l.Id] = l;
+            if (l.Handle.Length == 0) continue;
+            if (!_byHandle.TryGetValue(l.Handle, out var list)) _byHandle[l.Handle] = list = new();
+            list.Add(l.Id);
+        }
+        foreach (var n in map.Nodes) _nodes[n.Id] = n;
+        LastNote = "";
+        _lastSentSel = "";
+        EpaDock.TakeRun();      // 앞 보내기 때 받아 둔 해석은 버린다
+        if (!PipeLog.Headless) Hook();
+    }
+
+    /// <summary>연동을 끊는다(도면을 닫을 때).</summary>
+    internal static void Forget()
+    {
+        Doc = null; Cur = null; Sent = null; _links.Clear(); _nodes.Clear(); _byHandle.Clear();
+        EpaDock.TakeRun();
+        ClearHighlight();
+    }
+
+    // ───────────────────────────────────────────────────────── ③ 결과 받기
+    internal sealed record Received(int Changed, int Added, int Removed, int Pipes, int Nodes, int Bad, string Units, string Note);
+
+    /// <summary>
+    /// EPANET 이 해석 때 쓴 INP(글) · 이진 결과 파일 → 고친 값을 우리 자료(Edits)로 · 결과를 도면에. 명령 안(DHEPADOCKAPPLY)에서 부른다.
+    /// 보낸 관망의 표식이 다르면 받지 않는다(예외).
+    /// </summary>
+    internal static Received Apply(Document doc, string backInp, string outPath)
+    {
+        if (Sent == null || Cur == null) throw new InvalidOperationException("연동 중인 INP 없음 → [INP 생성]부터");
+        string token = EpaDockInp.TokenOf(backInp);
+        if (token != Cur.Token) throw new InvalidOperationException(token.Length == 0 ? "보낸 관망이 아닌 해석(표식 없음) — 안 받음" : "앞서 보낸 다른 관망의 해석 — 안 받음([다시 보내기] 뒤 다시 Run)");
+        var db = doc.Database;
+        var back = EpaDockInp.Read(backInp);
+        var ch = EpaDockInp.Diff(Sent, back);
+        var p = HydroOps.Load(db);
+        int applied = 0;
+        string EndsOf(string id) => _links.TryGetValue(id, out var l) && l.Pts.Count >= 2 ? HydroEdits.AtText((l.Pts[0][0], l.Pts[0][1]), (l.Pts[^1][0], l.Pts[^1][1])) : "";
+        string AtOf(string id) => _nodes.TryGetValue(id, out var n) ? HydroEdits.AtText((n.X, n.Y)) : "";
+        foreach (var c in ch.Pipes)
+        {
+            if (!p.Edits.Pipes.TryGetValue(c.Id, out var e)) p.Edits.Pipes[c.Id] = e = new HydroEdits.PipeEdit();
+            if (c.Dia is double d) e.DiaMm = d;
+            if (c.Rough is double r) e.Rough = r;
+            if (c.Loss is double l) e.Loss = l;
+            if (c.Length is double len) e.Length = len;
+            if (c.Status != null) e.Status = c.Status;
+            e.At = EndsOf(c.Id);          // 자리 지문 — 설계 평면선을 고쳐 이름이 다른 관으로 옮겨 가면 붙지 않게
+            if (_links.TryGetValue(c.Id, out var lk)) e.Src = lk.Src;      // 원본 — 끝이 옮겨져도 그 원본의 관이 하나뿐이면 같은 관으로(재검토 1204)
+            applied++;
+        }
+        foreach (var c in ch.Junctions)
+        {
+            if (!p.Edits.Nodes.TryGetValue(c.Id, out var e)) p.Edits.Nodes[c.Id] = e = new HydroEdits.NodeEdit();
+            if (c.Elev is double z) e.Elev = z;
+            if (c.Demand is double q) e.Demand = q;          // L/s(우리 자료의 단위)
+            e.At = AtOf(c.Id);
+            applied++;
+        }
+        int lostHead = 0;
+        foreach (var (id, h) in ch.ReservoirHeads)
+        {
+            if (_nodes.TryGetValue(id, out var nm) && nm.Src >= 0 && nm.Src < p.Sources.Count) { p.Sources[nm.Src].Head = h; applied++; }
+            else lostHead++;
+        }
+        if (applied > 0) HydroOps.Save(db, p);
+        Sent = back;      // 다음 견주기의 기준 = 지금 EPANET
+        var res = EpaDockInp.Result(back, outPath);
+        if (!res.Ok) throw new InvalidOperationException("EPANET 결과를 못 읽음 — " + res.Error);
+        var (worst, periods) = EpaDockInp.Worst(back, res, p.Criteria);
+        var verdicts = EpaDockInp.Judge(back, worst, p.Criteria);
+        DrawResults(doc, back, worst, verdicts);
+        int bad = verdicts.Count(v => !v.Ok);
+        string note = $"관 {back.Pipes.Count:N0} · 절점 {back.Junctions.Count:N0} · 부적합 {bad:N0}" + (applied > 0 ? $" · EPANET 에서 고친 값 {applied}개 받음" : "")
+            + (lostHead > 0 ? $" · 배수지 수두 {lostHead}개는 공급 점을 못 찾아 안 받음" : "")
+            + (ch.Added.Count + ch.Removed.Count > 0 ? $" · EPANET 에서 더하거나 지운 것 {ch.Added.Count + ch.Removed.Count}개는 도면에 안 넣음(모양은 캐드에서)" : "")
+            + (periods > 1 ? $" · 시간 모의 {periods}시각 — 가장 나쁜 값으로 판정" : "");
+        LastNote = $"{DateTime.Now:HH:mm} 결과 반영 — " + note;
+        PipeLog.Line("[EPANET 도킹] " + LastNote + (ch.Added.Count + ch.Removed.Count > 0 ? " · " + string.Join(", ", ch.Added.Concat(ch.Removed).Take(10)) : ""));
+        return new Received(applied, ch.Added.Count, ch.Removed.Count, back.Pipes.Count, back.Junctions.Count, bad, back.Units, note);
+    }
+
+    /// <summary>
+    /// 결과를 도면에: 관 = 판정 색(적합 초록 · 부적합 빨강 · 결과 없음 회색)의 굵은 선 + «관경 · 유량 · 유속», 절점 = 동그라미 + «수압». 전에 그린 것은 지우고.
+    /// 큰 관망(관 3,000 넘게)은 부적합인 것만 글을 단다(객체가 너무 많아지지 않게 — 검토 1204).
+    /// </summary>
+    internal static int DrawResults(Document doc, EpaDockInp.Data net, HydroResult res, List<HydroCriteria.Verdict> verdicts)
+    {
+        if (Cur == null) return 0;
+        var db = doc.Database;
+        var ok = verdicts.Where(v => v.Ok).Select(v => (v.IsPipe ? "L:" : "N:") + v.Id).ToHashSet();
+        var bad = verdicts.Where(v => !v.Ok && v.Why != "결과 없음").Select(v => (v.IsPipe ? "L:" : "N:") + v.Id).ToHashSet();
+        bool big = Cur.Links.Count > 3000;
+        // 글 크기 = 관망 크기에 맞춤(대각선의 1/300 · 0.3 ~ 6 m)
+        double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+        foreach (var n in Cur.Nodes) { x0 = Math.Min(x0, n.X); y0 = Math.Min(y0, n.Y); x1 = Math.Max(x1, n.X); y1 = Math.Max(y1, n.Y); }
+        double diag = x1 > x0 ? Math.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) : 100;
+        double h = Math.Clamp(diag / 300, 0.3, 6);
+        string units = net.Units;
+        int count = 0;
+        using var tr = db.TransactionManager.StartTransaction();
+        CivilUtil.EraseGroup(db, tr, Group);
+        var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
+        if (!rat.Has(XApp)) { rat.UpgradeOpen(); var rec = new RegAppTableRecord { Name = XApp }; rat.Add(rec); tr.AddNewlyCreatedDBObject(rec, true); }
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+        ObjectId lp = CivilUtil.EnsureLayer(db, tr, LPipe, 3), ln = CivilUtil.EnsureLayer(db, tr, LNode, 3), lt = CivilUtil.EnsureLayer(db, tr, LText, 7);
+        ObjectId style = CivilUtil.EnsureTextStyle(db, tr);
+        var ids = new ObjectIdCollection();
+        void Put(Entity e, ObjectId layer, short color, string tag)
+        {
+            e.LayerId = layer; e.ColorIndex = color;
+            ids.Add(ms.AppendEntity(e)); tr.AddNewlyCreatedDBObject(e, true);
+            if (tag.Length > 0) using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, XApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
+            count++;
+        }
+        short ColorOf(string tag) => bad.Contains(tag) ? (short)1 : ok.Contains(tag) ? (short)3 : (short)8;
+        void Text(P2 at, double ang, string s, short color, string tag)
+        {
+            // 거꾸로 읽히지 않게(90° ~ 270° 는 뒤집음)
+            double a = ang;
+            while (a > Math.PI / 2) a -= Math.PI;
+            while (a < -Math.PI / 2) a += Math.PI;
+            var ap = new Point3d(at.X - Math.Sin(a) * h * 0.4, at.Y + Math.Cos(a) * h * 0.4, 0);
+            var t = new DBText { TextString = s, Height = h, TextStyleId = style, Rotation = a, Position = ap, HorizontalMode = TextHorizontalMode.TextCenter, VerticalMode = TextVerticalMode.TextBottom, AlignmentPoint = ap };
+            Put(t, lt, color, tag);
+            try { t.AdjustAlignment(db); } catch { }      // 가운데 맞춤 글은 도면에 넣은 뒤 자리를 다시 셈
+        }
+        foreach (var l in Cur.Links)
+        {
+            if (l.Pts.Count < 2) continue;
+            string tag = "L:" + l.Id;
+            short c = ColorOf(tag);
+            var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+            for (int k = 0; k < l.Pts.Count; k++) pl.AddVertexAt(k, new Point2d(l.Pts[k][0], l.Pts[k][1]), 0, 0, 0);
+            pl.ConstantWidth = h * 0.3;
+            Put(pl, lp, c, tag);
+            if (!res.Pipes.TryGetValue(l.Id, out var o) || (big && !bad.Contains(tag))) continue;
+            // 글 자리 = 가장 긴 토막의 가운데
+            int best = 0; double bl = -1;
+            for (int k = 0; k + 1 < l.Pts.Count; k++) { double d = Dist(Pt(l.Pts[k]), Pt(l.Pts[k + 1])); if (d > bl) { bl = d; best = k; } }
+            var a0 = Pt(l.Pts[best]); var a1 = Pt(l.Pts[best + 1]);
+            var mid = new P2((a0.X + a1.X) / 2, (a0.Y + a1.Y) / 2);
+            double ang = Math.Atan2(a1.Y - a0.Y, a1.X - a0.X);
+            string dia = net.Pipes.TryGetValue(l.Id, out var ip) ? $"D{ip.Dia:0} · " : "";
+            Text(mid, ang, $"{dia}{Math.Abs(o.Flow).ToString("#,0.##", CultureInfo.InvariantCulture)} {units} · {Math.Abs(o.Velocity):0.00} m/s", c, tag);
+        }
+        foreach (var n in Cur.Nodes)
+        {
+            string tag = "N:" + n.Id;
+            bool src = n.Kind != "Junction";
+            short c = src ? (short)5 : ColorOf(tag);
+            Put(new Circle(new Point3d(n.X, n.Y, 0), Vector3d.ZAxis, h * (src ? 0.9 : 0.55)), ln, c, tag);
+            if (res.Nodes.TryGetValue(n.Id, out var o) && (!big || src || bad.Contains(tag)))
+                Text(new P2(n.X + h * 1.2, n.Y - h * 1.6), 0, src ? $"{n.Id} H={o.Head:0.0} m" : $"{o.Pressure:0.0} m", c, tag);
+        }
+        if (ids.Count > 0) CivilUtil.MakeGroup(db, tr, Group, ids, "DH 관로 — EPANET 도킹 결과");
+        tr.Commit();
+        return count;
+    }
+
+    /// <summary>도면의 결과 그림을 지운다.</summary>
+    internal static int ClearResults(Database db)
+    {
+        using var tr = db.TransactionManager.StartTransaction();
+        int n = CivilUtil.EraseGroup(db, tr, Group);
+        tr.Commit();
+        return n;
+    }
+
+    // ───────────────────────────────────────────────────────── ② 고르기 잇기
+    private static readonly List<Entity> _hl = new();
+    private static Document? _hlDoc;
+    /// <summary>다른 도면에 그려 둔 채 남은 강조 — 그 도면이 앞에 올 때 지운다(화면 그림은 그 도면의 것으로 지워야 함 — 재검토 1204).</summary>
+    private static readonly List<(Document D, List<Entity> E)> _stale = new();
+
+    private static void EraseNow(List<Entity> list)
+    {
+        try
+        {
+            var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
+            foreach (var e in list) { try { tm.EraseTransient(e, new IntegerCollection()); } catch { } e.Dispose(); }
+        }
+        catch { }
+        list.Clear();
+    }
+
+    /// <summary>강조를 지운다 — 그린 도면이 앞이면 바로, 아니면 그 도면이 앞에 올 때.</summary>
+    internal static void ClearHighlight()
+    {
+        if (_hl.Count == 0) return;
+        if (_hlDoc != null && !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, _hlDoc)) { _stale.Add((_hlDoc, _hl.ToList())); _hl.Clear(); _hlDoc = null; return; }
+        EraseNow(_hl);
+        _hlDoc = null;
+    }
+
+    /// <summary>앞 도면에 남은 옛 강조를 지운다(한가할 때).</summary>
+    private static void EraseStale()
+    {
+        var act = AcadApp.DocumentManager.MdiActiveDocument;
+        for (int i = _stale.Count - 1; i >= 0; i--) if (ReferenceEquals(_stale[i].D, act)) { EraseNow(_stale[i].E); _stale.RemoveAt(i); }
+    }
+
+    /// <summary>EPANET 에서 고른 것(속성 창 제목 «Junction 11» · «Pipe 110» …)을 도면에서 강조 — 화면 그림만(도면의 고르기는 그대로). 화면 밖이면 그쪽으로 옮긴다(한가할 때).</summary>
+    internal static void Highlight(string kind, string id)
+    {
+        if (Doc == null || Cur == null || PipeLog.Headless) return;
+        if (!ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, Doc)) return;      // 다른 도면을 보는 중 — 그 도면에 그리지 않음(검토 1204)
+        ClearHighlight();
+        var pts = new List<P2>();
+        bool node = kind is "Junction" or "Reservoir" or "Tank";
+        if (node && _nodes.TryGetValue(id, out var n)) pts.Add(new P2(n.X, n.Y));
+        else if (!node && _links.TryGetValue(id, out var l)) pts.AddRange(l.Pts.Select(Pt));
+        if (pts.Count == 0) return;
+        try
+        {
+            double view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE"), CultureInfo.InvariantCulture);
+            double w = Math.Max(view, 1) * 0.006;
+            var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
+            Entity e;
+            if (pts.Count == 1) e = new Circle(new Point3d(pts[0].X, pts[0].Y, 0), Vector3d.ZAxis, w * 2.2) { ColorIndex = 30 };
+            else
+            {
+                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline { ColorIndex = 30, ConstantWidth = w };
+                for (int k = 0; k < pts.Count; k++) pl.AddVertexAt(k, new Point2d(pts[k].X, pts[k].Y), 0, 0, 0);
+                e = pl;
+            }
+            tm.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectTopmost, 128, new IntegerCollection());
+            _hl.Add(e); _hlDoc = Doc;
+            _panTo = pts;
+            Doc.Editor.UpdateScreen();
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 강조 — " + ex.Message); }
+    }
+
+    private static List<P2>? _panTo;
+    private static bool _selDirty, _applyAsked;
+    private static DateTime _applyAt;
+    private static string _lastSentSel = "";
+
+    private static void Hook()
+    {
+        if (_hooked) return;
+        _hooked = true;
+        AcadApp.Idle += OnIdle;
+        AcadApp.DocumentManager.DocumentToBeDestroyed += (_, e) =>
+        {
+            _watched.Remove(e.Document);
+            if (ReferenceEquals(e.Document, _hlDoc)) { _hl.Clear(); _hlDoc = null; }
+            _stale.RemoveAll(x => ReferenceEquals(x.D, e.Document));
+            if (ReferenceEquals(e.Document, Doc)) { EpaDock.Close(); Forget(); }
+        };
+        foreach (Document d in AcadApp.DocumentManager) Watch(d);
+        AcadApp.DocumentManager.DocumentCreated += (_, e) => Watch(e.Document);
+    }
+
+    private static readonly HashSet<Document> _watched = new();
+    private static void Watch(Document d)
+    {
+        if (!_watched.Add(d)) return;
+        try { d.ImpliedSelectionChanged += (_, _) => { if (ReferenceEquals(d, Doc)) _selDirty = true; }; } catch { }
+    }
+
+    /// <summary>한가할 때: EPANET 결과 받기(명령으로) · 화면 옮기기 · 도면에서 고른 관 → EPANET 찾기.</summary>
+    private static void OnIdle(object? sender, EventArgs e)
+    {
+        if (_stale.Count > 0) try { EraseStale(); } catch { }
+        var doc = Doc;
+        if (doc == null) return;
+        try
+        {
+            if (!ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, doc)) return;
+            bool quiet;
+            try { quiet = doc.Editor.IsQuiescent; } catch { return; }
+            if (!quiet) return;
+            // ③ EPANET 해석 결과 — 반영은 명령 안에서(되돌리기 · 문서 잠금이 한 묶음 — 검토 1204)
+            if (EpaDock.HasRun)
+            {
+                // 보낸 명령이 묻히면(리본 매크로 ^C^C · 치던 글) 5초 뒤 다시 보낸다(재검토 1204)
+                if (!_applyAsked || (DateTime.UtcNow - _applyAt).TotalSeconds > 5) { _applyAsked = true; _applyAt = DateTime.UtcNow; doc.SendStringToExecute("DHEPADOCKAPPLY ", true, false, false); }
+            }
+            else _applyAsked = false;
+            // ② EPANET 에서 고른 것이 화면 밖이면 옮긴다(배율은 그대로)
+            if (_panTo is { } pts)
+            {
+                _panTo = null;
+                using (doc.LockDocument()) PanIfOutside(doc, pts);
+            }
+            // ② 도면에서 고른 관 · 결과 그림 → EPANET 찾기
+            if (_selDirty)
+            {
+                _selDirty = false;
+                var r = doc.Editor.SelectImplied();
+                if (r.Status == PromptStatus.OK && r.Value != null && r.Value.Count > 0)
+                {
+                    string? hit = null; bool hitNode = false;
+                    using (var tr = doc.Database.TransactionManager.StartOpenCloseTransaction())
+                        foreach (ObjectId id in r.Value.GetObjectIds())
+                        {
+                            if (tr.GetObject(id, OpenMode.ForRead) is not Entity ent) continue;
+                            using (var xd = ent.GetXDataForApplication(XApp))
+                                if (xd != null)
+                                    foreach (TypedValue tv in xd)
+                                        if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && t.Length > 2) { hit = t[2..]; hitNode = t.StartsWith("N:", StringComparison.Ordinal); }
+                            if (hit == null && _byHandle.TryGetValue(ent.Handle.ToString(), out var lids) && lids.Count > 0) hit = lids[0];
+                            if (hit != null) break;
+                        }
+                    string key = (hitNode ? "N:" : "L:") + hit;
+                    if (hit != null && key != _lastSentSel) { _lastSentSel = key; EpaDock.Find(hitNode, hit); }
+                }
+                else _lastSentSel = "";
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 한가할 때 — " + ex.Message); }
+    }
+
+    /// <summary>받아 둔 EPANET 해석을 도면에 반영한다(DHEPADOCKAPPLY 명령 안). 돌려줌 = 알림 글 · 받을 것이 없으면 "".</summary>
+    internal static string ApplyPending(Document doc)
+    {
+        if (Cur == null || !ReferenceEquals(doc, Doc) || !EpaDock.HasRun) return "";      // 이어진 도면이 아니면 받은 결과를 버리지 않고 둔다(재검토 1204)
+        _applyAsked = false;
+        var run = EpaDock.TakeRun();
+        if (run == null) return "";
+        if (run.Token != Cur.Token) return "앞서 보낸 다른 관망의 해석 — 안 받음";
+        var r = Apply(doc, run.Inp, run.Out);
+        return "EPANET 결과 반영 — " + r.Note;
+    }
+
+    private static void PanIfOutside(Document doc, List<P2> pts)
+    {
+        try
+        {
+            using var v = doc.Editor.GetCurrentView();
+            var toDcs = (Matrix3d.Rotation(-v.ViewTwist, v.ViewDirection, v.Target) * Matrix3d.Displacement(v.Target - Point3d.Origin) * Matrix3d.PlaneToWorld(v.ViewDirection)).Inverse();
+            double hw = v.Width / 2, hh = v.Height / 2;
+            bool inside = pts.All(q =>
+            {
+                var c = new Point3d(q.X, q.Y, 0).TransformBy(toDcs);
+                return Math.Abs(c.X - v.CenterPoint.X) <= hw * 0.9 && Math.Abs(c.Y - v.CenterPoint.Y) <= hh * 0.9;
+            });
+            if (inside) return;
+            double cx = pts.Average(q => q.X), cy = pts.Average(q => q.Y);
+            var cc = new Point3d(cx, cy, 0).TransformBy(toDcs);
+            v.CenterPoint = new Point2d(cc.X, cc.Y);
+            doc.Editor.SetCurrentView(v);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 화면 옮기기 — " + ex.Message); }
+    }
+}

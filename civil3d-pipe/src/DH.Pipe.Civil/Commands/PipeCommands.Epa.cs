@@ -432,6 +432,36 @@ public sealed partial class PipeCommands
     /// <summary>«닿음»의 거리 — 오차범위와 화면 2 px 가운데 큰 것(객체 스냅으로 찍은 끝점은 0 이므로 늘 닿음 · 떨어져 그린 선은 안 닿음).</summary>
     private static double JoinReach(EpaMode.State s) => Math.Max(s.P.Options.Tol, PxToDwg(2));
 
+    /// <summary>
+    /// 안 이은 관(외톨이)의 옮긴 끝 → 닿은 절점(관망 절점 · 저장된 관의 끝 · 먼저 찍은 절점) 또는 닿은 관(그 자리에서 끊어 분기).
+    /// stored 에는 옮기는 관 자신이 빠져 있어야 한다(제 끝에 도로 붙지 않게). 밸브 · 펌프는 끊지 않는다. 못 붙이면 (false, 그 자리).
+    /// </summary>
+    private static (bool Hit, P2 At) AttachEnd(EpaMode.State s, RawNet stored, P2 at, double r)
+    {
+        P2? best = null; double bd = r;
+        void Try(P2 q) { double d = RawPipe.DistPublic(q, at); if (d <= bd) { bd = d; best = q; } }
+        if (s.Built != null) foreach (var n in s.Built.Net.Nodes) Try(new P2(n.X, n.Y));
+        foreach (var q in stored.Pipes) if (q.Pts.Count >= 2) { Try(q.Pts[0]); Try(q.Pts[^1]); }
+        foreach (var q in s.P.Loose) Try(q);
+        if (best is P2 b) return (true, b);
+        int bi = -1; P2 bq = at; double bd2 = r;
+        for (int i = 0; i < stored.Pipes.Count; i++)
+        {
+            var q = stored.Pipes[i];
+            if (q.Pts.Count < 2 || q.Kind.Length > 0) continue;
+            for (int k = 0; k + 1 < q.Pts.Count; k++)
+            {
+                double vx = q.Pts[k + 1].X - q.Pts[k].X, vy = q.Pts[k + 1].Y - q.Pts[k].Y, l2 = vx * vx + vy * vy;
+                double t = l2 < 1e-12 ? 0 : Math.Clamp(((at.X - q.Pts[k].X) * vx + (at.Y - q.Pts[k].Y) * vy) / l2, 0, 1);
+                var p = new P2(q.Pts[k].X + vx * t, q.Pts[k].Y + vy * t);
+                double d = RawPipe.DistPublic(p, at);
+                if (d <= bd2) { bd2 = d; bi = i; bq = p; }
+            }
+        }
+        if (bi >= 0 && SplitKeep(s, stored, bi, bq)) return (true, bq);
+        return (false, at);
+    }
+
     /// <summary>찍은 점을 절점 → 저장된 관(그 자리에서 나눔) → 빈 자리 차례로 붙인다.</summary>
     private static P2 EpaAttach(EpaMode.State s, RawNet stored, P2 at, double r)
     {
@@ -811,7 +841,7 @@ public sealed partial class PipeCommands
         var touched = s.LinkTouched.ToList();
         s.Moved.Clear(); s.Reverted = false; s.LinkTouched.Clear();
         double tol = Math.Max(s.P.Options.Tol, 0.02);
-        int done = 0, skipped = 0, bent = 0;
+        int done = 0, skipped = 0, bent = 0, joined = 0, freeMoved = 0, xSkip = 0;
         // 꺾인 점(EPANET 의 Vertices): 그립으로 관의 가운데 점을 옮기거나 더하고 뺀 것 — 양 끝이 그대로면 받아들인다(끝은 절점으로만 옮긴다)
         if (touched.Count > 0)
         {
@@ -819,6 +849,45 @@ public sealed partial class PipeCommands
             foreach (string tag in touched)
             {
                 if (!s.Ent.TryGetValue(tag, out var lid) || lid.IsNull || lid.IsErased) continue;
+                // ★[JACK 1204 스샷 «자동 분할을 끄나 켜나 선 끝을 기존 관로로 옮겨도 안 끊어져»] 외톨이 관(X: — 공급 점과 안 이어진 주황 선)
+                //   저장된 관 하나가 통째로 이 선일 때 새 꼴을 받는다. 끝을 옮겼으면 자동 분할 켬 = 닿은 절점에 붙이거나 닿은 관을 그 자리에서 끊어 분기(절점 생김) ·
+                //   끔 = 놓은 자리 그대로(캐드처럼 — 붙이지 않음)
+                if (tag.StartsWith("X:", StringComparison.Ordinal))
+                {
+                    if (trV.GetObject(lid, OpenMode.ForRead) is not Autodesk.AutoCAD.DatabaseServices.Polyline xpl) continue;
+                    var xr = s.Raw.Pipes.FirstOrDefault(q => "P" + q.Uid == tag[2..]);
+                    if (xr == null || xr.Pts.Count < 2) continue;
+                    var xs = s.P.ToRaw();
+                    int xi = xs.Pipes.FindIndex(q => q.Uid == xr.Uid);
+                    if (xi < 0) { xSkip++; continue; }      // 신설 노선 · 나뉜 토막은 여기서 못 고친다(다시 그리면 제자리)
+                    var xq = xs.Pipes[xi];
+                    // 잇기(노선과 잇기 · Gap)가 끝을 옮겼을 수 있다 — 그 범위까지는 같은 관으로 본다(재검토 1204)
+                    double jt = Math.Max(tol, s.P.Options.Gap);
+                    if (xq.Kind.Length > 0 || xq.Pts.Count < 2 || RawPipe.DistPublic(xq.Pts[0], xr.Pts[0]) > jt || RawPipe.DistPublic(xq.Pts[^1], xr.Pts[^1]) > jt) { xSkip++; continue; }
+                    var xn = new List<P2>();
+                    for (int k = 0; k < xpl.NumberOfVertices; k++) { var v = xpl.GetPoint2dAt(k); xn.Add(new P2(v.X, v.Y)); }
+                    for (int k = xn.Count - 1; k > 0; k--) if (RawPipe.DistPublic(xn[k], xn[k - 1]) < 1e-6) xn.RemoveAt(k);
+                    if (xn.Count < 2) continue;
+                    // ★[검토 1204] «옮긴 끝»은 화면에 그린 점(잇기를 거친 s.Raw)과 견준다 — 저장값과 견주면 잇기가 끝을 조금 옮긴 관은 손대지 않은 끝도 «옮김»이 된다.
+                    //   안 옮긴 끝은 저장된 자리 그대로(잇기가 옮긴 자리를 저장값으로 굳히지 않음)
+                    bool xa = RawPipe.DistPublic(xn[0], xr.Pts[0]) > 1e-6, xb = RawPipe.DistPublic(xn[^1], xr.Pts[^1]) > 1e-6;
+                    if (!xa) xn[0] = xq.Pts[0];
+                    if (!xb) xn[^1] = xq.Pts[^1];
+                    xs.Pipes.RemoveAt(xi);      // 붙일 곳을 찾을 때 저 자신은 뺀다
+                    if (s.P.AutoJoin && (xa || xb))
+                    {
+                        double rj = JoinReach(s);
+                        if (xa) { var (hit, at) = AttachEnd(s, xs, xn[0], rj); if (hit) { xn[0] = at; joined++; } }
+                        if (xb) { var (hit, at) = AttachEnd(s, xs, xn[^1], rj); if (hit) { xn[^1] = at; joined++; } }
+                    }
+                    double xgeo = xq.Length;
+                    xq.Pts = xn;
+                    if (xq.Len is double xl) xq.Len = Math.Max(0.01, xq.Length + (xl - xgeo));
+                    xs.Pipes.Insert(Math.Min(xi, xs.Pipes.Count), xq);
+                    s.P.TakePipes(xs);
+                    if (xa || xb) freeMoved++; else bent++;
+                    continue;
+                }
                 var old = s.LinkAt.FirstOrDefault(q => q.Tag == tag).Pts;
                 if (old == null || old.Count < 2) continue;
                 var np = new List<P2>();
@@ -851,7 +920,6 @@ public sealed partial class PipeCommands
             }
             trV.Commit();
         }
-        int joined = 0;
         foreach (var (tag, to0) in moves)
         {
             if (!s.NodeAt.TryGetValue(tag, out var na)) continue;
@@ -916,6 +984,8 @@ public sealed partial class PipeCommands
         HydroOps.Save(doc.Database, s.P);
         EpaAgain(doc, s);
         if (bent > 0) Say($"관 {bent}개의 꺾인 점 고침 — 길이 다시 계산");
+        if (freeMoved > 0 && joined == 0) Say($"안 이은 관 {freeMoved}개의 끝 옮김" + (s.P.AutoJoin ? " — 닿은 절점 · 관 없음(객체 스냅으로 관 위에 놓을 것 · 신설 노선 관 위는 노선에서)" : " — 자동 분할 꺼짐(붙이지 않음)"));
+        if (xSkip > 0) Say($"안 이은 관 {xSkip}개는 여기서 못 고침(신설 노선 · 나뉜 토막 · 노선에 붙은 끝) — 되돌림");
         if (joined > 0) Say($"닿은 절점 · 관에 {joined}곳 붙임(관은 끊어 분기 · 절점 생김 — 자동 분할)");
         if (done > 0 || skipped > 0) Say((done > 0 ? $"절점 {done}개 옮김 — 붙은 관의 길이 · GL 다시 계산" : "") + (skipped > 0 ? $"{(done > 0 ? " · " : "")}신설 노선의 절점 {skipped}개는 노선에서 옮길 것(되돌림)" : ""));
     });
