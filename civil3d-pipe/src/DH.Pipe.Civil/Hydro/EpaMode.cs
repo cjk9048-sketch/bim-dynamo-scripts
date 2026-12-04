@@ -529,14 +529,14 @@ internal static class EpaMode
             }
             foreach (var n in net.Nodes)
             {
-                short c = 8;
+                short c = Gray(s);
                 if (s.P.NodeView != "No View" && NodeValue(s, n, s.P.NodeView) is double v) c = ColorOf(v, nbr);
                 if (!Paint("N:" + n.Id, c)) { tr.Abort(); return false; }
                 at[((long)Math.Round(n.X * 1000), (long)Math.Round(n.Y * 1000))] = c;
             }
             foreach (var hp in net.Pipes)
             {
-                short c = 8; bool has = false;
+                short c = Gray(s); bool has = false;
                 if (s.P.LinkView != "No View" && LinkValue(s, hp, s.P.LinkView) is double v) { c = ColorOf(v, lbr); has = true; }
                 if (!Paint("L:" + hp.Id, c)) { tr.Abort(); return false; }
                 // 기호: 늘 7번(흰 · 검 — JACK 1204) — 전부 다시 그릴 때와 같은 규칙
@@ -610,7 +610,7 @@ internal static class EpaMode
         void Put(Entity e, ObjectId layer, short color, string tag)
         {
             // ★[JACK 1204 «No View 상태에서는 원조 EPANET 처럼 회색조»] 값으로 칠하지 않는 관 · 절점은 회색(8번)
-            e.LayerId = layer; e.ColorIndex = color == 256 && (layer == ll || layer == ln) ? (short)8 : color;
+            e.LayerId = layer; e.ColorIndex = color == 256 && (layer == ll || layer == ln) ? Gray(s) : color;
             var id = ms.AppendEntity(e); tr.AddNewlyCreatedDBObject(e, true);
             using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, IdApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
             ids.Add(id);
@@ -645,7 +645,7 @@ internal static class EpaMode
             {
                 e.SetDatabaseDefaults(db);
                 if (color == 257) e.Color = Autodesk.AutoCAD.Colors.Color.FromRgb(255, 255, 255);      // 바탕색과 상관없는 진짜 흰색(7번은 흰 바탕에서 검게 보인다)
-                else e.ColorIndex = color == 256 ? (short)8 : color;
+                else e.ColorIndex = color == 256 ? Gray(s) : color;
                 // ★[JACK 1204 «선이 절점보다 위로 나와서 절점 위에 선이 보여»] 원본은 관을 먼저 · 절점을 나중에 그린다(절점이 늘 관 위).
                 //   채움을 도면 객체와 같은 판(Main)에 그리면 차례가 보장되지 않는 것으로 보임 → 늘 도면 객체 위의 판(DirectTopmost)에 그린다.
                 // 배수지 · 탱크의 채움은 절점의 채움보다 위에(차례 값이 큰 것이 위)
@@ -771,12 +771,12 @@ internal static class EpaMode
                     // ★[JACK 1204 스샷 «배수지가 너무 작게 나와 · 원하고 겹쳐 있어»] 기호를 2.5배로 · 점(동그라미)은 기호와 같은 색이라 기호 안에 묻힌다
                     box.AddVertexAt(0, Point2d.Origin, 0, 0, 0); box.AddVertexAt(1, Point2d.Origin, 0, 0, 0);
                     ShapeRes(box, new P2(n.X, n.Y), SymK * r);
-                    Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c == 256 ? (short)8 : c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
+                    Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c == 256 ? Gray(s) : c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
                     orderTop.Add(s.Ent["N:" + n.Id]);
                     box.Elevation = zOf[n.Id];
                     // 탱크는 다른 기호(위가 넓은 T 꼴) — EPANET 화면처럼 배수지와 가려 보이게
                     if (n.Tank) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, new P2(n.X, n.Y), SymK * r); }
-                    Fill(box, n.Tank ? 'K' : 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? (short)8 : c, "N:" + n.Id);
+                    Fill(box, n.Tank ? 'K' : 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? Gray(s) : c, "N:" + n.Id);
                     if (!n.Tank) { var wall = Wall(new P2(n.X, n.Y), SymK * r); wall.Elevation = zOf[n.Id]; Fill(wall, 'W', new P2(n.X, n.Y), 0, 0, 7, "N:" + n.Id); }
                 }
                 else
@@ -813,16 +813,16 @@ internal static class EpaMode
                 var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                 box.AddVertexAt(0, Point2d.Origin, 0, 0, 0); box.AddVertexAt(1, Point2d.Origin, 0, 0, 0);
                 ShapeRes(box, q, SymK * r);
-                Put(Dot(q.X, q.Y, 0), ln, 8, "N:" + id);
+                Put(Dot(q.X, q.Y, 0), ln, Gray(s), "N:" + id);
                 bool lt2 = s.LooseRes[id].Tank;
                 if (lt2) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, q, SymK * r); }
-                Fill(box, lt2 ? 'K' : 'R', q, 0, 0, 8, "N:" + id);
+                Fill(box, lt2 ? 'K' : 'R', q, 0, 0, Gray(s), "N:" + id);
                 if (!lt2) Fill(Wall(q, SymK * r), 'W', q, 0, 0, 7, "N:" + id);
             }
             else
             {
-                Put(Dot(q.X, q.Y, 0), ln, 8, "N:" + id);
-                Fill(Disc(q, r), 'D', q, 0, 0, 8, "N:" + id);
+                Put(Dot(q.X, q.Y, 0), ln, Gray(s), "N:" + id);
+                Fill(Disc(q, r), 'D', q, 0, 0, Gray(s), "N:" + id);
             }
             s.NodeAt["N:" + id] = (q, isRes);
         }
@@ -864,6 +864,12 @@ internal static class EpaMode
     private const double NodeRatio = 0.0042;
     // Map Options 의 크기 → 도면 길이(화면 높이에 비례 — EPANET 의 처음 값: Node Size 3 · Link Size 1 · Font 7 · Arrow 5)
     private static double NodeScale(EpaMapOptions o) => Math.Clamp(o.NodeSize, 1, 9) / 3.0;
+
+    /// <summary>
+    /// ★[JACK 1204 스샷(원본 탱크 — 흰 바탕에 검정)] 값으로 칠하지 않는(No View) 관 · 절점 · 배수지 · 탱크의 색 — 원본 Uglobals.MapGrayColor:
+    /// 흰색 · 옅은 노랑 · 옅은 회색 바탕 = 검정(7번 — 밝은 바탕에서 검게 보임) · 검은 바탕 = 회색(8번 · v0.57.4 «원조처럼 회색조»).
+    /// </summary>
+    private static short Gray(State s) => s.P.Map.Background == 3 ? (short)8 : (short)7;
     private static double LinkWidth(EpaMapOptions o, double view) => o.LinkSize <= 1 ? 0 : view * 0.0007 * (Math.Clamp(o.LinkSize, 1, 9) - 1);
     private static LineWeight LinkWeight(int size) => Math.Clamp(size, 1, 9) switch
     {
