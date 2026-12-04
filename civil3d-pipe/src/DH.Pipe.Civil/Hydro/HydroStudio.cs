@@ -472,6 +472,7 @@ internal sealed class HydroStudio : Window
         //   앞 단계의 틀에서 먼저 떼어 내야 새 틀에 넣을 수 있다(안 떼면 같은 단계를 두 번째 열 때 이 오류가 났다)
         if (_stepBody.Content is Panel old) Detach(old);
         _stepBody.Content = null;
+        if (step != 0 && _view.Selected != null) { _view.Selected = null; _view.InvalidateVisual(); }
         if (_joinBox != null) _joinBox.Visibility = step == 3 && EpaMode.Standalone && _joinNote.Text.Length > 0 ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
         var picked0 = _p.Layers.FirstOrDefault(q => q.Name == _pickLayer);
         bool dbfOn = step == 0 && !(picked0 != null && picked0.Path.Length > 0);     // SHP 묶음을 골랐을 때만 옛 칸(속성 칸 맞추기)
@@ -954,7 +955,7 @@ internal sealed class HydroStudio : Window
         _dbf.RowPicked += key =>
         {
             if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int no) && no >= 1 && no <= _p.Pipes.Count && _p.Pipes[no - 1].Pts.Count > 0)
-            { var pts = _p.Pipes[no - 1].Pts; _view.Focus(pts[pts.Count / 2], 120); }
+                _view.FocusLine(_p.Pipes[no - 1].Pts.ToList());
         };
         return PipeUi.CardFill("DBF 속성편집기", body);
     }

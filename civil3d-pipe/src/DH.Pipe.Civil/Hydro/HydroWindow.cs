@@ -21,6 +21,19 @@ internal sealed class HydroNetView : FrameworkElement
     internal List<(P2 At, Color C, double R)> Dots = new();
     /// <summary>점 옆에 쓰는 글(수요점 번호).</summary>
     internal List<(P2 At, string Text)> Labels = new();
+    /// <summary>★[JACK 1204 «관로 선택 시 점이 아니라 선이 선택되는 걸로»] 고른 관 — 밝은 굵은 선으로 덧그린다.</summary>
+    internal List<P2>? Selected;
+
+    /// <summary>그 선이 화면에 다 들어오게 맞추고(점 표시는 없이) 고른 선으로 그린다.</summary>
+    internal void FocusLine(List<P2> pts)
+    {
+        if (pts.Count < 2) return;
+        double x0 = pts.Min(p => p.X), x1 = pts.Max(p => p.X), y0 = pts.Min(p => p.Y), y1 = pts.Max(p => p.Y);
+        Selected = pts;
+        Focus(new P2((x0 + x1) / 2, (y0 + y1) / 2), Math.Max(Math.Max(x1 - x0, y1 - y0) * 1.5, 10));
+        _mark = null;
+        InvalidateVisual();
+    }
     // 보는 자리: 확대(1 = 창에 맞춤) · 옮김(화면 점) · 표시 고리
     private double _zoom = 1, _px, _py;
     private P2? _mark;
@@ -108,6 +121,18 @@ internal sealed class HydroNetView : FrameworkElement
             }
             geo.Freeze();
             dc.DrawGeometry(null, pen, geo);
+        }
+        if (Selected is { Count: >= 2 } sel)
+        {
+            var geo = new StreamGeometry();
+            using (var g = geo.Open())
+            {
+                g.BeginFigure(T(sel[0]), false, false);
+                for (int i = 1; i < sel.Count; i++) g.LineTo(T(sel[i]), true, false);
+            }
+            geo.Freeze();
+            dc.DrawGeometry(null, new Pen(Brushes.White, 7) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, geo);
+            dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromRgb(0x27, 0xC8, 0xE6)), 3.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, geo);
         }
         double dotK = Math.Clamp(Math.Sqrt(_zoom), 1, 3);
         foreach (var d in Dots) dc.DrawEllipse(new SolidColorBrush(d.C), null, T(d.At), d.R * dotK, d.R * dotK);
