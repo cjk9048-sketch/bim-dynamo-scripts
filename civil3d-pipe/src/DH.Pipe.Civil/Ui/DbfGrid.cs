@@ -23,6 +23,9 @@ internal sealed class DbfGrid : Grid
     private readonly Dictionary<string, HashSet<string>> _filters = new();
     private bool _editing, _dragging, _busy;
     private int _dragTo = -1, _fixed;
+    /// <summary>★[JACK 1204 «컨트롤 Z 로 되돌리기가 안 먹어»] 고치기 전의 값(표 전체 · 최근 30번). 표를 새로 채우면(Load) 비운다.</summary>
+    private readonly List<string[][]> _undo = new();
+    private const int UndoMax = 30;
 
     internal DataTable Table { get; private set; } = new();
     /// <summary>열 이름(고정 열 포함 · 표의 차례).</summary>
@@ -34,6 +37,8 @@ internal sealed class DbfGrid : Grid
     internal event Action<List<string>>? DeleteAsked;
     /// <summary>고른 칸이 바뀜 — 지금 칸의 줄 열쇠(첫 고정 열의 값).</summary>
     internal event Action<string>? RowPicked;
+    /// <summary>★[JACK 1204 «목록에서 덮어서 다중 선택했으면 뷰도 다중 선택된 채로»] 고른 칸들이 걸친 줄 모두(첫 칸 값 · 표의 차례대로).</summary>
+    internal event Action<List<string>>? RowsPicked;
     internal event Action? FilterChanged;
     internal Func<DataRow, Brush?>? RowTint;
     internal Action<string, bool>? Tell;
@@ -65,6 +70,8 @@ internal sealed class DbfGrid : Grid
             _editing = false;
             if (e.EditAction != DataGridEditAction.Commit || e.EditingElement is not TextBox tb) return;
             string text = tb.Text;
+            // 칸의 값은 이 뒤에 표에 들어간다 → 지금이 고치기 전
+            if (!(e.Row.Item is DataRowView erv && e.Column != null && (erv.Row[e.Column.DisplayIndex] as string ?? "") == text && _grid.SelectedCells.Count <= 1)) Remember();
             // 여러 칸을 고른 채 쳤으면 고른 칸 모두에 같은 값(엑셀의 Ctrl+Enter)
             Dispatcher.BeginInvoke(new Action(() => { if (_grid.SelectedCells.Count > 1) FillSelected(text); Done(); }));
         };
@@ -84,14 +91,22 @@ internal sealed class DbfGrid : Grid
                 return;
             }
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
-            if (e.Key == Key.Delete) { e.Handled = true; FillSelected(""); Done(); }
+            if (e.Key == Key.Delete) { e.Handled = true; Remember(); FillSelected(""); Done(); }
             else if (ctrl && e.Key == Key.V) { e.Handled = true; Paste(); }
+            else if (ctrl && e.Key == Key.Z) { e.Handled = true; Undo(); }
         };
         _grid.SelectedCellsChanged += (_, _) =>
         {
             PlaceHandle();
             if (_grid.CurrentCell.Item is DataRowView rv || (_grid.SelectedCells.Count > 0 && (rv = (_grid.SelectedCells[0].Item as DataRowView)!) != null))
                 try { RowPicked?.Invoke(rv.Row[0] as string ?? ""); } catch { }
+            if (RowsPicked != null)
+            {
+                var rows = new List<DataRowView>();
+                foreach (var cell in _grid.SelectedCells) if (cell.Item is DataRowView r && !rows.Contains(r)) rows.Add(r);
+                rows.Sort((a, b) => _grid.Items.IndexOf(a).CompareTo(_grid.Items.IndexOf(b)));
+                try { RowsPicked.Invoke(rows.Select(r => r.Row[0] as string ?? "").ToList()); } catch { }
+            }
         };
         _grid.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => PlaceHandle()));
         _grid.SizeChanged += (_, _) => PlaceHandle();
@@ -112,6 +127,7 @@ internal sealed class DbfGrid : Grid
         foreach (string h in heads) { string n = h; while (t.Columns.Contains(n)) n += "_"; t.Columns.Add(n, typeof(string)); }
         foreach (var r in rows) { var dr = t.NewRow(); for (int i = 0; i < heads.Count && i < r.Length; i++) dr[i] = r[i]; t.Rows.Add(dr); }
         Table = t;
+        _undo.Clear();      // 다른 표(열 · 줄이 바뀜) — 앞의 기록은 맞지 않는다
         // 열은 «자리 번호»로 묶는다 — 열 이름에 «.» · «/» · 빈칸이 있어도 값이 보이고 고쳐지게
         _grid.Columns.Clear();
         for (int i = 0; i < heads.Count; i++)
@@ -163,6 +179,45 @@ internal sealed class DbfGrid : Grid
     }
 
     private void Done() { Repaint(); try { Changed?.Invoke(); } catch (Exception ex) { Tell?.Invoke("못 함 — " + ex.Message, true); } }
+
+    // ───────────────────────────────────────────────────────── 되돌리기(Ctrl+Z)
+    /// <summary>고치기 직전의 값을 적어 둔다(채우기 · 붙여 넣기 · 지우기 · 칸 고치기 앞에서).</summary>
+    private void Remember()
+    {
+        var snap = new string[Table.Rows.Count][];
+        for (int i = 0; i < snap.Length; i++)
+        {
+            var dr = Table.Rows[i];
+            var row = new string[Table.Columns.Count];
+            for (int c = 0; c < row.Length; c++) row[c] = dr[c] as string ?? "";
+            snap[i] = row;
+        }
+        _undo.Add(snap);
+        if (_undo.Count > UndoMax) _undo.RemoveAt(0);
+    }
+
+    /// <summary>마지막으로 고치기 전으로 되돌린다.</summary>
+    private void Undo()
+    {
+        if (_undo.Count == 0) { Tell?.Invoke("되돌릴 것 없음", false); return; }
+        var snap = _undo[^1];
+        _undo.RemoveAt(_undo.Count - 1);
+        if (snap.Length != Table.Rows.Count || (snap.Length > 0 && snap[0].Length != Table.Columns.Count)) { _undo.Clear(); Tell?.Invoke("표가 바뀌어 되돌릴 수 없음", true); return; }
+        int n = 0;
+        _busy = true;
+        try
+        {
+            for (int i = 0; i < snap.Length; i++)
+            {
+                var dr = Table.Rows[i];
+                for (int c = _fixed; c < snap[i].Length; c++)
+                    if ((dr[c] as string ?? "") != snap[i][c]) { dr[c] = snap[i][c]; n++; }
+            }
+        }
+        finally { _busy = false; }
+        Done();
+        Tell?.Invoke(n > 0 ? $"되돌림 — {n:N0}칸" : "되돌림", false);
+    }
 
     // ───────────────────────────────────────────────────────── 보이는 줄의 차례(필터가 걸려 있으면 표의 차례와 다르다)
     private int ViewIndex(DataRowView rv) { var v = Table.DefaultView; for (int i = 0; i < v.Count; i++) if (ReferenceEquals(v[i].Row, rv.Row)) return i; return -1; }
@@ -234,6 +289,7 @@ internal sealed class DbfGrid : Grid
         int n = r1 - r0 + 1, put = 0;
         var view = Table.DefaultView;
         IEnumerable<int> targets = _dragTo > r1 ? Enumerable.Range(r1 + 1, _dragTo - r1) : _dragTo < r0 ? Enumerable.Range(_dragTo, r0 - _dragTo) : Enumerable.Empty<int>();
+        if (_dragTo > r1 || _dragTo < r0) Remember();
         foreach (int r in targets)
         {
             int src = _dragTo > r1 ? r0 + (r - r0) % n : r1 - (r1 - r) % n;
@@ -349,6 +405,7 @@ internal sealed class DbfGrid : Grid
     {
         string clip = Clipboard.ContainsText() ? Clipboard.GetText() : "";
         if (clip.Length == 0 || _grid.SelectedCells.Count == 0) return;
+        Remember();
         var lines = clip.Replace("\r\n", "\n").Replace("\r", "\n").TrimEnd('\n').Split('\n').Select(l => l.Split('\t')).ToList();
         if (lines.Count == 1 && lines[0].Length == 1) FillSelected(lines[0][0]);
         else

@@ -21,8 +21,9 @@ internal sealed class HydroNetView : FrameworkElement
     internal List<(P2 At, Color C, double R)> Dots = new();
     /// <summary>점 옆에 쓰는 글(수요점 번호).</summary>
     internal List<(P2 At, string Text)> Labels = new();
-    /// <summary>★[JACK 1204 «관로 선택 시 점이 아니라 선이 선택되는 걸로»] 고른 관 — 밝은 굵은 선으로 덧그린다.</summary>
-    internal List<P2>? Selected;
+    /// <summary>★[JACK 1204 «관로 선택 시 점이 아니라 선이 선택되는 걸로»] 고른 관 — 밝은 굵은 선으로 덧그린다.
+    /// ★[JACK 1204 «목록에서 덮어서 다중 선택했으면 뷰도 다중 선택된 채로»] 여러 관을 함께 담는다.</summary>
+    internal List<List<P2>>? Selected;
     /// <summary>공급 점(배수지 · 수원) — EPANET 의 Reservoir 기호로 그린다.</summary>
     internal List<P2> Reservoirs = new();
 
@@ -32,18 +33,34 @@ internal sealed class HydroNetView : FrameworkElement
     internal List<SatBase.Tile> BaseMap = new();
 
     /// <summary>그 선이 화면에 다 들어오게 맞추고(점 표시는 없이) 고른 선으로 그린다.</summary>
-    internal void FocusLine(List<P2> pts)
+    internal void FocusLine(List<P2> pts) => FocusLines(new List<List<P2>> { pts });
+
+    /// <summary>고른 관 여러 개 — 다 화면에 들어오게 맞추고 모두 고른 선으로 그린다.</summary>
+    internal void FocusLines(List<List<P2>> lines)
     {
-        if (pts.Count < 2) return;
-        double x0 = pts.Min(p => p.X), x1 = pts.Max(p => p.X), y0 = pts.Min(p => p.Y), y1 = pts.Max(p => p.Y);
-        Selected = pts;
+        lines = lines.Where(l => l.Count >= 2).ToList();
+        if (lines.Count == 0) return;
+        double x0 = lines.Min(l => l.Min(p => p.X)), x1 = lines.Max(l => l.Max(p => p.X)), y0 = lines.Min(l => l.Min(p => p.Y)), y1 = lines.Max(l => l.Max(p => p.Y));
+        Selected = lines;
         Focus(new P2((x0 + x1) / 2, (y0 + y1) / 2), Math.Max(Math.Max(x1 - x0, y1 - y0) * 1.5, 10));
-        _mark = null;
+        _mark = null; _marks = null;
         InvalidateVisual();
     }
-    // 보는 자리: 확대(1 = 창에 맞춤) · 옮김(화면 점) · 표시 고리
+
+    /// <summary>고른 점 여러 개(수요점 목록에서 여러 줄) — 다 들어오게 맞추고 점마다 고리.</summary>
+    internal void FocusPoints(List<P2> pts, double minSpan)
+    {
+        if (pts.Count == 0) return;
+        if (pts.Count == 1) { Focus(pts[0], minSpan); return; }
+        double x0 = pts.Min(p => p.X), x1 = pts.Max(p => p.X), y0 = pts.Min(p => p.Y), y1 = pts.Max(p => p.Y);
+        Focus(new P2((x0 + x1) / 2, (y0 + y1) / 2), Math.Max(Math.Max(x1 - x0, y1 - y0) * 1.3, minSpan));
+        _mark = null; _marks = pts;
+        InvalidateVisual();
+    }
+    // 보는 자리: 확대(1 = 창에 맞춤) · 옮김(화면 점) · 표시 고리(하나 · 여럿)
     private double _zoom = 1, _px, _py;
     private P2? _mark;
+    private List<P2>? _marks;
     private Point _drag; private bool _dragging;
 
     internal HydroNetView()
@@ -80,7 +97,7 @@ internal sealed class HydroNetView : FrameworkElement
     }
 
     /// <summary>전체가 보이게.</summary>
-    internal void Fit() { _zoom = 1; _px = _py = 0; _mark = null; InvalidateVisual(); }
+    internal void Fit() { _zoom = 1; _px = _py = 0; _mark = null; _marks = null; InvalidateVisual(); }
 
     private (double X0, double Y0, double K, double Ox, double Oy) Base()
     {
@@ -100,7 +117,7 @@ internal sealed class HydroNetView : FrameworkElement
         double bx = b.Ox + (at.X - b.X0) * b.K, by = ActualHeight - (b.Oy + (at.Y - b.Y0) * b.K);
         double cx = ActualWidth / 2, cy = ActualHeight / 2;
         _px = -(bx - cx) * _zoom; _py = -(by - cy) * _zoom;
-        _mark = at;
+        _mark = at; _marks = null;
         InvalidateVisual();
     }
 
@@ -136,14 +153,17 @@ internal sealed class HydroNetView : FrameworkElement
             geo.Freeze();
             dc.DrawGeometry(null, pen, geo);
         }
-        if (Selected is { Count: >= 2 } sel)
+        if (Selected is { Count: > 0 } sels)
         {
+            // 고른 관을 한 그림에 모아 흰 테 → 하늘색 순서로(여러 개여도 두 번만 그린다)
             var geo = new StreamGeometry();
             using (var g = geo.Open())
-            {
-                g.BeginFigure(T(sel[0]), false, false);
-                for (int i = 1; i < sel.Count; i++) g.LineTo(T(sel[i]), true, false);
-            }
+                foreach (var sel in sels)
+                {
+                    if (sel.Count < 2) continue;
+                    g.BeginFigure(T(sel[0]), false, false);
+                    for (int i = 1; i < sel.Count; i++) g.LineTo(T(sel[i]), true, false);
+                }
             geo.Freeze();
             dc.DrawGeometry(null, new Pen(Brushes.White, 7) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, geo);
             dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromRgb(0x27, 0xC8, 0xE6)), 3.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, geo);
@@ -184,5 +204,11 @@ internal sealed class HydroNetView : FrameworkElement
             }
         }
         if (_mark is { } mk) { var c = T(mk); dc.DrawEllipse(null, new Pen(Brushes.White, 2), c, 14, 14); dc.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromRgb(0x27, 0xC8, 0xE6)), 2), c, 18, 18); }
+        if (_marks is { Count: > 0 } mks)
+        {
+            var w = new Pen(Brushes.White, 2); var s = new Pen(new SolidColorBrush(Color.FromRgb(0x27, 0xC8, 0xE6)), 2);
+            w.Freeze(); s.Freeze();
+            foreach (var m in mks) { var c = T(m); dc.DrawEllipse(null, w, c, 10, 10); dc.DrawEllipse(null, s, c, 13, 13); }
+        }
     }
 }

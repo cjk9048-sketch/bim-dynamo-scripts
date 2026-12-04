@@ -219,7 +219,14 @@ internal sealed class HydroStudio : Window
         _cover.IsChecked = _p.UseCover; _depth.IsEnabled = _p.UseCover;
         _cover.Click += (_, _) => Safe(() => { _p.UseCover = _cover.IsChecked == true; _depth.IsEnabled = _p.UseCover; _built = null; Go(2); });
         _dem.Tell = (m, w) => Say(m, w);
-        _dem.RowPicked += key => { _demPick = key; var m = _p.Meters.FirstOrDefault(q => q.Layer == DemLayer && q.Key == key); if (m != null) _view.Focus(m.At, 60); };
+        _dem.RowPicked += key => _demPick = key;
+        // 여러 줄을 고르면 그 수요점들을 모두 고리로(다 들어오게 맞춤)
+        _dem.RowsPicked += keys =>
+        {
+            var pts = new List<P2>();
+            foreach (string key in keys) { var m = _p.Meters.FirstOrDefault(q => q.Layer == DemLayer && q.Key == key); if (m != null) pts.Add(m.At); }
+            if (pts.Count > 0) _view.FocusPoints(pts, 60);
+        };
         _dem.Changed += () => Safe(() =>
         {
             foreach (System.Data.DataRow dr in _dem.Table.Rows)
@@ -1008,10 +1015,14 @@ internal sealed class HydroStudio : Window
         _dbf.Changed += () => Safe(DbfChanged);
         _dbf.DeleteAsked += names => Safe(() => DeleteDbfColumns(names));
         _dbf.FilterChanged += () => { if (_clearFilter != null) _clearFilter.Visibility = _dbf.HasFilter ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed; };
-        _dbf.RowPicked += key =>
+        // ★[JACK 1204 «목록에서 덮어서 다중 선택했으면 뷰도 다중 선택된 채로»] 고른 줄의 관을 모두 고른 선으로(다 들어오게 맞춤)
+        _dbf.RowsPicked += keys =>
         {
-            if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int no) && no >= 1 && no <= _p.Pipes.Count && _p.Pipes[no - 1].Pts.Count > 0)
-                _view.FocusLine(_p.Pipes[no - 1].Pts.ToList());
+            var lines = new List<List<P2>>();
+            foreach (string key in keys)
+                if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int no) && no >= 1 && no <= _p.Pipes.Count && _p.Pipes[no - 1].Pts.Count > 1)
+                    lines.Add(_p.Pipes[no - 1].Pts.ToList());
+            if (lines.Count > 0) _view.FocusLines(lines);
         };
         return PipeUi.CardFill("DBF 속성편집기", body);
     }
