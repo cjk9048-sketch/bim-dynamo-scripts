@@ -771,7 +771,10 @@ internal static class EpaMode
                     // ★[JACK 1204 스샷 «배수지가 너무 작게 나와 · 원하고 겹쳐 있어»] 기호를 2.5배로 · 점(동그라미)은 기호와 같은 색이라 기호 안에 묻힌다
                     box.AddVertexAt(0, Point2d.Origin, 0, 0, 0); box.AddVertexAt(1, Point2d.Origin, 0, 0, 0);
                     ShapeRes(box, new P2(n.X, n.Y), SymK * r);
-                    Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c == 256 ? Gray(s) : c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
+                    // ★[JACK 1204 스샷 «배수지 부분에 절점도 같이 있는 것 같은데» → «점 표시를 숨김»] 객체는 점(고르기 · 속성 · OD 용)이지만 보이지 않게 — 원본처럼 기호만.
+                    //   점 모양(PDMODE 원)이 물 네모 높이와 같아 1px 삐져나왔다. 누르기는 EpaInput 이 자리로 찾는다
+                    var rdot = Dot(n.X, n.Y, zOf[n.Id]); rdot.Visible = false;
+                    Put(rdot, ln, c == 256 ? Gray(s) : c, "N:" + n.Id);
                     orderTop.Add(s.Ent["N:" + n.Id]);
                     box.Elevation = zOf[n.Id];
                     // 탱크는 다른 기호(위가 넓은 T 꼴) — EPANET 화면처럼 배수지와 가려 보이게
@@ -813,7 +816,8 @@ internal static class EpaMode
                 var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                 box.AddVertexAt(0, Point2d.Origin, 0, 0, 0); box.AddVertexAt(1, Point2d.Origin, 0, 0, 0);
                 ShapeRes(box, q, SymK * r);
-                Put(Dot(q.X, q.Y, 0), ln, Gray(s), "N:" + id);
+                var ldot = Dot(q.X, q.Y, 0); ldot.Visible = false;      // 배수지 · 탱크 자리의 점은 안 보이게(기호만 — JACK 1204)
+                Put(ldot, ln, Gray(s), "N:" + id);
                 bool lt2 = s.LooseRes[id].Tank;
                 if (lt2) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, q, SymK * r); }
                 Fill(box, lt2 ? 'K' : 'R', q, 0, 0, Gray(s), "N:" + id);

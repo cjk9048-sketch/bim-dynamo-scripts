@@ -78,8 +78,25 @@ internal sealed class EpaPropGrid
         // ★[JACK 1203 «탭으로 다음 줄 넘어갈 때 다음 줄의 글씨를 덮어 놔 줘 — 바로 쳤을 때 원래 글이 지워지면서 써지게»] 칸에 들어가면 글 전체를 고른다(마우스로 눌러 들어가도)
         tb.GotKeyboardFocus += (_, _) => tb.SelectAll();
         tb.PreviewMouseLeftButtonDown += (_, e2) => { if (!tb.IsKeyboardFocusWithin) { e2.Handled = true; tb.Focus(); } };
-        tb.KeyDown += (_, e) => { if (e.Key == Key.Enter) { Commit(); e.Handled = true; } };
+        // ★[JACK 1204 «속성 창에서 입력하고 엔터를 누르면 적용되어서 그 칸에서 나가져야 해 — 지금은 엔터를 눌러도 커서가 깜박이는 상태»]
+        //   Enter = 넣고 칸에서 나감 · Esc = 넣기 전 값으로 되돌리고 나감(먼저 받는 PreviewKeyDown — 캐드 창 안에서도 놓치지 않게)
+        tb.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key is Key.Enter or Key.Return) { Commit(); e.Handled = true; Leave(tb); }
+            else if (e.Key == Key.Escape) { tb.Text = last; e.Handled = true; Leave(tb); }
+        };
         Cells(Name(name), tb);
+    }
+
+    /// <summary>칸에서 나간다 — 커서 · 글 고름을 풀고 초점을 표(창)로 돌린다(다음 칸으로 옮기지는 않음 — 원본 Property Editor 처럼 그 줄에 머묾).</summary>
+    private void Leave(TextBox tb)
+    {
+        tb.Select(tb.Text.Length, 0);
+        var scope = FocusManager.GetFocusScope(tb);
+        if (scope != null) FocusManager.SetFocusedElement(scope, null);
+        if (!_props.Focusable) _props.Focusable = true;
+        _props.Focus();
+        if (tb.IsKeyboardFocusWithin) Keyboard.ClearFocus();
     }
 
     private void Choice(string name, string value, string[] items, Action<string> set)

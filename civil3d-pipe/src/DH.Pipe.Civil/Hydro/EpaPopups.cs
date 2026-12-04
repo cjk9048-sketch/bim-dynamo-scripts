@@ -20,6 +20,7 @@ internal static class EpaProps
 {
     private static Window? _w;
     private static EpaPropGrid? _pg;
+    private static bool _sized;
     /// <summary>마지막으로 고른 객체의 이름표(«N:12» · «L:3») — 표 · 그래프 창이 처음 값으로 쓴다.</summary>
     internal static string Selected { get; set; } = "";
 
@@ -30,7 +31,9 @@ internal static class EpaProps
         _pg.Grid.Margin = new Thickness(0);
         _w = new Window
         {
-            Title = "Property Editor", Width = 270, SizeToContent = SizeToContent.Height, MaxHeight = 640, MinWidth = 200,
+            // ★[JACK 1204 스샷 «속성 창이 항상 처음은 이렇게 열리게 — 좀 작게 열려서 꼭 키워야 아래까지 보이더라고»] 처음 크기 = 스샷에서 잰 470 × 575
+            //   (관 속성 20줄이 다 보임 · 내용에 맞춰 줄이지 않음). 키우거나 줄인 크기는 닫아도(숨김) 그대로 남는다
+            Title = "Property Editor", Width = 470, Height = 575, SizeToContent = SizeToContent.Manual, MinWidth = 200, MinHeight = 160,
             WindowStyle = WindowStyle.ToolWindow, ResizeMode = ResizeMode.CanResize, ShowInTaskbar = false, FontSize = 12,
             Background = new SolidColorBrush(Color.FromRgb(0xF0, 0xF0, 0xF0)), WindowStartupLocation = WindowStartupLocation.Manual,
             Content = new ScrollViewer { Content = _pg.Grid, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
@@ -68,6 +71,15 @@ internal static class EpaProps
             Ensure();
             if (!Fill(tag)) { _w!.Hide(); return; }
             if (!_w!.IsVisible) EpaStyle.ShowModeless(_w);
+            // 처음 띄울 때 한 번: 캐드가 기억해 둔 예전 크기로 되돌려 열 수 있어 크기를 다시 못 박고, 화면 아래로 넘치면 올린다(JACK 1204 «처음은 이렇게»)
+            if (!_sized)
+            {
+                _sized = true;
+                _w.Width = 470; _w.Height = 575;
+                var wa = SystemParameters.WorkArea;
+                if (_w.Top + _w.Height > wa.Bottom) _w.Top = Math.Max(wa.Top, wa.Bottom - _w.Height);
+                if (_w.Left + _w.Width > wa.Right) _w.Left = Math.Max(wa.Left, wa.Right - _w.Width);
+            }
             _w.Activate();
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 속성 창 — " + ex.Message); }
