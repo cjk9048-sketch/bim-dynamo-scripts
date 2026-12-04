@@ -436,12 +436,33 @@ internal sealed class HydroStudio : Window
         {
             _d = d; _on = EpaMode.Of(d) != null && !PipeLog.Headless;
             if (!_on) return;
-            try { using (d.LockDocument()) EpaHide.Show(d.Database, forget: false); d.Editor.Regen(); } catch { }
+            try
+            {
+                using (d.LockDocument())
+                {
+                    EpaHide.Show(d.Database, forget: false);
+                    // ★[JACK 1204 스샷 «지반 경계에 무슨 원이 생겼어»] EPANET 모드는 절점을 «동그라미 점 모양»으로 그린다 — 그 점 모양이 도면의 다른 점
+                    //   (원지반 테두리를 채운 점들)에도 먹어 원이 줄지어 보였다 → 도면의 원래 것을 보이는 동안은 점 모양도 원래대로
+                    if (EpaMode.OriginalPd(d.Database) is { } pd) { _pd = (d.Database.Pdmode, d.Database.Pdsize); d.Database.Pdmode = pd.Mode; d.Database.Pdsize = pd.Size; }
+                }
+                d.Editor.Regen();
+            }
+            catch { }
         }
+        private (int Mode, double Size)? _pd;
         public void Dispose()
         {
             if (!_on) return;
-            try { using (_d.LockDocument()) EpaHide.Hide(_d.Database); _d.Editor.Regen(); } catch { }
+            try
+            {
+                using (_d.LockDocument())
+                {
+                    EpaHide.Hide(_d.Database);
+                    if (_pd is { } pd) { _d.Database.Pdmode = pd.Mode; _d.Database.Pdsize = pd.Size; }
+                }
+                _d.Editor.Regen();
+            }
+            catch { }
         }
     }
 

@@ -28,6 +28,15 @@ internal static class EpaMode
 
     internal const string Group = "DHP_EPA", IdApp = "DH_EPA_ID", FlagKey = "EPAMODE", TabId = "DH_EPANET_TAB";
     private const string PdKey = "EPAPD";
+    /// <summary>배수지 · 탱크 기호를 절점 동그라미보다 얼마나 크게.</summary>
+    private const double SymK = 2.5;
+
+    /// <summary>모드를 켜기 전의 점 모양(PDMODE · PDSIZE) — 적어 둔 것이 없으면 null.</summary>
+    internal static (int Mode, double Size)? OriginalPd(Database db)
+    {
+        var pd = PipeStore.GetText(db, PdKey).Split(',');
+        return pd.Length == 2 && int.TryParse(pd[0], out int pm) && double.TryParse(pd[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double ps) ? (pm, ps) : null;
+    }
     /// <summary>«CAD에 반영»으로 남긴 객체의 표식(확장 자료 앱 이름).</summary>
     internal const string CadApp = "DH_EPA_CAD";
     private const string LLabel = "DHP-EPA-Labels";
@@ -624,12 +633,13 @@ internal static class EpaMode
                 if (n.Kind == HydroNodeKind.Reservoir && mo.SymTanks)
                 {
                     var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
-                    box.AddVertexAt(0, new Point2d(n.X - 2.2 * r, n.Y), 0, 2.6 * r, 2.6 * r);
-                    box.AddVertexAt(1, new Point2d(n.X + 2.2 * r, n.Y), 0, 2.6 * r, 2.6 * r);
-                    Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
+                    // ★[JACK 1204 스샷 «배수지가 너무 작게 나와 · 원하고 겹쳐 있어»] 기호를 2.5배로 · 점(동그라미)은 기호와 같은 색이라 기호 안에 묻힌다
+                    box.AddVertexAt(0, new Point2d(n.X - 2.2 * SymK * r, n.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
+                    box.AddVertexAt(1, new Point2d(n.X + 2.2 * SymK * r, n.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
+                    Put(Dot(n.X, n.Y, zOf[n.Id]), ln, c == 256 ? (short)(n.Tank ? 4 : 5) : c, "N:" + n.Id);          // 객체는 점 — 네모는 그 위의 기호
                     box.Elevation = zOf[n.Id];
                     // 탱크는 다른 기호(위가 넓은 T 꼴) — EPANET 화면처럼 배수지와 가려 보이게
-                    if (n.Tank) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, new P2(n.X, n.Y), r); }
+                    if (n.Tank) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, new P2(n.X, n.Y), SymK * r); }
                     Fill(box, n.Tank ? 'K' : 'R', new P2(n.X, n.Y), 0, 0, c == 256 ? (short)(n.Tank ? 4 : 5) : c, "N:" + n.Id);
                 }
                 else
@@ -648,11 +658,11 @@ internal static class EpaMode
             if (isRes && mo.SymTanks)
             {
                 var box = new Autodesk.AutoCAD.DatabaseServices.Polyline();
-                box.AddVertexAt(0, new Point2d(q.X - 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
-                box.AddVertexAt(1, new Point2d(q.X + 2.2 * r, q.Y), 0, 2.6 * r, 2.6 * r);
+                box.AddVertexAt(0, new Point2d(q.X - 2.2 * SymK * r, q.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
+                box.AddVertexAt(1, new Point2d(q.X + 2.2 * SymK * r, q.Y), 0, 2.6 * SymK * r, 2.6 * SymK * r);
                 Put(Dot(q.X, q.Y, 0), ln, 8, "N:" + id);
                 bool lt2 = s.LooseRes[id].Tank;
-                if (lt2) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, q, r); }
+                if (lt2) { box.AddVertexAt(2, Point2d.Origin, 0, 0, 0); ShapeTank(box, q, SymK * r); }
                 Fill(box, lt2 ? 'K' : 'R', q, 0, 0, 8, "N:" + id);
             }
             else

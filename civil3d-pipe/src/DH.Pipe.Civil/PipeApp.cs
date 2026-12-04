@@ -187,12 +187,24 @@ public sealed class PipeApp : IExtensionApplication
     /// <summary>그 창 하나를 여는 리본 단추.</summary>
     // ★[JACK 1203 «각 단계별로 수행하지 않으면 다음 단계는 비활성화 단추가 되게»] 앞 단계를 해야 다음 단추가 켜진다:
     //   평면도 = 원지반(지표면)이 있어야 · 종평면도 / 현황 = 노선이 있어야 · 횡단면도 = 종단이 있어야. 원지반 · 관망해석은 늘 켜짐(관망해석은 건너뛸 수 있는 단계).
-    private static RibbonButton? _bPlan, _bProf, _bExist, _bXsec, _bSat;
+    private static RibbonButton? _bPlan, _bProf, _bExist, _bXsec, _bSat, _bGround;
     private static bool _stageHooked;
     private static DateTime _stageAt = DateTime.MinValue;
     private static string _stageKey = "";
 
     /// <summary>지금 도면의 진행 상태로 단계 단추를 켜고 끈다(2초에 한 번 · 바뀌었을 때만 손댄다).</summary>
+    /// <summary>열려 있는 설계 도킹 창(평면도 · 종평면도 · 현황 · 횡단면도 · 원지반 …)을 닫는다 — EPANET 모드로 들어갈 때.</summary>
+    internal static void CloseDesignDocks()
+    {
+        try
+        {
+            if (AppDomain.CurrentDomain.GetData("DH.Dock.All") is System.Collections.IEnumerable all)
+                foreach (object o in all.Cast<object>().ToList())
+                    if (o is Autodesk.AutoCAD.Windows.PaletteSet ps) try { if (ps.Visible) ps.Visible = false; } catch { }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[리본] 설계 창 닫기 — " + ex.Message); }
+    }
+
     internal static void UpdateStages(bool force = false)
     {
         try
@@ -214,7 +226,10 @@ public sealed class PipeApp : IExtensionApplication
                     try { sat = Commands.PipeCommands.HasBasemap(doc.Database); } catch { }
                 }
             }
-            string key = (surf ? "S" : "-") + (route ? "R" : "-") + (prof ? "P" : "-") + (sat ? "M" : "-");
+            // ★[JACK 1204 «같은 도면 안에서 도면 모드와 EPANET 모드를 나누고 싶다 — 관망해석 모드에서는 순수하게 관망해석만»] EPANET 모드 동안에는 설계 단추를 잠근다
+            bool epa = false;
+            try { epa = doc != null && EpaMode.Of(doc) != null; } catch { }
+            string key = (surf ? "S" : "-") + (route ? "R" : "-") + (prof ? "P" : "-") + (sat ? "M" : "-") + (epa ? "E" : "-");
             if (key == _stageKey && !force) return;
             _stageKey = key;
             void Set(RibbonButton? b, bool on, string need)
@@ -236,6 +251,9 @@ public sealed class PipeApp : IExtensionApplication
             Set(_bProf, route, "노선 만들기 — [평면도]");
             Set(_bExist, route, "노선 만들기 — [평면도]");
             Set(_bXsec, prof, "종단 만들기 — [종평면도]");
+            const string leave = "관망해석 모드 끄기 — [관망해석]을 한 번 더";
+            Set(_bGround, !epa, leave); Set(_bSat, !epa, leave);
+            if (epa) { Set(_bPlan, false, leave); Set(_bProf, false, leave); Set(_bExist, false, leave); Set(_bXsec, false, leave); }
         }
         catch (System.Exception ex) { PipeLog.Line("[리본] 단계 단추 — " + ex.Message); }
     }
@@ -311,6 +329,7 @@ public sealed class PipeApp : IExtensionApplication
         };
         sp.Items.Add(get); sp.Items.Add(cut);
         sp.Current = get;
+        _bGround = sp;
         return sp;
     }
 

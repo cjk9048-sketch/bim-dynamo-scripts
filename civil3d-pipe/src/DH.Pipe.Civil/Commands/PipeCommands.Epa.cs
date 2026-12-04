@@ -43,8 +43,9 @@ public sealed partial class PipeCommands
         bool on = EpaMode.Of(doc) != null, same = EpaMode.Standalone == standalone;
         EpaMode.Standalone = standalone;
         string name = standalone ? "EPANET" : "관망해석";
-        if (on && same) { EpaMode.Off(doc); Say(name + " 끔"); return; }
-        if (!on) EpaMode.On(doc);
+        if (on && same) { EpaMode.Off(doc); Say(name + " 끔"); PipeApp.UpdateStages(true); return; }
+        if (!on) { if (!PipeLog.Headless) PipeApp.CloseDesignDocks(); EpaMode.On(doc); }
+        PipeApp.UpdateStages(true);
         var s = EpaMode.Of(doc)!;
         Say($"{name} 켬 — 절점 {s.Built?.Net.Nodes.Count ?? 0} · 관 {s.Built?.Net.Pipes.Count ?? 0}" + (standalone ? "" : " · 기존 관 SHP · 계량기 가져오기는 홈의 [EPANET] 에서"));
     }
