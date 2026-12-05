@@ -782,10 +782,8 @@ public sealed partial class PipeCommands
                         if (hp0 != null && hp0.Kind.Length == 0) { if (hp0.DiaMm > 0) dia = hp0.DiaMm; if (hp0.Rough > 0) rough = hp0.Rough; }
                     }
                 using (var x2 = ent.GetXDataForApplication(EpaMode.CadApp)) if (x2 != null) continue;       // «CAD에 반영»으로 남긴 객체
-                var pts = new List<P2>();
-                if (ent is Autodesk.AutoCAD.DatabaseServices.Polyline pl) for (int k = 0; k < pl.NumberOfVertices; k++) { var q = pl.GetPoint2dAt(k); pts.Add(new P2(q.X, q.Y)); }
-                else if (ent is Line ln) { pts.Add(new P2(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new P2(ln.EndPoint.X, ln.EndPoint.Y)); }
-                else if (ent is Polyline3d p3d) foreach (ObjectId vid in p3d) if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v3) pts.Add(new P2(v3.Position.X, v3.Position.Y));
+                // 세계 좌표 · 호는 잘게(★검토 1205 — 꼭짓점만 폴리선 좌표계로 읽으면 호가 현이 되고 거울 복사한 선은 거울 자리)
+                var pts = ent is Autodesk.AutoCAD.DatabaseServices.Polyline or Line or Polyline3d or Polyline2d ? HydroOps.EntityPts(tr, ent) : new List<P2>();
                 // 겹친 점은 하나로
                 for (int k = pts.Count - 1; k > 0; k--) if (RawPipe.DistPublic(pts[k], pts[k - 1]) < 1e-6) pts.RemoveAt(k);
                 if (pts.Count < 2) continue;
@@ -795,14 +793,24 @@ public sealed partial class PipeCommands
                     pts[^1] = EpaAttach(s, stored, pts[^1], r);
                 }
                 // 가운데 꺾인 점이 기존 관 · 절점에 닿으면 그 자리에서 나눈다(기존 관도 · 새 관도) — 자동 분할을 켰을 때만
+                //   ★[재검토 1205 신5] 사용자가 찍은 꼭짓점만 — 호를 나눈 점은 후보가 아니다(엇갈린 호가 교차점 곁의 나눈 점에서 저절로 이어지지 않게)
+                var verts = new HashSet<(double, double)>(HydroOps.VertexPts(tr, ent).Select(q => (q.X, q.Y)));
                 var cuts = new List<int> { 0 };
                 for (int k = 1; auto && k + 1 < pts.Count; k++)
                 {
+                    if (!verts.Contains((pts[k].X, pts[k].Y))) continue;
                     if (EpaSnapNode(s, pts[k], tol) is P2 nn) { pts[k] = nn; cuts.Add(k); continue; }
                     var near = NetRepair.Nearest(stored, pts[k], tol);
                     if (near.Index < 0) continue;
                     SplitKeep(s, stored, near.Index, near.Q);
                     pts[k] = near.Q; cuts.Add(k);
+                }
+                // 닫힌 선(시점 = 종점)은 시점에서 가장 먼 점에서 둘로 — 양 끝이 한 절점인 관은 해석에서 빠진다(재검토 1205 신8)
+                if (pts.Count >= 3 && RawPipe.DistPublic(pts[0], pts[^1]) <= s.P.Options.Tol)
+                {
+                    int far = 1;
+                    for (int k = 2; k + 1 < pts.Count; k++) if (RawPipe.DistPublic(pts[0], pts[k]) > RawPipe.DistPublic(pts[0], pts[far])) far = k;
+                    if (!cuts.Contains(far)) { cuts.Add(far); cuts.Sort(); }
                 }
                 cuts.Add(pts.Count - 1);
                 s.P.TakePipes(stored);
@@ -1181,6 +1189,8 @@ public sealed partial class PipeCommands
             if (li < s.P.Labels.Count) { s.P.Labels.RemoveAt(li); done++; }
         foreach (string xt in tags.Distinct().Where(t => t.StartsWith("X:P", StringComparison.Ordinal)))
             if (s.P.Pipes.RemoveAll(q => q.Uid == xt[3..]) > 0) done++;
+        // 이번에 지울 선의 안쪽 이름 — 닫힌 고리 관의 두 반쪽(«P번호» · «P번호_r»)이 함께 오면 통째로 지운다(5차 검토 — 앞 반쪽을 먼저 빼면 뒤 반쪽이 거절돼 남았다)
+        var delInner = tags.Distinct().Where(t => t.StartsWith("L:", StringComparison.Ordinal)).Select(t => s.P.Names.InnerOf(t[2..], false)).ToHashSet(StringComparer.Ordinal);
         foreach (string tag in tags.Distinct().Where(t => t.StartsWith("N:", StringComparison.Ordinal) || t.StartsWith("L:", StringComparison.Ordinal)))
         {
             string id = tag[2..];
@@ -1202,10 +1212,42 @@ public sealed partial class PipeCommands
             var raw = s.Raw.Pipes.FirstOrDefault(q => q.Uid == uid);
             if (raw != null && raw.Source == HydroProject.RouteSource) { notes.Add($"{id}: 신설 노선의 관 — 평면도에서 노선을 고침"); continue; }
             var rootPipe = s.P.RawOf(id);
+            // ★[4차 검토 1205 보통] 닫힌 고리 관은 해석에서 둘(«P번호» · «P번호_r»)로 보인다 — 한쪽을 지우면 그 반쪽만 빼고 남은 반쪽을 저장된 관으로
+            //   (전: «P번호»를 지우면 고리 전체가 지워지고 설계 평면선까지 지울 것으로 적힘 · «_r»은 «노선과 닿아 나뉜 토막»이라는 틀린 안내로 거절)
+            bool bothHalves = rootPipe != null && delInner.Contains("P" + rootPipe.Uid) && delInner.Contains("P" + rootPipe.Uid + "_r");
+            if (bothHalves && uid == rootPipe!.Uid + "_r") continue;      // 앞 반쪽(«P번호»)이 고리 전체를 지운다
+            if (rootPipe != null && !bothHalves && NetRepair.RingCut(rootPipe, s.P.Options.Tol) > 0 && (uid == rootPipe.Uid || uid == rootPipe.Uid + "_r"))
+            {
+                var head = s.Raw.Pipes.FirstOrDefault(q => q.Uid == rootPipe.Uid);
+                var tailR = s.Raw.Pipes.FirstOrDefault(q => q.Uid == rootPipe.Uid + "_r");
+                if (head != null && tailR != null && Math.Abs(head.Length + tailR.Length - rootPipe.Length) <= s.P.Options.Tol)
+                {
+                    string hIn = "P" + rootPipe.Uid, tIn = hIn + "_r";
+                    bool dropHead = uid == rootPipe.Uid;
+                    string keepOut = s.P.Names.Of(dropHead ? tIn : hIn);
+                    var keepHalf = dropHead ? tailR : head;
+                    rootPipe.Pts = new List<P2>(keepHalf.Pts);
+                    rootPipe.Len = keepHalf.Len; rootPipe.ZFrom = keepHalf.ZFrom; rootPipe.ZTo = keepHalf.ZTo;      // 해석 길이 · 양 끝 표고도 그 반쪽 것(5차 검토 낮음)
+                    s.P.Edits.Pipes.Remove(id);
+                    if (dropHead)
+                    {
+                        // 남은 뒤 반쪽이 이제 «P번호» — 보이는 이름 · 넣은 값을 그대로 옮긴다
+                        s.P.Names.Forget(hIn);
+                        if (s.P.Names.Map.TryGetValue(tIn, out string? tv)) { s.P.Names.Forget(tIn); s.P.Names.Set(hIn, tv); }
+                        string nowOut = s.P.Names.Of(hIn);
+                        if (nowOut != keepOut && s.P.Edits.Pipes.Remove(keepOut, out var ed)) s.P.Edits.Pipes[nowOut] = ed;
+                    }
+                    else s.P.Names.Forget(tIn);
+                    done++;
+                    continue;
+                }
+                if (uid != rootPipe.Uid) { notes.Add($"{id}: 고리 관의 반쪽인데 노선과 닿아 더 나뉨 — 통째로는 못 지움(원래 관을 고를 것)"); continue; }
+            }
             if (rootPipe != null && rootPipe.Uid != uid) { notes.Add($"{id}: 신설 노선과 닿아 나뉜 토막 — 통째로는 못 지움(노선을 옮기거나 원래 관을 고를 것)"); continue; }
             if (rootPipe != null)
             {
                 s.P.Pipes.Remove(rootPipe); s.P.Edits.Pipes.Remove(id); s.P.Names.Forget(inner); done++;
+                if (bothHalves) { string tIn = "P" + rootPipe.Uid + "_r"; s.P.Edits.Pipes.Remove(s.P.Names.Of(tIn)); s.P.Names.Forget(tIn); }      // 고리 뒤 반쪽의 이름 · 넣은 값도(6차 검토 — 새 관이 옛 값을 물려받지 않게)
                 // ★[JACK 1204 «EPANET 에서 삭제한 걸 설계에 반영»] 이 관이 설계 평면선에서 왔고 그 평면선의 토막이 더 없으면 → 그 평면선도 지울 것으로 적는다(DesignLink)
                 if (rootPipe.Source.StartsWith("DWG:", StringComparison.Ordinal) && !s.P.Pipes.Any(q => q.Source == rootPipe.Source) && !s.P.DesignErase.Contains(rootPipe.Source))
                     s.P.DesignErase.Add(rootPipe.Source);

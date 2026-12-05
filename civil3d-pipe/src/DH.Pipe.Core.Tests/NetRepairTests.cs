@@ -241,6 +241,147 @@ public class NetRepairTests
     }
 
     [Fact]
+    public void 연동_알림은_엇갈림과_스냅이_안_걸린_끝만_세고_관망은_안_바꾼다()
+    {
+        // ★[JACK 1205 교차처리 설계기준 «표시·경고만» · «OSNAP 쪽도 확인»] 기존 관 (0,0)~(100,0)~(200,0) · 공급 점 (0,0)
+        var n = Stored();
+        n.Pipes.Add(P(100, (150, -30), (150, 30)));        // 가운데끼리 엇갈림 — 상월 · 하월로 봄(안 이음)
+        n.Pipes.Add(P(100, (40, 0.3), (40, 50)));          // 끝이 관에서 0.3 m — 스냅이 안 걸림(안 이어짐)
+        n.Pipes.Add(P(100, (60, 0), (60, 50)));            // 끝을 관 위에 놓음(스냅) — 분기
+        n.Pipes.Add(P(80, (60, 50), (60.5, 50.4)));        // 이어진 짧은 가지 — 막힌 끝이 제 줄기 곁이어도 알림 아님
+        n.EnsureUids();
+        var o = new RepairOptions { SplitStored = true };
+        var joined = NetRepair.Join(n, Array.Empty<RawPipe>(), o);
+        var shape = joined.Pipes.Select(p => string.Join(";", p.Pts)).ToList();
+        var (cross, loose, touch) = NetRepair.Warnings(joined, o);
+        Assert.Empty(touch);
+        Assert.Equal(shape, joined.Pipes.Select(p => string.Join(";", p.Pts)).ToList());      // 알리기만 — 관망은 그대로
+        var x = Assert.Single(cross);
+        Assert.Equal(150, x.X, 6); Assert.Equal(0, x.Y, 6);
+        var e = Assert.Single(loose);
+        Assert.Equal(40, e.X, 6); Assert.Equal(0.3, e.Y, 6);
+    }
+
+    [Fact]
+    public void 연동_알림_우회관의_스냅_빠진_끝은_센다_자동_분할을_끄면_닿은_끝은_안_센다()
+    {
+        // 검토 1205 ④: 한 줄 줄기 (0,0)~(200,0) 에 우회관 (50,0)[스냅] → (50,20) → (150,20) → (150,0.3)[스냅 빠짐]
+        //   Join 이 줄기를 (50,0)에서 나누면 뒤 토막 (50,0)~(200,0)이 우회관의 다른 끝 절점에도 닿는다 — 그래도 0.3 m 떨어진 끝은 센다
+        var n = new RawNet();
+        n.Pipes.Add(P(200, (0, 0), (200, 0)));
+        n.Sources.Add(new RawSource { At = new P2(0, 0), Head = 50 });
+        n.Pipes.Add(P(100, (50, 0), (50, 20), (150, 20), (150, 0.3)));
+        n.EnsureUids();
+        var o = new RepairOptions { SplitStored = true };
+        var (_, loose, _) = NetRepair.Warnings(NetRepair.Join(n, Array.Empty<RawPipe>(), o), o);
+        var e = Assert.Single(loose);
+        Assert.Equal(150, e.X, 6); Assert.Equal(0.3, e.Y, 6);
+        // 검토 1205 ⑤: 자동 분할 끔(SplitStored 끔) — 관 가운데에 정확히 놓은 끝은 «스냅 빠짐»이 아님(닿았지만 안 나뉜 것)
+        var m = Stored();
+        m.Pipes.Add(P(100, (40, 0), (40, 50)));
+        m.EnsureUids();
+        var off = new RepairOptions();
+        var (_, loose2, touch2) = NetRepair.Warnings(NetRepair.Join(m, Array.Empty<RawPipe>(), off), off);
+        Assert.Empty(loose2);
+        var t2 = Assert.Single(touch2);      // 닿았지만 안 나뉨 — 따로 셈(수만 알림)
+        Assert.Equal(40, t2.X, 6); Assert.Equal(0, t2.Y, 6);
+    }
+
+    [Fact]
+    public void 연동_알림_재검토_곁의_관_고리_끝_닫힌_고리_칸_경계()
+    {
+        // 신6: 자동 분할 끔 · 줄기 곁 0.5 m 에 나란한 관 — 줄기에 닿은 가지 끝은 «안 닿은 끝»이 아님(닿음이 먼저)
+        var a = new RawNet();
+        a.Pipes.Add(P(200, (0, 0), (200, 0)));
+        a.Pipes.Add(P(100, (0, 0), (0, -0.5), (200, -0.5), (200, 0)));
+        a.Pipes.Add(P(100, (40, 0), (40, 50)));
+        a.Sources.Add(new RawSource { At = new P2(0, 0), Head = 50 });
+        a.EnsureUids();
+        var off = new RepairOptions();
+        var (_, la, ta) = NetRepair.Warnings(NetRepair.Join(a, Array.Empty<RawPipe>(), off), off);
+        Assert.Empty(la);
+        Assert.Single(ta);
+
+        // 신7: 고리 관이 제 시작 절점(0,0)을 0.3 m 놓친 끝 — 센다(짧은 가지만 빼는 규칙)
+        var b = new RawNet();
+        b.Pipes.Add(P(200, (-100, 0), (0, 0)));
+        b.Pipes.Add(P(100, (0, 0), (100, 0), (100, 100), (0, 100), (0, 0.3)));
+        b.Sources.Add(new RawSource { At = new P2(-100, 0), Head = 50 });
+        b.EnsureUids();
+        var on = new RepairOptions { SplitStored = true };
+        var (_, lb, _) = NetRepair.Warnings(NetRepair.Join(b, Array.Empty<RawPipe>(), on), on);
+        var eb = Assert.Single(lb);
+        Assert.Equal(0, eb.X, 6); Assert.Equal(0.3, eb.Y, 6);
+
+        // 신8: 닫힌 고리 관(시점 = 종점)은 가장 먼 꼭짓점에서 둘로 — 해석에서 말없이 빠지지 않음
+        var c = new RawNet();
+        c.Pipes.Add(P(200, (-100, 0), (0, 0)));
+        c.Pipes.Add(P(100, (0, 0), (100, 0), (100, 100), (0, 100), (0, 0)));
+        c.Sources.Add(new RawSource { At = new P2(-100, 0), Head = 50 });
+        c.EnsureUids();
+        var jc = NetRepair.Join(c, Array.Empty<RawPipe>(), on);
+        Assert.Equal(3, jc.Pipes.Count);
+        Assert.Contains(jc.Pipes, q => Math.Abs(q.Pts[^1].X - 100) < 1e-9 && Math.Abs(q.Pts[^1].Y - 100) < 1e-9);
+        var bc = NetRepair.Build(jc, new RepairOptions(), null, 1.5);
+        Assert.Equal(3, bc.Net.Pipes.Count);
+        Assert.Empty(bc.Cut);
+        Assert.Equal(400 + 100, bc.Net.Pipes.Sum(q => q.Length), 6);
+
+        // 재검토 보통 1: 자동 분할 끔 · 노선 없음(EPANET 모드)에서도 닫힌 고리는 둘로 — 말없이 빠지지 않음
+        var jOff = NetRepair.Join(c, Array.Empty<RawPipe>(), off);
+        var bOff = NetRepair.Build(jOff, new RepairOptions(), null, 1.5);
+        Assert.Equal(3, bOff.Net.Pipes.Count);
+        Assert.Equal(500, bOff.Net.Pipes.Sum(q => q.Length), 6);
+        // 재검토 보통 2: 고리의 뒤 토막도 «기존 관» — 자동 분할 끔이면 앞 · 뒤 어느 반쪽에 닿은 기존 관도 안 나눔(노선이 있어도)
+        var r = new RawNet();
+        r.Pipes.Add(P(100, (0, 0), (100, 0), (100, 100), (0, 100), (0, 0)));
+        r.Pipes.Add(P(100, (50, 100), (50, 150)));       // 뒤 반쪽 가운데에 닿은 기존 관
+        r.Pipes.Add(P(100, (50, 0), (50, -50)));         // 앞 반쪽 가운데에 닿은 기존 관
+        r.EnsureUids();
+        var jr = NetRepair.Join(r, new[] { Route("R9", (500, 500), (600, 500)) }, off);
+        Assert.Equal(5, jr.Pipes.Count);                  // 고리 2 + 기존 관 2 + 노선 1 — 기존 관끼리는 안 나눔
+        // 재검토 낮음 1: 끝이 다른 관의 끝 곁(1.13 cm — 절점은 따로)이면 «닿음»이 아니라 «안 닿은 끝»
+        var e = new RawNet();
+        e.Pipes.Add(P(200, (-100, 0), (0, 0)));
+        e.Pipes.Add(P(200, (0, 0), (100, 0)));
+        e.Pipes.Add(P(100, (0.008, 0.008), (0.008, 50)));
+        e.Sources.Add(new RawSource { At = new P2(-100, 0), Head = 50 });
+        e.EnsureUids();
+        var (_, le, te) = NetRepair.Warnings(NetRepair.Join(e, Array.Empty<RawPipe>(), on), on);
+        Assert.Empty(te);
+        var ee = Assert.Single(le);
+        Assert.Equal(0.008, ee.X, 6); Assert.Equal(0.008, ee.Y, 6);
+
+        // D2: 세 관이 칸 경계(0.01, 0.01) 한 점에서 엇갈림 — 한 곳
+        var d = new RawNet();
+        d.Pipes.Add(P(100, (-50, 0.01), (50, 0.01)));
+        d.Pipes.Add(P(100, (0.01, -50), (0.01, 50)));
+        d.Pipes.Add(P(100, (-49.99, -49.99), (50.01, 50.01)));
+        d.EnsureUids();
+        var (xd, _, _) = NetRepair.Warnings(NetRepair.Join(d, Array.Empty<RawPipe>(), on), on);
+        Assert.Single(xd);
+    }
+
+    [Fact]
+    public void 십자_접합은_지나가는_선을_교차점에서_끊으면_네_관이_한_절점에_모인다()
+    {
+        // 설계기준 3.1 «십자 접합 — 두 관을 교차점에서 각각 나눠 4 Link 가 공통 Node» = 도면에서 지나가는 선을 교차점에서 끊기(BREAKATPOINT · 교차점 스냅)
+        var n = Stored();
+        n.Pipes.Add(P(100, (150, -30), (150, 0)));         // 끊은 앞 조각
+        n.Pipes.Add(P(100, (150, 0), (150, 30)));          // 끊은 뒤 조각
+        n.EnsureUids();
+        var o = new RepairOptions { SplitStored = true };
+        var joined = NetRepair.Join(n, Array.Empty<RawPipe>(), o);
+        var b = NetRepair.Build(joined, new RepairOptions(), null, 1.5);
+        var hub = b.Net.Nodes.Single(q => Math.Abs(q.X - 150) < 1e-6 && Math.Abs(q.Y) < 1e-6);
+        Assert.Equal(4, b.Net.Pipes.Count(p => p.From == hub.Id || p.To == hub.Id));
+        Assert.Empty(b.Cut);
+        var (cross, loose, _) = NetRepair.Warnings(joined, o);
+        Assert.Empty(cross);
+        Assert.Empty(loose);
+    }
+
+    [Fact]
     public void 종단이_있는_노선은_절점_표고와_길이를_종단에서_받는다()
     {
         var stored = Stored();
@@ -274,5 +415,39 @@ public class NetRepairTests
             Assert.DoesNotContain(b.Net.Validate(), i => i.Fatal && (i.Text.Contains("겹침") || i.Text.Contains("같은 절점")));
         }
         Assert.Equal(4, book.Marks.Count);
+    }
+    [Fact]
+    public void 넷째_검토_이름표_한꺼번에_옮기기_끝이_조금_벌어진_고리()
+    {
+        // 거울 자리 ↔ 제자리가 맞물린 옮김(−200 → 200 · 200 → −200)도 이름표마다 옮기기 전 자리로 짝을 찾아 한 번만 옮긴다
+        var book = new NodeBook();
+        int a = book.At(new P2(-200, 0), 0.01), b = book.At(new P2(200, 0), 0.01), c = book.At(new P2(0, 50), 0.01);
+        int moved = book.MoveMany(new List<(P2, P2)> { (new P2(-200, 0), new P2(200, 0)), (new P2(200, 0), new P2(-200, 0)) }, 0.01);
+        Assert.Equal(2, moved);
+        Assert.Equal(a, book.At(new P2(200, 0), 0.01));
+        Assert.Equal(b, book.At(new P2(-200, 0), 0.01));
+        Assert.Equal(c, book.At(new P2(0, 50), 0.01));
+        // 끝 간격 1.5 cm(오차범위 1 cm ~ 2배)인 큰 고리 — 가운데(0, 0.0075)에 먼저 온 본관 끝이 대표가 되어 고리 양 끝이 한 절점으로 묶임 → 그래도 둘로 나눠 해석에
+        var r = new RawNet();
+        r.Pipes.Add(P(200, (-100, 0.0075), (0, 0.0075)));
+        r.Pipes.Add(P(200, (0, 0), (100, 0), (100, 100), (0, 100), (0, 0.015)));
+        r.Sources.Add(new RawSource { At = new P2(-100, 0.0075), Head = 50 });
+        r.EnsureUids();
+        Assert.Equal(2, NetRepair.RingCut(r.Pipes[1], 0.01));
+        var j = NetRepair.Join(r, Array.Empty<RawPipe>(), new RepairOptions());
+        Assert.Equal(3, j.Pipes.Count);
+        var bl = NetRepair.Build(j, new RepairOptions(), null, 1.5);
+        Assert.Equal(3, bl.Net.Pipes.Count);
+        Assert.InRange(bl.Net.Pipes.Sum(q => q.Length), 499.95, 500.05);      // 끝이 절점 대표 자리로 붙어 cm 만큼 달라짐
+        Assert.DoesNotContain(bl.Notes, n => n.Contains("한 절점인 관"));
+        // 아주 짧은 고리(길이 ≤ 4·오차범위)는 못 나눔 → 알림
+        var s = new RawNet();
+        s.Pipes.Add(P(200, (0, 0), (100, 0)));
+        s.Pipes.Add(P(200, (100, 0), (100.01, 0), (100.01, 0.01), (100, 0)));
+        s.Sources.Add(new RawSource { At = new P2(0, 0), Head = 50 });
+        s.EnsureUids();
+        Assert.Equal(-1, NetRepair.RingCut(s.Pipes[1], 0.01));
+        var bs = NetRepair.Build(NetRepair.Join(s, Array.Empty<RawPipe>(), new RepairOptions()), new RepairOptions(), null, 1.5);
+        Assert.Contains(bs.Notes, n => n.Contains("한 절점인 관 1개"));
     }
 }

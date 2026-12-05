@@ -91,6 +91,17 @@ internal static class EpaDockLink
         long tLoad = sw.ElapsedMilliseconds; sw.Restart();
         EpaMode.Rebuild(doc, s);
         long tBuild = sw.ElapsedMilliseconds; sw.Restart();
+        // ★[JACK 1205 «참고자료 교차처리 설계기준 — 표시·경고만» · «OSNAP 쪽도 확인»] 잇지 않고 알리기만 할 곳 —
+        //   엇갈림(상월 · 하월로 봄) · 스냅이 안 걸린 끝 · 공급 점과 안 이어져 EPANET 에 안 간 관(Build 가 해석에서 뺌 — 전에는 말없이 빠졌다)
+        //   알리기만 하는 일이라 실패해도 보내기는 계속(검토 1205) · 목록은 INP 를 다 쓴 뒤에 바꾼다(아래 Use 뒤 — 중간에 실패하면 옛 것 그대로)
+        List<P2> wCross = new(), wLoose = new(), wTouch = new(), wCut = new();
+        try
+        {
+            (wCross, wLoose, wTouch) = NetRepair.Warnings(s.Raw, s.P.Options);
+            wCut = s.Built!.Cut.Where(i => i >= 0 && i < s.Raw.Pipes.Count && s.Raw.Pipes[i].Pts.Count >= 2).Select(i => NetRepair.PointAt(s.Raw.Pipes[i], 0.5)).ToList();
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 확인할 곳 세기 못 함 — " + ex.Message); }
+        long tWarn = sw.ElapsedMilliseconds; sw.Restart();
         // ★[JACK 1205] 설계 평면선의 OD «EPANET» 에서 사람이 고친 값 → 관 자료(바로 아래에서 저장 · INP 에 들어감)
         int odIn = PipeLog.Headless || _odBase.Count == 0 || !ReferenceEquals(Doc, doc) ? 0 : OdPull(doc, s);
         // 관망을 만들며 붙은 이름(EPANET 의 ID)을 도면에 저장 — 받은 «고친 값»이 같은 이름에 붙게
@@ -170,12 +181,117 @@ internal static class EpaDockLink
         Use(doc, map, File.ReadAllText(path, HydroRunner.InpEncoding()));
         // ★[JACK 1205] 연동 중이면 설계 평면선마다 OD «EPANET» 한 줄(바뀐 줄만) — 사람이 고치면 위 OdPull 이 받는다
         int odOut = Linked && !PipeLog.Headless ? OdWrite(doc, s) : 0;
+        SetWarn(wCross, wLoose, wTouch, wCut, s.P.Options);
+        if (!PipeLog.Headless) DrawMarks(doc);      // 연동 중이면 확인할 곳에 화면 표시(도면에 저장 안 함)
         int fatal = net.Validate().Count(i => i.Fatal);
+        string warn = WarnNote();
         summary = $"절점 {net.Nodes.Count:N0} · 관 {net.Pipes.Count:N0} · 단위 {map.Units}" + (fatal > 0 ? $" · 입력 오류 {fatal}개(EPANET 에서 확인)" : "")
-            + (odIn > 0 ? $" · OD 에서 고친 값 {odIn}칸 받음" : "") + (odOut > 0 ? $" · OD 적음 {odOut}개" : "");
+            + (odIn > 0 ? $" · OD 에서 고친 값 {odIn}칸 받음" : "") + (odOut > 0 ? $" · OD 적음 {odOut}개" : "") + (warn.Length > 0 ? " · 확인: " + warn : "");
         // ★[1204 «단계마다 로그»] 어디가 느린지 실사용 기록으로 보게 걸린 시간을 남긴다
-        PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary} · 걸린 시간: 자료 읽기 {tLoad} ms · 관망 만들기 {tBuild} ms · 저장 {tSave} ms · INP · 짝 표 {sw.ElapsedMilliseconds} ms");
+        PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary} · 걸린 시간: 자료 읽기 {tLoad} ms · 관망 만들기 {tBuild} ms · 알림 세기 {tWarn} ms · 저장 {tSave} ms · INP · 짝 표 {sw.ElapsedMilliseconds} ms");
         return path;
+    }
+
+    // ───────────────────────────────────────────────────────── 확인할 곳(잇지 않고 알리기만)
+    // ★[JACK 1205 «참고자료 Civil3D_EPANET_평면관망_교차처리_설계기준 — 표시·경고만» · «OSNAP 쪽도 확인»]
+    //   설계기준: 평면 교차와 실제 연결을 같게 다루지 않는다 · 확정된 연결만 잇는다 · 미확정 교차가 남으면 해석 전에 알린다.
+    //   우리 규칙: 끝을 관 위에 놓음(스냅) = 확정된 연결 → 나눠 잇는다 · 가운데끼리 엇갈림 = 상월 · 하월(1203) → 안 잇고 노란 마름모 ·
+    //   관 곁(보정범위 1 m 안)인데 안 닿은 막힌 끝 = 스냅이 안 걸린 것 → 안 잇고 빨간 원. 표시는 화면 그림(도면에 저장 안 함 · 연동 중에만).
+    internal static List<P2> WarnCross { get; private set; } = new();
+    internal static List<P2> WarnLoose { get; private set; } = new();
+    /// <summary>다른 관 가운데에 닿았는데 안 나뉜 끝(자동 분할 꺼짐) — 미확정 연결(재검토 1205 · 설계기준 «해석 전에 알림»).</summary>
+    internal static List<P2> WarnTouch { get; private set; } = new();
+    /// <summary>공급 점과 안 이어져 해석(EPANET)에서 빠진 관의 가운데 자리.</summary>
+    internal static List<P2> WarnCut { get; private set; } = new();
+    /// <summary>확인할 곳이 바뀔 때마다 하나씩 — 열린 설명 창이 새로 그릴 때를 안다(같으면 그대로 — [보기 ▶] 차례가 안 풀리게).</summary>
+    internal static int WarnVer { get; private set; }
+    /// <summary>알림을 셀 때의 오차범위 · 보정범위(m) — 안내 글에 그 값을 쓴다(검토 1205: 1 cm · 1 m 고정 글은 바꾸면 틀림).</summary>
+    internal static double WarnTol { get; private set; } = 0.01;
+    internal static double WarnGap { get; private set; } = 1.0;
+    private const int MaxMarks = 500;
+    private static readonly List<Entity> _marks = new();
+    private static Document? _marksDoc;
+
+    private static void SetWarn(List<P2> cross, List<P2> loose, List<P2> touch, List<P2> cut, RepairOptions o)
+    {
+        bool same = cross.SequenceEqual(WarnCross) && loose.SequenceEqual(WarnLoose) && touch.SequenceEqual(WarnTouch) && cut.SequenceEqual(WarnCut) && o.Tol == WarnTol && o.Gap == WarnGap;
+        WarnCross = cross; WarnLoose = loose; WarnTouch = touch; WarnCut = cut; WarnTol = o.Tol; WarnGap = o.Gap;
+        if (!same) WarnVer++;
+    }
+
+    /// <summary>확인할 곳 한 줄 요약(없으면 "").</summary>
+    internal static string WarnNote()
+    {
+        var parts = new List<string>();
+        if (WarnCross.Count > 0) parts.Add($"엇갈림 {WarnCross.Count:N0}곳(안 이음 — 상월 · 하월로 봄)");
+        if (WarnLoose.Count > 0) parts.Add($"안 닿은 끝 {WarnLoose.Count:N0}곳(스냅 확인)");
+        if (WarnTouch.Count > 0) parts.Add($"닿았지만 안 이은 끝 {WarnTouch.Count:N0}곳(자동 분할 꺼짐)");
+        if (WarnCut.Count > 0) parts.Add($"EPANET 에 안 간 관 {WarnCut.Count:N0}개(공급 점과 안 이어짐)");
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>확인할 곳에 화면 표시 — 연동 중 · 그 도면이 앞일 때만. 앞 표시는 지운다. 크기 = 지금 화면 높이에 맞춤.</summary>
+    private static void DrawMarks(Document doc)
+    {
+        ClearMarks();
+        if (!Linked || PipeLog.Headless || !ReferenceEquals(Doc, doc) || !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, doc)) return;
+        if (WarnCross.Count + WarnLoose.Count + WarnTouch.Count == 0) return;
+        try
+        {
+            double view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE"), CultureInfo.InvariantCulture);
+            double r = Math.Max(view, 1) * 0.008;
+            var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
+            _marksDoc = doc;      // 그리기 전에(중간에 실패해도 지울 때 그린 도면을 안다 — 검토 1205)
+            void Add(Entity e) { _marks.Add(e); tm.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectTopmost, 128, new IntegerCollection()); }
+            foreach (var q in WarnCross.Take(MaxMarks))
+            {
+                var d = new Autodesk.AutoCAD.DatabaseServices.Polyline { ColorIndex = 2, Closed = true, ConstantWidth = r * 0.25 };      // 노란 마름모 = 엇갈림
+                d.AddVertexAt(0, new Point2d(q.X, q.Y + r * 1.4), 0, 0, 0);
+                d.AddVertexAt(1, new Point2d(q.X + r * 1.4, q.Y), 0, 0, 0);
+                d.AddVertexAt(2, new Point2d(q.X, q.Y - r * 1.4), 0, 0, 0);
+                d.AddVertexAt(3, new Point2d(q.X - r * 1.4, q.Y), 0, 0, 0);
+                Add(d);
+            }
+            foreach (var q in WarnLoose.Take(MaxMarks)) Add(new Circle(new Point3d(q.X, q.Y, 0), Vector3d.ZAxis, r) { ColorIndex = 1 });      // 빨간 원 = 안 닿은 끝
+            foreach (var q in WarnTouch.Take(MaxMarks)) Add(new Circle(new Point3d(q.X, q.Y, 0), Vector3d.ZAxis, r * 0.7) { ColorIndex = 4 });      // 하늘색 원 = 닿았지만 안 이음(자동 분할 꺼짐)
+            doc.Editor.UpdateScreen();
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 확인할 곳 표시 — " + ex.Message); }
+    }
+
+    /// <summary>확인할 곳 표시를 지운다 — 그린 도면이 앞이면 바로, 아니면 그 도면이 앞에 올 때(강조와 같은 규칙).</summary>
+    internal static void ClearMarks()
+    {
+        if (_marks.Count == 0) return;
+        if (_marksDoc != null && !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, _marksDoc)) { _stale.Add((_marksDoc, _marks.ToList())); _marks.Clear(); _marksDoc = null; return; }
+        var d = _marksDoc;
+        EraseNow(_marks);
+        _marksDoc = null;
+        try { d?.Editor.UpdateScreen(); } catch { }      // 명령 밖([연동 끊기] · 알림이 0 이 됨)에서도 지운 표시가 바로 사라지게(검토 1205)
+    }
+
+    /// <summary>설명 창의 [보기 ▶] — 그 자리를 화면 가운데로(화면 높이 30 m 보다 넓으면 그만큼 확대) · 표시를 새 크기로 다시 그림.</summary>
+    internal static void ShowAt(P2 at)
+    {
+        var doc = Doc;
+        if (doc == null || PipeLog.Headless || !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, doc)) return;
+        try
+        {
+            // 배치 탭이면 옮기지 않음(종이 공간 뷰를 모형 좌표로 옮기면 빈 화면 — 검토 1205)
+            if (Convert.ToInt32(AcadApp.GetSystemVariable("TILEMODE"), CultureInfo.InvariantCulture) != 1) { EpaDock.Status("확인할 곳 보기 — 모형 탭에서"); return; }
+            using (doc.LockDocument())
+            {
+                using var v = doc.Editor.GetCurrentView();
+                var toDcs = (Matrix3d.Rotation(-v.ViewTwist, v.ViewDirection, v.Target) * Matrix3d.Displacement(v.Target - Point3d.Origin) * Matrix3d.PlaneToWorld(v.ViewDirection)).Inverse();
+                var c = new Point3d(at.X, at.Y, 0).TransformBy(toDcs);
+                v.CenterPoint = new Point2d(c.X, c.Y);
+                const double H = 30;
+                if (v.Height > H) { v.Width = v.Width * H / v.Height; v.Height = H; }
+                doc.Editor.SetCurrentView(v);
+                DrawMarks(doc);
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 확인할 곳 보기 — " + ex.Message); }
     }
 
     /// <summary>INP 를 둘 폴더 — 저장된 도면이면 그 옆 «도면이름_수리검토», 아니면 문서\DH관로\수리검토.</summary>
@@ -265,7 +381,8 @@ internal static class EpaDockLink
         Linked = on;
         PipeLog.Line("[EPANET 도킹] 연동 " + (on ? "켬" : "끔"));
         EpaDockBadge.Update();      // ★[JACK 1205] 모형 탭 왼쪽 위 «EPANET 연동 모드 작성 중»
-        if (on && Doc != null && !PipeLog.Headless) { _dirty = true; _dirtyAt = DateTime.UtcNow.AddSeconds(-5); }      // 켜는 순간 한 번 맞춤
+        if (!on && !PipeLog.Headless) ClearMarks();      // 일반 캐드로 — 확인할 곳 표시도 걷는다
+        if (on && Doc != null && !PipeLog.Headless) { _dirty = true; _dirtyAt = DateTime.UtcNow.AddSeconds(-5); }      // 켜는 순간 한 번 맞춤(표시도 그때)
     }
 
     /// <summary>지켜보는 도면에서 생긴 «새 선» 수(시험용).</summary>
@@ -341,6 +458,8 @@ internal static class EpaDockLink
         EpaDockBadge.Update();      // 연동한 도면이 없어짐 → 표시 숨김
         EpaDock.TakeRun();
         ClearHighlight();
+        ClearMarks();
+        WarnCross = new(); WarnLoose = new(); WarnTouch = new(); WarnCut = new(); WarnVer++;
     }
 
     // ───────────────────────────────────────────────────────── 연동 중 OD «EPANET»
@@ -558,6 +677,17 @@ internal static class EpaDockLink
         return Dist(new P2(a.X + vx * t, a.Y + vy * t), q);
     }
 
+    /// <summary>점이 선 위(평면 거리 tol 안 · 호는 참 호로)인가.</summary>
+    private static bool OnLine(Curve c, P2 q, double tol)
+    {
+        try
+        {
+            var on = c.GetClosestPointTo(new Point3d(q.X, q.Y, c.StartPoint.Z), Vector3d.ZAxis, false);
+            return Dist(new P2(on.X, on.Y), q) <= tol;
+        }
+        catch { return false; }
+    }
+
     private static double PathDist(List<double[]> pts, P2 q)
     {
         double best = double.MaxValue;
@@ -567,13 +697,9 @@ internal static class EpaDockLink
 
     private static List<P2> CurvePts(Curve c, Transaction tr)
     {
-        var res = new List<P2>();
-        switch (c)
-        {
-            case Autodesk.AutoCAD.DatabaseServices.Polyline pl: for (int k = 0; k < pl.NumberOfVertices; k++) { var q = pl.GetPoint2dAt(k); res.Add(new P2(q.X, q.Y)); } break;
-            case Line ln: res.Add(new P2(ln.StartPoint.X, ln.StartPoint.Y)); res.Add(new P2(ln.EndPoint.X, ln.EndPoint.Y)); break;
-            default: res.Add(new P2(c.StartPoint.X, c.StartPoint.Y)); res.Add(new P2(c.EndPoint.X, c.EndPoint.Y)); break;
-        }
+        // 관망이 도면 선을 읽는 것과 같은 규칙(호를 잘게 — ★1205 OSNAP) · 그 밖의 곡선은 양 끝
+        var res = c is Autodesk.AutoCAD.DatabaseServices.Polyline or Line or Polyline2d or Polyline3d ? HydroOps.EntityPts(tr, c) : new List<P2>();
+        if (res.Count < 2) res = new() { new P2(c.StartPoint.X, c.StartPoint.Y), new P2(c.EndPoint.X, c.EndPoint.Y) };
         return res;
     }
 
@@ -630,18 +756,23 @@ internal static class EpaDockLink
                 if (Ent(l.Handle) is not Autodesk.AutoCAD.DatabaseServices.Polyline pl || !back.Pipes.TryGetValue(l.Id, out var bp)
                     || !back.Coords.TryGetValue(bp.N1, out var a) || !back.Coords.TryGetValue(bp.N2, out var b)) { notes.Add($"관 {l.Id} 꺾인 점 — 폴리선이 아니라 안 받음"); continue; }
                 var pts = new List<P2> { a }; pts.AddRange(inner); pts.Add(b);
-                var s0 = pl.GetPoint2dAt(0);
-                if (Dist(new P2(s0.X, s0.Y), Pt(l.Pts[0])) > Dist(new P2(s0.X, s0.Y), Pt(l.Pts[^1]))) pts.Reverse();
+                // ★[검토 1205 높음 · 재검토 신4] 꼭짓점은 폴리선 좌표계(OCS)로 바꿔 쓴다 — 거울 복사한 폴리선(법선 −Z)도 제자리에서
+                if (pts.Any(q => CivilUtil.ToOcs(pl, q) == null)) { notes.Add($"관 {l.Id} 꺾인 점 — 세워진 폴리선이라 안 받음 · 캐드에서"); continue; }
+                var s0w = pl.GetPoint3dAt(0);
+                var s0 = new P2(s0w.X, s0w.Y);
+                if (Dist(s0, Pt(l.Pts[0])) > Dist(s0, Pt(l.Pts[^1]))) pts.Reverse();
                 pl.UpgradeOpen();
                 while (pl.NumberOfVertices > pts.Count) pl.RemoveVertexAt(pl.NumberOfVertices - 1);
                 for (int k = 0; k < pts.Count; k++)
                 {
-                    if (k < pl.NumberOfVertices) { pl.SetPointAt(k, new Point2d(pts[k].X, pts[k].Y)); pl.SetBulgeAt(k, 0); }
-                    else pl.AddVertexAt(k, new Point2d(pts[k].X, pts[k].Y), 0, 0, 0);
+                    var v = CivilUtil.ToOcs(pl, pts[k])!.Value;
+                    if (k < pl.NumberOfVertices) { pl.SetPointAt(k, v); pl.SetBulgeAt(k, 0); }
+                    else pl.AddVertexAt(k, v, 0, 0, 0);
                 }
                 Mark(l.Handle); n++;
             }
             // ② 옮긴 절점: 그 자리의 선 꼭짓점을 새 자리로 · 선 가운데의 분기 자리(닿은 관에서 나뉜 곳)면 꼭짓점을 넣어 옮김
+            //   꼭짓점은 세계 좌표로 견주고 폴리선 좌표계로 쓴다(거울 복사한 폴리선도 — 재검토 1205 신4)
             if (moves.Count > 0)
                 foreach (string h in _srcHandles.ToList())
                 {
@@ -651,25 +782,43 @@ internal static class EpaDockLink
                     {
                         foreach (var (from, to) in moves)
                         {
+                            if (CivilUtil.ToOcs(pl, to) is not Point2d tv) continue;      // 세워진 폴리선
                             bool hit = false;
-                            for (int k = 0; k < pl.NumberOfVertices; k++)
+                            int nv = pl.NumberOfVertices;
+                            for (int k = 0; k < nv; k++)
                             {
-                                var q = pl.GetPoint2dAt(k);
+                                var q = pl.GetPoint3dAt(k);
                                 if (Dist(new P2(q.X, q.Y), from) > tol) continue;
                                 if (!pl.IsWriteEnabled) pl.UpgradeOpen();
-                                pl.SetPointAt(k, new Point2d(to.X, to.Y)); hit = true;
+                                // 앞 · 뒤 토막 길이에 견줘 멀리 옮기면 그 토막의 호를 펴서 곧게(가운데 넣기와 같은 규칙 — 재검토 1205 낮음 3)
+                                foreach (int sg in new[] { k - 1, k })
+                                {
+                                    if (sg < 0 && !pl.Closed || sg >= nv - 1 && !pl.Closed) continue;
+                                    int s0 = (sg + nv) % nv;
+                                    var b0 = pl.GetPoint3dAt(s0); var b1 = pl.GetPoint3dAt((s0 + 1) % nv);
+                                    if (Dist(from, to) > 0.1 * Dist(new P2(b0.X, b0.Y), new P2(b1.X, b1.Y))) pl.SetBulgeAt(s0, 0);
+                                }
+                                pl.SetPointAt(k, tv); hit = true;
                             }
                             if (hit) { changed = true; continue; }
-                            for (int k = 0; k + 1 < pl.NumberOfVertices; k++)
-                            {
-                                var a = pl.GetPoint2dAt(k); var b = pl.GetPoint2dAt(k + 1);
-                                if (SegDist(new P2(a.X, a.Y), new P2(b.X, b.Y), from) > tol) continue;
-                                if (!pl.IsWriteEnabled) pl.UpgradeOpen();
-                                pl.SetBulgeAt(k, 0);
-                                pl.AddVertexAt(k + 1, new Point2d(to.X, to.Y), 0, 0, 0);
-                                changed = true;
-                                break;
-                            }
+                            // 선 가운데(꼭짓점 아님)의 분기 자리 — 참 선 위에서 찾는다(★검토 1205: 호 토막은 현에서 벌어져 못 찾았다).
+                            // 그 토막에 꼭짓점을 넣고(호면 볼록을 그 자리의 각으로 둘로 나눔 — 호의 매개변수는 각에 비례) 새 자리로 옮긴다
+                            if (!OnLine(pl, from, tol)) continue;
+                            var on = pl.GetClosestPointTo(new Point3d(from.X, from.Y, pl.StartPoint.Z), Vector3d.ZAxis, false);
+                            double prm = pl.GetParameterAtPoint(on);
+                            int seg = (int)Math.Floor(prm);
+                            double t = prm - seg;
+                            if (seg < 0 || seg >= pl.NumberOfVertices || t <= 1e-9 || t >= 1 - 1e-9) continue;
+                            if (CivilUtil.ToOcs(pl, new P2(on.X, on.Y)) is not Point2d ov) continue;
+                            double th = 4 * Math.Atan(pl.GetBulgeAt(seg));
+                            // 토막 길이에 견줘 멀리 옮기면 호를 펴서 곧게(볼록을 그대로 두면 큰 고리가 생김 — 재검토 1205 낮음 8)
+                            var a0 = pl.GetPoint3dAt(seg); var a1 = pl.GetPoint3dAt((seg + 1) % pl.NumberOfVertices);
+                            if (Dist(new P2(on.X, on.Y), to) > 0.1 * Dist(new P2(a0.X, a0.Y), new P2(a1.X, a1.Y))) th = 0;
+                            if (!pl.IsWriteEnabled) pl.UpgradeOpen();
+                            pl.AddVertexAt(seg + 1, ov, Math.Tan(th * (1 - t) / 4), 0, 0);
+                            pl.SetBulgeAt(seg, Math.Tan(th * t / 4));
+                            pl.SetPointAt(seg + 1, tv);
+                            changed = true;
                         }
                     }
                     else if (e1 is Line ln)
@@ -691,14 +840,19 @@ internal static class EpaDockLink
                 var pieces = Cur.Links.Where(l => l.Handle == g.Key).ToList();
                 if (g.Count() >= pieces.Count) { cv.UpgradeOpen(); cv.Erase(); n++; continue; }
                 var prms = new List<double>();
+                bool atStart = false;
                 foreach (var l in g)
                     foreach (var q in new[] { Pt(l.Pts[0]), Pt(l.Pts[^1]) })
                     {
                         var on = cv.GetClosestPointTo(new Point3d(q.X, q.Y, cv.StartPoint.Z), false);
                         double prm = cv.GetParameterAtPoint(on);
-                        if (prm > cv.StartParam + 1e-9 && prm < cv.EndParam - 1e-9 && !prms.Any(x => Math.Abs(x - prm) < 1e-9)) prms.Add(prm);
+                        if (prm > cv.StartParam + 1e-9 && prm < cv.EndParam - 1e-9) { if (!prms.Any(x => Math.Abs(x - prm) < 1e-9)) prms.Add(prm); }
+                        else atStart = true;
                     }
                 prms.Sort();
+                // 닫힌 선은 지운 토막이 시점에 닿을 때만 시작 매개변수도 넣어 자른다 — 그때 하나로만 자르면 고리 전체가 한 조각으로 돌아와 반쪽만 지울 수 없다(재검토 1205 Q1) ·
+                // 시점에 안 닿으면 넣지 않는다(남는 쪽이 시점에서 괜히 둘로 쪼개지지 않게 — 4차 검토 낮음)
+                if (cv.Closed && atStart && prms.Count > 0) prms.Insert(0, cv.StartParam);
                 var parts = prms.Count > 0 ? cv.GetSplitCurves(new DoubleCollection(prms.ToArray())) : new DBObjectCollection();
                 var raw = p.Pipes.FirstOrDefault(r => r.Source == "DWG:" + g.Key);
                 var gone = g.Select(l => l.Id).ToHashSet();
@@ -955,6 +1109,8 @@ internal static class EpaDockLink
     private static Document? _hlDoc;
     /// <summary>다른 도면에 그려 둔 채 남은 강조 — 그 도면이 앞에 올 때 지운다(화면 그림은 그 도면의 것으로 지워야 함 — 재검토 1204).</summary>
     private static readonly List<(Document D, List<Entity> E)> _stale = new();
+    /// <summary>닫힌 도면에 그렸던 화면 그림 — 지우지도 버리지도 않고 붙들어 둔다(위 DocumentToBeDestroyed).</summary>
+    private static readonly List<Entity> _orphans = new();
 
     private static void EraseNow(List<Entity> list)
     {
@@ -1028,7 +1184,10 @@ internal static class EpaDockLink
         AcadApp.DocumentManager.DocumentToBeDestroyed += (_, e) =>
         {
             _watched.Remove(e.Document);
-            if (ReferenceEquals(e.Document, _hlDoc)) { _hl.Clear(); _hlDoc = null; }
+            // 닫히는 도면의 화면 그림은 건드리지 않는다(지우기 · 버리기 모두) — 놓아 두면 GC 가 다른 스레드에서 지우므로 붙들어 둔다(검토 1205 · 수가 적음)
+            if (ReferenceEquals(e.Document, _hlDoc)) { _orphans.AddRange(_hl); _hl.Clear(); _hlDoc = null; }
+            if (ReferenceEquals(e.Document, _marksDoc)) { _orphans.AddRange(_marks); _marks.Clear(); _marksDoc = null; }
+            foreach (var x in _stale.Where(x => ReferenceEquals(x.D, e.Document))) _orphans.AddRange(x.E);
             _stale.RemoveAll(x => ReferenceEquals(x.D, e.Document));
             if (ReferenceEquals(e.Document, Doc)) { EpaDock.Close(); Forget(); }
         };

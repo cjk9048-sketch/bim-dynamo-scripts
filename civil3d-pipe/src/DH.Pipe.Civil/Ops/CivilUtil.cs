@@ -152,11 +152,18 @@ internal static class CivilUtil
     /// ※ LW 폴리선의 2D 점은 그 폴리선의 좌표계(OCS)라 법선이 −Z 인 폴리선(거울 복사 · 변환본)은 거울 자리가 된다 →
     ///   세계 좌표로 읽는다(GetPoint3dAt · GetPointAtParameter) — 1127 검토 보통.
     /// </summary>
-    internal static List<P2> PolyPoints(Transaction tr, ObjectId id, out bool closed)
+    internal static List<P2> PolyPoints(Transaction tr, ObjectId id, out bool closed) => PolyPoints(tr, tr.GetObject(id, OpenMode.ForRead), out closed);
+
+    /// <param name="sag">
+    /// 0 보다 크면 호를 나눈 꺾은선이 참 호에서 이만큼(m)보다 더 떨어지지 않게 잘게 나눈다(2° 보다 촘촘할 때만).
+    /// ★[JACK 1205 «OSNAP 쪽도 확인»] 관망은 끝이 관에서 오차범위(1 cm) 안이어야 분기인데, 근처점 스냅은 «참 호» 위에 점을 놓는다 —
+    /// 2° 마다 나누면 반지름 100 m 호에서 꺾은선과 호가 1.5 cm 벌어져 호 위에 스냅한 끝이 안 이어졌다.
+    /// </param>
+    internal static List<P2> PolyPoints(Transaction tr, DBObject obj, out bool closed, double sag = 0)
     {
         var pts = new List<P2>();
         closed = false;
-        switch (tr.GetObject(id, OpenMode.ForRead))
+        switch (obj)
         {
             case Polyline lw:
                 closed = lw.Closed;
@@ -172,6 +179,18 @@ internal static class CivilUtil
                     if (Math.Abs(bulge) < 1e-9) continue;
                     double sweep = 4 * Math.Atan(Math.Abs(bulge));
                     int parts = Math.Max(2, (int)Math.Ceiling(sweep / (2 * Math.PI / 180)));
+                    if (sag > 0)
+                    {
+                        // 반지름 = 현 / (2 sin(중심각/2)) · 한 토막의 중심각 θ 에서 처짐 = R(1 − cos(θ/2)) ≤ sag
+                        var q1 = lw.GetPoint3dAt((i + 1) % n);
+                        double chord = Math.Sqrt((q1.X - p.X) * (q1.X - p.X) + (q1.Y - p.Y) * (q1.Y - p.Y));
+                        double r = chord / (2 * Math.Sin(sweep / 2));
+                        if (r > sag)
+                        {
+                            double step = 2 * Math.Acos(1 - sag / r);
+                            if (step > 1e-6) parts = Math.Clamp((int)Math.Ceiling(sweep / step), parts, 2000);
+                        }
+                    }
                     for (int k = 1; k < parts; k++)
                     {
                         try
@@ -190,20 +209,56 @@ internal static class CivilUtil
                         pts.Add(new P2(v.Position.X, v.Position.Y));
                 break;
             case Polyline2d p2:
+            {
                 closed = p2.Closed;
+                var vs = new List<(P2 P, double B)>();
                 foreach (ObjectId vid in p2)
                     if (tr.GetObject(vid, OpenMode.ForRead) is Vertex2d v && v.VertexType != Vertex2dType.SplineControlVertex)
                     {
                         var w = p2.VertexPosition(v);       // 세계 좌표
-                        pts.Add(new P2(w.X, w.Y));
+                        vs.Add((new P2(w.X, w.Y), v.Bulge));
                     }
+                // 호(볼록): 관망 읽기(sag > 0)에서만 · 단순 폴리선만(맞춤 곡선은 꼭짓점이 이미 잘게 들어 있음) — 매개변수 i = i 번째 꼭짓점 (★검토 1205 낮음)
+                bool arcs = sag > 0 && p2.PolyType == Poly2dType.SimplePoly;
+                for (int i = 0; i < vs.Count; i++)
+                {
+                    pts.Add(vs[i].P);
+                    if (!arcs || Math.Abs(vs[i].B) < 1e-9 || (i == vs.Count - 1 && !closed)) continue;
+                    var a = vs[i].P; var b = vs[(i + 1) % vs.Count].P;
+                    double sweep = 4 * Math.Atan(Math.Abs(vs[i].B));
+                    double chord = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Y - a.Y) * (b.Y - a.Y));
+                    double r = chord / (2 * Math.Sin(sweep / 2));
+                    int parts = Math.Max(2, (int)Math.Ceiling(sweep / (2 * Math.PI / 180)));
+                    if (r > sag) { double step = 2 * Math.Acos(1 - sag / r); if (step > 1e-6) parts = Math.Clamp((int)Math.Ceiling(sweep / step), parts, 2000); }
+                    for (int k = 1; k < parts; k++)
+                    {
+                        try { var q = p2.GetPointAtParameter(i + (double)k / parts); pts.Add(new P2(q.X, q.Y)); }
+                        catch { }
+                    }
+                }
                 break;
+            }
             case Line ln:
                 pts.Add(new P2(ln.StartPoint.X, ln.StartPoint.Y));
                 pts.Add(new P2(ln.EndPoint.X, ln.EndPoint.Y));
                 break;
         }
         return pts;
+    }
+
+    /// <summary>
+    /// 세계 좌표의 평면 점 → 그 폴리선의 좌표계(OCS) 2D 점(폴리선 평면 위로 Z 방향으로 내린 자리). SetPointAt · AddVertexAt 에 쓴다.
+    /// ★[검토 1205 신4] 거울 복사한 폴리선(법선 −Z)도 갈음하지 않고 제자리에서 고친다(갈음하면 핸들 · 확장 자료 · OD 를 잃음).
+    /// 폴리선이 서 있으면(법선이 Z 와 직각) null.
+    /// </summary>
+    internal static Point2d? ToOcs(Polyline pl, P2 w)
+    {
+        var n = pl.Normal;
+        if (n.IsEqualTo(Vector3d.ZAxis)) return new Point2d(w.X, w.Y);
+        if (Math.Abs(n.Z) < 0.01) return null;      // 거의 서 있으면(89.4° 넘게 기욺) Z 방향 내림이 아주 멀리 감 — 표고 1 m 차이가 100 m 넘게 번짐(재검토 · 4차 검토 1205)
+        var plane = new Plane(new Point3d(0, 0, pl.Elevation).TransformBy(Matrix3d.PlaneToWorld(n)), n);
+        var o = new Point3d(w.X, w.Y, 0).Project(plane, Vector3d.ZAxis).TransformBy(Matrix3d.WorldToPlane(n));
+        return new Point2d(o.X, o.Y);
     }
 
     /// <summary>

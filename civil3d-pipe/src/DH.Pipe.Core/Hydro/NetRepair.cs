@@ -116,6 +116,30 @@ public sealed class NodeBook
         _cells = null;
     }
 
+    /// <summary>
+    /// 여러 자리를 한꺼번에 옮긴다 — 이름표마다 옮기기 전 자리로 짝을 찾는다(앞의 옮김이 뒤의 옮김에 걸려 두 번 옮겨지지 않게 — 거울 자리 ↔ 제자리가 서로 맞물릴 때).
+    /// ★[4차 검토 1205 보통] 0.66 거울 복사 선을 제자리로 옮길 때 그 끝의 절점 이름(넣은 수요 · 표고)이 따라가게.
+    /// </summary>
+    public int MoveMany(IReadOnlyList<(P2 From, P2 To)> moves, double tol)
+    {
+        if (moves.Count == 0) return 0;
+        double r = Math.Max(tol, 0.02);
+        var plan = new List<(Mark M, P2 To)>();
+        foreach (var m in Marks)
+        {
+            double bd = r; P2? to = null;
+            foreach (var (f, t) in moves)
+            {
+                double d = Math.Sqrt((m.X - f.X) * (m.X - f.X) + (m.Y - f.Y) * (m.Y - f.Y));
+                if (d <= bd) { bd = d; to = t; }
+            }
+            if (to is P2 tp) plan.Add((m, tp));
+        }
+        foreach (var (m, to) in plan) { m.X = to.X; m.Y = to.Y; }
+        if (plan.Count > 0) _cells = null;
+        return plan.Count;
+    }
+
     /// <summary>모든 이름표를 한꺼번에 옮긴다(관망 전체를 옮길 때 — 이름이 따라간다).</summary>
     public void ShiftAll(double dx, double dy)
     {
@@ -406,6 +430,80 @@ public static class NetRepair
         return res;
     }
 
+    /// <summary>
+    /// ★[JACK 1205 «참고자료 Civil3D_EPANET_평면관망_교차처리_설계기준 — 표시·경고만» · «OSNAP 쪽도 확인»] 잇지 않고 <b>알리기만</b> 할 곳(관망은 안 바꿈).
+    /// 도킹 EPANET 연동이 보낼 때마다 센다(Join 으로 분기를 나눈 뒤의 관망에서).
+    ///   Cross = 가운데끼리 엇갈림(절점 없음) — 상월 · 하월로 보고 잇지 않는다(1203 «엇갈림은 빼»). 진짜 십자 접합이면 지나가는 선을 교차점에서 끊는다.
+    ///   Loose = 막힌 끝(관 하나만 닿은 끝)이 이어지지 않은 다른 관에서 보정범위 안 — 객체 스냅이 안 걸린 것 같음(분기는 오차범위 안에 놓인 끝만).
+    ///   Touch = 막힌 끝이 다른 관 가운데에 오차범위 안으로 닿았는데 안 나뉨(자동 분할 꺼짐) — 스냅은 걸린 것 · 미확정 연결이라 수만 알림(검토 1205).
+    /// 설계기준 7절: 평면 교차와 실제 연결을 같게 다루지 않는다 · 확정된 연결(끝을 관 위에 놓음)만 잇는다.
+    /// </summary>
+    public static (List<P2> Cross, List<P2> Loose, List<P2> Touch) Warnings(RawNet net, RepairOptions o)
+    {
+        var cross = new List<P2>(); var loose = new List<P2>(); var touch = new List<P2>();
+        var pipes = net.Pipes;
+        if (pipes.Count == 0) return (cross, loose, touch);
+        var grid = new Grid(pipes, CellSize(net));
+        var (ends, nodes) = Nodes(net, o.Tol);
+        var degree = new int[nodes.Count];
+        foreach (var (a, b) in ends) if (a >= 0) { degree[a]++; degree[b]++; }
+        for (int i = 0; i < pipes.Count; i++)
+        {
+            var p = pipes[i];
+            if (p.Pts.Count < 2 || p.Length <= o.Tol || ends[i].A < 0) continue;
+            for (int side = 0; side < 2; side++)
+            {
+                int node = side == 0 ? ends[i].A : ends[i].B, other = side == 0 ? ends[i].B : ends[i].A;
+                if (degree[node] != 1) continue;
+                P2 e = side == 0 ? p.Pts[0] : p.Pts[^1];
+                bool touched = false, near = false;
+                foreach (int j in grid.Near(e, o.Gap))
+                {
+                    if (j == i || pipes[j].Pts.Count < 2 || ends[j].A < 0) continue;
+                    var pr = Project(pipes[j], e);
+                    // 어느 관이든 오차범위 안이면 «닿음»이 먼저(곁의 다른 관 때문에 «안 닿은 끝»이 되지 않게 — 검토 1205 신6)
+                    //   단 닿은 자리가 그 관의 끝 곁이면 «닿음»이 아니라 끝끼리 벌어진 것(절점이 따로) — 안 닿은 끝으로(재검토 1205 낮음 1)
+                    if (pr.D <= o.Tol)
+                    {
+                        if (RawPipe.Dist(pr.Q, pipes[j].Pts[0]) <= o.Tol || RawPipe.Dist(pr.Q, pipes[j].Pts[^1]) <= o.Tol) { near = true; continue; }
+                        touched = true; break;
+                    }
+                    if (near || pr.D > o.Gap) continue;
+                    // 짧은 가지(길이 ≤ 보정범위 2배)의 끝이 제 이음 곁의 관 곁인 것만 뺀다 — 긴 관(우회관 · 고리)이 제 시작 쪽을 놓친 끝은 센다(검토 1205 신7)
+                    if (p.Length <= 2 * o.Gap && (ends[j].A == other || ends[j].B == other) && RawPipe.Dist(pr.Q, nodes[other]) <= o.Gap) continue;
+                    near = true;
+                }
+                if (touched) touch.Add(e);
+                else if (near) loose.Add(e);
+            }
+        }
+        var box = pipes.Select(q => q.Pts.Count >= 2 ? Box(q) : default).ToArray();
+        var seen = new Dictionary<(long, long), List<P2>>();
+        double cell = Math.Max(o.Tol, 1e-6);
+        for (int i = 0; i < pipes.Count; i++)
+        {
+            if (pipes[i].Pts.Count < 2) continue;
+            foreach (int j in grid.Near(pipes[i], 0))
+            {
+                if (j <= i || pipes[j].Pts.Count < 2) continue;
+                if (box[j].X0 > box[i].X1 + o.Tol || box[j].X1 < box[i].X0 - o.Tol || box[j].Y0 > box[i].Y1 + o.Tol || box[j].Y1 < box[i].Y0 - o.Tol) continue;
+                foreach (var x in Crossings(pipes[i], pipes[j], o.Tol))
+                {
+                    // 세 관이 한 점에서 엇갈려도 한 곳 — 칸 경계 양쪽에 떨어진 같은 점도(이웃 칸까지 봄 · 검토 1205)
+                    long cx = (long)Math.Floor(x.X / cell), cy = (long)Math.Floor(x.Y / cell);
+                    bool dup = false;
+                    for (long dx = -1; dx <= 1 && !dup; dx++)
+                        for (long dy = -1; dy <= 1 && !dup; dy++)
+                            if (seen.TryGetValue((cx + dx, cy + dy), out var l)) dup = l.Any(q => RawPipe.Dist(q, x) <= o.Tol);
+                    if (dup) continue;
+                    (seen.TryGetValue((cx, cy), out var c) ? c : seen[(cx, cy)] = new()).Add(x);
+                    cross.Add(x);
+                }
+            }
+        }
+        return (cross, loose, touch);
+    }
+
     private static P2 Mid(RawPipe p)
     {
         double half = p.Length / 2, acc = 0;
@@ -578,6 +676,29 @@ public static class NetRepair
     };
 
     /// <summary>
+    /// 닫힌 고리 관(양 끝이 2·오차범위 안 — 절점 묶기가 한 절점으로 볼 수 있는 거리)을 나눌 꼭짓점 = 시점에서 가장 먼 꼭짓점. 못 나누면 −1(아주 짧은 고리 · 모든 점이 시점 곁).
+    /// ★[4차 검토 1205 낮음] 전에는 «양 끝 오차범위 안»만 나눠, 끝 간격이 오차범위 ~ 2배인 큰 고리 본관이 한 절점으로 묶여 해석에서 빠질 수 있었다.
+    /// </summary>
+    public static int RingCut(RawPipe p, double tol)
+    {
+        if (p.Pts.Count < 3 || RawPipe.Dist(p.Pts[0], p.Pts[^1]) > 2 * tol || p.Length <= 4 * tol) return -1;
+        int far = 1;
+        for (int k = 2; k < p.Pts.Count - 1; k++) if (RawPipe.Dist(p.Pts[0], p.Pts[k]) > RawPipe.Dist(p.Pts[0], p.Pts[far])) far = k;
+        return RawPipe.Dist(p.Pts[0], p.Pts[far]) > tol ? far : -1;
+    }
+
+    /// <summary>닫힌 고리 관(from 번부터 지금 끝까지)을 <see cref="RingCut"/> 의 꼭짓점에서 둘로 — 뒤 토막은 목록 끝에(번호 = 원래 번호 + «_r»).</summary>
+    private static void SplitRings(RawNet net, int from, RepairOptions o)
+    {
+        for (int i = from, n = net.Pipes.Count; i < n; i++)
+        {
+            var p = net.Pipes[i];
+            int far = RingCut(p, o.Tol);
+            if (far > 0) Split(net, i, p.Pts[far], o.Tol, p.Uid.Length > 0 ? p.Uid + "_r" : null);
+        }
+    }
+
+    /// <summary>
     /// ★[EPANET 모드 계획 4-4] 저장된 기존 관망 + 지금의 신설 노선을 이어 해석용 관망을 만든다 — <b>원본은 건드리지 않는다</b>(사본을 돌려준다).
     /// 자동 보정(Fix)은 기존 관을 영구히 고치지만, 노선은 언제든 옮겨질 수 있으므로 노선과의 잇기는 켤 때마다 새로 센다.
     ///   ① 노선의 끝이 다른 관(기존 관 · 다른 노선) 곁(보정범위 안)이면 그 관 위의 점(끝점 곁이면 그 끝점)으로 붙인다 — 기존 관의 끝은 옮기지 않는다.
@@ -588,8 +709,12 @@ public static class NetRepair
     {
         var net = new RawNet { NextUid = stored.NextUid };
         foreach (var q in stored.Pipes) net.Pipes.Add(Copy(q));
+        // ⓪ 닫힌 고리 관(시점 = 종점 — 닫힌 폴리선)은 시점에서 가장 먼 꼭짓점에서 둘로 — 양 끝이 한 절점인 관은 해석에서 말없이 빠졌다(★검토 1205 신8)
+        //   자동 분할 · 노선과 상관없이 늘 · 기존 관의 뒤 토막은 기존 관 쪽(first 앞)에 남게 노선을 붙이기 전에(재검토 1205 보통 1 · 2)
+        SplitRings(net, 0, o);
         int first = net.Pipes.Count;
         foreach (var q in routes) net.Pipes.Add(Copy(q));
+        SplitRings(net, first, o);
         net.Meters.AddRange(stored.Meters); net.Roads.AddRange(stored.Roads); net.Sources.AddRange(stored.Sources);
         if (net.Pipes.Count == first && !o.SplitStored) return net;
         var grid = new Grid(net.Pipes, CellSize(net));
@@ -897,10 +1022,11 @@ public static class NetRepair
         }
         if (elevAt == null && noElev > 0) b.Notes.Add(noElev == nodes.Count ? "지반고 없음 → 절점 표고를 0 으로(압력 = 수두)" : $"지반고 없음 → 종단이 없는 절점 {noElev}곳의 표고 0");
         else if (noElev > 0) b.Notes.Add($"지반고를 못 읽은 절점 {noElev}곳 → 표고 0");
-        int noDia = 0;
+        int noDia = 0, selfLoop = 0;
         for (int i = 0; i < raw.Pipes.Count; i++)
         {
             var p = raw.Pipes[i];
+            if (ends[i].A >= 0 && ends[i].A == ends[i].B && p.Length > o.Tol) selfLoop++;
             if (ends[i].A < 0 || ends[i].A == ends[i].B || p.Length <= o.Tol) continue;
             if (p.DiaMm < 1 && p.Kind != "Pump") noDia++;
             b.Net.Pipes.Add(new HydroPipe
@@ -911,6 +1037,7 @@ public static class NetRepair
             b.PipeOf.Add(i);
         }
         if (noDia > 0) b.Notes.Add($"관경 없는 관 {noDia}개 → 해석 불가(관경을 넣을 것)");
+        if (selfLoop > 0) b.Notes.Add($"시점과 종점이 한 절점인 관 {selfLoop:N0}개는 빼고 해석(저절로 못 나눈 닫힌 선 — 아주 짧거나 끝이 거의 붙은 고리 · 한 점에서 끊을 것)");      // 재검토 1205 보통 1 — 전에는 말없이 빠졌다
         // 수요
         b.Links = LinkMeters(raw, o);
         var linked = new HashSet<int>();

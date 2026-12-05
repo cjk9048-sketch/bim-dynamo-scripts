@@ -148,7 +148,7 @@ internal static class EpaUndo
             var dm = AcadApp.DocumentManager;
             foreach (Document d in dm) Watch(d);
             dm.DocumentCreated += (_, e) => Watch(e.Document);
-            dm.DocumentToBeDestroyed += (_, e) => { try { var k = e.Document.Database.UnmanagedObject; _books.Remove(k); _cmd.Remove(k); } catch { } };
+            dm.DocumentToBeDestroyed += (_, e) => { try { var k = e.Document.Database.UnmanagedObject; _books.Remove(k); _cmd.Remove(k); DesignLink.Forget(k); } catch { } };
             AcadApp.PreTranslateMessage += OnMessage;
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 되돌리기 걸기 — " + ex.Message); }

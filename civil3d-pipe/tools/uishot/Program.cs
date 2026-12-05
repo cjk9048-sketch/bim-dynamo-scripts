@@ -378,7 +378,7 @@ internal static class Program
         Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;
         var t = asm.GetType("DH.Pipe.Civil.EpaDockBadge")!;
-        foreach (var (method, name) in new[] { ("BuildBadge", "dock_badge.png"), ("BuildExplain", "dock_explain.png") })
+        foreach (var (method, name) in new[] { ("BuildBadge", "dock_badge.png"), ("BuildExplain", "dock_explain.png"), ("BuildBadgeSample", "dock_badge_warn.png"), ("BuildExplainSample", "dock_explain_warn.png") })
         {
             var w = (Window)t.GetMethod(method, flags)!.Invoke(null, null)!;
             w.ShowActivated = false; w.Left = -6000; w.Top = -6000; w.WindowStartupLocation = WindowStartupLocation.Manual;

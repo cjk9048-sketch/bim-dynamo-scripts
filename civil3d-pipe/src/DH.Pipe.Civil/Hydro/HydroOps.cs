@@ -223,8 +223,26 @@ internal static class HydroOps
 
     internal const string SigKey = "SRC:sig";
 
-    /// <summary>도면 객체의 꼭짓점(평면) — 선 · 폴리선.</summary>
+    /// <summary>호를 꺾은선으로 나눌 때 참 호에서 벌어져도 되는 거리(m) — 관망의 오차범위(처음 값 1 cm)보다 넉넉히 작게.</summary>
+    internal const double ArcSag = 0.002;
+
+    /// <summary>
+    /// 도면 객체의 꼭짓점(평면 · 세계 좌표) — 선 · 폴리선. 닫힌 폴리선은 첫 점을 끝에 한 번 더.
+    /// ★[JACK 1205 «OSNAP 쪽도 확인»] 전에는 폴리선의 꼭짓점만 읽어 호가 현(곧은 선)이 됐다 — 호 위에 근처점 스냅으로 놓은 끝이
+    ///   관에서 벌어져 분기가 안 되고 길이도 짧았다 → 호는 잘게 나눈다(ArcSag) · 거울 복사한 폴리선(법선 −Z)도 제자리로(CivilUtil.PolyPoints).
+    /// </summary>
     internal static List<P2> EntityPts(Transaction tr, Entity ent)
+    {
+        var pts = CivilUtil.PolyPoints(tr, ent, out bool closed, ArcSag);
+        if (closed && pts.Count > 2) pts.Add(pts[0]);
+        return pts;
+    }
+
+    /// <summary>
+    /// 0.66 까지의 읽는 법(꼭짓점만 · 폴리선 좌표계 그대로 · 스플라인 조종점 포함) — 그때 적어 둔 지문(SigKey)과 견주는 데만 쓴다.
+    /// ★[검토 1205 높음] 읽는 법이 바뀌어 호 · 거울 복사 · 스플라인 선은 지문이 달라진다 → 안 바뀐 선을 «바뀜»으로 보아 보정 토막을 합치고 값을 잃지 않게.
+    /// </summary>
+    internal static List<P2> LegacyPts(Transaction tr, Entity ent)
     {
         var pts = new List<P2>();
         switch (ent)
@@ -240,7 +258,7 @@ internal static class HydroOps
         return pts;
     }
 
-    /// <summary>꼭짓점 모양의 지문(mm 까지) — 도면 객체가 바뀌었는지 견준다.</summary>
+    /// <summary>점 목록의 지문(mm 까지) — 관망 쪽 점끼리 견줄 때 · 0.66 까지 도면 객체에 적던 지문(판 표시 없음).</summary>
     internal static string SigOf(List<P2> pts)
     {
         ulong h = 1469598103934665603UL;
@@ -250,16 +268,175 @@ internal static class HydroOps
     }
 
     /// <summary>
+    /// 0.67 부터 도면 객체에 적는 지문의 판 표시 — 이것이 없는 지문만 옛 읽는 법과 견준다(이어받기는 관마다 한 번 · 검토 1205 신3).
+    /// 옛 지문은 «점 수:해시»라 숫자로 시작한다 → 판 표시는 글자로 시작해야 겹치지 않는다(«2:» 였을 때 점 2개 선의 옛 지문과 겹쳤다).
+    /// </summary>
+    internal const string SigV = "v2:";
+
+    /// <summary>
+    /// 도면 객체의 모양 지문(판 표시 «v2:»). LW 폴리선 = 세계 좌표 꼭짓점 + 볼록 + 닫힘 + 법선 방향(호를 나누지 않아 싸고 · 나누는 처짐과 무관 — 검토 1205 낮음 6) ·
+    /// 그 밖 = 읽은 점(EntityPts)의 지문.
+    /// </summary>
+    internal static string EntitySig(Transaction tr, Entity ent)
+    {
+        if (ent is Autodesk.AutoCAD.DatabaseServices.Polyline pl)
+        {
+            ulong h = 1469598103934665603UL;
+            void Mix(long v) { for (int i = 0; i < 8; i++) { h ^= (byte)(v >> (i * 8)); h *= 1099511628211UL; } }
+            int n = pl.NumberOfVertices;
+            for (int i = 0; i < n; i++)
+            {
+                var q = pl.GetPoint3dAt(i);
+                double b = 0;
+                try { b = pl.GetBulgeAt(i); } catch { }
+                Mix((long)Math.Round(q.X * 1000)); Mix((long)Math.Round(q.Y * 1000)); Mix((long)Math.Round(b * 1e6));
+            }
+            Mix(pl.Closed ? 1 : 0); Mix(pl.Normal.Z < 0 ? -1 : 1);
+            return SigV + "L" + n.ToString(CultureInfo.InvariantCulture) + ":" + h.ToString("x", CultureInfo.InvariantCulture);
+        }
+        return SigV + SigOf(EntityPts(tr, ent));
+    }
+
+    /// <summary>도면 객체의 꼭짓점만(세계 좌표 · 호를 나누지 않음 · 스플라인 조종점 뺌) — 닫힌 것은 첫 점을 끝에 한 번 더.</summary>
+    internal static List<P2> VertexPts(Transaction tr, Entity ent)
+    {
+        var pts = new List<P2>();
+        bool closed = false;
+        switch (ent)
+        {
+            case Autodesk.AutoCAD.DatabaseServices.Polyline pl:
+                closed = pl.Closed;
+                for (int i = 0; i < pl.NumberOfVertices; i++) { var q = pl.GetPoint3dAt(i); pts.Add(new P2(q.X, q.Y)); }
+                break;
+            case Polyline2d p2:
+                closed = p2.Closed;
+                foreach (ObjectId vid in p2)
+                    if (tr.GetObject(vid, OpenMode.ForRead) is Vertex2d v && v.VertexType != Vertex2dType.SplineControlVertex) { var w = p2.VertexPosition(v); pts.Add(new P2(w.X, w.Y)); }
+                break;
+            case Polyline3d p3:
+                closed = p3.Closed;
+                foreach (ObjectId vid in p3)
+                    if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v && v.VertexType != Vertex3dType.ControlVertex) pts.Add(new P2(v.Position.X, v.Position.Y));
+                break;
+            case Line ln: pts.Add(new P2(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new P2(ln.EndPoint.X, ln.EndPoint.Y)); break;
+        }
+        if (closed && pts.Count > 2) pts.Add(pts[0]);
+        return pts;
+    }
+
+    /// <summary>
+    /// 관 토막이 선의 «꼭짓점을 잇는 곧은 선(현)»을 따른다는 표시 — 0.66 에서 가져와 보정으로 나뉜 호 선의 토막(그때는 호를 현으로 읽었다).
+    /// 설계 연동(DesignLink.Push)은 이 토막을 «선과 같은 모양»으로 보고 호를 현으로 펴지 않는다 · 선이 바뀌어 다시 읽으면 지운다.
+    /// </summary>
+    internal const string ChordKey = "SRC:chord";
+
+    /// <summary>폴리선 좌표계(OCS)의 점 → 세계 좌표(평면). 법선이 +Z 이거나 폴리선이 아니면 그대로.</summary>
+    private static Func<P2, P2> OcsToWorld(Entity ent)
+    {
+        Vector3d nv; double elev;
+        if (ent is Autodesk.AutoCAD.DatabaseServices.Polyline pl) { nv = pl.Normal; elev = pl.Elevation; }
+        else if (ent is Polyline2d p2) { nv = p2.Normal; elev = p2.Elevation; }
+        else return q => q;
+        if (nv.IsEqualTo(Vector3d.ZAxis)) return q => q;
+        var m = Matrix3d.PlaneToWorld(nv);
+        return q => { var w = new Point3d(q.X, q.Y, elev).TransformBy(m); return new P2(w.X, w.Y); };
+    }
+
+    /// <summary>옛 읽는 법이 스플라인 조종점을 넣던 선(스플라인 맞춤 2D · 3D 폴리선) — 그때의 토막은 뜻이 없다.</summary>
+    private static bool SplineFit(Entity ent) =>
+        ent is Polyline2d p2 && p2.PolyType != Poly2dType.SimplePoly && p2.PolyType != Poly2dType.FitCurvePoly
+        || ent is Polyline3d p3 && p3.PolyType != Poly3dType.SimplePoly;
+
+    /// <summary>
+    /// ★[검토 1205 높음 · 재검토 신2 · 3차 높음 1 · 보통 3 · 4차 높음 · 보통] 0.66 까지 적은 지문(판 표시 없음)이나 지문 없는 관 — 선이 안 바뀌었으면 이어받는다(읽는 법만 바뀜).
+    ///   한 관: 관 = 지금 읽기면 그대로 · 관 = 옛 읽기(호 = 현 · 거울 자리 · 스플라인 조종점)면 참 모양으로(1) ·
+    ///          둘 다 아니면 — 지문 없는 관은 바뀐 것(−1 · 전과 같음) · 옛 지문이 맞는 관은 관망에서 고친 모양(자동 보정 · 홈 도면의 EPANET 모드)이라 지킨다.
+    ///   지키는 관 · 여러 토막(보정 · 밸브로 나뉨 — 넣은 값이 토막에): 스플라인 맞춤이면 바뀐 것(−1) · 아니면 그 선의 모든 토막(밸브 · 펌프 포함)의 점을 세계 좌표로(거울 복사 = 제자리로) ·
+    ///   호가 있으면 «현을 따름» 표시(ChordKey — 설계 연동이 호를 펴지 않게).
+    ///   옮긴 점(옛 자리 → 새 자리)은 moves 에 모아 두고 — 모든 선을 마친 뒤 한 번에 그 자리에 붙은 것(도면 선이 아닌 관 끝 · 공급 점 · 떨어진 절점 · 절점 이름표)을 옮긴다(<see cref="MoveAttached"/>).
+    ///   (4차 검토 높음: 선마다 바로 옮기면 함께 거울 복사한 이웃 선의 끝까지 옮겨, 그 선 차례에 두 번 변환돼 거울 자리로 되돌아갔다.)
+    /// 돌려주는 값: 0 = 지문만 · 1 = 관 모양을 고침(관 길이 바뀜) · −1 = 바뀐 선으로 다룸.
+    /// </summary>
+    private static int Adopt(Transaction tr, Entity ent, List<RawPipe> list, List<RawPipe> all, List<P2> cur, string old, List<(P2 From, P2 To)> moves)
+    {
+        var legacy = LegacyPts(tr, ent);
+        string sLeg = SigOf(legacy), sCur = SigOf(cur);
+        if (old.Length > 0 && old != sLeg) return -1;          // 0.66 에서 적은 뒤에 선이 바뀜
+        var xf = SplineFit(ent) ? null : OcsToWorld(ent);
+        bool moved = false;
+        void Note(P2 a, P2 b) { if (RawPipe.DistPublic(a, b) > 1e-9) moves.Add((a, b)); }
+        void ToWorld(IEnumerable<RawPipe> qs)
+        {
+            if (xf == null) return;
+            foreach (var q in qs)
+            {
+                var np = q.Pts.Select(xf).ToList();
+                if (SigOf(np) == SigOf(q.Pts)) continue;
+                for (int k = 0; k < q.Pts.Count; k++) Note(q.Pts[k], np[k]);
+                q.Pts = np; moved = true;
+            }
+        }
+        if (list.Count == 1)
+        {
+            var q = list[0];
+            string sq = SigOf(q.Pts);
+            if (sq == sCur) { q.Props.Remove(ChordKey); return 0; }
+            if (sq == sLeg)
+            {
+                if (q.Pts.Count == cur.Count) for (int k = 0; k < cur.Count; k++) Note(q.Pts[k], cur[k]);      // 거울 복사 한 줄 — 붙은 것도 제자리로(4차 검토 보통 · 꺾인 점에 붙은 것까지)
+                else { Note(q.Pts[0], cur[0]); Note(q.Pts[^1], cur[^1]); }
+                q.Pts = cur; q.Props.Remove(ChordKey);
+                ToWorld(all.Where(o => !ReferenceEquals(o, q)));      // 그 선의 밸브 · 펌프
+                return 1;
+            }
+            if (old.Length == 0) return -1;
+        }
+        if (xf == null) return -1;
+        ToWorld(all);
+        bool chord = SigOf(legacy.Select(xf).ToList()) != sCur;
+        foreach (var q in list) { if (chord) q.Props[ChordKey] = "1"; else q.Props.Remove(ChordKey); }
+        return moved ? 1 : 0;
+    }
+
+    /// <summary>
+    /// 이어받기로 옮긴 자리(옛 → 새)에 붙은 것을 함께 옮긴다 — 도면 선이 아닌 관(EPANET 에서 그린 관 등)의 끝 · 공급 점 · 떨어진 절점 · 절점 이름표(넣은 수요 · 표고가 따라감).
+    /// 모두 옮기기 전 자리로 짝을 찾는다(오차범위 안 가장 가까운 것) — 한 번만. 도면 선(«DWG:»)의 관은 저마다 제 선에서 읽으므로 건드리지 않는다.
+    /// </summary>
+    private static void MoveAttached(HydroProject p, List<(P2 From, P2 To)> moves)
+    {
+        if (moves.Count == 0) return;
+        double tol = Math.Max(p.Options.Tol, 1e-6);
+        P2? To(P2 q)
+        {
+            P2? best = null; double bd = tol;
+            foreach (var (f, t) in moves) { double d = RawPipe.DistPublic(f, q); if (d <= bd) { bd = d; best = t; } }
+            return best;
+        }
+        foreach (var o in p.Pipes)
+        {
+            if (o.Source.StartsWith("DWG:", StringComparison.Ordinal) || o.Pts.Count < 2) continue;
+            P2? a = To(o.Pts[0]), b = To(o.Pts[^1]);
+            if (a is P2 av) o.Pts[0] = av;
+            if (b is P2 bv) o.Pts[^1] = bv;
+        }
+        foreach (var s in p.Sources) if (To(s.At) is P2 sv) s.At = sv;
+        for (int i = 0; i < p.Loose.Count; i++) if (To(p.Loose[i]) is P2 lv) p.Loose[i] = lv;
+        p.Book.MoveMany(moves, tol);
+    }
+
+    /// <summary>
     /// ★[JACK 1203 «관망해석 모드에서 나가서 도면에서 가져왔던 객체를 수정하고 다시 관망해석을 눌러도 변경된 게 반영이 안 됨»]
     /// 도면에서 가져온 관(Source «DWG:핸들»)을 도면의 지금 모양과 견준다 — 가져올 때 적어 둔 지문과 다르면 그 객체의 관(보정으로 나뉜 조각 포함)을
     /// 지금 모양의 관 하나로 바꾸고(구경 · 속성은 지킴), 객체가 지워졌으면 관도 뺀다. 안 바뀐 객체의 관(보정한 것 포함)은 그대로.
-    /// 돌려주는 값 = 바뀐 객체 수.
+    /// 0.66 까지 적은 지문은 한 번 이어받는다(Adopt). 돌려주는 값 = 고친 객체 수(지문만 새로 적은 것 포함 — 저장할 것).
     /// </summary>
     internal static int SyncFromDrawing(Database db, HydroProject p)
     {
         var groups = p.Pipes.Where(q => q.Kind.Length == 0 && q.Source.StartsWith("DWG:", StringComparison.Ordinal)).GroupBy(q => q.Source).ToList();
         if (groups.Count == 0) return 0;
-        int changed = 0, gone = 0;
+        int changed = 0, gone = 0, resig = 0, reshaped = 0;
+        var moves = new List<(P2 From, P2 To)>();
+        ILookup<string, RawPipe>? bySrc = null;      // 같은 선의 모든 토막(밸브 · 펌프 포함) — 선마다 관 전체를 훑지 않게 한 번만
         using var tr = db.TransactionManager.StartOpenCloseTransaction();
         foreach (var g in groups)
         {
@@ -269,22 +446,33 @@ internal static class HydroOps
             Entity? ent = null;
             try { if (!id.IsNull && !id.IsErased) ent = tr.GetObject(id, OpenMode.ForRead) as Entity; } catch { }
             if (ent == null) { foreach (var q in list) p.Pipes.Remove(q); gone++; continue; }
+            string sig = EntitySig(tr, ent);
+            string old = list[0].Props.TryGetValue(SigKey, out string? sv) ? sv : "";
+            if (old == sig) continue;
             var pts = EntityPts(tr, ent);
             if (pts.Count < 2) continue;
-            string sig = SigOf(pts);
-            string old = list[0].Props.TryGetValue(SigKey, out string? sv) ? sv : "";
-            // 지문이 없던 것(전 판에서 가져온 것): 조각이 하나이고 모양이 그대로면 지문만 적는다 · 아니면(보정으로 달라졌을 수 있음) 지금 모양을 기준으로 적어 둔다
-            if (old.Length == 0) { foreach (var q in list) q.Props[SigKey] = sig; if (list.Count != 1 || SigOf(list[0].Pts) == sig) continue; old = "?"; }
-            if (old == sig) continue;
+            if (!old.StartsWith(SigV, StringComparison.Ordinal))
+            {
+                bySrc ??= p.Pipes.Where(q => q.Source.StartsWith("DWG:", StringComparison.Ordinal)).ToLookup(q => q.Source);
+                int r = Adopt(tr, ent, list, bySrc[g.Key].ToList(), pts, old, moves);
+                if (r >= 0)
+                {
+                    foreach (var q in list) q.Props[SigKey] = sig;
+                    if (r == 1) reshaped++; else resig++;
+                    continue;
+                }
+            }
             var keep = list[0];
-            int at = p.Pipes.IndexOf(keep);
             foreach (var q in list.Skip(1)) p.Pipes.Remove(q);
-            keep.Pts = pts; keep.Props[SigKey] = sig; keep.Label = ent.Layer;
+            keep.Pts = pts; keep.Props[SigKey] = sig; keep.Props.Remove(ChordKey); keep.Label = ent.Layer;
             changed++;
         }
         tr.Commit();
+        MoveAttached(p, moves);
         if (changed + gone > 0) PipeLog.Line($"[관망] 도면 객체 다시 읽음 — 바뀐 것 {changed} · 지워진 것 {gone}");
-        return changed + gone;
+        if (resig + reshaped > 0)
+            PipeLog.Line($"[관망] 0.66 까지 가져온 선 이어받음 — 지문만 새로 {resig} · 참 모양으로 고침(호 · 거울 복사 · 스플라인 — 관 길이 바뀜) {reshaped} · 토막 · 넣은 값 그대로");
+        return changed + gone + resig + reshaped;
     }
 
     internal static void Save(Database db, HydroProject p)
@@ -615,25 +803,10 @@ internal static class HydroOps
         using var tr = db.TransactionManager.StartTransaction();
         foreach (ObjectId id in ids)
         {
-            var pts = new List<P2>();
-            string layer = "";
             var ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
             if (ent == null) continue;
-            layer = ent.Layer;
-            switch (ent)
-            {
-                case Autodesk.AutoCAD.DatabaseServices.Polyline pl:
-                    for (int i = 0; i < pl.NumberOfVertices; i++) { var q = pl.GetPoint2dAt(i); pts.Add(new P2(q.X, q.Y)); }
-                    if (pl.Closed && pts.Count > 2) pts.Add(pts[0]);
-                    break;
-                case Line ln: pts.Add(new P2(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new P2(ln.EndPoint.X, ln.EndPoint.Y)); break;
-                case Polyline3d p3:
-                    foreach (ObjectId vid in p3) if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v) pts.Add(new P2(v.Position.X, v.Position.Y));
-                    break;
-                case Polyline2d p2:
-                    foreach (ObjectId vid in p2) if (tr.GetObject(vid, OpenMode.ForRead) is Vertex2d v) pts.Add(new P2(v.Position.X, v.Position.Y));
-                    break;
-            }
+            string layer = ent.Layer;
+            var pts = EntityPts(tr, ent);      // 호 · 거울 복사도 제자리로(★1205 OSNAP)
             if (pts.Count < 2) continue;
             // 관경: 객체의 속성(노선 가져오기에서 넣은 것) → 레이어 이름의 숫자 → 기본값
             var m = Regex.Match(layer, @"(?<![0-9])(\d{2,4})(?![0-9])");
@@ -654,7 +827,7 @@ internal static class HydroOps
             }
             catch { }
             props["DBF:관재질"] = mat;
-            props[SigKey] = SigOf(pts);
+            props[SigKey] = EntitySig(tr, ent);
             double dia = attr != null && attr.Dn >= 1 ? attr.Dn : odDia >= 1 ? odDia : m.Success ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : defaultDia;
             res.Add(new RawPipe { Pts = pts, DiaMm = dia, Source = "DWG:" + id.Handle, Label = layer, Props = props });
         }
