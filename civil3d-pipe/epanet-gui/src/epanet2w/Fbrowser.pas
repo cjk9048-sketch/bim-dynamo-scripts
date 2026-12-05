@@ -219,6 +219,14 @@ var
   N1, N2: TNode;
   A: array[0..0] of TPoint;
 begin
+// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 절점 · 관 · 펌프 · 밸브는 더하지
+// 않음(안내만 · 목록의 Insert 키도 여기로 옴) — 패턴 · 곡선은 값이라 원본대로
+  if (CurrentList in [JUNCS..VALVES]) and MapForm.DhShapeLocked then
+  begin
+    MapForm.DhShapeNote;
+    Exit;
+  end;
+
 // Activate Select Object toolbar button
   MainForm.SelectorButtonClick;
 
@@ -270,7 +278,42 @@ procedure TBrowserForm.BtnDeleteClick(Sender: TObject);
 //-------------------------------------------------
 var
   i : Integer;
+
+  function FenceHasNode: Boolean;
+  // 영역 안에 절점이 있는가 — GroupDelete 는 영역 안 절점(과 거기 이은 링크)만 지움
+  var
+    aRegion: HRgn;
+    k, j: Integer;
+    P: TPoint;
+  begin
+    Result := False;
+    aRegion := CreatePolygonRgn(MapForm.Fenceline, MapForm.NumFencePts - 1, WINDING);
+    try
+      for k := JUNCS to TANKS do
+        for j := 0 to Network.Lists[k].Count - 1 do
+        begin
+          P := MapForm.Map.GetNodePoint(k, j);
+          if PtInRegion(aRegion, P.X, P.Y) then Exit(True);
+        end;
+    finally
+      DeleteObject(aRegion);
+    end;
+  end;
+
 begin
+// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 절점 · 관 · 펌프 · 밸브 지우기와
+// 영역 지우기(GroupDelete — 영역 안에 절점이 있을 때)는 안 함(안내만). 지도 Del 키 ·
+// 지도 오른쪽 메뉴 Delete · 도구 막대 Delete · 목록 Del 키가 모두 여기로 옴.
+// 이름표 · 패턴 · 곡선 · 절점 없는 영역은 원본대로.
+  if MapForm.DhShapeLocked then
+    if ((MapForm.NumFencePts > 0) and FenceHasNode)
+    or ((MapForm.NumFencePts = 0) and (CurrentList in [JUNCS..VALVES])
+    and (CurrentItem[CurrentList] >= 0)) then
+    begin
+      MapForm.DhShapeNote;
+      Exit;
+    end;
+
 // Activate Select Object toolbar button
   MainForm.SelectorButtonClick;
 

@@ -51,21 +51,25 @@ public sealed partial class PipeCommands
         Say($"EPANET 연동 — 도면 바뀜 적용{(added > 0 ? $" · 새 관 {added}개" : "")} · {summary}");
         if (PipeLog.Headless) return;
         EpaDock.Reload(path);      // ★[JACK 1205] 골격만(해석 안 함) — 해석은 EPANET 에서 Run
-        EpaDock.Status($"연동 — 골격 적용{(added > 0 ? $" · 새 관 {added}개" : "")} · " + (EpaDockLink.LastSyncNote.Length > 0 ? "⚠ " + EpaDockLink.LastSyncNote : "해석은 EPANET 에서 Run"));
+        // ★[JACK 1205 «연동모드면 무조건 캐드도»] 분기 자리에서 캐드 선을 자른 것도 상태 띠에(«캐드 선 n개를 분기 자리에서 자름»)
+        EpaDock.Status($"연동 — 골격 적용{(added > 0 ? $" · 새 관 {added}개" : "")}{(EpaDockLink.LastCutNote.Length > 0 ? " · " + EpaDockLink.LastCutNote : "")} · "
+            + (EpaDockLink.LastSyncNote.Length > 0 ? "⚠ " + EpaDockLink.LastSyncNote : "해석은 EPANET 에서 Run"));
     });
 
     /// <summary>
-    /// ★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» — 값 + 모양 · 고칠 때마다] EPANET 이 쓴 지금 관망(EXPORTED)을 캐드에 — 값은 관 자료로 · 모양은 도면 선으로.
-    /// 모양이 바뀌면 이름 · 짝 표를 맞추려고 곧바로 다시 보낸다(골격만). 한가할 때 저절로 부른다.
+    /// ★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» — 고칠 때마다] EPANET 이 쓴 지금 관망(EXPORTED)에서 고친 값을 관 자료로. 한가할 때 저절로 부른다.
+    /// ★[JACK 1205 결정 «모양의 주인은 캐드»] EPANET 에서 바꾼 모양(옮긴 절점 · 꺾인 점 · 더하거나 지운 것)은 도면에 넣지 않고
+    /// 곧바로 골격을 다시 보내 EPANET 을 캐드 모양으로 되돌린다(알림 «EPANET 에서 바꾼 모양 n개는 안 받음 — 모양은 캐드에서(되돌림)»).
     /// </summary>
     [CommandMethod("DH_PIPE", "DHEPADOCKPULL", CommandFlags.Modal | CommandFlags.NoHistory)]
     public void EpaDockPull() => Run("EPANET 고친 것 받기", doc =>
     {
-        string note = EpaDockLink.Pull(doc, out bool reshaped);
+        string note = EpaDockLink.Pull(doc, out bool revert);
         if (note.Length == 0) return;
         Say(note);
-        if (reshaped)
+        if (revert)
         {
+            EpaDockLink.TakeNewLines(doc);      // 그사이 관망 레이어에 그린 새 선도 함께(다시 보내기가 지켜보던 새 선을 비우므로 — DHEPADOCKSYNC 와 같이)
             string path = EpaDockLink.Prepare(doc, out _, live: true);
             if (!PipeLog.Headless) EpaDock.Reload(path);
         }
@@ -74,8 +78,11 @@ public sealed partial class PipeCommands
 
     /// <summary>
     /// ★[JACK 1205 «EPANET에서 펌프와 밸브는 관로상에 찍었을 때 자동으로 절점 두 개 생기면서 그 사이에 들어가게 해줘. 물론 끊어진 관은 자동으로 길이 조정되어야 해»]
-    /// EPANET 이 보낸 부탁(ADDON)대로 관을 나눠 펌프 · 밸브를 넣고 다시 보낸다(골격만). 한가할 때 저절로 부른다(EPANET 에서 고친 것을 다 받은 뒤).
-    /// 못 넣으면 상태 띠 · 실사용 기록에 알리고 아무것도 안 바꾼다.
+    /// EPANET 이 보낸 부탁(ADDON)대로 관을 나눠 펌프 · 밸브 · 절점을 넣거나(그 자리에서 설계 평면선도 자름) 절점을 배수지 · 탱크로 바꾸고 다시 보낸다(골격만).
+    /// 한가할 때 저절로 부른다(EPANET 에서 고친 것을 다 받은 뒤). 못 넣으면 상태 띠 · 실사용 기록에 알리고 아무것도 안 바꾼다.
+    /// ★[JACK 1205] 되돌리기: 이 명령 하나가 도면 선 자르기 · 관 자료 저장(HYDRO) · OD 적기 · 다시 보내기를 모두 하므로 캐드 UNDO 한 번에 함께 되돌아간다
+    ///   (NoHistory 는 되풀이 기록만 막음 — 되돌리기 표시는 남김) · 되돌린 뒤 바뀐 선을 지켜보기가 알아채 EPANET 에도 다시 보낸다
+    ///   (연동 + 자동 분할의 분기 자리 자르기도 그 보내기 명령 하나 — 되돌리기 뒤 첫 보내기는 다시 안 자름: EpaDockLink.AfterUndo).
     /// </summary>
     [CommandMethod("DH_PIPE", "DHEPADOCKADDON", CommandFlags.Modal | CommandFlags.NoHistory)]
     public void EpaDockAddOn() => Run("EPANET 관 위에 넣기", doc =>
@@ -94,7 +101,7 @@ public sealed partial class PipeCommands
             string path = EpaDockLink.Prepare(doc, out _, live: true);
             if (!PipeLog.Headless) EpaDock.Reload(path);
         }
-        if (!PipeLog.Headless) EpaDock.Status(note);
+        if (!PipeLog.Headless) EpaDock.Status(note + (any && EpaDockLink.LastCutNote.Length > 0 ? " · " + EpaDockLink.LastCutNote : ""));
     });
 
     /// <summary>도면에 그린 수리검토 결과(색 · 글)를 지운다.</summary>

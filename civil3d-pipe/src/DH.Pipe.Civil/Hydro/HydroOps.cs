@@ -182,7 +182,7 @@ internal sealed class HydroProject
 /// </summary>
 internal static class HydroOps
 {
-    private const string Key = "HYDRO";
+    internal const string Key = "HYDRO";      // PipeStore 글 이름(연동의 되돌리기가 자료 지문을 견줌 — EpaDockLink.AfterUndo)
     /// <summary>
     /// ★[JACK 1204 «홈의 EPANET 과 관로설계의 관망해석은 엄밀히 말하면 다른 프로젝트» · «홈 EPANET = 켜면 늘 빈 관망» · «홈 EPANET 은 부지 · 관로 애드인 레이어에 영향을 주면 안 돼»]
     /// 홈 EPANET 은 새 도면(새 페이지)에서 연다 — 그 도면에 이 표시를 적는다. 설계 도면의 자료 · 레이어는 건드리지 않고, 설계 평면선과 연동하지 않는다(DesignLink).
@@ -503,6 +503,8 @@ internal static class HydroOps
     ///  ③ 토막 객체를 차례대로 다시 쓴다(고유 번호 → EPANET 이름 · 넣은 값 그대로) · 밸브 사이 관 토막이 여럿이면(옛 보정 조각) 첫째만 · 나머지는 뺀다 ·
     ///     관 토막 Len = 이웃 밸브 · 펌프 중심 사이(첫 토막은 0 부터 · 끝 토막은 새 길이까지 — 합 = 새 선 길이 · InsertOnPipe 의 규칙)
     ///  ④ 넣은 값의 자리 지문(ReAt) · 밸브 · 펌프 끝의 절점 이름표(moves → MoveAttached)도 새 자리로.
+    /// ★[JACK 1205 «EPANET에서는 분할되었는데 캐드에서는 왜 분할이 안되지»] 선 끝(또는 시작)에 붙은 밸브 · 펌프 = 도킹의 관 위 넣기가 그 자리에서 설계 평면선을 자른 것 —
+    ///   선을 고쳐도 그 끝(시작)에 붙어 간다(벌림 그대로) · 곁 관의 수리 길이는 밸브 · 펌프를 지나 선 끝(시작)까지 잰다(벌림을 빼지 않음). 가운데 밸브 · 펌프는 위 규칙 그대로.
     /// 돌려줌 = 못 놓은 까닭(놓았으면 ""). 못 놓으면 아무것도 안 바꾼다.
     /// </summary>
     private static string Relay(HydroProject p, List<RawPipe> all, List<P2> pts, string sig, string layer, List<(P2 From, P2 To)> moves)
@@ -531,8 +533,10 @@ internal static class HydroOps
             }
         }
         if (left.Count > 0) return "옛 토막이 한 줄로 안 이어짐";
-        if (seq[0].Q.Kind.Length > 0 || seq[^1].Q.Kind.Length > 0) return "선 끝에 밸브 · 펌프";
+        if (seq.All(s => s.Q.Kind.Length > 0)) return "관 토막 없음";
         for (int i = 1; i < seq.Count; i++) if (seq[i].Q.Kind.Length > 0 && seq[i - 1].Q.Kind.Length > 0) return "밸브 · 펌프끼리 붙어 있음";
+        // ★[JACK 1205] 줄의 처음 · 마지막 토막이 밸브 · 펌프 = 선 시작 · 끝에 붙은 것(옛 토막의 줄 끝 = 옛 선의 끝)
+        bool atStart = seq[0].Q.Kind.Length > 0, atEnd = seq[^1].Q.Kind.Length > 0;
         // ② 새 중심 — 선을 뒤집었으면(REVERSE) 옛 방향으로 보고 놓는다(토막 · 밸브의 방향 그대로)
         var work = pts;
         P2 s0 = Start(), e0 = End();
@@ -553,24 +557,37 @@ internal static class HydroOps
             }
             return (bd, bs);
         }
-        double minRun = Math.Max(0.1, 4 * p.Options.Tol) / 2;      // InsertOnPipe 의 가장 짧은 관 토막(최소 벌림의 절반)
+        double minRun = FixedGap(p.Options) / 2;      // InsertOnPipe 의 가장 짧은 관 토막(최소 벌림의 절반)
         double reach = Math.Max(p.Options.Gap, tol);
+        // 선 시작 · 끝에 붙은 밸브 · 펌프가 차지하는 길이 — 가운데 밸브 · 펌프는 그 안쪽에만
+        double startLen = atStart ? seq[0].Q.Length : 0, endLen = atEnd ? seq[^1].Q.Length : 0;
+        if (startLen + endLen + minRun > newLen + 1e-9) return $"새 선({newLen:0.###} m)이 선 끝의 밸브 · 펌프({startLen + endLen:0.###} m)를 못 담음";
         var slots = new List<(double A, double B, double C)>();
         double sta = 0, prev = 0;
-        foreach (var (q, _) in seq)
+        for (int k = 0; k < seq.Count; k++)
         {
+            var q = seq[k].Q;
             double l = q.Length;
             if (q.Kind.Length > 0)
             {
-                double h = l / 2;
-                var (d, st) = Project(NetRepair.PointAt(q, 0.5));
-                double c = d <= reach ? st : (sta + h) / oldLen * newLen;
-                double lo = h + minRun, hi = newLen - h - minRun;
-                if (hi < lo) return $"새 선({newLen:0.###} m)이 {(q.Kind == "Pump" ? "펌프" : "밸브")}({l:0.###} m)를 못 담음";
-                c = Math.Clamp(c, lo, hi);
-                if (c - h < prev + minRun - 1e-9) return "밸브 · 펌프 사이가 겹침";
-                slots.Add((c - h, c + h, c));
-                prev = c + h;
+                if (k == 0) { slots.Add((0, l, 0)); prev = l; }      // 시작에 붙음 — 곁 관의 길이는 선 시작부터(중심 = 0)
+                else if (k == seq.Count - 1)
+                {
+                    if (newLen - l < prev + minRun - 1e-9) return "밸브 · 펌프 사이가 겹침";
+                    slots.Add((newLen - l, newLen, newLen));      // 끝에 붙음 — 곁 관의 길이는 선 끝까지(중심 = 새 길이)
+                }
+                else
+                {
+                    double h = l / 2;
+                    var (d, st) = Project(NetRepair.PointAt(q, 0.5));
+                    double c = d <= reach ? st : (sta + h) / oldLen * newLen;
+                    double lo = startLen + h + minRun, hi = newLen - endLen - h - minRun;
+                    if (hi < lo) return $"새 선({newLen:0.###} m)이 {(q.Kind == "Pump" ? "펌프" : "밸브")}({l:0.###} m)를 못 담음";
+                    c = Math.Clamp(c, lo, hi);
+                    if (c - h < prev + minRun - 1e-9) return "밸브 · 펌프 사이가 겹침";
+                    slots.Add((c - h, c + h, c));
+                    prev = c + h;
+                }
             }
             sta += l;
         }
@@ -601,8 +618,9 @@ internal static class HydroOps
         double runFrom = 0, cFrom = 0;
         void Close(double to, double cTo)
         {
-            Put(run!, runRev, runFrom, to);
-            run!.Len = cTo - cFrom; run.Props[SigKey] = sig; run.Props.Remove(ChordKey); run.Label = layer;
+            if (run == null) return;      // 선 시작에 붙은 밸브 · 펌프 앞 · 선 끝에 붙은 것 뒤 = 관 토막 없음
+            Put(run, runRev, runFrom, to);
+            run.Len = cTo - cFrom; run.Props[SigKey] = sig; run.Props.Remove(ChordKey); run.Label = layer;
         }
         int vi = 0;
         foreach (var (q, rev) in seq)
@@ -656,7 +674,7 @@ internal static class HydroOps
     {
         var pipe = stored.Pipes[index];
         if (pipe.Kind.Length > 0) return "밸브 · 펌프 위에는 못 넣음";
-        double gapMin = Math.Max(0.1, 4 * p.Options.Tol);      // ★[검토 1203] 오차범위가 크면 벌림도 키운다 — 둘째 나누기가 실패해 반쯤 나뉜 채 저장되지 않게
+        double gapMin = FixedGap(p.Options);      // ★[검토 1203] 오차범위가 크면 벌림도 키운다 — 둘째 나누기가 실패해 반쯤 나뉜 채 저장되지 않게
         double geo = pipe.Length, sq = 0, run = 0, bestD = double.MaxValue;
         for (int k = 0; k + 1 < pipe.Pts.Count; k++)
         {
@@ -690,19 +708,105 @@ internal static class HydroOps
         if (!NetRepair.SplitAt(stored, mi, b, p.Options.Tol)) return "그 자리에서 관을 못 나눔";
         var head = stored.Pipes[index]; var mid = stored.Pipes[mi]; var far = stored.Pipes[^1];
         head.Len = total * sq / geo; far.Len = total * (1 - sq / geo);
-        mid.Len = null; mid.Kind = kind; mid.Parent = ""; mid.Label = ""; mid.ZFrom = null; mid.ZTo = null;
-        if (mid.DiaMm < 1) mid.DiaMm = 300;
-        mid.Props = kind == "Valve" ? new() { ["Type"] = "PRV", ["Setting"] = "0", ["Status"] = "None" } : new() { ["Curve"] = "", ["Power"] = "", ["Speed"] = "1", ["Status"] = "Open" };
+        AsSpecial(mid, kind);
         // 넣은 값: 길이는 위에서 나눠 가졌다 · 관경 · 조도 등은 뒤 토막도 물려받는다
-        if (oldEdit != null)
-        {
-            oldEdit.Length = null;
-            p.Edits.Pipes[p.Names.Ensure("P" + far.Uid, 3, linkNames())] = new HydroEdits.PipeEdit { DiaMm = oldEdit.DiaMm, Rough = oldEdit.Rough, Loss = null, Status = oldEdit.Status, Description = oldEdit.Description, Tag = oldEdit.Tag };
-        }
+        InheritEdit(p, oldEdit, far, linkNames);
         return "";
     }
 
-    internal static void Save(Database db, HydroProject p)
+    /// <summary>
+    /// ★[JACK 1205 «밸브랑 펌프가 나눠졌을 때 차지하는 픽셀을 동일하게 · 이 차지하는 길이 때문에 원래 관 길이가 공제되지 않도록»]
+    /// 밸브 · 펌프의 길이(벌림) 하나 — 도킹 연동은 EPANET 이 보낸 벌림(화면 px)을 쓰지 않고 늘 이 값(EPANET 이 기호를 같은 px 로 그림). 가장 짧은 관 토막 = 이것의 절반.
+    /// </summary>
+    internal static double FixedGap(RepairOptions o) => Math.Max(0.1, 4 * o.Tol);
+
+    /// <summary>밸브 · 펌프의 처음 값(밸브 PRV · 0 / 펌프 Speed 1 · Open · 관경이 없으면 300) — 캐드 EPANET 모드 · 도킹 연동이 같이 쓴다.</summary>
+    private static void AsSpecial(RawPipe mid, string kind)
+    {
+        mid.Len = null; mid.Kind = kind; mid.Parent = ""; mid.Label = ""; mid.ZFrom = null; mid.ZTo = null;
+        if (mid.DiaMm < 1) mid.DiaMm = 300;
+        mid.Props = kind == "Valve" ? new() { ["Type"] = "PRV", ["Setting"] = "0", ["Status"] = "None" } : new() { ["Curve"] = "", ["Power"] = "", ["Speed"] = "1", ["Status"] = "Open" };
+    }
+
+    /// <summary>나눈 관의 넣은 값 — 길이는 나눠 가졌으니 비움 · 관경 · 조도 · 상태 · 설명 · 꼬리표는 뒤 토막(새 이름)도 물려받는다. 돌려줌 = 뒤 토막의 값(없으면 null).</summary>
+    private static HydroEdits.PipeEdit? InheritEdit(HydroProject p, HydroEdits.PipeEdit? oldEdit, RawPipe far, Func<ISet<string>> linkNames)
+    {
+        if (oldEdit == null) return null;
+        oldEdit.Length = null;
+        var fe = new HydroEdits.PipeEdit { DiaMm = oldEdit.DiaMm, Rough = oldEdit.Rough, Loss = null, Status = oldEdit.Status, Description = oldEdit.Description, Tag = oldEdit.Tag };
+        p.Edits.Pipes[p.Names.Ensure("P" + far.Uid, 3, linkNames())] = fe;
+        return fe;
+    }
+
+    /// <summary>
+    /// ★[JACK 1205 «EPANET에서는 분할되었는데 캐드에서는 왜 분할이 안되지» · «밸브와 펌프 절점은 캐드상에 없는 객체이니 그냥 관만 나눠져야됨» ·
+    ///   «연동모드면 무조건 캐드도 — 자동분할 켰으면 캐드도 EPANET도 자동분할»]
+    /// 도킹 연동의 관 나누기(EPANET 이 관 위에 찍은 펌프 · 밸브 · 절점 · 분기 자리 자르기 — EpaDockLink 가 그 자리에서 설계 평면선도 자른다):
+    /// 저장된 관(stored 의 index 번)을 at 에 가장 가까운 관 위의 점 P 에서 둘로.
+    ///  · 앞 토막 = [시작 .. P](이름 · 고유 번호 그대로) · 뒤 토막 = [P .. 끝](새 번호 · 넣은 값은 길이 빼고 물려받음 — InsertOnPipe 와 같음 · 원본 속성도 같게)
+    ///  · 밸브 · 펌프(kind)면 앞 토막의 끝에 붙인다: 앞 = [시작 .. P − 벌림] · 밸브/펌프 = [P − 벌림 .. P] — P 에서 선을 자르면 원래 선의 끝에 놓이고 뒤 관(새 선)의 시작과 만난다
+    ///  · 수리 길이: 앞 = 전체 × (P 자리 비율) — 벌림을 빼지 않는다 · 뒤 = 전체 × 나머지 비율(합 = 나누기 전) · 그 값이 토막 모양 길이와 같으면 비움(null — 모양을 따름)
+    ///  · 밸브 · 펌프는 P 를 관 끝에서 (벌림 + 가장 짧은 관 토막) 안으로 옮김 · 절점은 관 끝(이미 절점)에서 오차범위 안이면 못 나눔
+    ///  · 넣은 값에 자리 지문이 있으면 앞 · 뒤 토막의 새 양 끝으로(뒤 토막 값의 원본 = 옛 원본 — 선을 자르면 부르는 쪽이 새 원본으로)
+    /// 돌려줌 = 못 나눈 까닭(나눴으면 ""). 앞 = stored.Pipes[index] · far = 뒤 토막 · mid = 밸브 · 펌프(절점이면 null) · cut = P.
+    /// 못 나누면(첫 나누기 전) stored 를 안 바꾼다 — 둘째 나누기가 실패하면 첫 나눔이 남으므로 부르는 쪽은 저장하지 않고 버린다.
+    /// </summary>
+    /// <param name="kind">"" = 절점(관만 둘로) · "Valve" · "Pump".</param>
+    internal static string SplitOnPipe(HydroProject p, RawNet stored, int index, P2 at, string kind, Func<ISet<string>> linkNames, out RawPipe? far, out RawPipe? mid, out P2 cut)
+    {
+        far = null; mid = null; cut = at;
+        var pipe = stored.Pipes[index];
+        if (pipe.Kind.Length > 0) return "밸브 · 펌프 위에는 못 넣음";
+        double geo = pipe.Length;
+        if (pipe.Pts.Count < 2 || geo <= 1e-9) return "길이 0 인 관";
+        double tol = Math.Max(p.Options.Tol, 1e-6), gap = FixedGap(p.Options), minRun = gap / 2;
+        double sq = 0, run = 0, bestD = double.MaxValue;
+        for (int k = 0; k + 1 < pipe.Pts.Count; k++)
+        {
+            double seg = RawPipe.DistPublic(pipe.Pts[k], pipe.Pts[k + 1]);
+            double vx = pipe.Pts[k + 1].X - pipe.Pts[k].X, vy = pipe.Pts[k + 1].Y - pipe.Pts[k].Y;
+            double t = seg < 1e-9 ? 0 : Math.Clamp(((at.X - pipe.Pts[k].X) * vx + (at.Y - pipe.Pts[k].Y) * vy) / (seg * seg), 0, 1);
+            double dq = RawPipe.DistPublic(new P2(pipe.Pts[k].X + vx * t, pipe.Pts[k].Y + vy * t), at);
+            if (dq < bestD) { bestD = dq; sq = run + seg * t; }
+            run += seg;
+        }
+        bool special = kind.Length > 0;
+        if (special)
+        {
+            if (geo < 4 * gap) return "관이 너무 짧음";
+            sq = Math.Clamp(sq, gap + minRun, geo - minRun);
+        }
+        else if (sq <= tol || sq >= geo - tol) return "관 끝(이미 절점) 곁 — 못 나눔";
+        var P = NetRepair.PointAt(pipe, sq / geo);
+        string oldId = p.Names.Of("P" + pipe.Uid);
+        var oldEdit = p.Edits.Pipes.TryGetValue(oldId, out var oe) ? oe : null;
+        double total = oldEdit?.Length is double el && el > 0 ? el : pipe.HydLength;
+        if (!NetRepair.SplitAt(stored, index, P, p.Options.Tol)) return "그 자리에서 관을 못 나눔";
+        var head = stored.Pipes[index];
+        far = stored.Pipes[^1];
+        SplitProps(head, far, withSig: false);      // 원본 속성(OD 의 관경 · 관재질 …)도 같게(길이 칸은 비율로) · 모양 지문은 자른 뒤 부르는 쪽이
+        if (special)
+        {
+            var a = NetRepair.PointAt(head, (head.Length - gap) / head.Length);
+            if (!NetRepair.SplitAt(stored, index, a, p.Options.Tol)) return "그 자리에서 관을 못 나눔";
+            mid = stored.Pipes[^1];
+            AsSpecial(mid, kind);
+        }
+        double hl = total * sq / geo, fl = total * (1 - sq / geo);
+        head.Len = !special && Math.Abs(hl - head.Length) <= 1e-6 ? null : hl;
+        far.Len = Math.Abs(fl - far.Length) <= 1e-6 ? null : fl;
+        var fe = InheritEdit(p, oldEdit, far, linkNames);
+        if (oldEdit != null && oldEdit.At.Length > 0)
+        {
+            oldEdit.At = HydroEdits.AtText((head.Pts[0].X, head.Pts[0].Y), (head.Pts[^1].X, head.Pts[^1].Y));
+            if (fe != null) { fe.At = HydroEdits.AtText((far.Pts[0].X, far.Pts[0].Y), (far.Pts[^1].X, far.Pts[^1].Y)); fe.Src = oldEdit.Src; }
+        }
+        cut = P;
+        return "";
+    }
+
+    /// <param name="rethrow">저장 실패를 삼키지 않고 올린다 — 도면을 이미 고친 뒤 관 자료를 맞추는 길(분기 자리 캐드 선 자르기 — 검토 1205 보통 2: 반쯤 잘린 채 말없이 남지 않게).</param>
+    internal static void Save(Database db, HydroProject p, bool rethrow = false)
     {
         try
         {
@@ -716,8 +820,38 @@ internal static class HydroOps
             string json = JsonSerializer.Serialize(p, Opt);
             PipeStore.SetText(db, Key, json);
             EpaUndo.Saved(db, p, json);      // EPANET 모드의 되돌리기(Ctrl+Z) 기록
+            EpaDockLink.DataSaved(db, json);      // ★[검토 1205 N1] 도킹 연동의 되돌리기 — 마지막으로 저장한 자료의 지문
         }
-        catch (System.Exception ex) { PipeLog.Line("[관망] 저장 실패 — " + ex.Message); }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 저장 실패 — " + ex.Message); if (rethrow) throw; }
+    }
+
+    /// <summary>
+    /// 둘로 나눈 관의 원본 속성(OD 의 관경 · 관재질 …)을 뒤 토막에 옮겨 적는다 — ★[검토 1205 낮음] 길이 칸(연장 · 길이 · LENGTH …)은 두 토막의 길이 비율로 나눈다(전: 길이째 복사).
+    /// withSig = 모양 지문도(같은 선의 토막이면 같은 지문 — 선을 못 잘라도 지문이 빠지지 않게).
+    /// ★[검토 1205 보통 1] 길이 칸은 PipeWords.TrySplitLen(앞 = 비율 · 뒤 = 나머지 — 합 = 원래 값 정확히) — 캐드 선의 객체 자료(OD) 길이 칸을 자를 때와 같은 함수.
+    /// 돌려줌 = 숫자로 못 읽어 못 나눈 길이 칸 수(두 토막 모두 원래 값 — ★[검토 1205 L-a] 부르는 쪽이 알림).
+    /// </summary>
+    internal static int SplitProps(RawPipe head, RawPipe tail, bool withSig)
+    {
+        int bad = 0;
+        double lh = head.Length, lt = tail.Length, sum = lh + lt;
+        head.Props = new Dictionary<string, string>(head.Props);      // 다른 관과 같은 속성 묶음을 함께 쓰고 있어도 그 관은 안 바뀌게
+        foreach (var (k, v) in head.Props.ToList())
+        {
+            if (k == SigKey && !withSig) continue;
+            bool isLen = sum > 0 && k.StartsWith("DBF:", StringComparison.Ordinal) && DH.Pipe.Core.Model.PipeWords.IsLen(k[4..]);
+            if (isLen && DH.Pipe.Core.Model.PipeWords.TrySplitLen(v, lh / sum, out string f, out string r))
+            {
+                head.Props[k] = f;
+                tail.Props[k] = r;
+            }
+            else
+            {
+                if (isLen && !string.IsNullOrWhiteSpace(v)) bad++;
+                tail.Props[k] = v;
+            }
+        }
+        return bad;
     }
 
     /// <summary>해석 도우미(DH.Pipe.Epanet.exe)의 자리 — 애드인 DLL 곁의 Epanet 폴더.</summary>

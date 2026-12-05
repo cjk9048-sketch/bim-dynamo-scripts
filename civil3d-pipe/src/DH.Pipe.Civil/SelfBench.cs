@@ -45,10 +45,17 @@ public sealed class SelfBench
         try
         {
             Terrain(doc, sizes.Count == 0 ? 500 : sizes.Max());
+            // DH_PIPE_BENCH_TEE = only → «선 가운데 T»(분기 자리 캐드 선 자르기)만 잰다(큰 관망의 해석 · 그리기를 건너뛰어 빨리)
+            bool teeOnly = string.Equals(Environment.GetEnvironmentVariable("DH_PIPE_BENCH_TEE"), "only", StringComparison.OrdinalIgnoreCase);
             foreach (int n in sizes)
             {
-                try { One(doc, n, dir, sb); }
-                catch (System.Exception ex) { sb.AppendLine($"관 {n:N0}  실패 — {ex.GetType().Name}: {ex.Message}"); PipeLog.Line($"[속도 재기] 관 {n} — {ex}"); }
+                if (!teeOnly)
+                {
+                    try { One(doc, n, dir, sb); }
+                    catch (System.Exception ex) { sb.AppendLine($"관 {n:N0}  실패 — {ex.GetType().Name}: {ex.Message}"); PipeLog.Line($"[속도 재기] 관 {n} — {ex}"); }
+                }
+                try { Tee(doc, n, Math.Max(1, n / 12), sb); }
+                catch (System.Exception ex) { sb.AppendLine($"선 가운데 T — 관 {n:N0}  실패 — {ex.GetType().Name}: {ex.Message}"); PipeLog.Line($"[속도 재기] 선 가운데 T {n} — {ex}"); }
             }
         }
         catch (System.Exception ex) { sb.AppendLine("실패 — " + ex.Message); PipeLog.Line("[속도 재기] " + ex); }
@@ -183,6 +190,67 @@ public sealed class SelfBench
         using (var tr = db.TransactionManager.StartTransaction())
         {
             foreach (var id in ids) if (!id.IsErased && tr.GetObject(id, OpenMode.ForWrite) is Entity e) e.Erase();
+            tr.Commit();
+        }
+        HydroOps.Save(db, new HydroProject { IncludeRoutes = false });
+    }
+
+    /// <summary>
+    /// ★[검토 1205 보통 4 «6만 관 · 분기 5천 곳 = 관리 코드 2 초 안»] 연동 + 자동 분할의 분기 자리 캐드 선 자르기(EpaDockLink.CutTees) —
+    /// 격자의 가로 관 가운데에 짧은 가지(10 m)의 끝을 놓은 T 를 tees 곳 만들고, 연동을 켠 뒤 첫 보내기(찾기 + 자르기)와 다시 보내기(자른 뒤 찾기만 — 보낼 때마다 드는 값)를 잰다.
+    /// 찾기 = 관 자료 묶기 · 선 끝 칸 · 닿은 자리 · 자를 수 있나(도면 읽기) · 자르기 = 도면 선 자르기(선마다 하위 트랜잭션) · 관 자료 나누기 · 저장.
+    /// </summary>
+    private static void Tee(AcadDoc doc, int pipes, int tees, StringBuilder sb)
+    {
+        var db = doc.Database;
+        var (w, h) = Grid(pipes);
+        int horiz = (w - 1) * h, every = Math.Max(1, horiz / Math.Max(1, tees)), made = 0, hk = 0;
+        var p = new HydroProject { IncludeRoutes = false };
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            var layId = CivilUtil.EnsureLayer(db, tr, Lay, 2);
+            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+            void Seg(double ax, double ay, double bx, double by)
+            {
+                var pl = new AcPolyline { LayerId = layId };
+                pl.AddVertexAt(0, new Point2d(ax, ay), 0, 0, 0); pl.AddVertexAt(1, new Point2d(bx, by), 0, 0, 0);
+                ms.AppendEntity(pl); tr.AddNewlyCreatedDBObject(pl, true);
+                p.Pipes.Add(new RawPipe { Pts = new() { new P2(ax, ay), new P2(bx, by) }, DiaMm = 200, Rough = 110, Source = "DWG:" + pl.Handle, Label = Lay, Layer = Lay });
+            }
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++)
+                {
+                    double ax = X0 + x * Step, ay = Y0 + y * Step;
+                    if (x + 1 < w)
+                    {
+                        Seg(ax, ay, ax + Step, ay);
+                        if (hk++ % every == 0 && made < tees) { Seg(ax + Step / 2, ay, ax + Step / 2, ay + 10); made++; }      // 가로 관 가운데에 가지 끝 = T
+                    }
+                    if (y + 1 < h) Seg(ax, ay, ax, ay + Step);
+                }
+            tr.Commit();
+        }
+        p.Sources.Add(new RawSource { At = new P2(X0, Y0), Head = 80, Label = "Reservoir1" });
+        HydroOps.Save(db, p);
+        EpaDockLink.Prepare(doc, out _);      // 연동 전 보내기(짝 표 · 연동할 도면) — 안 잼
+        EpaDockLink.SetLinked(true);
+        string note = "";
+        long t1 = T(() => { EpaDockLink.Prepare(doc, out _, live: true); note = EpaDockLink.LastCutNote; });
+        var s1 = EpaDockLink.LastCutStat;
+        long t2 = T(() => EpaDockLink.Prepare(doc, out _, live: true));
+        var s2 = EpaDockLink.LastCutStat;
+        EpaDockLink.SetLinked(false);
+        sb.AppendLine($"선 가운데 T — 관 {p.Pipes.Count:N0}(가지 {made:N0} 포함) · T {made:N0}");
+        sb.AppendLine($"  첫 보내기 {t1} 중 분기 자리 자르기 {s1.FindMs + s1.CutMs} = 찾기 {s1.FindMs} + 자르기(도면 선 · 관 자료 나누기 · 저장) {s1.CutMs} · 자른 곳 {s1.Jobs:N0} · «{note}»");
+        sb.AppendLine($"  다시 보내기 {t2} 중 분기 자리 찾기 {s2.FindMs}(자를 곳 {s2.Jobs} — 한 번만)");
+
+        // ── 치운다(자르며 생긴 새 선까지 — 그 레이어 전부)
+        EpaDockLink.Forget();
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+            foreach (ObjectId id in ms)
+                if (tr.GetObject(id, OpenMode.ForRead) is Entity e && e.Layer == Lay) { e.UpgradeOpen(); e.Erase(); }
             tr.Commit();
         }
         HydroOps.Save(db, new HydroProject { IncludeRoutes = false });

@@ -108,6 +108,17 @@ Headloss	H-W
     }
 
     [Fact]
+    public void EPANET_에서_지운_탱크_펌프_밸브도_모양_차이로_센다()
+    {
+        // ★[JACK 1205 «모양의 주인은 캐드»] 지운 탱크 · 펌프 · 밸브도 Removed 에(받지 않고 되돌릴 모양 차이 — 전: 안 세어 말없이 빠짐)
+        string s0 = Sent.Replace("\r", "").Replace("[PIPES]\n", "[TANKS]\nT1\t95\t2\t0\t4\t10\t0\n\n[PUMPS]\nPU1\tN1\tN2\tHEAD\tC1\n\n[VALVES]\nV1\tN2\tN3\t150\tPRV\t30\t0\n\n[PIPES]\n");
+        string back = s0.Replace("T1\t95\t2\t0\t4\t10\t0\n", "").Replace("PU1\tN1\tN2\tHEAD\tC1\n", "").Replace("V1\tN2\tN3\t150\tPRV\t30\t0\n", "");
+        var c = EpaDockInp.Diff(EpaDockInp.Read(s0), EpaDockInp.Read(back));
+        Assert.Contains("Tank T1", c.Removed); Assert.Contains("Pump PU1", c.Removed); Assert.Contains("Valve V1", c.Removed);
+        Assert.Empty(c.Added);
+    }
+
+    [Fact]
     public void 꺾인_점은_END_앞에_넣고_두_번_넣지_않는다()
     {
         var links = new List<(string, IReadOnlyList<P2>)>

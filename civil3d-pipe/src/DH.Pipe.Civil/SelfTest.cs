@@ -41,6 +41,43 @@ public sealed class SelfTest
         catch (System.Exception ex) { Check(name, false, ex.GetType().Name + ": " + ex.Message); PipeLog.Line($"[자가 시험] {name} — {ex}"); }
     }
 
+    /// <summary>★[JACK 1205] 그 레이어의 모형 공간 선 · 폴리선(손잡이 · 시점 · 종점 · 길이) — 설계 평면선 자르기 시험용.</summary>
+    private static List<(string H, Point3d A, Point3d B, double Len)> LayerCurves(Database db, string layer)
+    {
+        var res = new List<(string H, Point3d A, Point3d B, double Len)>();
+        using var tr = db.TransactionManager.StartTransaction();
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+        foreach (ObjectId oid in ms)
+            if (tr.GetObject(oid, OpenMode.ForRead) is Curve c && c.Layer == layer)
+                res.Add((c.Handle.ToString(), c.StartPoint, c.EndPoint, c.GetDistanceAtParameter(c.EndParam)));
+        tr.Commit();
+        return res;
+    }
+
+    private static bool Near2(Point3d q, double x, double y) => Math.Abs(q.X - x) < 1e-6 && Math.Abs(q.Y - y) < 1e-6;
+
+    /// <summary>폴리선(손잡이)의 i 번 꼭짓점을 옮긴다 — 캐드에서 선을 고친 것처럼.</summary>
+    private static void SetVertex(Database db, string handle, int i, double x, double y)
+    {
+        using var tr = db.TransactionManager.StartTransaction();
+        var pl = (Autodesk.AutoCAD.DatabaseServices.Polyline)tr.GetObject(CivilUtil.FromHandle(db, handle), OpenMode.ForWrite);
+        pl.SetPointAt(i, new Point2d(x, y));
+        tr.Commit();
+    }
+
+    /// <summary>그 레이어에 폴리선 하나(꼭짓점들)를 그린다.</summary>
+    private static ObjectId MakePl(Database db, string layer, params (double X, double Y)[] v)
+    {
+        using var tr = db.TransactionManager.StartTransaction();
+        CivilUtil.EnsureLayer(db, tr, layer, 4);
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+        var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline { Layer = layer };
+        for (int k = 0; k < v.Length; k++) pl.AddVertexAt(k, new Point2d(v[k].X, v[k].Y), 0, 0, 0);
+        var id = ms.AppendEntity(pl); tr.AddNewlyCreatedDBObject(pl, true);
+        tr.Commit();
+        return id;
+    }
+
     [CommandMethod("DH_PIPE", "DHPIPESELFTEST", CommandFlags.Modal)]
     public void Run()
     {
@@ -1810,10 +1847,17 @@ public sealed class SelfTest
             }
             new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
             var lk = EpaDockLink.Cur!.Links;
-            bool splitOk = lk.Count == links3 + 2 && lk.Count(l => l.Handle == handle) == 2
-                && lk.Any(l => l.Pts.Count >= 2 && Math.Abs(l.Pts[0][0] - 7050) < 1e-6 && Math.Abs(l.Pts[0][1] - 7000) < 1e-6 || l.Pts.Count >= 2 && Math.Abs(l.Pts[^1][0] - 7050) < 1e-6 && Math.Abs(l.Pts[^1][1] - 7000) < 1e-6);
-            Check("㉛ 연동 중 기존 관 가운데에서 PL → 그 관이 그 자리에서 나뉘어 분기", splitOk,
-                $"보낸 관 {links3} → {lk.Count} · 처음 선에서 나온 관 {lk.Count(l => l.Handle == handle)}");
+            // ★[JACK 1205 «연동모드면 무조건 캐드도 — 자동분할 켰으면 캐드도 EPANET도 자동분할»] 도면 선도 그 자리에서 둘로 — 원래 선 = 앞(7000 ~ 7050 · 핸들 그대로) · 새 선 = 뒤(7050 ~ 7100)
+            string cutNote = EpaDockLink.LastCutNote;
+            var cs = LayerCurves(db, lay);
+            var c0 = cs.FirstOrDefault(c => c.H == handle);
+            var c1 = cs.FirstOrDefault(c => c.H != handle && Near2(c.A, 7050, 7000) && Near2(c.B, 7100, 7000));
+            bool splitOk = lk.Count == links3 + 2 && lk.Count(l => l.Handle == handle) == 1 && c0.H != null && c1.H != null && lk.Count(l => l.Handle == c1.H) == 1
+                && Near2(c0.A, 7000, 7000) && Near2(c0.B, 7050, 7000) && Math.Abs(c0.Len + c1.Len - 100) < 1e-6 && cutNote.Contains("캐드 선 1개");
+            EpaDockLink.Prepare(doc, out _, live: true);
+            bool cutOnce = EpaDockLink.LastCutNote.Length == 0 && LayerCurves(db, lay).Count == cs.Count && EpaDockLink.Cur!.Links.Count == lk.Count;
+            Check("㉛ 연동 중 기존 관 가운데에서 PL → 그 관이 그 자리에서 나뉘어 분기 · 도면 선도 둘로(원래 선 = 앞 · 핸들 그대로) · 길이 합 그대로 · 다시 보내도 안 자름", splitOk && cutOnce,
+                $"보낸 관 {links3} → {lk.Count} · 처음 선에서 나온 관 {lk.Count(l => l.Handle == handle)} · 처음 선 {(c0.H == null ? "없음" : $"{c0.A.X:0.###} ~ {c0.B.X:0.###}")} · 새 선 {(c1.H == null ? "없음" : c1.H)} · «{cutNote}» · 다시 보내기 {cutOnce}");
             // ★[JACK 1205 «모형에서 전체를 지워도 INP 에서 지워지지 않아»] 관 선을 모두 지우면 빈 관망을 보냄(전: «관 없음»으로 멈춤)
             using (var tr = db.TransactionManager.StartTransaction())
             {
@@ -1830,9 +1874,10 @@ public sealed class SelfTest
             EpaDockLink.Forget();
         });
 
-        // ★[JACK 1205 «반대로 INP 를 수정했을 때 캐드에 반영이 안 돼» → 값 + 모양 · 절점 옮기면 선이 따라감 · 새 관 = 관망의 관 레이어 · 지운 관 = 그 부분만]
-        //   EPANET 이 지금 관망을 쓴 INP(EXPORTED)를 받는 일 — 화면 없는 Civil 에는 EPANET 이 없으니 보낸 INP 를 EPANET 에서 고친 것처럼 고쳐 넣는다
-        Step("㉜ EPANET 에서 고친 것 받기(값 + 모양)", () =>
+        // ★[JACK 1205 «반대로 INP 를 수정했을 때 캐드에 반영이 안 돼»] EPANET 이 지금 관망을 쓴 INP(EXPORTED)를 받는 일 —
+        //   화면 없는 Civil 에는 EPANET 이 없으니 보낸 INP 를 EPANET 에서 고친 것처럼 고쳐 넣는다
+        // ★[JACK 1205 결정 «모양의 주인은 캐드 · EPANET 은 값 고치기 · 해석만»] 모양(지운 토막 · 옮긴 절점 · 더한 관)은 도면에 안 넣고 골격을 다시 보내 되돌림 · 값(관경)은 받음
+        Step("㉜ EPANET 에서 고친 것 받기(값만 · 모양은 되돌림)", () =>
         {
             static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
             string lay = "DHP시험_받기";
@@ -1895,33 +1940,42 @@ public sealed class SelfTest
             string ex = EpaDockLink.ExportPath()!;
             File.WriteAllText(ex, back, DH.Pipe.Core.Hydro.HydroRunner.InpEncoding());
             EpaDockLink.PutPull(ex);
+            long logAt = File.Exists(PipeLog.FilePath) ? new FileInfo(PipeLog.FilePath).Length : 0;
             new DH.Pipe.Civil.Commands.PipeCommands().EpaDockPull();
-            // 도면: A 는 지워지고 앞 조각(8000~8100)이 새 선 · C 의 끝이 옮겨짐 · NEW1 이 관망의 관 레이어에 새 선(꺾인 점 포함)
-            var lines = new List<List<(double X, double Y)>>();
-            bool aGone, cMoved = false;
+            string note = "";      // 받기 알림(실사용 기록 — 되돌린 다시 보내기가 LastNote 를 비우므로)
+            try { var bytes = File.ReadAllBytes(PipeLog.FilePath); int at0 = bytes.Length >= logAt ? (int)logAt : 0; note = Encoding.UTF8.GetString(bytes, at0, bytes.Length - at0); } catch { }
+            note = note.Split('\n').FirstOrDefault(l => l.Contains("EPANET 에서 고친 것 —")) ?? "";
+            // 도면: A 는 그대로(지운 토막 안 받음) · C 의 끝은 제자리(옮긴 절점 안 받음) · NEW1 의 선 없음(더한 관 안 받음)
+            var lines = new List<(string H, List<(double X, double Y)> Pts)>();
+            bool aAlive;
             using (var tr = db.TransactionManager.StartTransaction())
             {
-                aGone = CivilUtil.FromHandle(db, hA) is var ia && (ia.IsNull || ia.IsErased);
+                aAlive = CivilUtil.FromHandle(db, hA) is var ia && !ia.IsNull && !ia.IsErased;
                 var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
                 foreach (ObjectId oid in ms)
                     if (tr.GetObject(oid, OpenMode.ForRead) is Autodesk.AutoCAD.DatabaseServices.Polyline pl && pl.Layer == lay)
                     {
                         var pts = new List<(double, double)>();
                         for (int k = 0; k < pl.NumberOfVertices; k++) { var q = pl.GetPoint2dAt(k); pts.Add((q.X, q.Y)); }
-                        lines.Add(pts);
-                        if (pl.Handle.ToString() == hC) cMoved = pts.Any(q => Math.Abs(q.Item1 - 8150) < 0.02 && Math.Abs(q.Item2 - 8120) < 0.02);
+                        lines.Add((pl.Handle.ToString(), pts));
                     }
                 tr.Commit();
             }
             static bool Near((double X, double Y) a, double x, double y) => Math.Abs(a.X - x) < 0.02 && Math.Abs(a.Y - y) < 0.02;
-            bool keptA = lines.Any(l => l.Count == 2 && (Near(l[0], 8000, 8000) && Near(l[1], 8100, 8000) || Near(l[1], 8000, 8000) && Near(l[0], 8100, 8000)));
-            bool newOk = lines.Any(l => l.Count == 3 && Near(l[0], 8150, 8120) && Near(l[1], 8250, 8150) && Near(l[2], 8300, 8100));
-            var p2 = HydroOps.Load(db);
-            bool dia300 = p2.Pipes.Any(r => r.Source != "DWG:" + hA && r.Pts.Count == 2 && Math.Abs(r.DiaMm - 300) < 1e-6 && r.Pts.Any(q => Math.Abs(q.X - 8000) < 0.02));
-            bool dia250 = p2.Pipes.Any(r => r.Pts.Count == 3 && Math.Abs(r.DiaMm - 250) < 1e-6);
-            int linksAfter = EpaDockLink.Cur!.Links.Count;
-            Check("㉜ EPANET 에서 지운 토막 = 그 부분만 · 옮긴 절점 = 선이 따라감 · 더한 관 = 새 선 · 고친 관경 = 남은 선에", aGone && keptA && cMoved && newOk && dia300 && dia250 && linksAfter == 3,
-                $"A 지움 {aGone} · 앞 조각 남음 {keptA} · C 끝 옮김 {cMoved} · 새 관 선 {newOk} · 관경 300 {dia300} · 새 관 250 {dia250} · 다시 보낸 관 {linksAfter} · {EpaDockLink.LastNote}");
+            var cl = lines.FirstOrDefault(l => l.H == hC).Pts;
+            bool cStay = cl != null && cl.Count == 2 && Near(cl[0], 8100, 8000) && Near(cl[1], 8100, 8100);
+            bool noNew = !lines.Any(l => l.Pts.Any(q => Near(q, 8300, 8100) || Near(q, 8250, 8150) || Near(q, 8150, 8120)));
+            // 다시 보낸 관망(되돌림): 링크 3(A 두 토막 + C) · NEW1 없음 · C 끝 절점이 캐드 자리 · A 앞 토막 관경 300(받은 값)
+            var cur = EpaDockLink.Cur!;
+            var resent = DH.Pipe.Core.Hydro.EpaDockInp.Read(File.ReadAllText(cur.Inp, DH.Pipe.Core.Hydro.HydroRunner.InpEncoding()));
+            int linksAfter = cur.Links.Count;
+            bool reverted = !resent.Pipes.ContainsKey("NEW1") && !resent.Junctions.ContainsKey("J99")
+                && cur.Nodes.Any(nd => Math.Abs(nd.X - 8100) < 1e-6 && Math.Abs(nd.Y - 8100) < 1e-6) && !cur.Nodes.Any(nd => Math.Abs(nd.X - 8150) < 0.02 && Math.Abs(nd.Y - 8120) < 0.02);
+            var front = cur.Links.FirstOrDefault(l => l.Pts.Count >= 2 && l.Pts.Any(q => Math.Abs(q[0] - 8000) < 0.02) && l.Pts.Any(q => Math.Abs(q[0] - 8100) < 0.02 && Math.Abs(q[1] - 8000) < 0.02));
+            bool dia300 = front != null && resent.Pipes.TryGetValue(front.Id, out var fp) && Math.Abs(fp.Dia - 300) < 1e-6;
+            bool said = note.Contains("값 1개 받음") && note.Contains("안 받음") && note.Contains("모양은 캐드에서(되돌림)");
+            Check("㉜ EPANET 에서 고친 것 받기 — 값(관경)은 받고 모양(지운 토막 · 옮긴 절점 · 더한 관)은 안 받고 되돌림", aAlive && cStay && noNew && reverted && dia300 && linksAfter == 3 && said,
+                $"A 그대로 {aAlive} · C 제자리 {cStay} · 새 선 없음 {noNew} · 되돌림 {reverted} · 관경 300 {dia300} · 다시 보낸 관 {linksAfter} · 알림 {said} · {note}");
             EpaDockLink.SetLinked(false);
             EpaDockLink.Forget();
         });
@@ -1977,10 +2031,23 @@ public sealed class SelfTest
             }
             new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
             var lk = EpaDockLink.Cur!.Links;
-            int arcPieces = lk.Count(l => l.Handle == arcHandle);
-            double sentArc = lk.Where(l => l.Handle == arcHandle).Sum(l => Enumerable.Range(0, l.Pts.Count - 1).Sum(k => Math.Sqrt(Math.Pow(l.Pts[k + 1][0] - l.Pts[k][0], 2) + Math.Pow(l.Pts[k + 1][1] - l.Pts[k][1], 2))));
-            Check("㉝ 호 관 위에 근처점 스냅으로 놓은 끝 = 그 자리에서 분기 · 관 길이 = 호 길이(현 아님)", arcPieces == 2 && Math.Abs(readLen - arcLen) < 0.01 && Math.Abs(sentArc - arcLen) < 0.01,
-                $"호 관 토막 {arcPieces} · 호 길이 {arcLen:0.000} · 읽은 길이 {readLen:0.000} · 보낸 길이 {sentArc:0.000}");
+            // ★[JACK 1205 «연동모드면 무조건 캐드도»] 호 선도 그 자리에서 둘로 잘림 — 원래 선(앞 호) + 새 선(뒤 호 · 볼록 그대로) · 두 호 길이 합 = 처음 호 길이
+            var arcs = new List<(string H, double Len)>();
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                foreach (ObjectId oid in ms)
+                    if (tr.GetObject(oid, OpenMode.ForRead) is Autodesk.AutoCAD.DatabaseServices.Polyline ap && ap.Layer == lay && Math.Abs(ap.GetBulgeAt(0)) > 1e-9)
+                        arcs.Add((ap.Handle.ToString(), ap.GetDistanceAtParameter(ap.EndParam)));
+                tr.Commit();
+            }
+            var arcHs = arcs.Select(a => a.H).ToHashSet();
+            int arcPieces = lk.Count(l => arcHs.Contains(l.Handle));
+            double sentArc = lk.Where(l => arcHs.Contains(l.Handle)).Sum(l => Enumerable.Range(0, l.Pts.Count - 1).Sum(k => Math.Sqrt(Math.Pow(l.Pts[k + 1][0] - l.Pts[k][0], 2) + Math.Pow(l.Pts[k + 1][1] - l.Pts[k][1], 2))));
+            Check("㉝ 호 관 위에 근처점 스냅으로 놓은 끝 = 그 자리에서 분기 · 호 선도 둘로(원래 선 = 앞 호) · 관 길이 = 호 길이(현 아님)",
+                arcPieces == 2 && arcs.Count == 2 && arcHs.Contains(arcHandle) && arcHs.All(h => lk.Count(l => l.Handle == h) == 1) && Math.Abs(arcs.Sum(a => a.Len) - arcLen) < 1e-6
+                && Math.Abs(readLen - arcLen) < 0.01 && Math.Abs(sentArc - arcLen) < 0.01,
+                $"호 관 토막 {arcPieces} · 호 선 {arcs.Count}(길이 합 {arcs.Sum(a => a.Len):0.000}) · 호 길이 {arcLen:0.000} · 읽은 길이 {readLen:0.000} · 보낸 길이 {sentArc:0.000}");
             string sum = "";
             EpaDockLink.Prepare(doc, out sum, live: true);
             // ★[JACK 1205 «먼저 상하월은 표시하지 마»] 엇갈림(②의 (9100, 8980))은 잇지도 알리지도 않는다 — 안 닿은 끝 · 빠진 관만
@@ -2101,6 +2168,7 @@ public sealed class SelfTest
                 $"호 토막 {p2s.Count}(관경 {string.Join("/", p2s.Select(r => r.DiaMm))} · 현 표시 {p2s.Count(r => r.Props.ContainsKey(HydroOps.ChordKey))}) · 한 관 점 {p1s.FirstOrDefault()?.Pts.Count} · 길이 {p1s.FirstOrDefault()?.Length:0.000} / 호 {arcLen:0.000} · 거울 토막 {string.Join(" ", pms.Select(r => $"({r.Pts[0].X:0},{r.Pts[^1].X:0})"))} · 밸브 · 붙은 끝 · 공급 점 {attachedOk} · 보정한 끝 {pss.FirstOrDefault()?.Pts[^1].X:0.0} · 이웃 거울 선 · 이름표 {nbOk}({string.Join(" ", pm3.Select(r => $"({r.Pts[0].X:0},{r.Pts[0].Y:0})-({r.Pts[^1].X:0},{r.Pts[^1].Y:0})"))}) · 센 것 {synced} · 다시 {again}");
 
             // ① 거울 복사 선을 EPANET 에서 고침: 끝 절점 옮김(+20, +10) · 꺾인 점 하나
+            //   ★[JACK 1205 결정 «모양의 주인은 캐드»] 이제는 모양을 안 받는다 — 선은 그대로(핸들 · 법선 · 꼭짓점) · EPANET 은 캐드 모양으로 되돌림
             var p = new HydroProject { IncludeRoutes = false };
             p.Pipes.AddRange(HydroOps.FromEntities(db, new[] { CivilUtil.FromHandle(db, hM) }, 200));
             p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(w0.X, w0.Y), Head = 60 });
@@ -2135,6 +2203,7 @@ public sealed class SelfTest
             string ex = EpaDockLink.ExportPath()!;
             File.WriteAllText(ex, string.Join("\r\n", outL), DH.Pipe.Core.Hydro.HydroRunner.InpEncoding());
             EpaDockLink.PutPull(ex);
+            long logAt = File.Exists(PipeLog.FilePath) ? new FileInfo(PipeLog.FilePath).Length : 0;
             new DH.Pipe.Civil.Commands.PipeCommands().EpaDockPull();
             var after = new List<Point3d>();
             using (var tr = db.TransactionManager.StartTransaction())
@@ -2144,14 +2213,22 @@ public sealed class SelfTest
                     for (int k = 0; k < pl.NumberOfVertices; k++) after.Add(pl.GetPoint3dAt(k));
                 tr.Commit();
             }
-            string note = EpaDockLink.LastNote ?? "";
+            string note = "";      // 받기 알림(실사용 기록 — 되돌린 다시 보내기가 LastNote 를 비우므로)
+            try { var bytes = File.ReadAllBytes(PipeLog.FilePath); int at0 = bytes.Length >= logAt ? (int)logAt : 0; note = Encoding.UTF8.GetString(bytes, at0, bytes.Length - at0); } catch { }
+            note = note.Split('\n').FirstOrDefault(l => l.Contains("EPANET 에서 고친 것 —")) ?? "";
             bool flipped = false;
             using (var tr = db.TransactionManager.StartOpenCloseTransaction())
                 flipped = tr.GetObject(CivilUtil.FromHandle(db, hM), OpenMode.ForRead) is Autodesk.AutoCAD.DatabaseServices.Polyline fpl && fpl.Normal.Z < 0;
             static bool At(Point3d q, double x, double y) => Math.Abs(q.X - x) < 0.02 && Math.Abs(q.Y - y) < 0.02;
-            bool took = after.Count == 3 && At(after[0], w0.X, w0.Y) && At(after[1], 8600, 8530) && At(after[2], w1.X + 20, w1.Y + 10);
-            Check("㉞ 거울 복사 선(법선 −Z) = 제자리로 읽음 · EPANET 에서 고친 모양(꺾인 점 · 옮긴 절점)을 그 선 그대로(핸들 · 법선 유지) 제자리에 받음", readOk && took && flipped,
-                $"읽기 {readOk} · 받음 {took}({string.Join(" ", after.Select(q => $"({q.X:0.##},{q.Y:0.##})"))}) · 법선 −Z 그대로 {flipped} · {note}");
+            bool stay = after.Count == 2 && At(after[0], w0.X, w0.Y) && At(after[1], w1.X, w1.Y);
+            // 다시 보낸 관망: 끝 절점 = 캐드 자리 · 꺾인 점 없음
+            var cur = EpaDockLink.Cur!;
+            var lm2 = cur.Links.FirstOrDefault(l => l.Handle == hM);
+            bool reverted = lm2 != null && lm2.Pts.Count == 2 && cur.Nodes.Any(nd => Math.Abs(nd.X - w1.X) < 1e-6 && Math.Abs(nd.Y - w1.Y) < 1e-6)
+                && !cur.Nodes.Any(nd => Math.Abs(nd.X - (w1.X + 20)) < 0.02 && Math.Abs(nd.Y - (w1.Y + 10)) < 0.02);
+            bool said = note.Contains("EPANET 에서 바꾼 모양 2개는 안 받음 — 모양은 캐드에서(되돌림)");
+            Check("㉞ 거울 복사 선(법선 −Z) = 제자리로 읽음 · EPANET 에서 고친 모양(꺾인 점 · 옮긴 절점)은 안 받고 되돌림 — 선 그대로(핸들 · 법선 · 꼭짓점)", readOk && stay && flipped && reverted && said,
+                $"읽기 {readOk} · 선 그대로 {stay}({string.Join(" ", after.Select(q => $"({q.X:0.##},{q.Y:0.##})"))}) · 법선 −Z 그대로 {flipped} · 되돌림 {reverted} · 알림 {said} · {note}");
             EpaDockLink.SetLinked(false);
             EpaDockLink.Forget();
         });
@@ -2249,8 +2326,8 @@ public sealed class SelfTest
         });
 
         // ★[재검토 1205 신8 · 3차 Q1] 연동 중 닫힌 고리 관(닫힌 폴리선) = 가장 먼 꼭짓점에서 둘로 나눠 EPANET 에(전: 양 끝이 한 절점이라 말없이 빠짐) ·
-        //   EPANET 에서 반쪽을 지우면 그 반쪽만 도면에서 잘라 버림(닫힌 선을 시작 매개변수까지 넣어 자름 — 하나로만 자르면 고리 전체가 한 조각)
-        Step("㊱ 연동 — 닫힌 고리 관 둘로 · EPANET 에서 반쪽 지우기(재검토 1205)", () =>
+        //   ★[JACK 1205 결정 «모양의 주인은 캐드»] EPANET 에서 반쪽을 지워도 도면은 그대로(고리 관 안 지움) · 골격을 다시 보내 두 반쪽으로 되돌림(알림)
+        Step("㊱ 연동 — 닫힌 고리 관 둘로 · EPANET 에서 반쪽 지우기는 되돌림(재검토 1205)", () =>
         {
             static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
             string lay = "DHP시험_고리";
@@ -2283,7 +2360,8 @@ public sealed class SelfTest
             bool two = ringLinks.Count == 2 && Math.Abs(ringLen - 400) < 1e-6;
             // EPANET 에서 (6500, 6600)을 지나는 반쪽을 지움
             var gone = ringLinks.FirstOrDefault(l => l.Pts.Any(q => Math.Abs(q[0] - 6500) < 1e-6 && Math.Abs(q[1] - 6600) < 1e-6));
-            bool kept = false, ringErased = false;
+            bool ringErased = true, again = false, said = false, noNew = false;
+            string note = "";
             if (two && gone != null)
             {
                 string sent = File.ReadAllText(map.Inp, DH.Pipe.Core.Hydro.HydroRunner.InpEncoding());
@@ -2299,21 +2377,25 @@ public sealed class SelfTest
                 string ex = EpaDockLink.ExportPath()!;
                 File.WriteAllText(ex, string.Join("\r\n", outL), DH.Pipe.Core.Hydro.HydroRunner.InpEncoding());
                 EpaDockLink.PutPull(ex);
+                long logAt = File.Exists(PipeLog.FilePath) ? new FileInfo(PipeLog.FilePath).Length : 0;
                 new DH.Pipe.Civil.Commands.PipeCommands().EpaDockPull();
+                try { var bytes = File.ReadAllBytes(PipeLog.FilePath); int at0 = bytes.Length >= logAt ? (int)logAt : 0; note = Encoding.UTF8.GetString(bytes, at0, bytes.Length - at0); } catch { }
+                note = note.Split('\n').FirstOrDefault(l => l.Contains("EPANET 에서 고친 것 —")) ?? "";
+                said = note.Contains("안 받음 — 모양은 캐드에서(되돌림)");
+                // 다시 보낸 관망: 고리 관이 다시 두 반쪽(길이 400)
+                var back2 = EpaDockLink.Cur!.Links.Where(l => l.Handle == hR).ToList();
+                double len2 = back2.Sum(l => Enumerable.Range(0, l.Pts.Count - 1).Sum(k => Math.Sqrt(Math.Pow(l.Pts[k + 1][0] - l.Pts[k][0], 2) + Math.Pow(l.Pts[k + 1][1] - l.Pts[k][1], 2))));
+                again = back2.Count == 2 && Math.Abs(len2 - 400) < 1e-6;
                 using var tr = db.TransactionManager.StartOpenCloseTransaction();
                 ringErased = rId.IsErased;
                 var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
-                static bool At(Point3d q, double x, double y) => Math.Abs(q.X - x) < 0.02 && Math.Abs(q.Y - y) < 0.02;
+                noNew = true;
                 foreach (ObjectId oid in ms)
-                    if (oid != rId && oid != mId && tr.GetObject(oid, OpenMode.ForRead) is Autodesk.AutoCAD.DatabaseServices.Polyline pl && pl.Layer == lay && pl.NumberOfVertices == 3)
-                    {
-                        var a = pl.GetPoint3dAt(0); var b = pl.GetPoint3dAt(1); var c = pl.GetPoint3dAt(2);
-                        if (At(b, 6600, 6500) && (At(a, 6500, 6500) && At(c, 6600, 6600) || At(c, 6500, 6500) && At(a, 6600, 6600))) kept = true;
-                    }
+                    if (oid != rId && oid != mId && tr.GetObject(oid, OpenMode.ForRead) is Entity en && en.Layer == lay) noNew = false;      // 남은 반쪽을 새 선으로 만들지 않음
             }
-            Check("㊱ 연동 — 닫힌 고리 관 = 둘로 나눠 EPANET 에(길이 400) · EPANET 에서 반쪽을 지우면 남은 반쪽만 새 선으로",
-                two && gone != null && ringErased && kept,
-                $"고리 관 {ringLinks.Count}개 · 길이 {ringLen:0.###} · 지운 반쪽 {gone?.Id} · 원래 고리 지움 {ringErased} · 남은 반쪽 선 {kept} · {EpaDockLink.LastNote}");
+            Check("㊱ 연동 — 닫힌 고리 관 = 둘로 나눠 EPANET 에(길이 400) · EPANET 에서 반쪽을 지워도 도면은 그대로 · 다시 두 반쪽으로 되돌림",
+                two && gone != null && !ringErased && noNew && again && said,
+                $"고리 관 {ringLinks.Count}개 · 길이 {ringLen:0.###} · 지운 반쪽 {gone?.Id} · 고리 관 지움 {ringErased} · 새 선 없음 {noNew} · 다시 두 반쪽 {again} · 알림 {said} · {note}");
             EpaDockLink.SetLinked(false);
             EpaDockLink.Forget();
         });
@@ -2396,7 +2478,7 @@ public sealed class SelfTest
         });
 
         // ★[JACK 1205 «EPANET에서 펌프와 밸브는 관로상에 찍었을 때 자동으로 절점 두 개 생기면서 그 사이에 들어가게 해줘. 물론 끊어진 관은 자동으로 길이 조정되어야 해»]
-        //   ① 나누는 규칙(캐드 EPANET 모드와 같이 씀 — HydroOps.InsertOnPipe) ② 도킹 연동: EPANET 이 보낸 ADDON → 관 2 + 펌프 1 · 새 절점 2 · 길이 합 그대로 · 평면선 한 줄 그대로
+        //   ① 나누는 규칙(캐드 EPANET 모드 — HydroOps.InsertOnPipe) ② 도킹 연동: EPANET 이 보낸 ADDON → 관 2 + 펌프 1 · 새 절점 2 · 길이 합 그대로 · 평면선도 그 자리에서 둘로(JACK 1205)
         //   ③ EPANET 에서 넣은 밸브 · 펌프 값(FCV · 12.5 · 닫힘 · 관경 · 부손실 · 곡선 C9 · 속도 1.2)이 받은 뒤 다시 보낸 INP 에 남음
         Step("㊳ EPANET 에서 관 위에 펌프 · 밸브(ADDON) — 관 나눔 · 길이 나눔 · 값 남음", () =>
         {
@@ -2485,34 +2567,30 @@ public sealed class SelfTest
             double gap1 = pump1 == null ? 0 : Math.Sqrt(Math.Pow(pump1.Pts[^1][0] - pump1.Pts[0][0], 2) + Math.Pow(pump1.Pts[^1][1] - pump1.Pts[0][1], 2));
             bool dia1 = pipes1.All(l => inp1.Pipes.TryGetValue(l.Id, out var ip) && Math.Abs(ip.Dia - 300) < 1e-6);
             bool pumpInit = pump1 != null && inp1.Specials.TryGetValue(pump1.Id, out var sp1) && Num(sp1.Props["Speed"], 1) && sp1.Props["Status"] == "Open";
+            // ★[JACK 1205 «EPANET에서는 분할되었는데 캐드에서는 왜 분할이 안되지» · «차지하는 픽셀을 동일하게»] 평면선도 찍은 자리(9650)에서 둘로 — 원래 선 = 9600 ~ 9650(핸들 그대로 · 관 + 펌프) ·
+            //   새 선 = 9650 ~ 9800(뒤 관) · 펌프 길이 = 늘 FixedGap(EPANET 이 보낸 벌림 4 는 안 씀)
+            double gapFix = HydroOps.FixedGap(p.Options);
             var stored1 = HydroOps.Load(db, saveSynced: false).Pipes;
-            bool sameSrc = stored1.Count == 3 && stored1.All(r => r.Source == "DWG:" + h) && stored1.Count(r => r.Kind == "Pump") == 1;
-            int plCount = 0; bool plSame = false;
-            using (var tr = db.TransactionManager.StartTransaction())
-            {
-                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
-                foreach (ObjectId oid in ms)
-                    if (tr.GetObject(oid, OpenMode.ForRead) is Autodesk.AutoCAD.DatabaseServices.Polyline pl && pl.Layer == lay)
-                    {
-                        plCount++;
-                        plSame = pl.Handle.ToString() == h && pl.NumberOfVertices == 2 && pl.GetPoint2dAt(0).GetDistanceTo(new Point2d(9600, 9300)) < 1e-6 && pl.GetPoint2dAt(1).GetDistanceTo(new Point2d(9800, 9300)) < 1e-6;
-                    }
-                tr.Commit();
-            }
-            bool add1 = pipes1.Count == 2 && pump1 != null && m1.Nodes.Count == nodes0 + 2 && Math.Abs(gap1 - 4) < 1e-6 && dia1 && pumpInit && sameSrc && plCount == 1 && plSame
+            var curves1 = LayerCurves(db, lay);
+            var cA = curves1.FirstOrDefault(c => c.H == h); var cB = curves1.FirstOrDefault(c => c.H != h);
+            bool sameSrc = stored1.Count == 3 && cB.H != null && stored1.Count(r => r.Source == "DWG:" + h) == 2 && stored1.Single(r => r.Kind == "Pump").Source == "DWG:" + h
+                && stored1.Count(r => r.Source == "DWG:" + cB.H && r.Kind.Length == 0) == 1;
+            bool plSame = curves1.Count == 2 && cA.H != null && Near2(cA.A, 9600, 9300) && Near2(cA.B, 9650, 9300) && Near2(cB.A, 9650, 9300) && Near2(cB.B, 9800, 9300);
+            bool add1 = pipes1.Count == 2 && pump1 != null && m1.Nodes.Count == nodes0 + 2 && Math.Abs(gap1 - gapFix) < 1e-6 && dia1 && pumpInit && sameSrc && plSame
                 && Math.Abs(Len(inp1, pipes1[0].Id) - 62.5) < 0.01 && Math.Abs(Len(inp1, pipes1[1].Id) - 187.5) < 0.01;
-            Check("㊳ 도킹 — EPANET 이 관 위에 찍은 펌프(ADDON) = 관 2 + 펌프 1 · 새 절점 2 · 길이 합 = 고친 길이 250(자리 비율) · 관경 300 · 평면선 한 줄 그대로 · 처음 값 Speed 1 · Open",
+            Check($"㊳ 도킹 — EPANET 이 관 위에 찍은 펌프(ADDON) = 관 2 + 펌프 1 · 새 절점 2 · 길이 합 = 고친 길이 250(자리 비율) · 관경 300 · 평면선도 그 자리에서 둘로(원래 선 = 앞) · 펌프 길이 {gapFix} · 처음 값 Speed 1 · Open",
                 add1, $"관 {pipes1.Count} · 펌프 {pump1?.Id} · 절점 {nodes0} → {m1.Nodes.Count} · 벌림 {gap1:0.###} · 길이 {string.Join(" + ", pipes1.Select(l => Len(inp1, l.Id).ToString("0.###")))} · 관경 300 {dia1} · 처음 값 {pumpInit} · " +
-                $"관 자료 {stored1.Count}(같은 원본 {sameSrc}) · 평면선 {plCount}(그대로 {plSame}) · {EpaDockLink.LastNote}");
+                $"관 자료 {stored1.Count}(원본 나눔 {sameSrc}) · 평면선 {curves1.Count}(자름 {plSame}) · {EpaDockLink.LastNote}");
 
-            // 못 넣는 곳: 펌프 위 · 관에서 먼 곳 · 글이 모자람 → 아무것도 안 바꿈
+            // 못 넣는 곳: 펌프 위 · 관에서 먼 곳 · 글이 모자람 → 아무것도 안 바꿈(관 자료 · 도면 선)
             int cnt1 = stored1.Count;
             string f1 = EpaDockLink.AddOn(doc, $"VALVE 9650 9300 4 {pump1?.Id}", out bool ok1);
             string f2 = EpaDockLink.AddOn(doc, "VALVE 9700 9400 4", out bool ok2);
             string f3 = EpaDockLink.AddOn(doc, "VALVE 9700", out bool ok3);
             int cnt2 = HydroOps.Load(db, saveSynced: false).Pipes.Count;
-            Check("㊳ 도킹 — 펌프 위 · 관에서 먼 곳 · 잘못된 부탁은 안 넣고 아무것도 안 바꿈", !ok1 && !ok2 && !ok3 && f1.Contains("밸브 · 펌프 위") && f2.Contains("관 위를 찍을 것") && cnt2 == cnt1,
-                $"«{f1}» · «{f2}» · «{f3}» · 관 자료 {cnt1} → {cnt2}");
+            Check("㊳ 도킹 — 펌프 위 · 관에서 먼 곳 · 잘못된 부탁은 안 넣고 아무것도 안 바꿈", !ok1 && !ok2 && !ok3 && f1.Contains("밸브 · 펌프 위") && f2.Contains("관 위를 찍을 것") && cnt2 == cnt1
+                && LayerCurves(db, lay).Count == curves1.Count,
+                $"«{f1}» · «{f2}» · «{f3}» · 관 자료 {cnt1} → {cnt2} · 평면선 {curves1.Count} → {LayerCurves(db, lay).Count}");
 
             // 뒤 토막에 밸브(9750, 9299.8) → 길이 합 여전히 250
             EpaDockLink.PutAddOn($"VALVE 9750 9299.8 4 {pipes1[^1].Id}");
@@ -2524,9 +2602,9 @@ public sealed class SelfTest
             var valve2 = m2.Links.FirstOrDefault(l => l.Kind == "Valve");
             var pump2 = m2.Links.FirstOrDefault(l => l.Kind == "Pump");
             double sum2 = pipes2.Sum(l => Len(inp2, l.Id));
-            Check("㊳ 도킹 — 나뉜 뒤 토막에 밸브를 또 넣어도 길이 합 그대로(250) · 새 절점 2 더",
-                pipes2.Count == 3 && valve2 != null && pump2 != null && Math.Abs(sum2 - 250) < 0.01 && m2.Nodes.Count == nodes0 + 4,
-                $"관 {pipes2.Count} · 밸브 {valve2?.Id} · 길이 합 {sum2:0.###}({string.Join(" + ", pipes2.Select(l => Len(inp2, l.Id).ToString("0.###")))}) · 절점 {m2.Nodes.Count} · {EpaDockLink.LastNote}");
+            Check("㊳ 도킹 — 나뉜 뒤 토막(새 선)에 밸브를 또 넣어도 길이 합 그대로(250) · 새 절점 2 더 · 평면선 셋",
+                pipes2.Count == 3 && valve2 != null && pump2 != null && Math.Abs(sum2 - 250) < 0.01 && m2.Nodes.Count == nodes0 + 4 && LayerCurves(db, lay).Count == 3,
+                $"관 {pipes2.Count} · 밸브 {valve2?.Id} · 길이 합 {sum2:0.###}({string.Join(" + ", pipes2.Select(l => Len(inp2, l.Id).ToString("0.###")))}) · 절점 {m2.Nodes.Count} · 평면선 {LayerCurves(db, lay).Count} · {EpaDockLink.LastNote}");
 
             // ③ EPANET 속성 창에서 넣은 값: 밸브 FCV 12.5 · 관경 250 · 부손실 0.3 · 닫힘 / 펌프 곡선 C9(새로 만듦) · 속도 1.2 → 받기 → 다시 보낸 INP 에 남음
             if (valve2 != null && pump2 != null)
@@ -2563,32 +2641,17 @@ public sealed class SelfTest
         });
 
         // ★[검토 1205 보통 — ADDON 으로 자주 걸림] 밸브 · 펌프가 든 설계 평면선을 캐드에서 고치면 토막(관 · 밸브 · 펌프)을 새 모양 위에 다시 놓는다(HydroOps.Relay)
-        //   ① 끝 늘림 = 밸브는 같은 실제 자리 · 관 해석 길이 합 = 새 선 길이 · 이름 · 넣은 값 그대로 ② 통째로 옮김 = 같은 비율 자리 · 밸브 양 끝 절점 이름 따라감
-        //   ③ 못 놓음(아주 짧게) = 관 하나(Len 비움) · 밸브 그대로 · 알림 ④ ADDON 뒤 EPANET 에서 앞 관 길이 70 · 관경 400 · 뒤 관 길이 200 → 옆 토막으로 안 번짐
+        // ★[JACK 1205 «EPANET에서는 분할되었는데 캐드에서는 왜 분할이 안되지»] 밸브를 넣으면 평면선이 그 자리에서 잘린다 — 밸브 = 앞 선(원래 선)의 끝 토막 · 뒤 관 = 새 선
+        //   ① 뒤 선 끝 늘림 = 밸브 그대로 · 관 해석 길이 50 + 200 = 두 선 길이 · 이름 · 넣은 값 그대로 ② 두 선을 통째로 옮김 = 밸브가 앞 선 끝을 따라감 · 밸브 양 끝 절점 이름 따라감
+        //   ③ 못 놓음(앞 선을 밸브보다 짧게) = 관 하나(Len 비움) · 밸브 그대로 · 알림 ④ ADDON 뒤 EPANET 에서 앞 관 길이 70 · 관경 400 · 뒤 관 길이 200 → 옆 토막으로 안 번짐
         Step("㊴ 밸브가 든 설계 평면선 고침 — 토막 다시 놓기 · ADDON 뒤 EPANET 고침 받기", () =>
         {
             static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
             static bool At(DH.Pipe.Core.Geom.P2 q, double x, double y) => Math.Abs(q.X - x) < 1e-6 && Math.Abs(q.Y - y) < 1e-6;
             var enc = DH.Pipe.Core.Hydro.HydroRunner.InpEncoding();
             string lay = "DHP시험_밸브다시놓기";
-            ObjectId MakePl(double y)
-            {
-                using var tr = db.TransactionManager.StartTransaction();
-                CivilUtil.EnsureLayer(db, tr, lay, 4);
-                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
-                var a = new Autodesk.AutoCAD.DatabaseServices.Polyline { Layer = lay };
-                a.AddVertexAt(0, new Point2d(12600, y), 0, 0, 0); a.AddVertexAt(1, new Point2d(12800, y), 0, 0, 0);
-                var id = ms.AppendEntity(a); tr.AddNewlyCreatedDBObject(a, true);
-                tr.Commit();
-                return id;
-            }
-            void SetPl(ObjectId id, double x0, double y0, double x1, double y1)
-            {
-                using var tr = db.TransactionManager.StartTransaction();
-                var pl = (Autodesk.AutoCAD.DatabaseServices.Polyline)tr.GetObject(id, OpenMode.ForWrite);
-                pl.SetPointAt(0, new Point2d(x0, y0)); pl.SetPointAt(1, new Point2d(x1, y1));
-                tr.Commit();
-            }
+            ObjectId Pl200(double y) => MakePl(db, lay, (12600, y), (12800, y));
+            void SetPl(string handle, double x0, double y0, double x1, double y1) { SetVertex(db, handle, 0, x0, y0); SetVertex(db, handle, 1, x1, y1); }
             // EPANET 이 쓴 INP 흉내 — 보낸 INP 의 [PIPES] 줄에서 길이 · 관경만 고쳐 받기
             void Pull(Dictionary<string, (double? Len, double? Dia)> ch, Dictionary<string, double>? elev = null)
             {
@@ -2620,10 +2683,12 @@ public sealed class SelfTest
             int Lost() { var s = new EpaMode.State { P = HydroOps.Load(db, saveSynced: false) }; EpaMode.Rebuild(doc, s); return s.Lost.Count; }
             string NodeAt(double x, double y) => EpaDockLink.Cur!.Nodes.FirstOrDefault(n => Math.Abs(n.X - x) < 1e-6 && Math.Abs(n.Y - y) < 1e-6)?.Id ?? "";
             List<DH.Pipe.Core.Hydro.RawPipe> Segs(string src, bool save = false) => HydroOps.Load(db, saveSynced: save).Pipes.Where(r => r.Source == src).ToList();
+            double gap = HydroOps.FixedGap(new DH.Pipe.Core.Hydro.RepairOptions());
 
-            // ① 설계 평면선 200 m(관경 200) → 보냄 → 연동 중 EPANET 에서 관 위(12650)에 밸브(벌림 4 m) → 앞 관경 400 · 뒤 관경 250 을 고쳐 받음 → 캐드에서 끝을 250 m 로 늘림
-            var plA = MakePl(12300);
-            string srcA = "DWG:" + plA.Handle;
+            // ① 설계 평면선 200 m(관경 200) → 보냄 → 연동 중 EPANET 에서 관 위(12650)에 밸브 → 선이 12650 에서 둘로(앞 선 = 관 + 밸브 · 뒤 선 = 관)
+            //   → 앞 관경 400 · 뒤 관경 250 을 고쳐 받음 → 캐드에서 뒤 선 끝을 12850 으로 늘림
+            var plA = Pl200(12300);
+            string hA = plA.Handle.ToString(), srcA = "DWG:" + hA;
             var p = new HydroProject { IncludeRoutes = false };
             p.Pipes.AddRange(HydroOps.FromEntities(db, new[] { plA }, 200));
             p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(12600, 12300), Head = 60 });
@@ -2632,45 +2697,47 @@ public sealed class SelfTest
             EpaDockLink.SetLinked(true);
             EpaDockLink.PutAddOn($"VALVE 12650 12300 4 {EpaDockLink.Cur!.Links.Single(l => l.Src == srcA).Id}");
             new DH.Pipe.Civil.Commands.PipeCommands().EpaDockAddOn();
-            var linksA = EpaDockLink.Cur!.Links.Where(l => l.Src == srcA).ToList();
+            string hF = LayerCurves(db, lay).FirstOrDefault(c => c.H != hA && Near2(c.A, 12650, 12300)).H ?? "", srcF = "DWG:" + hF;
+            var linksA = EpaDockLink.Cur!.Links.Where(l => l.Src == srcA || l.Src == srcF).ToList();
             var pipesA = linksA.Where(l => l.Kind == "Pipe").OrderBy(l => Math.Min(l.Pts[0][0], l.Pts[^1][0])).ToList();
             string valveId = linksA.FirstOrDefault(l => l.Kind == "Valve")?.Id ?? "";
-            if (pipesA.Count != 2 || valveId.Length == 0)
+            if (pipesA.Count != 2 || valveId.Length == 0 || hF.Length == 0)
             {
-                Check("㊴ 준비 — 연동 중 ADDON 으로 밸브 넣기", false, $"관 {pipesA.Count} · 밸브 «{valveId}» · {EpaDockLink.LastNote}");
+                Check("㊴ 준비 — 연동 중 ADDON 으로 밸브 넣기(평면선 자름)", false, $"관 {pipesA.Count} · 밸브 «{valveId}» · 새 선 «{hF}» · {EpaDockLink.LastNote}");
                 EpaDockLink.SetLinked(false); EpaDockLink.Forget();
                 return;
             }
             string headId = pipesA[0].Id, farId = pipesA[1].Id;
             Pull(new() { [headId] = (null, 400), [farId] = (null, 250) });
-            var uidsA = Segs(srcA).Select(r => r.Uid).OrderBy(u => u).ToList();
-            SetPl(plA, 12600, 12300, 12850, 12300);
+            var uidsA = Segs(srcA).Concat(Segs(srcF)).Select(r => r.Uid).OrderBy(u => u).ToList();
+            SetPl(hF, 12650, 12300, 12850, 12300);
             EpaDockLink.Prepare(doc, out _, live: true);
-            var segB = Segs(srcA);
+            var segB = Segs(srcA).Concat(Segs(srcF)).ToList();
             var vB = segB.FirstOrDefault(r => r.Kind == "Valve");
             var pB = segB.Where(r => r.Kind.Length == 0).OrderBy(r => r.Pts[0].X).ToList();
-            var linksB = EpaDockLink.Cur!.Links.Where(l => l.Src == srcA).ToList();
+            var linksB = EpaDockLink.Cur!.Links.Where(l => l.Src == srcA || l.Src == srcF).ToList();
             var inpB = Sent();
             var hB = inpB.Pipes.GetValueOrDefault(headId); var fB = inpB.Pipes.GetValueOrDefault(farId);
-            bool valveB = vB != null && At(vB.Pts[0], 12648, 12300) && At(vB.Pts[^1], 12652, 12300);
+            bool valveB = vB != null && vB.Source == srcA && At(vB.Pts[0], 12650 - gap, 12300) && At(vB.Pts[^1], 12650, 12300);
             bool lenB = pB.Count == 2 && Math.Abs(pB[0].HydLength - 50) < 1e-6 && Math.Abs(pB[1].HydLength - 200) < 1e-6 && At(pB[1].Pts[^1], 12850, 12300);
             bool namesB = segB.Select(r => r.Uid).OrderBy(u => u).SequenceEqual(uidsA) && linksB.Count == 3
                 && linksB.Any(l => l.Id == headId && l.Kind == "Pipe") && linksB.Any(l => l.Id == farId && l.Kind == "Pipe") && linksB.Any(l => l.Id == valveId && l.Kind == "Valve");
             bool editB = hB != null && Math.Abs(hB.Dia - 400) < 1e-6 && Math.Abs(hB.Length - 50) < 0.01 && fB != null && Math.Abs(fB.Dia - 250) < 1e-6 && Math.Abs(fB.Length - 200) < 0.01;
             int lostB = Lost();
-            Check("㊴ ① 밸브가 든 평면선 끝 늘림(200 → 250 m) — 밸브는 같은 실제 자리 · 관 해석 길이 50 + 200 = 새 선 길이 · 이름 · 넣은 값(관경 400 · 250) 그대로 · 주인 잃은 값 없음",
+            Check("㊴ ① 밸브로 잘린 뒤 선의 끝 늘림(150 → 200 m) — 밸브는 앞 선 끝 그대로 · 관 해석 길이 50(밸브 길이 안 뺌) + 200 = 두 선 길이 · 이름 · 넣은 값(관경 400 · 250) 그대로 · 주인 잃은 값 없음",
                 valveB && lenB && namesB && editB && lostB == 0,
                 $"밸브 {valveB}({(vB == null ? "없음" : $"{vB.Pts[0].X:0.###} ~ {vB.Pts[^1].X:0.###}")}) · 해석 길이 {string.Join(" + ", pB.Select(r => r.HydLength.ToString("0.###")))} · " +
                 $"이름 {namesB}({string.Join(", ", linksB.Select(l => l.Kind + " " + l.Id))}) · 보낸 값 {editB}(앞 {hB?.Length:0.###} · {hB?.Dia} / 뒤 {fB?.Length:0.###} · {fB?.Dia}) · 주인 잃은 값 {lostB}");
 
-            // ② 평면선을 통째로 (30, 40) 옮김 → 밸브는 같은 비율 자리(중심 12680) · 밸브 양 끝 절점 이름 따라감(배수지도 함께 옮겨 이어진 관망으로 보냄)
-            string vn0 = NodeAt(12648, 12300), vn1 = NodeAt(12652, 12300);
-            SetPl(plA, 12630, 12340, 12880, 12340);
+            // ② 두 선을 통째로 (30, 40) 옮김 → 밸브는 앞 선 끝(12680)을 따라감 · 밸브 양 끝 절점 이름 따라감(배수지도 함께 옮겨 이어진 관망으로 보냄)
+            string vn0 = NodeAt(12650 - gap, 12300), vn1 = NodeAt(12650, 12300);
+            SetPl(hA, 12630, 12340, 12680, 12340);
+            SetPl(hF, 12680, 12340, 12880, 12340);
             var pC = HydroOps.Load(db);
-            var segC = pC.Pipes.Where(r => r.Source == srcA).ToList();
+            var segC = pC.Pipes.Where(r => r.Source == srcA || r.Source == srcF).ToList();
             var vC = segC.FirstOrDefault(r => r.Kind == "Valve");
             var pCs = segC.Where(r => r.Kind.Length == 0).OrderBy(r => r.Pts[0].X).ToList();
-            bool valveC = vC != null && At(vC.Pts[0], 12678, 12340) && At(vC.Pts[^1], 12682, 12340);
+            bool valveC = vC != null && At(vC.Pts[0], 12680 - gap, 12340) && At(vC.Pts[^1], 12680, 12340);
             bool lenC = pCs.Count == 2 && Math.Abs(pCs[0].HydLength - 50) < 1e-6 && Math.Abs(pCs[1].HydLength - 200) < 1e-6 && At(pCs[0].Pts[0], 12630, 12340) && At(pCs[1].Pts[^1], 12880, 12340);
             pC.Sources[0].At = Q(12630, 12340);
             HydroOps.Save(db, pC);
@@ -2678,31 +2745,31 @@ public sealed class SelfTest
             var inpC = Sent();
             var hC = inpC.Pipes.GetValueOrDefault(headId); var fC = inpC.Pipes.GetValueOrDefault(farId);
             bool editC = hC != null && Math.Abs(hC.Dia - 400) < 1e-6 && fC != null && Math.Abs(fC.Dia - 250) < 1e-6 && inpC.Valves.Contains(valveId);
-            string vm0 = NodeAt(12678, 12340), vm1 = NodeAt(12682, 12340);
+            string vm0 = NodeAt(12680 - gap, 12340), vm1 = NodeAt(12680, 12340);
             bool nodesC = vn0.Length > 0 && vn1.Length > 0 && vm0 == vn0 && vm1 == vn1;
             int lostC = Lost();
-            Check("㊴ ② 평면선을 통째로 옮김(30, 40) — 밸브가 같은 비율 자리(12678 ~ 12682)로 따라옴 · 관 해석 길이 50 + 200 · 넣은 값 · 밸브 양 끝 절점 이름 그대로 · 주인 잃은 값 없음",
+            Check("㊴ ② 두 선을 통째로 옮김(30, 40) — 밸브가 앞 선 끝(12680)을 따라옴 · 관 해석 길이 50 + 200 · 넣은 값 · 밸브 양 끝 절점 이름 그대로 · 주인 잃은 값 없음",
                 valveC && lenC && editC && nodesC && lostC == 0,
                 $"밸브 {valveC}({(vC == null ? "없음" : $"{vC.Pts[0].X:0.###},{vC.Pts[0].Y:0.###} ~ {vC.Pts[^1].X:0.###}")}) · 해석 길이 {lenC}({string.Join(" + ", pCs.Select(r => r.HydLength.ToString("0.###")))}) · " +
                 $"보낸 값 {editC} · 절점 {vn0}/{vn1} → {vm0}/{vm1} · 주인 잃은 값 {lostC}");
 
-            // ③ 밸브(4 m)를 못 담게 2 m 로 줄임 → 관은 하나로(Len 비움 = 새 선 길이) · 밸브는 그대로 · «못 놓음 — 다시 넣을 것» 알림
+            // ③ 앞 선을 밸브(+ 가장 짧은 관 토막)보다 짧게(0.12 m) → 관은 하나로(Len 비움 = 새 선 길이) · 밸브는 그대로 · «못 놓음 — 다시 넣을 것» 알림
             long logAt = File.Exists(PipeLog.FilePath) ? new FileInfo(PipeLog.FilePath).Length : 0;
-            SetPl(plA, 12630, 12340, 12632, 12340);
+            SetPl(hA, 12630, 12340, 12630.12, 12340);
             var segD = Segs(srcA, save: true);
             string logD = "";
             try { var bytes = File.ReadAllBytes(PipeLog.FilePath); int at0 = bytes.Length >= logAt ? (int)logAt : 0; logD = Encoding.UTF8.GetString(bytes, at0, bytes.Length - at0); } catch { }
             var vD = segD.FirstOrDefault(r => r.Kind == "Valve");
             var pDs = segD.Where(r => r.Kind.Length == 0).ToList();
-            bool failD = pDs.Count == 1 && pDs[0].Len == null && Math.Abs(pDs[0].HydLength - 2) < 1e-6
-                && vD != null && At(vD.Pts[0], 12678, 12340) && At(vD.Pts[^1], 12682, 12340) && logD.Contains("못 놓음");
-            Check("㊴ ③ 밸브(4 m)를 못 담게 아주 짧게 줄임(2 m) — 관은 하나로(해석 길이 = 새 선 2 m · Len 비움) · 밸브는 그대로 · «못 놓음 — 다시 넣을 것» 알림",
+            bool failD = pDs.Count == 1 && pDs[0].Len == null && Math.Abs(pDs[0].HydLength - 0.12) < 1e-6
+                && vD != null && At(vD.Pts[0], 12680 - gap, 12340) && At(vD.Pts[^1], 12680, 12340) && logD.Contains("못 놓음");
+            Check("㊴ ③ 앞 선을 밸브를 못 담게 아주 짧게 줄임(0.12 m) — 관은 하나로(해석 길이 = 새 선 0.12 m · Len 비움) · 밸브는 그대로 · «못 놓음 — 다시 넣을 것» 알림",
                 failD, $"관 {pDs.Count}(Len {(pDs.Count > 0 ? pDs[0].Len?.ToString() ?? "비움" : "-")} · 해석 길이 {(pDs.Count > 0 ? pDs[0].HydLength : 0):0.###}) · " +
                 $"밸브 {(vD == null ? "없음" : $"{vD.Pts[0].X:0.###} ~ {vD.Pts[^1].X:0.###}")} · 알림 {logD.Contains("못 놓음")}");
 
             // ④ ADDON 뒤 EPANET 고침 받기: 새 평면선 200 m 에 연동 중 밸브(12650) → EPANET 에서 앞 관 길이 70 · 관경 400 · 뒤 관 길이 200 → 앞 = 70 · 400 · 뒤 = 200 · 옛 관경 200
-            var plB = MakePl(12500);
-            string srcB = "DWG:" + plB.Handle;
+            var plB = Pl200(12500);
+            string hB0 = plB.Handle.ToString(), srcB = "DWG:" + hB0;
             var p4 = new HydroProject { IncludeRoutes = false };
             p4.Pipes.AddRange(HydroOps.FromEntities(db, new[] { plB }, 200));
             p4.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(12600, 12500), Head = 60 });
@@ -2710,7 +2777,8 @@ public sealed class SelfTest
             EpaDockLink.Prepare(doc, out _, live: true);
             EpaDockLink.PutAddOn($"VALVE 12650 12500 4 {EpaDockLink.Cur!.Links.Single(l => l.Src == srcB).Id}");
             new DH.Pipe.Civil.Commands.PipeCommands().EpaDockAddOn();
-            var pipes4 = EpaDockLink.Cur!.Links.Where(l => l.Src == srcB && l.Kind == "Pipe").OrderBy(l => Math.Min(l.Pts[0][0], l.Pts[^1][0])).ToList();
+            string hFB = LayerCurves(db, lay).FirstOrDefault(c => c.H != hB0 && Near2(c.A, 12650, 12500)).H ?? "", srcFB = "DWG:" + hFB;
+            var pipes4 = EpaDockLink.Cur!.Links.Where(l => (l.Src == srcB || l.Src == srcFB) && l.Kind == "Pipe").OrderBy(l => Math.Min(l.Pts[0][0], l.Pts[^1][0])).ToList();
             if (pipes4.Count == 2) Pull(new() { [pipes4[0].Id] = (70, 400), [pipes4[1].Id] = (200, null) });
             EpaDockLink.Prepare(doc, out _, live: true);
             var inp4 = Sent();
@@ -2718,35 +2786,589 @@ public sealed class SelfTest
             var f4 = pipes4.Count == 2 ? inp4.Pipes.GetValueOrDefault(pipes4[1].Id) : null;
             int lost4 = Lost();
             Check("㊴ ④ ADDON 뒤 EPANET 에서 앞 관 길이 70 · 관경 400 · 뒤 관 길이 200 고쳐 받음 — 앞 = 70 · 400 · 뒤 = 200 · 옛 관경 200(옆 토막으로 안 번짐) · 주인 잃은 값 없음",
-                h4 != null && Math.Abs(h4.Length - 70) < 0.01 && Math.Abs(h4.Dia - 400) < 1e-6 && f4 != null && Math.Abs(f4.Length - 200) < 0.01 && Math.Abs(f4.Dia - 200) < 1e-6 && lost4 == 0,
-                $"관 {pipes4.Count} · 앞 {h4?.Length:0.###} · {h4?.Dia} / 뒤 {f4?.Length:0.###} · {f4?.Dia} · 주인 잃은 값 {lost4} · {EpaDockLink.LastNote}");
+                hFB.Length > 0 && h4 != null && Math.Abs(h4.Length - 70) < 0.01 && Math.Abs(h4.Dia - 400) < 1e-6 && f4 != null && Math.Abs(f4.Length - 200) < 0.01 && Math.Abs(f4.Dia - 200) < 1e-6 && lost4 == 0,
+                $"관 {pipes4.Count} · 뒤 선 «{hFB}» · 앞 {h4?.Length:0.###} · {h4?.Dia} / 뒤 {f4?.Length:0.###} · {f4?.Dia} · 주인 잃은 값 {lost4} · {EpaDockLink.LastNote}");
 
-            // ⑤ [재검토 1205 낮음] EPANET 에서 밸브 앞 절점(12648) 표고 55 → 캐드에서 평면선을 통째로 (30, 40) 옮김 → 밸브가 12678 로 따라가고 그 절점 표고 55 도 따라감(주인 잃은 값 아님)
-            string vnE = NodeAt(12648, 12500);
+            // ⑤ [재검토 1205 낮음] EPANET 에서 밸브 앞 절점 표고 55 → 캐드에서 두 선을 통째로 (30, 40) 옮김 → 밸브가 앞 선 끝(12680)으로 따라가고 그 절점 표고 55 도 따라감(주인 잃은 값 아님)
+            string vnE = NodeAt(12650 - gap, 12500);
             if (vnE.Length > 0) Pull(new(), new() { [vnE] = 55 });
-            SetPl(plB, 12630, 12540, 12830, 12540);
+            SetPl(hB0, 12630, 12540, 12680, 12540);
+            if (hFB.Length > 0) SetPl(hFB, 12680, 12540, 12830, 12540);
             var pE = HydroOps.Load(db);
             pE.Sources[0].At = Q(12630, 12540);
             HydroOps.Save(db, pE);
             EpaDockLink.Prepare(doc, out _, live: true);
             var inpE = Sent();
-            string vmE = NodeAt(12678, 12540);
+            string vmE = NodeAt(12680 - gap, 12540);
             double? zE = vmE.Length > 0 && inpE.Junctions.TryGetValue(vmE, out var jE) ? jE.Elev : null;
             int lostE = Lost();
-            Check("㊴ ⑤ EPANET 에서 밸브 앞 절점 표고 55 → 평면선을 통째로 옮김 — 절점이 밸브와 함께 12678 로 · 표고 55 그대로 · 주인 잃은 값 없음",
+            Check("㊴ ⑤ EPANET 에서 밸브 앞 절점 표고 55 → 두 선을 통째로 옮김 — 절점이 밸브와 함께 앞 선 끝으로 · 표고 55 그대로 · 주인 잃은 값 없음",
                 vnE.Length > 0 && vmE == vnE && zE is double ze && Math.Abs(ze - 55) < 1e-6 && lostE == 0,
                 $"절점 {vnE} → {vmE} · 표고 {zE?.ToString() ?? "없음"} · 주인 잃은 값 {lostE}");
 
-            // ⑥ [재검토 1205 보통] 앞 관 길이 70 · 관경 400 을 넣은 채 밸브를 못 담게 2 m 로 줄임 → 관 하나(길이 = 새 선 2 m — 앞 관에만 맞던 70 은 뺌) · 관경 400 은 남음 · 요약 · 상태 띠에 알림
-            SetPl(plB, 12630, 12540, 12632, 12540);
+            // ⑥ [재검토 1205 보통] 앞 관 길이 70 · 관경 400 을 넣은 채 밸브를 못 담게 앞 선을 0.12 m 로 줄임 → 관 하나(길이 = 새 선 0.12 m — 앞 관에만 맞던 70 은 뺌) · 관경 400 은 남음 · 요약 · 상태 띠에 알림
+            SetPl(hB0, 12630, 12540, 12630.12, 12540);
             EpaDockLink.Prepare(doc, out string sumF, live: true);
             var inpF = Sent();
             var pipesF = EpaDockLink.Cur!.Links.Where(l => l.Src == srcB && l.Kind == "Pipe").ToList();
-            var hF = pipesF.Count == 1 ? inpF.Pipes.GetValueOrDefault(pipesF[0].Id) : null;
+            var hF6 = pipesF.Count == 1 ? inpF.Pipes.GetValueOrDefault(pipesF[0].Id) : null;
             bool noteF = sumF.Contains("못 놓음") && sumF.Contains("길이 70") && EpaDockLink.LastSyncNote.Contains("못 놓음");
-            Check("㊴ ⑥ 앞 관 길이 70 을 넣은 채 밸브를 못 놓게 줄임(2 m) — 관 하나 · 길이 = 새 선 2 m(70 을 뺌) · 관경 400 남음 · «못 놓음» · «넣은 길이 70 m 뺌» 알림",
-                hF != null && Math.Abs(hF.Length - 2) < 0.01 && Math.Abs(hF.Dia - 400) < 1e-6 && noteF,
-                $"관 {pipesF.Count} · {hF?.Length:0.###} m · {hF?.Dia} · 알림 {noteF} · {sumF}");
+            Check("㊴ ⑥ 앞 관 길이 70 을 넣은 채 밸브를 못 놓게 앞 선을 줄임(0.12 m) — 관 하나 · 길이 = 새 선 0.12 m(70 을 뺌) · 관경 400 남음 · «못 놓음» · «넣은 길이 70 m 뺌» 알림",
+                hF6 != null && Math.Abs(hF6.Length - 0.12) < 0.01 && Math.Abs(hF6.Dia - 400) < 1e-6 && noteF,
+                $"관 {pipesF.Count} · {hF6?.Length:0.###} m · {hF6?.Dia} · 알림 {noteF} · {sumF}");
+            EpaDockLink.SetLinked(false);
+            EpaDockLink.Forget();
+        });
+
+        // ★[JACK 1205 «EPANET에서는 분할되었는데 캐드에서는 왜 분할이 안되지» · «밸브와 펌프 절점은 캐드상에 없는 객체이니 그냥 관만 나눠져야됨» ·
+        //   «밸브랑 펌프가 나눠졌을 때 차지하는 픽셀을 동일하게 · 이 차지하는 길이 때문에 원래 관 길이가 공제되지 않도록»]
+        //   연동 중 EPANET 이 관 위에 찍은 펌프 → 설계 평면선도 그 자리에서 둘로(원래 선 = 앞 · 핸들 그대로 / 새 선 = 뒤) · 펌프 = 원래 선 끝 토막(길이 = FixedGap · EPANET 이 보낸 벌림 무시) ·
+        //   앞 관 길이 = 전체 × 자리 비율(펌프 길이 안 뺌) · 선 고침(앞 선 시작 늘림 · 뒤 선 끝 옮김 · 만나는 점을 두 선 함께 옮김)에도 펌프가 앞 선 끝을 따라감 · 길이 합 = 두 선 길이
+        Step("㊵ 연동 — 관 위 펌프 = 캐드 선도 자름 · 선 끝 펌프가 선 고침을 따라감", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            static bool At(DH.Pipe.Core.Geom.P2 q, double x, double y) => Math.Abs(q.X - x) < 1e-6 && Math.Abs(q.Y - y) < 1e-6;
+            static double D(DH.Pipe.Core.Geom.P2 a, DH.Pipe.Core.Geom.P2 b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+            string lay = "DHP시험_펌프자르기";
+            var plA = MakePl(db, lay, (14000, 14000), (14200, 14000));
+            string hA = plA.Handle.ToString(), srcA = "DWG:" + hA;
+            var p = new HydroProject { IncludeRoutes = false };
+            p.Pipes.AddRange(HydroOps.FromEntities(db, new[] { plA }, 200));
+            p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(14200, 14000), Head = 60 });
+            HydroOps.Save(db, p);
+            double gap = HydroOps.FixedGap(p.Options);
+            EpaDockLink.Prepare(doc, out _, live: true);
+            EpaDockLink.SetLinked(true);
+            string idA = EpaDockLink.Cur!.Links.Single(l => l.Src == srcA).Id;
+            EpaDockLink.PutAddOn($"PUMP 14050 14000.3 16 {idA}");      // EPANET 이 보낸 벌림 16 은 안 씀(찍은 자리 받는 거리만)
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockAddOn();
+            var cs = LayerCurves(db, lay);
+            var ca = cs.FirstOrDefault(c => c.H == hA); var cb = cs.FirstOrDefault(c => c.H != hA);
+            string hB = cb.H ?? "", srcB = "DWG:" + hB;
+            var st = HydroOps.Load(db, saveSynced: false).Pipes;
+            var head = st.FirstOrDefault(r => r.Source == srcA && r.Kind.Length == 0);
+            var pump = st.FirstOrDefault(r => r.Kind == "Pump");
+            var far = st.FirstOrDefault(r => r.Source == srcB);
+            bool draw = cs.Count == 2 && ca.H != null && cb.H != null && Near2(ca.A, 14000, 14000) && Near2(ca.B, 14050, 14000) && Near2(cb.A, 14050, 14000) && Near2(cb.B, 14200, 14000);
+            bool data = st.Count == 3 && head != null && pump != null && far != null && pump.Source == srcA
+                && At(head.Pts[0], 14000, 14000) && At(head.Pts[^1], 14050 - gap, 14000) && At(pump.Pts[0], 14050 - gap, 14000) && At(pump.Pts[^1], 14050, 14000)
+                && At(far.Pts[0], 14050, 14000) && At(far.Pts[^1], 14200, 14000) && Math.Abs(head.HydLength - 50) < 1e-9 && far.Len == null && Math.Abs(head.HydLength + far.HydLength - 200) < 1e-9;
+            string sigA = "", sigB = "";
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                sigA = HydroOps.EntitySig(tr, (Entity)tr.GetObject(plA, OpenMode.ForRead));
+                if (hB.Length > 0) sigB = HydroOps.EntitySig(tr, (Entity)tr.GetObject(CivilUtil.FromHandle(db, hB), OpenMode.ForRead));
+                tr.Commit();
+            }
+            bool sig = head != null && far != null && head.Props.GetValueOrDefault(HydroOps.SigKey) == sigA && far.Props.GetValueOrDefault(HydroOps.SigKey) == sigB;
+            var pumpLk = EpaDockLink.Cur!.Links.FirstOrDefault(l => l.Kind == "Pump");
+            double pumpLen = pumpLk == null ? 0 : Math.Sqrt(Math.Pow(pumpLk.Pts[^1][0] - pumpLk.Pts[0][0], 2) + Math.Pow(pumpLk.Pts[^1][1] - pumpLk.Pts[0][1], 2));
+            EpaDockLink.Prepare(doc, out _, live: true);
+            bool again = EpaDockLink.LastCutNote.Length == 0 && EpaDockLink.LastSyncNote.Length == 0 && LayerCurves(db, lay).Count == 2 && HydroOps.Load(db, saveSynced: false).Pipes.Count == 3;
+            Check($"㊵ 관 위 펌프(ADDON) — 캐드 선도 그 자리에서 둘로(원래 선 = 앞 · 핸들 그대로 / 새 선 = 뒤) · 펌프 = 원래 선 끝 토막(길이 늘 {gap} · EPANET 벌림 16 안 씀) · 앞 관 50(펌프 길이 안 뺌) + 뒤 150 = 200 · 모양 지문 · 다시 보내도 그대로",
+                draw && data && sig && Math.Abs(pumpLen - gap) < 1e-6 && again,
+                $"선 {cs.Count}({draw}) · 관 자료 {st.Count}({data}) · 앞 {head?.HydLength:0.###} · 뒤 {far?.HydLength:0.###}(Len {far?.Len?.ToString() ?? "비움"}) · 지문 {sig} · 펌프 {pumpLen:0.###} · 다시 보냄 {again} · {EpaDockLink.LastNote}");
+
+            // 펌프 위에 절점 · 밸브 = 안 넣음(아무것도 안 바뀜)
+            string j1 = EpaDockLink.AddOn(doc, $"JUNC 14049.95 14000 0 {pumpLk?.Id}", out bool jk1);
+            string j2 = EpaDockLink.AddOn(doc, $"VALVE 14049.95 14000 0 {pumpLk?.Id}", out bool jk2);
+            Check("㊵ 펌프 위에 절점 · 밸브는 안 넣음(아무것도 안 바뀜)", !jk1 && !jk2 && j1.Contains("밸브 · 펌프 위") && j2.Contains("밸브 · 펌프 위") && HydroOps.Load(db, saveSynced: false).Pipes.Count == 3 && LayerCurves(db, lay).Count == 2,
+                $"«{j1}» · «{j2}»");
+
+            // ⓐ 앞 선 시작을 늘림(14000 → 13980) → 펌프는 앞 선 끝 그대로 · 앞 관 해석 길이 = 앞 선 길이 70(펌프 길이 안 뺌)
+            SetVertex(db, hA, 0, 13980, 14000);
+            var sa = HydroOps.Load(db).Pipes;
+            var ha = sa.FirstOrDefault(r => r.Source == srcA && r.Kind.Length == 0); var pa = sa.FirstOrDefault(r => r.Kind == "Pump"); var fa = sa.FirstOrDefault(r => r.Source == srcB);
+            bool okA = ha != null && pa != null && fa != null && At(ha.Pts[0], 13980, 14000) && At(pa.Pts[0], 14050 - gap, 14000) && At(pa.Pts[^1], 14050, 14000)
+                && Math.Abs(ha.HydLength - 70) < 1e-6 && Math.Abs(ha.HydLength + fa.HydLength - 220) < 1e-6;
+            // ⓑ 뒤 선 끝을 옮김(14200 → 14250) → 뒤 관 = 새 길이 200 · 앞 · 펌프 그대로
+            SetVertex(db, hB, 1, 14250, 14000);
+            var sb2 = HydroOps.Load(db).Pipes;
+            var hb = sb2.FirstOrDefault(r => r.Source == srcA && r.Kind.Length == 0); var pb = sb2.FirstOrDefault(r => r.Kind == "Pump"); var fb = sb2.FirstOrDefault(r => r.Source == srcB);
+            bool okB = hb != null && pb != null && fb != null && At(fb.Pts[^1], 14250, 14000) && Math.Abs(fb.HydLength - 200) < 1e-6 && Math.Abs(hb.HydLength - 70) < 1e-6
+                && At(pb.Pts[^1], 14050, 14000) && Math.Abs(hb.HydLength + fb.HydLength - 270) < 1e-6;
+            // ⓒ 만나는 점(14050)을 두 선 함께 (14060, 14010) 으로 → 펌프가 따라감(끝 = 새 점 · 길이 그대로) · 길이 합 = 두 선 길이
+            SetVertex(db, hA, 1, 14060, 14010);
+            SetVertex(db, hB, 0, 14060, 14010);
+            var sc = HydroOps.Load(db).Pipes;
+            string relayNote = HydroOps.TakeSyncNotes();
+            var hc = sc.FirstOrDefault(r => r.Source == srcA && r.Kind.Length == 0); var pc = sc.FirstOrDefault(r => r.Kind == "Pump"); var fc = sc.FirstOrDefault(r => r.Source == srcB);
+            double lenA = D(Q(13980, 14000), Q(14060, 14010)), lenB = D(Q(14060, 14010), Q(14250, 14000));
+            bool okC = hc != null && pc != null && fc != null && At(pc.Pts[^1], 14060, 14010) && Math.Abs(pc.Length - gap) < 1e-6 && At(fc.Pts[0], 14060, 14010) && At(hc.Pts[^1], pc.Pts[0].X, pc.Pts[0].Y)
+                && Math.Abs(hc.HydLength - lenA) < 1e-6 && Math.Abs(fc.HydLength - lenB) < 1e-6 && !relayNote.Contains("못 놓음");
+            EpaDockLink.Prepare(doc, out _, live: true);
+            var lkC = EpaDockLink.Cur!.Links;
+            bool netC = lkC.Count(l => l.Kind == "Pipe") == 2 && lkC.Count(l => l.Kind == "Pump") == 1 && EpaDockLink.LastCutNote.Length == 0;
+            Check("㊵ 선 고침 — ⓐ 앞 선 시작 늘림 · ⓑ 뒤 선 끝 옮김 · ⓒ 만나는 점을 두 선 함께 옮김 → 펌프가 앞 선 끝을 따라감 · 길이 합 = 두 선 길이(펌프 길이 안 뺌)",
+                okA && okB && okC && netC,
+                $"ⓐ {okA}(앞 {ha?.HydLength:0.###}) · ⓑ {okB}(뒤 {fb?.HydLength:0.###}) · ⓒ {okC}(앞 {hc?.HydLength:0.###} / {lenA:0.###} · 뒤 {fc?.HydLength:0.###} / {lenB:0.###} · 펌프 {pc?.Length:0.###}) · 관망 {netC} · {relayNote}");
+            EpaDockLink.SetLinked(false);
+            EpaDockLink.Forget();
+        });
+
+        // ★[JACK 1205] EPANET 이 관 위에 찍은 절점(ADDON JUNC) — 관을 그 자리에서 둘로(앞 = 이름 그대로 · 뒤 = 새 이름 + 넣은 값 물려받음 · 길이 = 넣은 길이를 자리 비율로) ·
+        //   캐드 선도 그 자리에서 둘로 · 이미 절점인 자리(방금 넣은 자리 · 관 끝) · 관에서 먼 곳은 안 넣음(아무것도 안 바뀜)
+        Step("㊶ 연동 — 관 위 절점(ADDON JUNC) = 관 · 캐드 선 둘로 · 이름 · 값 · 길이 비율 · 못 넣는 곳", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            var enc = DH.Pipe.Core.Hydro.HydroRunner.InpEncoding();
+            string lay = "DHP시험_절점넣기";
+            var plJ = MakePl(db, lay, (15000, 15000), (15200, 15000));
+            string hJ = plJ.Handle.ToString(), srcJ = "DWG:" + hJ;
+            var p = new HydroProject { IncludeRoutes = false };
+            p.Pipes.AddRange(HydroOps.FromEntities(db, new[] { plJ }, 200));
+            p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(15000, 15000), Head = 60 });
+            HydroOps.Save(db, p);
+            EpaDockLink.Prepare(doc, out _, live: true);
+            EpaDockLink.SetLinked(true);
+            string idJ = EpaDockLink.Cur!.Links.Single(l => l.Src == srcJ).Id;
+            var pj = HydroOps.Load(db, saveSynced: false);
+            pj.Edits.Pipes[idJ] = new DH.Pipe.Core.Hydro.HydroEdits.PipeEdit { Length = 400, DiaMm = 300 };      // 수리 길이 400(도면 200) · 관경 300
+            HydroOps.Save(db, pj);
+            EpaDockLink.Prepare(doc, out _, live: true);
+            int nodes0 = EpaDockLink.Cur!.Nodes.Count;
+            EpaDockLink.PutAddOn($"JUNC 15050 15000.2 4 {idJ}");
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockAddOn();
+            var m = EpaDockLink.Cur!;
+            var inp = DH.Pipe.Core.Hydro.EpaDockInp.Read(File.ReadAllText(m.Inp, enc));
+            var cs = LayerCurves(db, lay);
+            var c0 = cs.FirstOrDefault(c => c.H == hJ); var c1 = cs.FirstOrDefault(c => c.H != hJ);
+            var pipes = m.Links.Where(l => l.Kind == "Pipe").OrderBy(l => Math.Min(l.Pts[0][0], l.Pts[^1][0])).ToList();
+            var ph = pipes.Count == 2 ? inp.Pipes.GetValueOrDefault(pipes[0].Id) : null; var pf = pipes.Count == 2 ? inp.Pipes.GetValueOrDefault(pipes[1].Id) : null;
+            bool split = pipes.Count == 2 && pipes[0].Id == idJ && pipes[1].Id != idJ && m.Nodes.Count == nodes0 + 1 && m.Links.Count == 2
+                && ph != null && pf != null && Math.Abs(ph.Length - 100) < 0.01 && Math.Abs(pf.Length - 300) < 0.01 && Math.Abs(ph.Dia - 300) < 1e-6 && Math.Abs(pf.Dia - 300) < 1e-6;
+            bool draw = cs.Count == 2 && c0.H != null && c1.H != null && Near2(c0.A, 15000, 15000) && Near2(c0.B, 15050, 15000) && Near2(c1.A, 15050, 15000) && Near2(c1.B, 15200, 15000)
+                && pipes.Count == 2 && pipes[0].Handle == hJ && pipes[1].Handle == c1.H;
+            Check("㊶ 관 위 절점(ADDON JUNC) — 관 둘(앞 = 이름 그대로 · 뒤 = 새 이름) · 절점 +1 · 길이 = 넣은 길이 400 을 자리 비율로(100 + 300) · 관경 300 물려받음 · 캐드 선도 그 자리에서 둘로",
+                split && draw,
+                $"관 {pipes.Count}({string.Join(", ", pipes.Select(l => l.Id))}) · 절점 {nodes0} → {m.Nodes.Count} · 길이 {ph?.Length:0.###} + {pf?.Length:0.###} · 관경 {ph?.Dia}/{pf?.Dia} · 선 {cs.Count}({draw}) · {EpaDockLink.LastNote}");
+            // 못 넣는 곳 — 아무것도 안 바뀜
+            int cnt = HydroOps.Load(db, saveSynced: false).Pipes.Count;
+            string r1 = EpaDockLink.AddOn(doc, $"JUNC 15050 15000 0 {(pipes.Count == 2 ? pipes[1].Id : "")}", out bool k1);      // 방금 넣은 절점 자리
+            string r2 = EpaDockLink.AddOn(doc, $"JUNC 15000.004 15000 0 {idJ}", out bool k2);                                          // 관 끝(이미 절점) 곁
+            string r3 = EpaDockLink.AddOn(doc, "JUNC 15100 15100 0", out bool k3);                                                     // 관에서 멂
+            Check("㊶ 이미 절점인 자리 · 관 끝 곁 · 관에서 먼 곳은 절점을 안 넣음(관 자료 · 도면 선 그대로)",
+                !k1 && !k2 && !k3 && r1.Contains("이미 절점") && r2.Contains("이미 절점") && r3.Contains("관 위를 찍을 것") && HydroOps.Load(db, saveSynced: false).Pipes.Count == cnt && LayerCurves(db, lay).Count == 2,
+                $"«{r1}» · «{r2}» · «{r3}»");
+            EpaDockLink.SetLinked(false);
+            EpaDockLink.Forget();
+        });
+
+        // ★[JACK 1205] EPANET 이 절점을 배수지 · 탱크로(ADDON RES|TANK) — 그 절점 자리에 공급 점 · 다시 보낸 INP 에 그 자리 배수지(절점 아님) · EPANET 에서 고친 수두가 공급 점으로 ·
+        //   배수지가 된 절점 · 절점 없는 자리는 안 바꿈 · 탱크 = 바닥 표고(그 절점 표고) · 지름 처음 값
+        Step("㊷ 연동 — 절점을 배수지 · 탱크로(ADDON RES · TANK) · 수두 받기", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            var enc = DH.Pipe.Core.Hydro.HydroRunner.InpEncoding();
+            string lay = "DHP시험_배수지바꾸기";
+            var l1 = MakePl(db, lay, (15000, 15300), (15100, 15300));
+            var l2 = MakePl(db, lay, (15100, 15300), (15200, 15300));
+            var p = new HydroProject { IncludeRoutes = false };
+            p.Pipes.AddRange(HydroOps.FromEntities(db, new[] { l1, l2 }, 200));
+            p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(15000, 15300), Head = 60 });
+            HydroOps.Save(db, p);
+            EpaDockLink.Prepare(doc, out _, live: true);
+            EpaDockLink.SetLinked(true);
+            string NodeAt(double x, double y) => EpaDockLink.Cur!.Nodes.FirstOrDefault(n => Math.Abs(n.X - x) < 1e-6 && Math.Abs(n.Y - y) < 1e-6)?.Id ?? "";
+            string KindAt(double x, double y) => EpaDockLink.Cur!.Nodes.FirstOrDefault(n => Math.Abs(n.X - x) < 1e-6 && Math.Abs(n.Y - y) < 1e-6)?.Kind ?? "";
+            string nid = NodeAt(15100, 15300), tid = NodeAt(15200, 15300);
+            EpaDockLink.PutAddOn($"RES 15100 15300 0 {nid}");
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockAddOn();
+            var inp = DH.Pipe.Core.Hydro.EpaDockInp.Read(File.ReadAllText(EpaDockLink.Cur!.Inp, enc));
+            string rid = NodeAt(15100, 15300);
+            bool atRes = inp.Coords.TryGetValue(rid, out var rq) && Math.Abs(rq.X - 15100) < 1e-6 && Math.Abs(rq.Y - 15300) < 1e-6;
+            bool noJunc = !inp.Junctions.Keys.Any(j => inp.Coords.TryGetValue(j, out var jq) && Math.Abs(jq.X - 15100) < 1e-6 && Math.Abs(jq.Y - 15300) < 1e-6);
+            var srcs = HydroOps.Load(db, saveSynced: false).Sources;
+            bool res = nid.Length > 0 && KindAt(15100, 15300) == "Reservoir" && inp.Reservoirs.ContainsKey(rid) && atRes && noJunc
+                && srcs.Count == 2 && srcs.Any(s => Math.Abs(s.At.X - 15100) < 1e-6 && Math.Abs(s.At.Y - 15300) < 1e-6 && !s.Tank && s.Head == 0);
+            Check("㊷ 절점 → 배수지(ADDON RES) — 그 절점 자리에 공급 점(수두 0) · 다시 보낸 INP 에 그 자리 배수지 · 그 자리 절점 없음",
+                res, $"절점 {nid} → {KindAt(15100, 15300)} {rid} · INP 배수지 {inp.Reservoirs.ContainsKey(rid)} · 자리 {atRes} · 절점 없음 {noJunc} · 공급 점 {srcs.Count} · {EpaDockLink.LastNote}");
+            // EPANET 에서 그 배수지 수두 77.5 → 받기 → 공급 점의 수두
+            var outL = new List<string>();
+            string sec = "";
+            foreach (string raw in File.ReadAllText(EpaDockLink.Cur!.Inp, enc).Replace("\r", "").Split('\n'))
+            {
+                if (raw.StartsWith('[')) sec = raw.Trim().ToUpperInvariant();
+                var t = raw.Split(new[] { '\t', ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                if (sec == "[RESERVOIRS]" && t.Length > 1 && t[0] == rid) { t[1] = "77.5"; outL.Add(string.Join("\t", t)); }
+                else if (sec == "[JUNCTIONS]" && t.Length > 1 && t[0] == tid) { t[1] = "33.25"; outL.Add(string.Join("\t", t)); }      // 탱크로 바꿀 절점 표고도 함께 고침
+                else outL.Add(raw);
+            }
+            string ex = EpaDockLink.ExportPath()!;
+            File.WriteAllText(ex, string.Join("\r\n", outL), enc);
+            EpaDockLink.PutPull(ex);
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockPull();
+            var srcs2 = HydroOps.Load(db, saveSynced: false).Sources;
+            EpaDockLink.Prepare(doc, out _, live: true);      // 받은 값으로 다시 보낸 INP 의 그 절점 표고
+            var sentT = DH.Pipe.Core.Hydro.EpaDockInp.Read(File.ReadAllText(EpaDockLink.Cur!.Inp, enc));
+            double zT = sentT.Junctions.TryGetValue(tid, out var jt) ? jt.Elev : double.NaN;
+            bool head = srcs2.Any(s => Math.Abs(s.At.X - 15100) < 1e-6 && Math.Abs(s.At.Y - 15300) < 1e-6 && Math.Abs(s.Head - 77.5) < 1e-6);
+            Check("㊷ EPANET 에서 고친 배수지 수두 77.5 → 받기 → 그 공급 점의 수두 · 절점 표고 33.25 도 받음", head && Math.Abs(zT - 33.25) < 1e-6,
+                $"절점 {tid} 표고 {zT:0.###} · 공급 점 {string.Join(", ", srcs2.Select(s => $"{s.Label}({s.At.X:0.###},{s.At.Y:0.###}) {s.Head:0.###}"))} · {EpaDockLink.LastNote}");
+            // 못 바꿈: 이미 배수지 · 그 자리에 절점 없음
+            string r1 = EpaDockLink.AddOn(doc, $"RES 15100 15300 0 {rid}", out bool k1);
+            string r2 = EpaDockLink.AddOn(doc, "RES 15150 15500 0 X999", out bool k2);
+            Check("㊷ 이미 배수지인 절점 · 절점 없는 자리는 안 바꿈(공급 점 그대로)", !k1 && !k2 && r1.Contains("Junction") && r2.Contains("절점 없음") && HydroOps.Load(db, saveSynced: false).Sources.Count == 2,
+                $"«{r1}» · «{r2}»");
+            // 절점 → 탱크: 바닥 표고 = 그 절점 표고(EPANET 에서 고친 33.25) · 지름 · 수위 처음 값
+            EpaDockLink.PutAddOn($"TANK 15200 15300 0 {tid}");
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockAddOn();
+            var srcT = HydroOps.Load(db, saveSynced: false).Sources.FirstOrDefault(s => s.Tank && Math.Abs(s.At.X - 15200) < 1e-6 && Math.Abs(s.At.Y - 15300) < 1e-6);
+            bool tank = tid.Length > 0 && srcT != null && srcT.Props.TryGetValue("Elev", out var ev) && Math.Abs(zT - 33.25) < 1e-6 && Math.Abs(double.Parse(ev, System.Globalization.CultureInfo.InvariantCulture) - 33.25) < 1e-6
+                && srcT.Props.ContainsKey("Diameter") && KindAt(15200, 15300) == "Tank";
+            Check("㊷ 절점 → 탱크(ADDON TANK) — 바닥 표고 = 그 절점 표고(33.25) · 지름 · 수위 처음 값 · 다시 보낸 관망에 탱크", tank,
+                $"절점 {tid} → {KindAt(15200, 15300)} · 표고 {(srcT != null && srcT.Props.TryGetValue("Elev", out var ev2) ? ev2 : "없음")} / {zT:0.##} · {EpaDockLink.LastNote}");
+            EpaDockLink.SetLinked(false);
+            EpaDockLink.Forget();
+        });
+
+        // ★[JACK 1205 «연동모드면 무조건 캐드도 — 자동분할 켰으면 캐드도 EPANET도 자동분할되어야 해»] 도킹 연동 중 · 자동 분할 켬:
+        //   ⓐ 연동을 켠 뒤 첫 보내기 = 이미 있던 분기 자리(T)에서 도면 선을 자름 · EPANET 이름 · 통째의 관 값(관경 350) · 길이 합 그대로 · «캐드 선 1개를 분기 자리에서 자름»
+        //   ⓑ 다시 보내도 안 자름 ⓒ 연동 중 새 PL 끝을 기존 선 가운데에 스냅 → 그 선이 둘로(원래 선 = 앞 · 핸들 그대로) · 관 셋 · 길이 합 · 이름 · 값
+        //   ⓓ 가운데끼리 엇갈림(상월 · 하월)은 안 자름 ⓔ 자동 분할 끔 = 안 자르고 «닿았지만 안 이음»
+        Step("㊸ 연동 + 자동 분할 = 캐드 선도 분기 자리에서 자름(연동 켬 · 새 PL · 한 번만 · 엇갈림 · 자동 분할 끔)", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            var enc = DH.Pipe.Core.Hydro.HydroRunner.InpEncoding();
+            string lay = "DHP시험_자동자르기";
+            int Lost() { var s = new EpaMode.State { P = HydroOps.Load(db, saveSynced: false) }; EpaMode.Rebuild(doc, s); return s.Lost.Count; }
+            DH.Pipe.Core.Hydro.EpaDockInp.Data Sent() => DH.Pipe.Core.Hydro.EpaDockInp.Read(File.ReadAllText(EpaDockLink.Cur!.Inp, enc));
+            double LenOf(EpaDockLink.LinkMap l) => Enumerable.Range(0, l.Pts.Count - 1).Sum(k => Math.Sqrt(Math.Pow(l.Pts[k + 1][0] - l.Pts[k][0], 2) + Math.Pow(l.Pts[k + 1][1] - l.Pts[k][1], 2)));
+            var l1 = MakePl(db, lay, (16000, 16000), (16200, 16000));
+            var t1 = MakePl(db, lay, (16080, 16000), (16080, 15950));
+            string h1 = l1.Handle.ToString(), src1 = "DWG:" + h1, ht1 = t1.Handle.ToString();
+            var p = new HydroProject { IncludeRoutes = false };
+            p.Pipes.AddRange(HydroOps.FromEntities(db, new[] { l1, t1 }, 200));
+            p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(16000, 16000), Head = 60 });
+            HydroOps.Save(db, p);
+            EpaDockLink.Prepare(doc, out _, live: true);      // 연동 전 보내기 — 관망만 나눔(선은 그대로)
+            var before = EpaDockLink.Cur!.Links.Where(l => l.Src == src1).OrderBy(l => Math.Min(l.Pts[0][0], l.Pts[^1][0])).Select(l => l.Id).ToList();
+            bool notYet = before.Count == 2 && LayerCurves(db, lay).Count == 2;
+            // 통째의 관에 넣은 값(관경 350 · 양 끝 = 선의 양 끝) — 분기가 생기기 전에 넣은 값처럼
+            var pv = HydroOps.Load(db, saveSynced: false);
+            if (before.Count == 2) pv.Edits.Pipes[before[0]] = new DH.Pipe.Core.Hydro.HydroEdits.PipeEdit { DiaMm = 350, At = DH.Pipe.Core.Hydro.HydroEdits.AtText((16000, 16000), (16200, 16000)), Src = src1 };
+            HydroOps.Save(db, pv);
+
+            // ⓐ 연동을 켠 뒤 첫 보내기(화면에서는 켜는 순간 저절로)
+            EpaDockLink.SetLinked(true);
+            EpaDockLink.Prepare(doc, out string sumOn, live: true);
+            string noteOn = EpaDockLink.LastCutNote;
+            var cs = LayerCurves(db, lay);
+            var c1 = cs.FirstOrDefault(c => c.H == h1); var c2 = cs.FirstOrDefault(c => c.H != h1 && c.H != ht1);
+            string h2 = c2.H ?? "", src2 = "DWG:" + h2;
+            var lkOn = EpaDockLink.Cur!.Links.Where(l => l.Src == src1 || l.Src == src2).OrderBy(l => Math.Min(l.Pts[0][0], l.Pts[^1][0])).ToList();
+            var inpOn = Sent();
+            bool cutOn = notYet && noteOn.Contains("캐드 선 1개") && sumOn.Contains("캐드 선 1개") && cs.Count == 3 && c1.H != null && c2.H != null
+                && Near2(c1.A, 16000, 16000) && Near2(c1.B, 16080, 16000) && Near2(c2.A, 16080, 16000) && Near2(c2.B, 16200, 16000)
+                && lkOn.Count == 2 && lkOn[0].Src == src1 && lkOn[1].Src == src2 && lkOn.Select(l => l.Id).SequenceEqual(before)
+                && lkOn.All(l => inpOn.Pipes.TryGetValue(l.Id, out var ip) && Math.Abs(ip.Dia - 350) < 1e-6) && Math.Abs(lkOn.Sum(LenOf) - 200) < 1e-6 && Lost() == 0;
+            Check("㊸ ⓐ 연동을 켠 뒤 첫 보내기 — 이미 있던 분기 자리(T)에서 도면 선을 자름(원래 선 = 앞) · EPANET 이름 · 통째의 관 값(관경 350) · 길이 합 200 그대로 · «캐드 선 1개를 분기 자리에서 자름»",
+                cutOn, $"전 {string.Join(",", before)} → 뒤 {string.Join(",", lkOn.Select(l => l.Id))} · 선 {cs.Count} · «{noteOn}» · 관경 {string.Join("/", lkOn.Select(l => inpOn.Pipes.TryGetValue(l.Id, out var ip) ? ip.Dia : 0))} · 길이 합 {lkOn.Sum(LenOf):0.###} · 주인 잃은 값 {Lost()}");
+            // ⓑ 한 번만 — 다시 보내도 안 자름
+            EpaDockLink.Prepare(doc, out _, live: true);
+            bool once = EpaDockLink.LastCutNote.Length == 0 && LayerCurves(db, lay).Count == 3 && EpaDockLink.Cur!.Links.Where(l => l.Src == src1 || l.Src == src2).Select(l => l.Id).OrderBy(x => x).SequenceEqual(before.OrderBy(x => x));
+            Check("㊸ ⓑ 다시 보내도 같은 자리를 다시 안 자름(Join 도 안 나눔)", once, $"«{EpaDockLink.LastCutNote}» · 선 {LayerCurves(db, lay).Count}");
+
+            // ⓒ 연동 중 새 PL 끝을 뒤 조각 가운데(16150)에 스냅 → 그 선이 둘로 · 관 셋 · 길이 합 200 · 앞 조각 이름 그대로 · 관경 350
+            int stored0 = HydroOps.Load(db, saveSynced: false).Pipes.Count;
+            MakePl(db, lay, (16150, 16000), (16150, 16050));
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            string noteC = EpaDockLink.LastCutNote;
+            var csC = LayerCurves(db, lay);
+            var c2b = csC.FirstOrDefault(c => c.H == h2); var c3 = csC.FirstOrDefault(c => c.H != h1 && c.H != h2 && Near2(c.A, 16150, 16000) && Near2(c.B, 16200, 16000));
+            string src3 = "DWG:" + (c3.H ?? "");
+            var lkC = EpaDockLink.Cur!.Links.Where(l => l.Src == src1 || l.Src == src2 || l.Src == src3).OrderBy(l => Math.Min(l.Pts[0][0], l.Pts[^1][0])).ToList();
+            var inpC = Sent();
+            bool cutC = noteC.Contains("캐드 선 1개") && c2b.H != null && c3.H != null && Near2(c2b.A, 16080, 16000) && Near2(c2b.B, 16150, 16000)
+                && lkC.Count == 3 && lkC[0].Id == before[0] && lkC[1].Id == before[1] && lkC[1].Src == src2 && lkC[2].Src == src3
+                && lkC.All(l => inpC.Pipes.TryGetValue(l.Id, out var ip) && Math.Abs(ip.Dia - 350) < 1e-6) && Math.Abs(lkC.Sum(LenOf) - 200) < 1e-6
+                && HydroOps.Load(db, saveSynced: false).Pipes.Count == stored0 + 2 && Lost() == 0;
+            EpaDockLink.Prepare(doc, out _, live: true);
+            bool onceC = EpaDockLink.LastCutNote.Length == 0 && LayerCurves(db, lay).Count == csC.Count;
+            Check("㊸ ⓒ 연동 중 새 PL 끝을 기존 선 가운데에 스냅 → 도면 선 둘(원래 선 = 앞 · 핸들 그대로) · 관 셋 · 길이 합 200 · 이름 · 관경 350 그대로 · 다시 보내도 안 자름",
+                cutC && onceC, $"«{noteC}» · 선 {csC.Count} · 관 {string.Join(", ", lkC.Select(l => $"{l.Id}({LenOf(l):0.###})"))} · 다시 보냄 {onceC}");
+
+            // ⓓ 가운데끼리 엇갈림(상월 · 하월) — 안 자름
+            int nC = LayerCurves(db, lay).Count;
+            MakePl(db, lay, (16120, 15980), (16120, 16020));
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            var csD = LayerCurves(db, lay);
+            var c2d = csD.FirstOrDefault(c => c.H == h2);
+            bool cross = EpaDockLink.LastCutNote.Length == 0 && csD.Count == nC + 1 && c2d.H != null && Near2(c2d.A, 16080, 16000) && Near2(c2d.B, 16150, 16000);
+            Check("㊸ ⓓ 가운데끼리 엇갈린 PL(상월 · 하월)은 도면 선을 안 자름", cross, $"선 {nC} → {csD.Count} · «{EpaDockLink.LastCutNote}»");
+
+            // ⓔ 자동 분할 끔 — 새 PL 끝이 앞 조각 가운데(16020)에 닿아도 안 자름 · «닿았지만 안 이음» 표시
+            var pOff = HydroOps.Load(db, saveSynced: false);
+            pOff.AutoJoin = false;
+            HydroOps.Save(db, pOff);
+            MakePl(db, lay, (16020, 16000), (16020, 15950));
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            var csE = LayerCurves(db, lay);
+            var c1e = csE.FirstOrDefault(c => c.H == h1);
+            bool off = EpaDockLink.LastCutNote.Length == 0 && csE.Count == csD.Count + 1 && c1e.H != null && Near2(c1e.A, 16000, 16000) && Near2(c1e.B, 16080, 16000)
+                && EpaDockLink.WarnTouch.Any(w => Math.Abs(w.X - 16020) < 1e-6 && Math.Abs(w.Y - 16000) < 1e-6);
+            Check("㊸ ⓔ 자동 분할 끔 — 관 가운데에 닿은 PL 끝이어도 도면 선을 안 자름 · «닿았지만 안 이음» 표시", off,
+                $"선 {csD.Count} → {csE.Count} · 앞 선 {(c1e.H == null ? "없음" : $"{c1e.A.X:0.###} ~ {c1e.B.X:0.###}")} · 닿았지만 안 이음 {EpaDockLink.WarnTouch.Count}");
+
+            // ⓕ 자동 분할 다시 켬 → ⓔ 에서 남긴 T(16020)는 이제 자름 · 닫힌 선(고리 관) 가운데에 닿은 PL 끝 → 닫힌 선은 안 자름(관망만 나눔) · 요약에 «닫힌 선 … 안 자름»
+            var pOn = HydroOps.Load(db, saveSynced: false);
+            pOn.AutoJoin = true;
+            HydroOps.Save(db, pOn);
+            ObjectId ring;
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline { Layer = lay };
+                var sq = new[] { (16300.0, 16300.0), (16400.0, 16300.0), (16400.0, 16400.0), (16300.0, 16400.0) };
+                for (int k = 0; k < sq.Length; k++) pl.AddVertexAt(k, new Point2d(sq[k].Item1, sq[k].Item2), 0, 0, 0);
+                pl.Closed = true;
+                ring = ms.AppendEntity(pl); tr.AddNewlyCreatedDBObject(pl, true);
+                tr.Commit();
+            }
+            string hRing = ring.Handle.ToString();
+            MakePl(db, lay, (16350, 16300), (16350, 16250));
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            string noteF = EpaDockLink.LastCutNote;
+            EpaDockLink.Prepare(doc, out string sumF, live: true);
+            var csF = LayerCurves(db, lay);
+            var ringF = csF.FirstOrDefault(c => c.H == hRing);
+            var c1f = csF.FirstOrDefault(c => c.H == h1);
+            bool closed = noteF.Contains("캐드 선 1개") && EpaDockLink.LastCutNote.Length == 0 && csF.Count == csE.Count + 3 && ringF.H != null && Math.Abs(ringF.Len - 400) < 1e-6
+                && c1f.H != null && Near2(c1f.A, 16000, 16000) && Near2(c1f.B, 16020, 16000) && csF.Any(c => Near2(c.A, 16020, 16000) && Near2(c.B, 16080, 16000))
+                && sumF.Contains("닫힌 선 · 2D · 3D 폴리선 1개는 분기 자리에서 캐드 선을 안 자름");
+            Check("㊸ ⓕ 자동 분할 다시 켬 — ⓔ 에서 남긴 T(16020)는 자름 · 닫힌 선(고리 관)은 안 자름(한 줄 · 둘레 400 그대로) · 요약에 «닫힌 선 … 안 자름(관망만 나눔)»", closed,
+                $"선 {csE.Count} → {csF.Count} · 앞 선 {(c1f.H == null ? "없음" : $"{c1f.A.X:0.###} ~ {c1f.B.X:0.###}")} · 고리 {(ringF.H == null ? "없음" : $"{ringF.Len:0.###}")} · «{noteF}» · {sumF}");
+
+            // ⓖ 되돌리기 뒤 첫 보내기는 안 자름(자르기를 되돌린 것을 곧바로 다시 자르면 UNDO 가 앞 명령까지 못 감) — 그다음 보내기에서 자름
+            //   (UNDO 명령 자체는 화면 없는 시험 명령 안에서 못 부름 → 되돌리기 명령의 시작 · 끝 사건(BeforeUndo · AfterUndo)과 그사이 관 자료가 바뀐 것만 흉내)
+            MakePl(db, lay, (16050, 16000), (16050, 15950));
+            EpaDockLink.BeforeUndo(doc, "U");
+            PipeStore.SetText(db, HydroOps.Key, PipeStore.GetText(db, HydroOps.Key) + " ");      // 되돌리기가 관 자료를 바꾼 셈(검토 1205 N1 — 바꾼 되돌리기만 다시 보냄)
+            EpaDockLink.AfterUndo(doc, "U");
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            string noteG1 = EpaDockLink.LastCutNote; int nG1 = LayerCurves(db, lay).Count;
+            EpaDockLink.Prepare(doc, out _, live: true);
+            string noteG2 = EpaDockLink.LastCutNote; int nG2 = LayerCurves(db, lay).Count;
+            bool undo = noteG1.Length == 0 && nG1 == csF.Count + 1 && noteG2.Contains("캐드 선 1개") && nG2 == nG1 + 1;
+            Check("㊸ ⓖ 되돌리기(U) 뒤 첫 보내기는 분기 자리 캐드 선을 안 자름 · 그다음 보내기에서 자름", undo,
+                $"되돌리기 뒤 «{noteG1}» · 선 {csF.Count} → {nG1} / 다음 «{noteG2}» · 선 {nG2}");
+            EpaDockLink.SetLinked(false);
+            EpaDockLink.Forget();
+        });
+
+        // ★[검토 1205 — 분기 자리 캐드 선 자르기 손질]
+        //   ⓐ 잠긴 레이어의 선은 그 선만 안 자르고(알림) 나머지는 자름(보통 3 — 전: 쓰기로 열다 예외 → 모든 자르기가 함께 안 됨)
+        //   ⓑ 통째의 관에 넣은 길이 400 = 나뉜 토막에 자리 비율로 100 + 300(보통 5 — 전: 말없이 지움) ⓒ 선 끝 0.05 m 곁의 분기는 캐드 선을 안 자름(낮음 — 짧은 토막 막기)
+        //   ⓓ 자동 보정(엇갈림)이 나눈 토막 끝 · 자동 보정(벌어짐)이 관 자료의 끝만 옮긴 자리는 자르지 않음(열린 물음)
+        //   ⓔ 되돌리기 뒤 관 자료에서 빠진 새 선을 다음 보내기에서 다시 넣음(보통 1 — 전: 영영 빠짐)
+        //   ⓖ 길이 칸(연장) 합 = 원래 값(v0.70 검토 보통 1 — 전: 새 선에 통째로 복사) ⓗ 캐드 선을 못 자른 자리는 관 자료도 안 나눔(v0.70 검토 낮음 L4)
+        //   ⓔ' 되돌리기가 관 자료 · 관망 선을 실제로 바꿨을 때만 다시 보냄(v0.70 재검토 N1 — 다시 보낸 것만 되돌린 U · 상관없는 U · OD 만 되돌아간 U 는 안 보냄)
+        //   ⓘ 자동 보정으로 나뉜 선의 한 토막 값 → 자른 뒤 다른 토막 그대로(v0.70 재검토 N2)
+        Step("㊹ 연동 분기 자리 자르기 — 잠긴 레이어 · 넣은 길이 비율 · 짧은 토막 · 자동 보정 자리 · 되돌리기 뒤 새 선 · 되돌리기 판단 · 길이 칸 · 못 자른 자리 · 토막 값(검토 1205)", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            var enc = DH.Pipe.Core.Hydro.HydroRunner.InpEncoding();
+            string lay = "DHP시험_자르기검토", layLock = "DHP시험_자르기검토_잠금";
+            int Lost() { var s = new EpaMode.State { P = HydroOps.Load(db, saveSynced: false) }; EpaMode.Rebuild(doc, s); return s.Lost.Count; }
+            var m1 = MakePl(db, lay, (17000, 17000), (17200, 17000));
+            var s1 = MakePl(db, lay, (17050, 17000), (17050, 16950));          // M1 의 50 m 자리 T
+            var k1 = MakePl(db, layLock, (17000, 17100), (17200, 17100));
+            var s2 = MakePl(db, lay, (17100, 17100), (17100, 17150));         // 잠긴 레이어 선 K 의 가운데 T
+            var x1 = MakePl(db, lay, (17000, 17300), (17200, 17300));
+            var x2 = MakePl(db, lay, (17100, 17250), (17100, 17350));         // X1 · X2 가운데끼리 엇갈림(자동 보정이 둘 다 나눈 셈)
+            var g1 = MakePl(db, lay, (17000, 17500), (17200, 17500));
+            var g2 = MakePl(db, lay, (17100, 17502), (17100, 17550));         // 도면 끝은 2 m 떨어짐 — 자동 보정(벌어짐)이 관 자료의 끝만 G1 위로 옮긴 셈
+            var m3 = MakePl(db, lay, (17000, 17900), (17200, 17900));
+            var s3 = MakePl(db, lay, (17199.95, 17900), (17199.95, 17950));  // M3 끝에서 0.05 m 곁의 T
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+                ((LayerTableRecord)tr.GetObject(lt[layLock], OpenMode.ForWrite)).IsLocked = true;
+                tr.Commit();
+            }
+            string S(ObjectId id) => "DWG:" + id.Handle.ToString();
+            var p = new HydroProject { IncludeRoutes = false };
+            // ⓖ M1 의 길이 칸 «연장» 200 — 객체 자료(OD — 지도 부품이 있는 캐드에서만 · 화면 없는 시험은 없어 엔진 시험이 같은 함수 PipeWords.SplitLens 를 잼) · 관 자료 «DBF:연장»
+            bool od = !PipeLog.Headless && !EpaOd.Unavailable;
+            if (od) MapOd.Write(db, "DHP시험_길이", new[] { "연장" }, new[] { (m1, new[] { "200" }) });
+            p.Pipes.AddRange(HydroOps.FromEntities(db, new[] { m1, s1, k1, s2, g1, m3, s3 }, 200));
+            foreach (var q in p.Pipes.Where(q => q.Source == S(m1))) q.Props["DBF:연장"] = "200";
+            // 자동 보정한 셈: X1 · X2 를 엇갈린 자리(17100, 17300)에서 둘씩 · G2 의 관 자료 끝을 G1 위(17100, 17500)로
+            foreach (var (id, a, m, b) in new[] { (x1, Q(17000, 17300), Q(17100, 17300), Q(17200, 17300)), (x2, Q(17100, 17250), Q(17100, 17300), Q(17100, 17350)) })
+            {
+                var r = HydroOps.FromEntities(db, new[] { id }, 200)[0];
+                p.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { a, m }, DiaMm = r.DiaMm, Rough = r.Rough, Source = r.Source, Label = r.Label, Layer = r.Layer, Props = new(r.Props) });
+                p.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { m, b }, DiaMm = r.DiaMm, Rough = r.Rough, Source = r.Source, Label = r.Label, Layer = r.Layer, Props = new(r.Props) });
+            }
+            var rg2 = HydroOps.FromEntities(db, new[] { g2 }, 200)[0];
+            rg2.Pts[0] = Q(17100, 17500);
+            p.Pipes.Add(rg2);
+            foreach (double y in new[] { 17000.0, 17100, 17300, 17500, 17900 }) p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(17000, y), Head = 60 });
+            HydroOps.Save(db, p);
+            EpaDockLink.Prepare(doc, out _, live: true);      // 연동 전 보내기 — 이름만
+            string m1Id = EpaDockLink.Cur!.Links.First(l => l.Src == S(m1) && l.Pts.Any(q => Math.Abs(q[0] - 17000) < 1e-6)).Id;
+            var pv = HydroOps.Load(db, saveSynced: false);
+            pv.Edits.Pipes[m1Id] = new DH.Pipe.Core.Hydro.HydroEdits.PipeEdit { DiaMm = 300, Length = 400, At = DH.Pipe.Core.Hydro.HydroEdits.AtText((17000, 17000), (17200, 17000)), Src = S(m1) };
+            HydroOps.Save(db, pv);
+
+            EpaDockLink.SetLinked(true);
+            EpaDockLink.Prepare(doc, out string sum, live: true);
+            string note = EpaDockLink.LastCutNote;
+            var cs = LayerCurves(db, lay);
+            var ks = LayerCurves(db, layLock);
+            var inp = DH.Pipe.Core.Hydro.EpaDockInp.Read(File.ReadAllText(EpaDockLink.Cur!.Inp, enc));
+            bool Has(double ax, double ay, double bx, double by) => cs.Any(c => Near2(c.A, ax, ay) && Near2(c.B, bx, by));
+            // ⓐ M1 은 자르고(한 곳) 잠긴 레이어의 K 는 그대로(한 줄) · 관망은 K 도 나눔(관 둘)
+            bool lockOk = note.Contains("캐드 선 1개") && Has(17000, 17000, 17050, 17000) && Has(17050, 17000, 17200, 17000)
+                && ks.Count == 1 && Near2(ks[0].A, 17000, 17100) && Near2(ks[0].B, 17200, 17100)
+                && EpaDockLink.Cur!.Links.Count(l => l.Src == S(k1)) == 2 && sum.Contains("잠긴 레이어의 선 1개는 분기 자리에서 캐드 선을 안 자름");
+            Check("㊹ ⓐ 잠긴 레이어의 선만 안 자름(그 선 그대로 · 관망은 나눔 · 요약에 «잠긴 레이어의 선 1개 … 안 자름») · 다른 선은 자름", lockOk,
+                $"«{note}» · 잠긴 선 {ks.Count}({string.Join(" ", ks.Select(c => $"{c.A.X:0.##}~{c.B.X:0.##}"))}) · K 관 {EpaDockLink.Cur!.Links.Count(l => l.Src == S(k1))} · {sum}");
+            // ⓑ 넣은 길이 400 → 앞 토막 100 + 뒤 토막 300(자리 비율 50 : 150) · 관경 300 둘 다 · 주인 잃은 값 없음
+            var mLinks = EpaDockLink.Cur!.Links.Where(l => l.Pts.All(q => Math.Abs(q[1] - 17000) < 1e-6) && l.Pts.All(q => q[0] >= 17000 - 1e-6 && q[0] <= 17200 + 1e-6))
+                .OrderBy(l => Math.Min(l.Pts[0][0], l.Pts[^1][0])).ToList();
+            var mPipes = mLinks.Select(l => inp.Pipes.TryGetValue(l.Id, out var ip) ? ip : null).ToList();
+            int lost = Lost();
+            bool lenOk = mLinks.Count == 2 && mPipes.All(ip => ip != null && Math.Abs(ip.Dia - 300) < 1e-6)
+                && Math.Abs(mPipes[0]!.Length - 100) < 1e-6 && Math.Abs(mPipes[1]!.Length - 300) < 1e-6 && lost == 0;
+            Check("㊹ ⓑ 통째의 관에 넣은 길이 400 = 나뉜 토막에 자리 비율로 100 + 300(관경 300 둘 다 · 주인 잃은 값 없음)", lenOk,
+                $"{string.Join(" · ", mLinks.Select((l, i) => $"{l.Id} 길이 {mPipes[i]?.Length:0.###} 관경 {mPipes[i]?.Dia:0.###}"))} · 주인 잃은 값 {lost}");
+            // ⓖ 길이 칸 합 = 원래 값 — M1(200)을 50 자리에서 자름 → 원래 선 50 + 새 선 150(전: 새 선에 통째로 200 → 합 400)
+            var rearM1 = cs.FirstOrDefault(c => c.H != m1.Handle.ToString() && Near2(c.A, 17050, 17000) && Near2(c.B, 17200, 17000));
+            var savedG = HydroOps.Load(db, saveSynced: false);
+            static decimal Num(string? v) => decimal.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal x) ? x : -1;
+            decimal Dbf(string src) => savedG.Pipes.Where(q => q.Source == src).Sum(q => q.Props.TryGetValue("DBF:연장", out string? v) ? Num(v) : 0);
+            decimal dA = Dbf(S(m1)), dB = rearM1.H != null ? Dbf("DWG:" + rearM1.H) : -1;
+            bool odOk = true;
+            string odTxt = "화면 없는 시험 — 객체 자료(OD) 없음(엔진 시험이 같은 함수를 잼)";
+            if (od)
+            {
+                decimal oA = Num(MapOd.Read(m1).GetValueOrDefault("연장")), oB = rearM1.H != null ? Num(MapOd.Read(CivilUtil.FromHandle(db, rearM1.H)).GetValueOrDefault("연장")) : -1;
+                odOk = oA == 50 && oB == 150;
+                odTxt = $"객체 자료(OD) {oA} + {oB}";
+            }
+            Check("㊹ ⓖ 길이 칸(연장 200) 합 = 원래 값 — 관 자료 «DBF:» 50 + 150 · 객체 자료(OD)도 같음(전: 새 선에 통째로 복사 → 합 400)", dA == 50 && dB == 150 && odOk,
+                $"관 자료 {dA} + {dB} · {odTxt}");
+            // ⓒ 선 끝 0.05 m 곁의 T — M3 는 안 자름 · 요약에 알림
+            bool nearOk = cs.Count(c => c.H == m3.Handle.ToString()) == 1 && Has(17000, 17900, 17200, 17900) && sum.Contains("짧은 토막 막기");
+            Check("㊹ ⓒ 선 끝에서 FixedGap(0.1 m) 안의 분기는 캐드 선을 안 자름(짧은 토막 막기 · 요약에 알림)", nearOk, sum);
+            // ⓓ 엇갈림 · 벌어짐 자동 보정 자리 — X1 · X2 · G1 은 그대로
+            bool fixOk = Has(17000, 17300, 17200, 17300) && Has(17100, 17250, 17100, 17350) && Has(17000, 17500, 17200, 17500)
+                && !cs.Any(c => Near2(c.A, 17100, 17300) || Near2(c.B, 17100, 17300) || Near2(c.A, 17100, 17500) || Near2(c.B, 17100, 17500));
+            Check("㊹ ⓓ 자동 보정이 엇갈림에서 나눈 토막 끝 · 관 자료의 끝만 옮긴 자리(도면 끝은 안 닿음)는 도면 선을 안 자름", fixOk,
+                string.Join(" ", cs.Where(c => c.A.Y >= 17250 && c.A.Y <= 17550).Select(c => $"({c.A.X:0.##},{c.A.Y:0.##})-({c.B.X:0.##},{c.B.Y:0.##})")));
+            // ⓔ 연동 중 새 선 → 관으로 넣음 → (되돌리기로 관 자료에서만 빠진 셈) → 되돌리기 뒤 다음 보내기에서 다시 넣음
+            //   되돌리기 = 시작 · 끝 사건(BeforeUndo · AfterUndo)과 그사이 도면 · 관 자료가 바뀐 것을 흉내(UNDO 명령은 화면 없는 시험 명령 안에서 못 부름)
+            var nl = MakePl(db, lay, (17000, 17700), (17100, 17700));
+            string dataBefore = PipeStore.GetText(db, HydroOps.Key);
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            bool inFirst = HydroOps.Load(db, saveSynced: false).Pipes.Any(q => q.Source == S(nl));
+            EpaDockLink.BeforeUndo(doc, "U");
+            PipeStore.SetText(db, HydroOps.Key, dataBefore);      // U = 새 선만 받은 보내기를 되돌림(관 자료만 옛 글 · 선은 남음)
+            EpaDockLink.AfterUndo(doc, "U");
+            bool q1 = EpaDockLink.Dirty;      // Q1 — 관 자료가 바뀜 → 다시 보냄
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            bool back = HydroOps.Load(db, saveSynced: false).Pipes.Count(q => q.Source == S(nl)) == 1;
+            Check("㊹ ⓔ 되돌리기로 관 자료에서 빠진 새 선 = 되돌리기 뒤 다시 보내고(Q1) 그 보내기에서 다시 넣음", inFirst && q1 && back, $"처음 넣음 {inFirst} · 다시 보냄 {q1} · 다시 넣음 {back}");
+            // ⓔ' ★[검토 1205 N1 · N10 · Q-b] 다시 보낸 것만 되돌린 U(관 자료 = 그 보내기의 출발 글 · OD 가 되돌아가며 지켜보는 선이 «고쳐짐» — 모양은 그대로) → 또 안 보냄
+            EpaDockLink.BeforeUndo(doc, "U");
+            PipeStore.SetText(db, HydroOps.Key, dataBefore);
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                ((Entity)tr.GetObject(m1, OpenMode.ForWrite)).ColorIndex = 3;      // 모양 · 레이어는 그대로 고침(OD 가 되돌아간 셈)
+                tr.Commit();
+            }
+            EpaDockLink.AfterUndo(doc, "U");
+            bool loopCut = !EpaDockLink.Dirty;
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();      // (사람이 고친 다음 보내기) 새 선은 한 번만(두 번 넣지 않음)
+            bool once = HydroOps.Load(db, saveSynced: false).Pipes.Count(q => q.Source == S(nl)) == 1;
+            // 상관없는 U(관 자료 · 선 그대로) → 안 보냄(전: U 마다 다시 보내 U 를 두 번 눌러야 했고 REDO 가 안 됐다)
+            EpaDockLink.BeforeUndo(doc, "U");
+            EpaDockLink.AfterUndo(doc, "U");
+            bool quiet = !EpaDockLink.Dirty;
+            // 지켜보는 선의 모양을 되돌린 U → 보냄(그 보내기는 분기 자리 캐드 선을 안 자름)
+            EpaDockLink.BeforeUndo(doc, "U");
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                ((Autodesk.AutoCAD.DatabaseServices.Polyline)tr.GetObject(nl, OpenMode.ForWrite)).SetPointAt(1, new Point2d(17080, 17700));
+                tr.Commit();
+            }
+            EpaDockLink.AfterUndo(doc, "U");
+            bool shapeU = EpaDockLink.Dirty;
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();      // 되돌리기 뒤 첫 보내기(안 자름)를 써 버림 — 아래 ⓕ 는 자르는 보내기
+            Check("㊹ ⓔ' 되돌리기가 바꿨을 때만 다시 보냄 — 다시 보낸 것만 되돌린 U(OD 만 되돌아감) · 상관없는 U 는 안 보냄 · 선 모양을 되돌린 U 는 보냄 · 새 선은 한 번만(검토 1205 N1)",
+                loopCut && quiet && shapeU && once, $"다시 보낸 것만 되돌림 → 안 보냄 {loopCut} · 상관없는 U → 안 보냄 {quiet} · 모양 되돌림 → 보냄 {shapeU} · 한 번만 {once}");
+            // ⓕ 자른 바로 뒤 보내기가 실패해도(관망 만들기 전 예외 흉내) 잘린 도면 선과 관 자료가 맞음 — 자른 곳에서 곧바로 저장(보통 2 · 전: 반쪽만 바뀐 채 남음)
+            var m5 = MakePl(db, lay, (17000, 18100), (17200, 18100));
+            MakePl(db, lay, (17080, 18100), (17080, 18150));
+            EpaDockLink.TakeNewLines(doc);
+            EpaDockLink.AfterCutForTest = () => throw new InvalidOperationException("시험 — 자른 뒤 실패");
+            string err = "";
+            try { EpaDockLink.Prepare(doc, out _, live: true); }
+            catch (System.Exception ex) { err = ex.Message; }
+            finally { EpaDockLink.AfterCutForTest = null; }
+            var cs5 = LayerCurves(db, lay);
+            var front5 = cs5.FirstOrDefault(c => c.H == m5.Handle.ToString());
+            var rear5 = cs5.FirstOrDefault(c => c.H != m5.Handle.ToString() && Near2(c.A, 17080, 18100) && Near2(c.B, 17200, 18100));
+            var saved = HydroOps.Load(db, saveSynced: false);
+            bool half = err.Contains("자른 뒤 실패") && front5.H != null && Near2(front5.B, 17080, 18100) && rear5.H != null
+                && saved.Pipes.Any(q => q.Source == "DWG:" + rear5.H) && saved.Pipes.Where(q => q.Source == S(m5)).All(q => q.Pts.All(pt => pt.X <= 17080 + 1e-6));
+            Check("㊹ ⓕ 자른 바로 뒤 보내기가 실패해도 잘린 도면 선과 관 자료가 맞음(자른 곳에서 곧바로 저장)", half,
+                $"«{err}» · 앞 선 {(front5.H == null ? "없음" : $"{front5.A.X:0.##}~{front5.B.X:0.##}")} · 뒤 선 {rear5.H ?? "없음"} · 관 자료 뒤 선 {(rear5.H != null && saved.Pipes.Any(q => q.Source == "DWG:" + rear5.H))}");
+            // ⓗ 캐드 선을 못 자른 자리 — M7 의 관 자료 끝만 4 cm 옮김(분기 자리가 도면 선에서 2 cm · 오차범위 밖 → 자르기 실패)
+            //   → 관 자료도 안 나눔(관 하나 그대로 · 관망만 나눔) · 그 가지를 지우면 관 하나로(전: 관 자료는 나뉜 채 저장 → 관 둘 · 절점 하나가 영구히)
+            var m7 = MakePl(db, lay, (17000, 18300), (17200, 18300));
+            var b7 = MakePl(db, lay, (17100, 18300.02), (17100, 18350));
+            var p7 = HydroOps.Load(db, saveSynced: false);
+            var r7 = HydroOps.FromEntities(db, new[] { m7 }, 200)[0];
+            r7.Pts[^1] = Q(17200, 18300.04);
+            p7.Pipes.Add(r7);
+            p7.Pipes.AddRange(HydroOps.FromEntities(db, new[] { b7 }, 200));
+            p7.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(17000, 18300), Head = 60 });
+            HydroOps.Save(db, p7);
+            EpaDockLink.Prepare(doc, out string sum7, live: true);
+            int pieces7 = HydroOps.Load(db, saveSynced: false).Pipes.Count(q => q.Source == S(m7));
+            int links7 = EpaDockLink.Cur!.Links.Count(l => l.Src == S(m7));
+            var cs7 = LayerCurves(db, lay).Where(c => c.H == m7.Handle.ToString()).ToList();
+            bool uncut7 = cs7.Count == 1 && Near2(cs7[0].A, 17000, 18300) && Near2(cs7[0].B, 17200, 18300);
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                tr.GetObject(b7, OpenMode.ForWrite).Erase();
+                tr.Commit();
+            }
+            EpaDockLink.Prepare(doc, out _, live: true);
+            int links7b = EpaDockLink.Cur!.Links.Count(l => l.Src == S(m7));
+            Check("㊹ ⓗ 캐드 선을 못 자른 분기 자리는 관 자료도 안 나눔(관 하나 · 관망만 나눔) · 그 가지를 지우면 관 하나로", pieces7 == 1 && links7 == 2 && uncut7 && links7b == 1,
+                $"관 자료 토막 {pieces7} · 관망 관 {links7} → 가지 지운 뒤 {links7b} · 도면 선 {(uncut7 ? "그대로" : "바뀜")} · {sum7}");
+            // ⓘ ★[검토 1205 N2] 자동 보정이 나눈 선(N9 — 관 자료 A [17000~17100] · B [17100~17200])의 A 에만 관경 300 → A 가운데 가지에서 자르면
+            //   A 의 두 토막만 300 · B 는 제 값 200 그대로(전: 값이 없는 형제 토막에 모두 복사 — B 도 300)
+            var n9 = MakePl(db, lay, (17000, 18500), (17200, 18500));
+            var p9 = HydroOps.Load(db, saveSynced: false);
+            var r9 = HydroOps.FromEntities(db, new[] { n9 }, 200)[0];
+            foreach (var (a, b) in new[] { (Q(17000, 18500), Q(17100, 18500)), (Q(17100, 18500), Q(17200, 18500)) })
+                p9.Pipes.Add(new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { a, b }, DiaMm = r9.DiaMm, Rough = r9.Rough, Source = r9.Source, Label = r9.Label, Layer = r9.Layer, Props = new(r9.Props) });
+            p9.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(17000, 18500), Head = 60 });
+            HydroOps.Save(db, p9);
+            EpaDockLink.Prepare(doc, out _, live: true);      // 이름
+            string a9 = EpaDockLink.Cur!.Links.First(l => l.Src == S(n9) && l.Pts.Any(q => Math.Abs(q[0] - 17000) < 1e-6 && Math.Abs(q[1] - 18500) < 1e-6)).Id;
+            var pe9 = HydroOps.Load(db, saveSynced: false);
+            pe9.Edits.Pipes[a9] = new DH.Pipe.Core.Hydro.HydroEdits.PipeEdit { DiaMm = 300, At = DH.Pipe.Core.Hydro.HydroEdits.AtText((17000, 18500), (17100, 18500)), Src = S(n9) };
+            HydroOps.Save(db, pe9);
+            MakePl(db, lay, (17050, 18500), (17050, 18550));      // A 의 가운데에 가지
+            new DH.Pipe.Civil.Commands.PipeCommands().EpaDockSync();
+            string note9 = EpaDockLink.LastCutNote;
+            var inp9 = DH.Pipe.Core.Hydro.EpaDockInp.Read(File.ReadAllText(EpaDockLink.Cur!.Inp, enc));
+            var l9 = EpaDockLink.Cur!.Links.Where(l => l.Pts.All(q => Math.Abs(q[1] - 18500) < 1e-6)).OrderBy(l => Math.Min(l.Pts[0][0], l.Pts[^1][0])).ToList();
+            var d9 = l9.Select(l => inp9.Pipes.TryGetValue(l.Id, out var ip) ? ip.Dia : -1).ToList();
+            bool own9 = note9.Contains("캐드 선 1개") && l9.Count == 3 && Math.Abs(d9[0] - 300) < 1e-6 && Math.Abs(d9[1] - 300) < 1e-6 && Math.Abs(d9[2] - 200) < 1e-6;
+            Check("㊹ ⓘ 자동 보정으로 나뉜 선의 한 토막 값(관경 300) → 그 토막을 자른 뒤 그 두 토막만 300 · 다른 토막은 제 값 그대로(검토 1205 N2)", own9,
+                $"«{note9}» · " + string.Join(" · ", l9.Select((l, i) => $"{l.Id} 관경 {d9[i]:0.###}")));
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+                ((LayerTableRecord)tr.GetObject(lt[layLock], OpenMode.ForWrite)).IsLocked = false;
+                tr.Commit();
+            }
             EpaDockLink.SetLinked(false);
             EpaDockLink.Forget();
         });

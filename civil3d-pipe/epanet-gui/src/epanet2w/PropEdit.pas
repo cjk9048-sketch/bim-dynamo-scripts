@@ -112,6 +112,8 @@ type
     CXVScroll      : Integer;             // Width of system horiz. scrollbar
     RowHeight      : Integer;             // Row height of StringGrid display
     ComponentsCreated: Boolean;           // True if sub-components created
+    FLastWidth     : Integer;             // 마지막으로 맞춘 크기(Resize — DH 0.70)
+    FLastHeight    : Integer;
     EditMask       : TEditMask;           // Edit mask for current property
     procedure CreateComponents;
     procedure DrawButton(aCanvas: TCanvas; aRect: TRect);
@@ -441,10 +443,22 @@ end;
 procedure TPropEdit.Resize;
 var
   S: String;
+  SizeChanged: Boolean;
 begin
   inherited Resize;
   if ComponentsCreated then
   begin
+    // ★[DH 0.70] LCL 은 크기가 그대로여도 자식(글 칸 · 고르기 칸)이 보이게 될 때 Resize 를
+    // 부름(자동 크기 다시 맞춤). 그때 아래 EditExit 가 EditProperty 가 막 연 편집 칸을 바로
+    // 닫고, 이어지는 SetEditBounds 의 SetFocus 가 «Cannot focus a disabled or invisible
+    // window» 예외를 냄 — 속성 창에서 값을 하나도 못 고쳤음(델파이 원본은 크기가 바뀔 때만
+    // 부름). 그래서 편집 닫기 · 다시 놓기만 크기가 실제로 바뀐 때 하고, 격자 맞춤(ResizeGrid)은
+    // 늘 함 — LCL 은 크기가 바뀐 첫 Resize 때 alClient 격자가 아직 옛 너비라, 격자를 맞춘
+    // 뒤 같은 크기로 한 번 더 부르는 Resize 에서 칸 너비가 맞춰짐(검토 실측: 건너뛰면 값
+    // 칸이 한 박자 늦게 따라감).
+    SizeChanged := (Width <> FLastWidth) or (Height <> FLastHeight);
+    FLastWidth := Width;
+    FLastHeight := Height;
 
     //Initialize Header sections
     with FHeader do
@@ -459,11 +473,17 @@ begin
     end;
 
     //Resize Grid & reposition active edit control
-    if (FEdit.Visible) then EditExit(FEdit);
-    if (FCombo.Visible) then EditExit(FCombo);
+    if SizeChanged then
+    begin
+      if (FEdit.Visible) then EditExit(FEdit);
+      if (FCombo.Visible) then EditExit(FCombo);
+    end;
     ResizeGrid(Self);
-    if (FEdit.Visible) then SetEditBounds(FEdit);
-    if (FCombo.Visible) then SetEditBounds(FCombo);
+    if SizeChanged then
+    begin
+      if (FEdit.Visible) then SetEditBounds(FEdit);
+      if (FCombo.Visible) then SetEditBounds(FCombo);
+    end;
   end;
 end;
 

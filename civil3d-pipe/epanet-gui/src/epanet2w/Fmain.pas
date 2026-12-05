@@ -374,7 +374,7 @@ implementation
 {$R mycurs32.res}  // Resource file containing custom cursors
 
 uses
-  DhLink,
+  DhLink, PropEdit,
   Fbrowser, Fcalib, Fcontour, Fenergy, Fgraph, Fmap, Fovmap, Fproped,
   Fsimul, Fstatus, Fsummary, Ftable, Dabout, Dcalib1, Dcalib2, Ddefault,
   Ddataexp, Dfind, Dgraph, Dgrouped, Dmapexp, Dprefers, Dquery,
@@ -504,6 +504,8 @@ procedure TMainForm.FormShow(Sender: TObject);
 // Main form's OnShow handler.
 // Creates Browser and Map forms
 //-----------------------------------------------------
+var
+  I: Integer;
 begin
   if Assigned(BrowserForm) and Assigned(MapForm) then exit;
   {$IFDEF FPC}
@@ -530,6 +532,25 @@ begin
     Application.QueueAsyncCall(DhHello, 0);
     // ★[JACK 1205 Esc] 초점이 어느 창에 있어도 Esc 를 먼저 봄(DhKeyDown)
     Application.AddOnKeyDownBeforeHandler(DhKeyDown);
+    // ★[JACK 1205 «모양의 주인 = 캐드»] 연동 중엔 모양을 캐드에서만 고침 —
+    // 관 그리기 도구(Add Pipe) · 꺾인 점 도구(Select Vertex — 처음부터 · 그 뒤는
+    // ChangeHiliteObject) · File › Import › Map(좌표 · 꺾인 점을 통째로 바꿈)은 흐리게,
+    // 속성 창의 ID(0줄 — 캐드와 맞추는 열쇠) · 좌표(X · Y) · 양 끝 절점(Start · End
+    // Node)은 읽기만. (값 · 해석 · 이름표는 그대로 · 막은 나머지 길은
+    // TMapForm.DhShapeLocked 로 판정하고 DhShapeNote 로 안내)
+    ToolButton9.Enabled := False;
+    ToolButton14.Enabled := False;
+    MnuSelectVertex.Enabled := False;
+    MnuImportMap.Enabled := False;
+    for I := 0 to 2 do
+    begin
+      JuncProps[I].Style := esReadOnly;
+      ReservProps[I].Style := esReadOnly;
+      TankProps[I].Style := esReadOnly;
+      PipeProps[I].Style := esReadOnly;
+      PumpProps[I].Style := esReadOnly;
+      ValveProps[I].Style := esReadOnly;
+    end;
   end;
 
   // Open file if one provided on command line,
@@ -728,6 +749,12 @@ procedure TMainForm.MnuImportMapClick(Sender: TObject);
 // Imports network map when File|Import|Map selected
 //----------------------------------------------------------
 begin
+// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중엔 메뉴가 흐림 — 다른 길로 와도 안내만
+  if MapForm.DhShapeLocked then
+  begin
+    MapForm.DhShapeNote;
+    Exit;
+  end;
   with OpenTextFileDialog do
   begin
 
@@ -1807,6 +1834,14 @@ procedure TMainForm.ToolButton1Click(Sender: TObject);
 //    6-12     0-6   Activate Add Object tool
 //----------------------------------------------------
 begin
+// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 관 그리기(Add Pipe) · 꺾인 점
+// 고치기(Select Vertex) 도구는 단추가 흐림 — 메뉴(Edit › Select Vertex) · 지도
+// 오른쪽 메뉴(Vertices)로 와도 안내만 · 도구는 그대로
+  if (TToolButton(Sender).Tag in [PIPES, VERTEXSELECT]) and MapForm.DhShapeLocked then
+  begin
+    MapForm.DhShapeNote;
+    Exit;
+  end;
   TToolButton(Sender).Down := True;
   with MapForm do
   begin
@@ -2540,9 +2575,11 @@ begin
   DhLink.DhSend('HELLO ' + IntToHex(PtrUInt(Handle), 8));
   // commands this build understands beyond the first set (an add-in
   // that gets no CAPS falls back to RELOAD followed by RUN)
-  DhLink.DhSend('CAPS RELOADRUN EXPORT');
+  // (PIN = 지도 · 브라우저 고정 켜고 끄기 — JACK 1205 «창 분리»)
+  DhLink.DhSend('CAPS RELOADRUN EXPORT PIN');
   // docked in the add-in: the Network Map and the Browser stay where
-  // Arrange puts them (the mouse cannot move or resize them)
+  // Arrange puts them (the mouse cannot move or resize them) —
+  // 캐드가 «창 분리»면 PIN 0 으로 풂(DhCommand)
   DhLink.DhPin(MapForm.Handle);
   DhLink.DhPin(BrowserForm.Handle);
 end;
@@ -2588,14 +2625,21 @@ begin
   end
   else if Verb = 'RUN' then DhRun
   else if Verb = 'EXPORT' then DhExport(Arg)
-  else if Verb = 'ARRANGE' then MnuArrangeClick(Self);
+  else if Verb = 'ARRANGE' then MnuArrangeClick(Self)
+  // ★[JACK 1205 «창 분리»] PIN 0 = 지도 · 브라우저 고정 풂(원본처럼 옮기기 · 크기
+  // 바꾸기) · PIN 1 = 다시 고정(기본). 그 밖의 값은 무시.
+  else if Verb = 'PIN' then
+  begin
+    if Arg = '0' then DhLink.DhSetPinned(False)
+    else if Arg = '1' then DhLink.DhSetPinned(True);
+  end;
 end;
 
 procedure TMainForm.DhExport(const Fname: String);
 //-----------------------------------------------------------------
 // EXPORT <inp>: writes the network as it is now, with the map
 // (File|Export|Network), for the add-in to take the changes made
-// here (values and shape). The changed flag is then reset, so that
+// here (values — 연동 중 모양 편집은 막힘, Fmap DhShapeLocked). The changed flag is then reset, so that
 // the next change sends CHANGED again. Answers EXPORTED <inp>.
 //-----------------------------------------------------------------
 begin
@@ -2773,12 +2817,15 @@ begin
   else DhLink.DhSelected(CurrentList, CurrentItem[CurrentList]);
 
   // ★[JACK 1205 관 위 펌프 · 밸브 «다음 관에 또 찍을 수 있게»] 다시 열면
-  // (ClearAll) 도구가 Select Object 로 돌아감 → 링크 도구(관 · 펌프 · 밸브)였으면
-  // 단추 눌림까지 되살림(ADDON 뒤 캐드가 나눠 다시 보내도 이어 찍게)
-  if OldTool in [PIPES..VALVES] then
+  // (ClearAll) 도구가 Select Object 로 돌아감 → 추가 도구(절점 · 배수지 · 탱크 ·
+  // 펌프 · 밸브)였으면 단추 눌림까지 되살림(ADDON 뒤 캐드가 나눠 다시 보내도 이어 찍게)
+  // ★[«모양의 주인 = 캐드»] 관 도구(ToolButton9)는 연동 중 흐림 → 되살리지 않음
+  if OldTool in [JUNCS..TANKS, PUMPS, VALVES] then
   begin
     case OldTool of
-      PIPES: ToolButton9.Down := True;
+      JUNCS: ToolButton6.Down := True;
+      RESERVS: ToolButton7.Down := True;
+      TANKS: ToolButton8.Down := True;
       PUMPS: ToolButton10.Down := True;
       else   ToolButton11.Down := True;
     end;

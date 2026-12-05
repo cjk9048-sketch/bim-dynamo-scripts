@@ -73,6 +73,8 @@ internal static class EpaDock
             //   «설계 평면선 고치기 → 다시 보내기» 흐름이 끊긴다 → EPANET 은 숨기기만(자리 맞춤이 감춤) · 다시 보이기 = DHEPADOCKSHOW · 캐드가 끝나면 작업 묶음이 끔
             _ps.StateChanged += (_, _) => _host?.Track();
             AcadApp.BeginQuit += (_, _) => _host?.Quitting();
+            // ★[JACK 1205 «홈으로 돌아가서 EPANET모드 눌렀는데 여전히 도킹창에 기존EPANET이 남아있어»] 도면이 바뀌면 곧바로 — 도킹 = 다른 도면에서 숨김 · 그 도면에서 다시 보임 · 분리 = 상태 글만
+            AcadApp.DocumentManager.DocumentActivated += (_, _) => _host?.DocChanged();
             // 화면을 둘로 — 처음에는 캐드 창 폭의 약 45 %(그 뒤는 JACK 이 끌어 바꾼 폭을 캐드가 기억)
             try { var r = AcadApp.MainWindow.DeviceIndependentSize; _ps.Size = new System.Drawing.Size((int)Math.Clamp(r.Width * 0.45, 600, 2200), (int)Math.Max(600, r.Height - 200)); } catch { }
         }
@@ -86,6 +88,7 @@ internal static class EpaDock
         if (PipeLog.Headless || _ps == null || _host == null || !_host.IsAlive) return false;
         DhDock.ShowRight(_ps, "EPANET");
         _host.Track();
+        if (_host.Free) _host.Front();      // 분리 = 따로 떠 있는 EPANET 도 앞으로(최소화돼 있으면 되살려)
         return true;
     }
 
@@ -162,6 +165,10 @@ internal static class EpaDock
             btns.Children.Add(_joinBtn);
             btns.Children.Add(Btn("다시 보내기", "도면의 지금 관망으로 INP 를 다시 만들어 EPANET 으로 엶(설계 평면선을 고친 뒤)", () => Send("DHEPADOCK")));
             btns.Children.Add(Btn("결과 지우기", "도면에 그린 수리검토 결과(색 · 글)를 지움", () => Send("DHEPADOCKCLEAR")));
+            // ★[JACK 1205 «창분리시 EPANET을 별도 프로그램으로 여는기능이야. 그냥 캐드따로 EPANET따로지»] 도킹일 때만 보임(분리면 칸 안의 [여기에 붙이기])
+            _freeBtn = Btn("창 분리", "EPANET 을 캐드와 따로인 보통 창으로 — 옮기기 · 크기 · 다른 모니터 자유 · 연동은 그대로", () => SetFree(true));
+            _freeBtn.Visibility = Free ? Visibility.Collapsed : Visibility.Visible;
+            btns.Children.Add(_freeBtn);
             btns.Children.Add(Btn("EPANET 닫기", "EPANET 을 닫음(저장 물음은 EPANET 이 물음 · 닫는 중에 한 번 더 누르면 강제로)", () => Stop(force: _closing)));
             DockPanel.SetDock(btns, Dock.Right);
             bar.Children.Add(btns);
@@ -170,6 +177,16 @@ internal static class EpaDock
             Children.Add(bar);
             _area.Child = _hint;
             Children.Add(_area);
+            // 칸 안의 안내(분리 · 도킹인데 다른 도면) — [EPANET 앞으로] · [여기에 붙이기]
+            foreach (var b in new[] { Btn("EPANET 앞으로", "따로 떠 있는 EPANET 을 앞으로(최소화돼 있으면 되살려서 · 화면 밖이면 끌어와서)", Front),
+                                      Btn("여기에 붙이기", "EPANET 을 이 칸에 붙임(도킹) — 캐드 오른쪽에 겹쳐 따라감 · 연동은 그대로", () => SetFree(false)) })
+            {
+                b.Padding = new Thickness(12, 4, 12, 4);
+                _noteBtns.Children.Add(b);
+            }
+            _note.Children.Add(_noteText);
+            _note.Children.Add(_noteBtns);
+            LoadPlace();
             Say("EPANET 에서 고친 뒤 Run 해야 도면에 들어감 · 속성 창을 열어 두면 고른 것이 도면에 따라옴");
             _area.SizeChanged += (_, _) => Track();
             _findT.Tick += (_, _) => Safe("주 창 찾기", FindTick);
@@ -188,7 +205,7 @@ internal static class EpaDock
             catch (System.Exception ex) { PipeLog.Line($"[EPANET 도킹] {what} — {ex.Message}"); Say($"{what} 실패 — {ex.Message}"); }
         }
 
-        private readonly Button _linkBtn, _joinBtn;
+        private readonly Button _linkBtn, _joinBtn, _freeBtn;
 
         /// <summary>자동 분할 단추의 글 · 색을 지금 값으로(켬 = 파랑).</summary>
         internal void ShowJoin()
@@ -223,6 +240,23 @@ internal static class EpaDock
         private bool _capReloadRun;
         /// <summary>EXPORT(지금 관망을 INP 로 써 달라)를 받는가 — EPANET 에서 고친 것을 고칠 때마다 캐드에(1205).</summary>
         private bool _capExport;
+        /// <summary>
+        /// ★[JACK 1205 창 분리] «PIN 0 · 1»(지도 · 브라우저 고정 풀기 · 걸기)을 받는가 — CAPS 글로 안다(옛 판은 안 보냄 = 늘 고정).
+        /// 커스텀 EPANET 은 /dhlink 로 뜨면 지도 · 브라우저를 고정한다(도킹 경계 옆에서 잘못 끌던 것) → 분리 상태(보통 창)면 풀어 원본처럼 옮기기 · 크기 바꾸기.
+        /// <see cref="_pinSent"/> = 마지막으로 받아진 값(-1 = 모름 · 새 프로세스) — 바쁨으로 못 보냈으면 0.5초마다(Poll) 다시.
+        /// </summary>
+        private bool _capPin;
+        private int _pinSent = -1, _pinTried = -1;
+        private DateTime _pinAt;
+        private void Pin()
+        {
+            if (!_capPin || _hw == IntPtr.Zero || _closing) return;
+            int want = Free ? 0 : 1;
+            if (_pinSent == want) return;
+            if (_pinTried == want && (DateTime.UtcNow - _pinAt).TotalSeconds < 3) return;      // 바빠서 못 보냈으면 3초에 한 번만 다시(기록이 쌓이지 않게)
+            _pinTried = want; _pinAt = DateTime.UtcNow;
+            if (SendLink("PIN " + want)) { _pinSent = want; PipeLog.Line("[EPANET 도킹] 지도 · 브라우저 " + (want == 0 ? "고정 풂(창 분리)" : "고정(도킹)")); }
+        }
         private DispatcherTimer? _expT;
         private int _expTry;
 
@@ -293,10 +327,12 @@ internal static class EpaDock
                 case "CAPS":
                     _capReloadRun = (" " + arg + " ").Contains(" RELOADRUN ");
                     _capExport = (" " + arg + " ").Contains(" EXPORT ");
+                    _capPin = (" " + arg + " ").Contains(" PIN ");
                     PipeLog.Line($"[EPANET 도킹] 통로 CAPS — {arg}");
+                    Pin();      // 주 창을 이미 찾았으면 바로(아니면 FindTick 이 찾을 때)
                     break;
                 case "EXPORTED":
-                    // ★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» · 값 + 모양 · 고칠 때마다 바로] EPANET 이 지금 관망을 썼다 → 한가할 때 캐드에 반영(DHEPADOCKPULL)
+                    // ★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» · 고칠 때마다 바로 → 1205 밤 «좁히기»: 값만 받고 모양은 캐드 것으로 되돌림] EPANET 이 지금 관망을 썼다 → 한가할 때 캐드에 반영(DHEPADOCKPULL)
                     EpaDockLink.ExportWait(false);
                     if (arg.Length > 0) EpaDockLink.PutPull(arg);
                     break;
@@ -632,11 +668,12 @@ internal static class EpaDock
         {
             _findT.Stop(); _follow.Stop(); _arrange.Stop(); _poll.Stop();
             _seek?.Stop(); _hide?.Stop(); _runT?.Stop(); _retryT?.Stop(); _goT?.Stop(); _expT?.Stop();      // 앞 프로세스의 다시 보내기 · 자동 Run 이 다음 프로세스로 넘어가지 않게(검토 1204)
-            _capExport = false;
+            _capExport = false; _capPin = false; _pinSent = -1; _pinTried = -1;
             _killedByUs = false;
             _hw = IntPtr.Zero; _helloHw = IntPtr.Zero; _capReloadRun = false; _shown = false; _top = false; _closing = false; _hungSaid = false; _sawPrompt = false; _dlg.Clear(); _title = ""; _rectOff = false; _rectOffN = 0; _moved.Clear(); _refind = false; _everShown = false;
             _outStamp = default; _outSeen = default; _bad.Clear();
             _last = System.Drawing.Rectangle.Empty;
+            _modeDirty = false; _dressed = false; _exOrig.Clear(); _freeSeen = _freeKept = System.Drawing.Rectangle.Empty; _tbFixN = 0;      // 창 분리 · 도킹 — 새 프로세스는 찾을 때 지금 상태로 놓음
         }
 
         private string _startPath = "";
@@ -658,12 +695,276 @@ internal static class EpaDock
             {
                 if (!W.OnTaskbar(d)) continue;
                 int ex = W.GetWindowLong(d, W.GWL_EXSTYLE);
+                _exOrig.TryAdd(d, ex);      // 창 분리 때 되돌릴 원래 값(처음 것만)
                 W.ShowWindowAsync(d, W.SW_HIDE);
                 W.SetWindowLong(d, W.GWL_EXSTYLE, (ex | W.WS_EX_TOOLWINDOW) & ~W.WS_EX_APPWINDOW);
                 if (d == _hw) _shown = false;      // 다음 Track 이 도킹 자리에 다시 보임(SWP_SHOWWINDOW)
                 else W.ShowWindowAsync(d, W.SW_SHOWNA);
             }
         }
+
+        // ── ★[JACK 1205 «창분리시 EPANET을 별도 프로그램으로 여는기능이야. 그냥 캐드따로 EPANET따로지»] 창 분리(기본) · 도킹(고름)
+        //   도킹(캐드 위에 맨 위로 얹어 따라가기)은 깜박임 · 가끔 안 뜸 · 회색 · 작업표시줄 · 휠 문제가 계속 났다 → 분리를 기본으로:
+        //   EPANET = 보통 최상위 창(맨 위 아님 · 작업표시줄 단추 있음 · 따라가기 · 자리 맞춤 · 숨기기 없음 — 사용자가 옮기고 · 크기 · 최대화 · 최소화).
+        //   통로(WM_COPYDATA) · 연동 · 고르기 · 해석 받기는 두 상태가 같다 — 창 다루기만 다름. 고른 것은 이 PC 의 사용자 설정(HKCU\Software\DHPipe · 도면마다가 아님).
+        private const string FreeKey = "EpaWindowFree", PlaceKey = "EpaWindowPlace";
+        /// <summary>창 분리 상태인가(아니면 도킹). 처음 값 = 분리.</summary>
+        internal bool Free { get; private set; } = PipeSettings.LoadInt(FreeKey, 1) != 0;
+        /// <summary>상태를 바꿨는데 아직 창에 안 옮김 — EPANET 이 한가할 때 Track 이 옮긴다.</summary>
+        private bool _modeDirty;
+        private DateTime _modeAt;
+        private int _modeN;
+        /// <summary>
+        /// 창이 지금 놓인 상태(분리인가) — 바꾸기가 미뤄진 동안(EPANET 이 바쁨 · 닫는 중)은 고른 값(Free)이 아니라 창의 지금 모양을 따른다(도킹 모양 = _dressed).
+        /// 고른 값으로 다루면 도킹 모양인 창을 분리처럼 놓아 두거나(맨 위 · 따라가기 멈춤) 보통 창을 칸에 얹어 맨 위로 걸었다(검토 1205).
+        /// </summary>
+        private bool AsFree => _modeDirty ? !_dressed : Free;
+        /// <summary>분리 창의 작업표시줄 단추를 되살린 횟수 — 2번까지만(판정과 셸의 실제 단추가 다르면 끝없이 숨겼다 보이며 깜박이지 않게 · 검토 1205).</summary>
+        private int _tbFixN;
+        /// <summary>도킹 모양으로 바꿔 놓았는가(제목줄 · 테두리 없앰 · 주인 끊음) · 그 전 값 · 작업표시줄에서 숨긴 창의 원래 확장 스타일 — 창 분리 때 되돌린다.</summary>
+        private bool _dressed;
+        private int _origStyle;
+        private IntPtr _origOwner;
+        private readonly Dictionary<IntPtr, int> _exOrig = new();
+        /// <summary>분리 창의 보통 크기 자리(화면 좌표 · 최대화 전) · 최대화 · 최대화한 모니터(그 가운데 점) — 다음에 다시 씀.</summary>
+        private System.Drawing.Rectangle _freeNormal;
+        private bool _freeMax;
+        private System.Drawing.Point _freeMaxAt;
+        /// <summary>지켜본 분리 창 자리(멈췄는지 보기) · 마지막으로 기억한 자리.</summary>
+        private System.Drawing.Rectangle _freeSeen, _freeKept;
+        private object? _lastDoc;
+        private readonly StackPanel _note = new() { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        private readonly TextBlock _noteText = new() { Foreground = Brushes.White, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(12, 0, 12, 10) };
+        private readonly StackPanel _noteBtns = new() { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+
+        /// <summary>창 분리 ↔ 도킹 — EPANET 을 다시 띄우지 않고 지금 창을 그대로 옮긴다(옮기기는 EPANET 이 한가할 때 Track 이).</summary>
+        internal void SetFree(bool free)
+        {
+            if (Free == free) return;
+            if (!free && IsAlive && !_dressed && !_closing) WatchFree(now: true);      // 붙이기 전에 분리 창 자리를 기억(다음 분리 때 그 자리로)
+            Free = free;
+            PipeSettings.SaveInt(FreeKey, free ? 1 : 0);
+            _freeBtn.Visibility = free ? Visibility.Collapsed : Visibility.Visible;
+            _modeDirty = _hw != IntPtr.Zero;      // 아직 주 창을 못 찾았으면 찾을 때(FindTick) 처음부터 이 상태로 놓는다
+            _modeAt = DateTime.MinValue; _modeN = 0;
+            PipeLog.Line("[EPANET 도킹] " + (free ? "창 분리 고름" : "도킹(여기에 붙이기) 고름"));
+            Say(free ? "창 분리 — EPANET 은 캐드와 따로인 보통 창(옮기기 · 크기 · 다른 모니터 자유) · 연동은 그대로" : "도킹 — EPANET 을 이 칸에 붙임 · 연동은 그대로");
+            Pin();
+            Track();
+        }
+
+        /// <summary>
+        /// 도킹 모양 — 제목줄 · 테두리만 없앤 독립 창(메뉴줄은 남음) · 주인 끊음 · 작업표시줄 단추 없앰. 캐드와 엮지 않는다(엮으면 클릭이 안 감 — 시험 1 ~ 3판).
+        /// 바꾸기 전 값은 적어 둔다(창 분리 때 되돌림). 스타일 바꾸기는 상대 창을 기다림 → EPANET 이 입력을 받을 수 있을 때만 부를 것.
+        /// </summary>
+        private void Dress()
+        {
+            int st = W.GetWindowLong(_hw, W.GWL_STYLE);
+            if (!_dressed) { _origStyle = st; _origOwner = W.GetWindowLongPtr(_hw, W.GWLP_HWNDPARENT); _dressed = true; }
+            W.SetWindowLong(_hw, W.GWL_STYLE, (st & ~(W.WS_CAPTION | W.WS_THICKFRAME | W.WS_SYSMENU | W.WS_MINIMIZEBOX | W.WS_MAXIMIZEBOX | W.WS_CHILD)) | W.WS_POPUP);
+            W.SetWindowLongPtr(_hw, W.GWLP_HWNDPARENT, IntPtr.Zero);
+            try { HideFromTaskbar(); } catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 작업표시줄 — " + ex.Message); }
+        }
+
+        /// <summary>
+        /// 보통 창으로(도킹 → 분리) — 맨 위 풀기(EPANET 의 대화 · 알림 창도) · 도킹 때 바꾼 것 되돌리기(제목줄 · 테두리 · 주인 · 작업표시줄 단추) · 기억한 자리로.
+        /// EPANET 이 입력을 받을 수 있을 때만 부를 것.
+        /// </summary>
+        private void Undress()
+        {
+            foreach (var d in _dlg.Append(_hw)) W.SetWindowPos(d, W.HWND_NOTOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS);
+            _dlg.Clear();
+            if (_dressed)
+            {
+                const int bits = W.WS_CAPTION | W.WS_THICKFRAME | W.WS_SYSMENU | W.WS_MINIMIZEBOX | W.WS_MAXIMIZEBOX | W.WS_CHILD | W.WS_POPUP;
+                int st = W.GetWindowLong(_hw, W.GWL_STYLE);
+                W.SetWindowLong(_hw, W.GWL_STYLE, (st & ~bits) | (_origStyle & bits));
+                W.SetWindowLongPtr(_hw, W.GWLP_HWNDPARENT, _origOwner);
+                _dressed = false;
+            }
+            // 작업표시줄 단추 되살리기 — 숨겼다 다시 보여야 작업표시줄이 다시 센다(HideFromTaskbar 와 같은 길 · 그사이 없어지거나 남의 것이 된 창은 건너뜀)
+            const int tb = W.WS_EX_TOOLWINDOW | W.WS_EX_APPWINDOW;
+            foreach (var (d, ex) in _exOrig)
+            {
+                if (!W.IsWindow(d) || W.GetWindowThreadProcessId(d, out uint pid) == 0 || pid != _pr!.Id) continue;
+                bool vis = W.IsWindowVisible(d);
+                if (vis) W.ShowWindowAsync(d, W.SW_HIDE);
+                W.SetWindowLong(d, W.GWL_EXSTYLE, (W.GetWindowLong(d, W.GWL_EXSTYLE) & ~tb) | (ex & tb));
+                if (vis && d != _hw) W.ShowWindowAsync(d, W.SW_SHOWNA);      // 주 창은 아래 자리 놓기가 보임
+            }
+            _exOrig.Clear();
+            _tbFixN = 0;      // 분리로 옮길 때마다 단추 되살리기 횟수 새로
+            PlaceFree();
+        }
+
+        /// <summary>
+        /// 분리 창을 놓는다(맨 위 아님 · 비동기 — EPANET 이 바빠도 캐드가 안 멈춤). 기억한 자리가 있으면 그것을(최대화였으면 그 모니터에 최대화) · 없으면 처음 자리:
+        /// 모니터가 둘 이상 = 캐드가 없는 모니터에 최대화 · 하나 = 캐드 창 오른쪽 절반에 보통 창. 화면 밖이면 보이는 자리로 끌어온다.
+        /// </summary>
+        private void PlaceFree()
+        {
+            const uint how = W.SWP_NOACTIVATE | W.SWP_SHOWWINDOW | W.SWP_FRAMECHANGED | W.SWP_ASYNCWINDOWPOS;
+            var mons = W.Monitors();
+            if (mons.Count == 0) { W.SetWindowPos(_hw, W.HWND_NOTOPMOST, 0, 0, 0, 0, how | W.SWP_NOMOVE | W.SWP_NOSIZE); return; }
+            IntPtr acad = AcadApp.MainWindow.Handle;
+            // 캐드가 최소화돼 있으면 창 자리가 화면 밖(-32000)이라 모니터를 못 고른다 → 최소화 전 자리(rcNormalPosition — 검토 1205)
+            var cad = (W.IsIconic(acad) ? W.NormalRect(acad, mons) : W.Rect(acad)) ?? mons[0].Work;
+            var r = _freeNormal;
+            bool max = _freeMax;
+            if (r.Width <= 0 || r.Height <= 0)
+            {
+                int ci = W.MonitorAt(mons, W.Mid(cad));
+                if (mons.Count >= 2)
+                {
+                    var w = mons.Where((_, i) => i != ci).Select(m => m.Work).OrderByDescending(m => (long)m.Width * m.Height).First();
+                    r = new System.Drawing.Rectangle(w.X + w.Width / 10, w.Y + w.Height / 10, w.Width * 8 / 10, w.Height * 8 / 10);      // 최대화를 풀면 돌아갈 자리
+                    max = true;
+                }
+                else
+                {
+                    var w = mons[0].Work;
+                    var c = W.IsZoomed(acad) || W.IsIconic(acad) ? w : System.Drawing.Rectangle.Intersect(cad, w);
+                    if (c.Width < 600 || c.Height < 400) c = w;
+                    r = new System.Drawing.Rectangle(c.X + c.Width / 2, c.Y, c.Width - c.Width / 2, c.Height);
+                    max = false;
+                }
+            }
+            else if (max && W.MonitorAt(mons, _freeMaxAt) is int mi && mi >= 0 && W.MonitorAt(mons, W.Mid(r)) != mi)
+            {
+                var w = mons[mi].Work;      // 최대화했던 모니터로(보통 크기 자리가 다른 모니터에 남아 있으면 옮김)
+                r = W.Fit(new System.Drawing.Rectangle(w.X + (w.Width - r.Width) / 2, w.Y + (w.Height - r.Height) / 2, r.Width, r.Height), w);
+            }
+            if (!W.Shows(r, mons)) r = W.Fit(r, mons[W.Nearest(mons, W.Mid(r))].Work);      // 화면 밖 → 가장 가까운 모니터 안으로
+            _freeNormal = r; _freeMax = max;
+            if (W.IsZoomed(_hw) || W.IsIconic(_hw)) W.ShowWindowAsync(_hw, W.SW_SHOWNOACTIVATE);      // 보통 크기에서 자리를 놓는다(비동기 요청은 차례대로 처리됨)
+            W.SetWindowPos(_hw, W.HWND_NOTOPMOST, r.X, r.Y, r.Width, r.Height, how);
+            // 최대화는 EPANET 을 활성화한다 — 활성화 없는 최대화 명령이 Win32 에 없다(SW_SHOWMAXIMIZED = SW_MAXIMIZE · SetWindowPlacement 의 showCmd 도 같은 값 ·
+            //   스타일만 WS_MAXIMIZE 로 바꾸면 라자루스가 최대화로 모름). 처음 뜰 때는 대개 EPANET 이 이미 스스로 앞으로 와 있다(캐드가 띄운 프로그램의 첫 창 — 검토 1205 · 그대로 둠)
+            if (max) W.ShowWindowAsync(_hw, W.SW_MAXIMIZE);
+            _freeSeen = _freeKept = System.Drawing.Rectangle.Empty;      // 다음 지켜보기가 이 자리를 기억하고 지도 · 브라우저를 다시 깐다
+            _tbAt = DateTime.UtcNow;      // 작업표시줄 단추 되살리기(비동기)가 끝난 뒤에 «단추 없음»을 본다
+            PipeLog.Line($"[EPANET 도킹] 분리 창 놓음 — {r.X},{r.Y} {r.Width}×{r.Height}{(max ? " · 최대화" : "")} · 모니터 {mons.Count}");
+        }
+
+        /// <summary>
+        /// 분리 창 지켜보기(0.5초마다 · Poll) — 사용자가 옮기거나 · 크기를 바꾸거나 · 최대화하면 멈춘 뒤(두 번 같은 자리) 기억하고(다음에 다시 씀) ·
+        /// 크기가 바뀌었으면 EPANET 안의 지도 · 브라우저를 새 크기에 맞게 다시 깐다(도킹과 같은 _arrange — 커스텀 = 통로 ARRANGE).
+        /// 화면 밖이면 보이는 자리로 끌어오고 · 작업표시줄 단추가 하나도 없으면 되살린다. now = 기다리지 않고 지금 자리를 기억만(붙이기 직전).
+        /// </summary>
+        private void WatchFree(bool now)
+        {
+            if (!W.IsWindow(_hw) || !W.IsWindowVisible(_hw) || W.IsIconic(_hw) || W.Rect(_hw) is not { Width: > 0, Height: > 0 } r) return;
+            bool max = W.IsZoomed(_hw);
+            if (!now)
+            {
+                // 작업표시줄 단추가 없음(되돌리기가 빠진 창 · EPANET 이 스타일을 바꿈) → 주 창에 단추 — 2초에 한 번 · 한가할 때만(스타일 바꾸기는 상대 창을 기다림) ·
+                //   2번까지만(판정이 셸의 실제 단추와 다르면 끝없이 숨겼다 보이며 깜박이지 않게 — 검토 1205)
+                if (_tbFixN < 2 && (DateTime.UtcNow - _tbAt).TotalSeconds > 2)
+                {
+                    _tbAt = DateTime.UtcNow;
+                    bool idle = false;
+                    try { idle = _pr!.WaitForInputIdle(0); } catch { }
+                    if (idle && !W.Tops(_pr!.Id).Any(W.OnTaskbar))
+                    {
+                        _tbFixN++;
+                        PipeLog.Line($"[EPANET 도킹] 분리 — 작업표시줄 단추가 없음 → 주 창에 단추({_tbFixN}/2{(_tbFixN >= 2 ? " · 더는 안 함" : "")})");
+                        int ex = W.GetWindowLong(_hw, W.GWL_EXSTYLE);
+                        W.ShowWindowAsync(_hw, W.SW_HIDE);
+                        W.SetWindowLong(_hw, W.GWL_EXSTYLE, (ex | W.WS_EX_APPWINDOW) & ~W.WS_EX_TOOLWINDOW);
+                        W.ShowWindowAsync(_hw, W.SW_SHOWNA);
+                    }
+                }
+                if (!max && !W.Shows(r, W.Monitors()))
+                {
+                    PipeLog.Line($"[EPANET 도킹] 분리 창이 화면 밖({r.X},{r.Y}) → 보이는 자리로");
+                    _freeNormal = r; _freeMax = false;
+                    PlaceFree();
+                    return;
+                }
+                if (r != _freeSeen) { _freeSeen = r; return; }      // 아직 움직이는 중일 수 있다 — 다음 번에 같으면(멈췄으면)
+            }
+            if (r == _freeKept) return;
+            if (!now && r.Size != _freeKept.Size) { _arrange.Stop(); _arrange.Start(); }
+            _freeKept = r;
+            if (max) _freeMaxAt = W.Mid(r); else _freeNormal = r;
+            _freeMax = max;
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            PipeSettings.SaveText(PlaceKey, string.Join(",", new[] { _freeNormal.X, _freeNormal.Y, _freeNormal.Width, _freeNormal.Height, _freeMax ? 1 : 0, _freeMaxAt.X, _freeMaxAt.Y }.Select(v => v.ToString(inv))));
+        }
+
+        /// <summary>기억한 분리 창 자리를 읽는다(«x,y,폭,높이,최대화,최대화 모니터 x,y» · 없거나 깨졌으면 처음 자리).</summary>
+        private void LoadPlace()
+        {
+            try
+            {
+                int[] a = PipeSettings.LoadText(PlaceKey, "").Split(',').Select(s => int.Parse(s, System.Globalization.CultureInfo.InvariantCulture)).ToArray();
+                if (a.Length != 7 || a[2] <= 0 || a[3] <= 0) return;
+                _freeNormal = new System.Drawing.Rectangle(a[0], a[1], a[2], a[3]); _freeMax = a[4] != 0; _freeMaxAt = new System.Drawing.Point(a[5], a[6]);
+            }
+            catch { }
+        }
+
+        /// <summary>EPANET 의 최소화를 푼다 — 작업표시줄 단추를 누른 것처럼(SC_RESTORE · 라자루스 · 델파이는 숨은 앱 창이 최소화됨). unzoom = 최대화도 보통 크기로.</summary>
+        private void Restore(bool unzoom)
+        {
+            foreach (var d in W.Tops(_pr!.Id))
+                if (W.IsIconic(d) && W.IsWindowVisible(d)) W.PostMessage(d, W.WM_SYSCOMMAND, (IntPtr)W.SC_RESTORE, IntPtr.Zero);
+            if (unzoom && W.IsZoomed(_hw)) W.ShowWindowAsync(_hw, W.SW_SHOWNOACTIVATE);
+        }
+
+        /// <summary>[EPANET 앞으로] — 따로 떠 있는 EPANET 을 앞으로(최소화돼 있으면 되살려서 · 화면 밖이면 끌어와서).</summary>
+        internal void Front()
+        {
+            if (!IsAlive || !W.IsWindow(_hw)) { Say("EPANET 이 안 떠 있음(켜는 중이면 잠시 뒤) — 꺼졌으면 [다시 보내기]"); return; }
+            if (!AsFree) return;      // 도킹 모양인 창(분리로 옮기기 전)은 Track 이 다룸
+            try { W.AllowSetForegroundWindow((uint)_pr!.Id); } catch { }      // 되살린 EPANET 이 스스로 앞으로 올 수 있게(지금 앞인 캐드가 허락)
+            if (W.Tops(_pr!.Id).Any(d => W.IsIconic(d) && W.IsWindowVisible(d))) { Restore(unzoom: false); return; }      // 되살리기가 앞으로 가져옴
+            if (!W.IsZoomed(_hw) && W.Rect(_hw) is { } r && !W.Shows(r, W.Monitors())) { _freeNormal = r; _freeMax = false; PlaceFree(); }
+            W.SetForegroundWindow(_hw);
+        }
+
+        /// <summary>지금 도면이 EPANET 과 이어진 도면(EpaDockLink.Doc — 보내기가 EPANET 을 열기 전에 늘 정함)이 아닌가. 이어진 도면이 없으면 아니오.</summary>
+        private static bool Away => EpaDockLink.Doc is { } o && !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, o);
+
+        /// <summary>EPANET 과 이어진 도면의 파일 이름(없으면 빈 글).</summary>
+        private static string OwnerName()
+        {
+            try { return EpaDockLink.Doc is { } d ? Path.GetFileName(d.Name) : ""; } catch { return ""; }
+        }
+
+        /// <summary>도킹 칸(_area)에 보일 것 — 분리 = 안내 + [EPANET 앞으로] · [여기에 붙이기] · 도킹인데 다른 도면 = 안내만 · 도킹 = 비움(EPANET 이 겹쳐 놓임). 창의 지금 모양(AsFree)대로.</summary>
+        private void ShowArea()
+        {
+            string name = OwnerName();
+            bool free = AsFree;
+            string? text = free ? "EPANET 은 따로 떠 있음" + (name.Length > 0 ? $"\n«{name}» 과 연동 중" + (Away ? " · 지금 도면은 연동 아님" : "") : "")
+                : Away ? $"이 EPANET 은 «{name}» 과 연동 중\n그 도면으로 가면 다시 보임" : null;
+            if (text != null)
+            {
+                if (_noteText.Text != text) _noteText.Text = text;
+                var v = free ? Visibility.Visible : Visibility.Collapsed;
+                if (_noteBtns.Visibility != v) _noteBtns.Visibility = v;
+            }
+            UIElement? want = text != null ? _note : null;
+            if (!ReferenceEquals(_area.Child, want)) _area.Child = want;
+        }
+
+        /// <summary>
+        /// ★[JACK 1205 «홈으로 돌아가서 EPANET모드 눌렀는데 여전히 도킹창에 기존EPANET이 남아있어»] 도면이 바뀜 — 도킹이면 다른 도면에서 숨기고 그 도면에서 다시 보인다(Track) ·
+        /// 분리면 EPANET 은 그대로(보통 프로그램처럼) · 상태 글에 연동 중인 도면 이름만(도면이 정말 바뀐 때만 — 다른 알림을 덮지 않게).
+        /// </summary>
+        internal void DocChanged() => Safe("도면 바뀜", () =>
+        {
+            if (!IsAlive) return;
+            var cur = AcadApp.DocumentManager.MdiActiveDocument;
+            if (!ReferenceEquals(cur, _lastDoc))
+            {
+                _lastDoc = cur;
+                string name = OwnerName();
+                if (name.Length > 0) Say(Away ? $"EPANET 은 «{name}» 과 연동 중 — 이 도면은 연동 아님" + (Free ? "" : " · 그 도면으로 가면 다시 보임") : $"EPANET 은 «{name}» 과 연동 중");
+            }
+            Track();
+        });
         private bool _killedByUs;
         private DispatcherTimer? _goT;
 
@@ -711,6 +1012,7 @@ internal static class EpaDock
             _findT.Stop();
             _hw = h; _everShown = true;
             bool again = _refind; _refind = false;
+            Pin();      // 창 분리면 지도 · 브라우저 고정 풀기(CAPS 가 먼저 왔을 때)
             IntPtr menu = W.GetMenu(h);
             _arrangeId = W.FindMenuId(menu, "Arrange");
             _findId = W.FindMenuId(menu, "Find...");
@@ -728,13 +1030,13 @@ internal static class EpaDock
             // 주 창이 새로 만들어져 다시 찾은 것 — 통로(WM_COPYDATA)는 처음 창에 걸려 있어 끊겼을 수 있다 → 알림(자동 Run · 연결 알림은 다시 안 함)
             if (again) { PipeLog.Line("[EPANET 도킹] 새 주 창에 다시 겹쳐 놓음 — 통로가 끊겼을 수 있음"); if (_dh) Say("EPANET 창을 다시 찾음 — 고르기 · 연동이 안 되면 [다시 보내기]"); }
             else if (_dh) Say("EPANET(커스텀) 연결 — 고르기 · 해석 결과가 도면과 바로 이어짐");
-            int st = W.GetWindowLong(h, W.GWL_STYLE);
-            // 제목줄 · 테두리만 없앤 독립 창(메뉴줄은 남음) — 캐드와 엮지 않는다(엮으면 클릭이 안 감 — 시험 1 ~ 3판)
-            W.SetWindowLong(h, W.GWL_STYLE, (st & ~(W.WS_CAPTION | W.WS_THICKFRAME | W.WS_SYSMENU | W.WS_MINIMIZEBOX | W.WS_MAXIMIZEBOX | W.WS_CHILD)) | W.WS_POPUP);
-            W.SetWindowLongPtr(h, W.GWLP_HWNDPARENT, IntPtr.Zero);
-            try { HideFromTaskbar(); } catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 작업표시줄 — " + ex.Message); }
-            _area.Child = null;
-            PipeLog.Line($"[EPANET 도킹] 겹쳐 놓음 — Arrange {_arrangeId} · Find {_findId}");
+            // ★[JACK 1205 창 분리] 분리 = 보통 창 그대로(스타일 · 주인 · 작업표시줄 · 맨 위를 안 건드림) — 처음 뜰 때만 기억한 자리로(다시 찾은 창은 사용자가 둔 자리 그대로) ·
+            //   도킹 = 제목줄 · 테두리만 없앤 독립 창(Dress) · 새 창이라 원래 값을 새로 적는다
+            _modeDirty = false; _dressed = false;
+            if (Free) { if (!again) PlaceFree(); }
+            else Dress();
+            ShowArea();
+            PipeLog.Line($"[EPANET 도킹] {(Free ? "분리 창으로 놓음" : "겹쳐 놓음")} — Arrange {_arrangeId} · Find {_findId}");
             _follow.Start(); _poll.Start();
             Track();
         }
@@ -799,10 +1101,61 @@ internal static class EpaDock
                     return;
                 }
                 if (_hungSaid) { _hungSaid = false; Say("EPANET 다시 응답함"); }
+                // ★[JACK 1205 창 분리] 상태를 바꿈 → EPANET 을 다시 띄우지 않고 지금 창을 그대로 옮긴다 — EPANET 이 한가할 때만(스타일 바꾸기는 상대 창을 기다림) ·
+                //   닫는 중이면 닫기가 끝나거나 취소된 뒤. 옮기기 전까지는 창의 지금 모양대로 다룬다(AsFree — 검토 1205: 고른 값으로 다루면 맨 위 · 테두리가 엇갈림)
+                bool apply = _modeDirty && !_closing;
+                if (apply) { try { apply = _pr!.WaitForInputIdle(0); } catch { } }
+                if (apply)
+                {
+                    // 붙이기 전에 분리 창의 최소화 · 최대화를 먼저 푼다(다음 틱에 도킹 모양으로) — 0.5초에 한 번 · 3번까지
+                    if (!Free && _modeN < 3 && (W.IsZoomed(_hw) || W.Tops(_pr!.Id).Any(d => W.IsIconic(d) && W.IsWindowVisible(d))))
+                    {
+                        if ((DateTime.UtcNow - _modeAt).TotalMilliseconds > 500) { _modeAt = DateTime.UtcNow; _modeN++; Restore(unzoom: true); }
+                    }
+                    else
+                    {
+                        _modeDirty = false;
+                        _last = System.Drawing.Rectangle.Empty; _top = false; _rectOff = false; _rectOffN = 0; _moved.Clear();
+                        if (Free) { Undress(); _shown = false; }
+                        else { _shown = true; Dress(); }      // 지금 보이는 창 — 다른 도면 · 칸이 안 보이면 아래에서 숨김(작업표시줄 숨기기가 주 창을 숨겼으면 Dress 가 _shown 을 끔)
+                        PipeLog.Line("[EPANET 도킹] " + (Free ? "창 분리로 옮김" : "도킹으로 옮김"));
+                    }
+                }
+                ShowArea();
+                if (AsFree)
+                {
+                    // 분리 = 보통 창: 따라가기 · 자리 맞춤 · 맨 위 · 숨기기 · 작업표시줄 숨기기 · 대화창 맨 위 올리기를 하지 않는다(사용자가 옮기고 · 크기 · 최대화 · 최소화).
+                    //   주 창이 새로 만들어졌으면(라자루스) 다시 찾기만 — 통로 · 고르기가 새 창에 이어지게(닫는 중이면 안 찾음 — Heal 과 같은 규칙)
+                    if (!_closing && !W.IsWindow(_hw))
+                    {
+                        PipeLog.Line("[EPANET 도킹] 분리 — 주 창이 없어짐(프로세스는 삶) → 다시 찾음");
+                        _hw = IntPtr.Zero; _refind = true; _tries = 0;
+                        _findT.Start();
+                    }
+                    return;
+                }
                 IntPtr acad = AcadApp.MainWindow.Handle;
                 var src = PresentationSource.FromVisual(_area);
-                bool visible = src != null && _area.IsVisible && _area.ActualWidth > 20 && _area.ActualHeight > 20 && !W.IsIconic(acad);
-                if (!visible) { if (_shown) { W.ShowWindowAsync(_hw, W.SW_HIDE); _shown = false; } return; }
+                // ★[JACK 1205 «홈으로 돌아가서 EPANET모드 눌렀는데 여전히 도킹창에 기존EPANET이 남아있어»] 연동 중인 도면이 아니면 숨김(그 도면으로 오면 다시 보임)
+                bool visible = src != null && _area.IsVisible && _area.ActualWidth > 20 && _area.ActualHeight > 20 && !W.IsIconic(acad) && !Away;
+                if (!visible)
+                {
+                    if (_shown) { W.ShowWindowAsync(_hw, W.SW_HIDE); _shown = false; }
+                    // ★[검토 1205] 숨길 때는 맨 위도 푼다 — EPANET 의 대화 · 알림 창(_dlg)이 다른 도면 위에 떠 있지 않게(앞 창 바로 뒤로 · 아래 맨 위 풀기와 같은 길).
+                    //   다른 도면(Away)뿐 아니라 캐드 최소화 · 칸 숨김도(재검토 N8 — 그때 대화창이 다른 프로그램 위에 남지 않게). 다시 보이면 아래 규칙(ours != _top)대로 다시 걸린다
+                    if (_top || _dlg.Count > 0)
+                    {
+                        IntPtr fg0 = W.GetForegroundWindow();
+                        W.GetWindowThreadProcessId(fg0, out uint fpid0);
+                        foreach (var d in _dlg.Append(_hw))
+                        {
+                            W.SetWindowPos(d, W.HWND_NOTOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS);
+                            if (fg0 != IntPtr.Zero && fpid0 != _pr!.Id) W.SetWindowPos(d, fg0, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS);
+                        }
+                        _dlg.Clear(); _top = false;
+                    }
+                    return;
+                }
                 var p0 = _area.PointToScreen(new Point(0, 0));
                 var p1 = _area.PointToScreen(new Point(_area.ActualWidth, _area.ActualHeight));
                 var r = new System.Drawing.Rectangle((int)Math.Round(p0.X), (int)Math.Round(p0.Y), (int)Math.Round(p1.X - p0.X), (int)Math.Round(p1.Y - p0.Y));
@@ -873,6 +1226,8 @@ internal static class EpaDock
         private void Poll()
         {
             if (!Alive || _hw == IntPtr.Zero) return;
+            if (Free && !_modeDirty && !_closing) WatchFree(now: false);      // ★[JACK 1205 창 분리] 사용자가 바꾼 창 크기 → 지도 · 브라우저 다시 깔기 · 자리 기억
+            Pin();      // 바쁨으로 못 보낸 고정 풀기 · 걸기를 다시(이미 받아졌으면 아무것도 안 함)
             if (_dh) return;      // 커스텀 EPANET 은 고르기(SEL) · 해석(RUN)을 통로로 알려 준다 — 지켜보면 두 번 받는다
             // ② EPANET 에서 고른 것 = 속성 창 제목(«Junction 11» · «Pipe 110» …) — 속성 창이 열려 있을 때만 바뀐다(Uinput.UpdateEditor)
             foreach (var d in W.Tops(_pr!.Id))
@@ -1106,6 +1461,84 @@ internal static class EpaDock
         public const int SW_RESTORE = 9;
         /// <summary>창의 화면 자리(못 읽으면 null).</summary>
         public static System.Drawing.Rectangle? Rect(IntPtr h) => GetWindowRect(h, out var q) ? new System.Drawing.Rectangle(q.L, q.T, q.R - q.L, q.B - q.T) : null;
+
+        // ★[JACK 1205 창 분리] 보통 창 다루기 · 모니터
+        public const int SW_MAXIMIZE = 3, SW_SHOWNOACTIVATE = 4, SC_RESTORE = 0xF120;
+        public const uint WM_SYSCOMMAND = 0x0112;
+        [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+        [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(uint pid);
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongPtrW")] public static extern IntPtr GetWindowLongPtr(IntPtr h, int i);
+        [StructLayout(LayoutKind.Sequential)] private struct MONITORINFO { public int cbSize; public RECT rcMonitor, rcWork; public uint dwFlags; }
+        private delegate bool MonitorProc(IntPtr mon, IntPtr hdc, IntPtr rc, IntPtr data);
+        [DllImport("user32.dll")] private static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorProc f, IntPtr data);
+        [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")] private static extern bool GetMonitorInfo(IntPtr mon, ref MONITORINFO mi);
+        /// <summary>모니터 하나 — 전체 자리 · 일터(작업표시줄을 뺀 자리).</summary>
+        public readonly record struct Mon(System.Drawing.Rectangle Bounds, System.Drawing.Rectangle Work);
+
+        public static List<Mon> Monitors()
+        {
+            static System.Drawing.Rectangle R(RECT q) => new(q.L, q.T, q.R - q.L, q.B - q.T);
+            var list = new List<Mon>();
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (m, _, _, _) =>
+            {
+                var mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (GetMonitorInfo(m, ref mi)) list.Add(new Mon(R(mi.rcMonitor), R(mi.rcWork)));
+                return true;
+            }, IntPtr.Zero);
+            return list;
+        }
+
+        public static System.Drawing.Point Mid(System.Drawing.Rectangle r) => new(r.X + r.Width / 2, r.Y + r.Height / 2);
+
+        [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] private struct WINDOWPLACEMENT { public int length, flags, showCmd; public POINT ptMin, ptMax; public RECT rcNormal; }
+        [DllImport("user32.dll")] private static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
+
+        /// <summary>
+        /// 창의 보통 크기 자리(최소화 · 최대화 전 — rcNormalPosition) 를 화면 좌표로(못 읽으면 null). 도구 창이 아니면 «작업 영역 좌표»(기본 모니터 일터의 왼쪽 위 = 0,0)라
+        /// 기본 모니터의 일터만큼 옮긴다(작업표시줄이 위 · 왼쪽에 있을 때 차이).
+        /// </summary>
+        public static System.Drawing.Rectangle? NormalRect(IntPtr h, List<Mon> mons)
+        {
+            var wp = new WINDOWPLACEMENT { length = Marshal.SizeOf<WINDOWPLACEMENT>() };
+            if (!GetWindowPlacement(h, ref wp)) return null;
+            var r = new System.Drawing.Rectangle(wp.rcNormal.L, wp.rcNormal.T, wp.rcNormal.R - wp.rcNormal.L, wp.rcNormal.B - wp.rcNormal.T);
+            if (r.Width <= 0 || r.Height <= 0) return null;
+            int pi = mons.FindIndex(m => m.Bounds.X == 0 && m.Bounds.Y == 0);
+            if ((GetWindowLong(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) == 0 && pi >= 0) r.Offset(mons[pi].Work.X - mons[pi].Bounds.X, mons[pi].Work.Y - mons[pi].Bounds.Y);
+            return r;
+        }
+
+        /// <summary>그 점이 있는 모니터(없으면 -1).</summary>
+        public static int MonitorAt(List<Mon> mons, System.Drawing.Point p) => mons.FindIndex(m => m.Bounds.Contains(p));
+
+        /// <summary>그 점에서 가장 가까운 모니터(일터까지의 거리).</summary>
+        public static int Nearest(List<Mon> mons, System.Drawing.Point p)
+        {
+            int best = 0; long bd = long.MaxValue;
+            for (int i = 0; i < mons.Count; i++)
+            {
+                var w = mons[i].Work;
+                long dx = p.X < w.Left ? w.Left - p.X : p.X > w.Right ? p.X - w.Right : 0, dy = p.Y < w.Top ? w.Top - p.Y : p.Y > w.Bottom ? p.Y - w.Bottom : 0;
+                if (dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; best = i; }
+            }
+            return best;
+        }
+
+        /// <summary>창의 제목줄 쪽(위 40 px 띠)이 어느 모니터 일터에 넉넉히(100 × 20 px 넘게) 보이는가 — 아니면 «화면 밖».</summary>
+        public static bool Shows(System.Drawing.Rectangle r, List<Mon> mons)
+        {
+            var top = new System.Drawing.Rectangle(r.X, r.Y, r.Width, 40);
+            return mons.Any(m => System.Drawing.Rectangle.Intersect(top, m.Work) is { Width: >= 100, Height: >= 20 });
+        }
+
+        /// <summary>r 을 일터 안으로(일터보다 크면 줄이고 · 너무 작으면 400 × 300 까지 키움).</summary>
+        public static System.Drawing.Rectangle Fit(System.Drawing.Rectangle r, System.Drawing.Rectangle work)
+        {
+            int w = Math.Min(Math.Max(r.Width, 400), work.Width), h = Math.Min(Math.Max(r.Height, 300), work.Height);
+            return new System.Drawing.Rectangle(Math.Clamp(r.X, work.Left, work.Right - w), Math.Clamp(r.Y, work.Top, work.Bottom - h), w, h);
+        }
 
         /// <summary>글 보내기 — 상대가 멈췄거나 1초 안에 답이 없으면 그만(캐드가 안 멈춤). 돌려줌 = 1 받음 · 0 거절(모르는 상대) · -1 바쁨(시간 넘김 · 응답 없음).</summary>
         public static int SendCopyData(IntPtr to, IntPtr from, ref COPYDATASTRUCT cds)

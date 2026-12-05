@@ -91,7 +91,7 @@ LFM 을 만듭니다. 한 번에 다시 만들기: `python tools\convert_forms.p
 | `Fmain.pas` | Window 메뉴 MDI 창 목록(VCL WindowMenu), 도구 막대 한 줄 · 비활성 그림, 임시 폴더, Arrange 크기 |
 | `Uutils.pas` | 임시 파일 · 폴더 · 프로세스 실행을 W판 API로(한글 경로), 차트 → 그림 |
 | `Xprinter.pas` | 프린터 DC · 글꼴 재기 · 미리보기 쪽 맞춤 |
-| `PropEdit.pas` | THeader, 격자 높이 무한 반복(LCL) 막기, 칸 글자 위치 · 줄 높이 |
+| `PropEdit.pas` | THeader, 격자 높이 무한 반복(LCL) 막기, 칸 글자 위치 · 줄 높이 · 값 편집 칸이 열리자마자 닫히던 것(LCL 은 크기가 그대로여도 자식이 보이게 될 때 `Resize` 를 불러 원본의 `EditExit` 가 칸을 닫고 `SetFocus` 가 «Cannot focus a disabled or invisible window» 예외 — 속성 창에서 값을 하나도 못 고쳤음) → 편집 칸 닫기 · 다시 놓기는 크기가 실제로 바뀔 때만, 격자 맞춤(`ResizeGrid`)은 늘(LCL 은 크기가 바뀐 첫 `Resize` 때 격자가 아직 옛 너비 — 같은 크기로 한 번 더 부르는 `Resize` 에서 맞춰야 값 칸이 한 박자 늦지 않음 · 0.70) |
 | `Ufileio.pas` | .net 저장의 문자열 형식을 Delphi 10 `TWriter.WriteString` 규칙 그대로(UTF-8 이 UTF-16 보다 짧으면 UTF-8 — 순 ASCII 는 `vaString` · 그 밖 `vaUTF8String` · 아니면 `vaWString`) → 원본과 바이트까지 같음 |
 | `Uimport.pas` | FPC `TStringList.Find` 는 `Sorted` 가 거짓이면 예외(원본은 `Sort` 만) → Import Map · Scenario 의 오류 창 |
 | `Udxf.pas` | DXF 실수 표기를 Delphi `Writeln(Single)` 꼴(`␠7.00000000000000E+0000`)로 |
@@ -103,7 +103,7 @@ LFM 을 만듭니다. 한 번에 다시 만들기: `python tools\convert_forms.p
 | `Uexport.pas` · `Ureport.pas` | `%-16s` 폭을 Delphi 처럼 글자 수로(한글 ID 정렬) |
 | `Fsimul.pas` | 엔진에 넘기는 파일 이름을 ANSI 로 |
 | MDI 자식 8개 | `CreateWnd` 에서 LCL 의 MDI 위치 버그 보정 |
-| `Fmain.pas` · `Fbrowser.pas` · `Fsimul.pas` · `Epanet2w.lpr` | DH 연동 통로 연결(아래 «DH 연동 통로» · 모두 `/dhlink` 가 있을 때만 일함) |
+| `Fmain.pas` · `Fmap.pas` · `Fbrowser.pas` · `Fsimul.pas` · `Epanet2w.lpr` | DH 연동 통로 연결(아래 «DH 연동 통로» · 모두 `/dhlink` 가 있을 때만 일함) |
 
 ## 원본과 같은 것 / 다른 것
 
@@ -147,14 +147,16 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 | EPANET → 캐드 | 언제 |
 |---|---|
 | `HELLO <주 창 핸들 16진>` | 파일을 열고 주 창이 뜬 뒤 한 번(주 창 = 주 메뉴가 달린 `MainForm`) |
-| `CAPS RELOADRUN EXPORT` | `HELLO` 바로 뒤 한 번 — 처음 명령 묶음 밖에 이 판이 아는 명령. 받지 못하면(옛 판) 캐드는 `RELOAD` 뒤 `RUN` 을 받아질 때까지 다시 보냄 · EXPORT 를 모르면 EPANET 에서 고친 것은 Run 때만 캐드로 |
+| `CAPS RELOADRUN EXPORT PIN` | `HELLO` 바로 뒤 한 번 — 처음 명령 묶음 밖에 이 판이 아는 명령(낱말 단위로 읽음). 받지 못하면(옛 판) 캐드는 `RELOAD` 뒤 `RUN` 을 받아질 때까지 다시 보냄 · EXPORT 를 모르면 EPANET 에서 고친 것은 Run 때만 캐드로 · PIN 을 모르면 «창 분리» 때도 지도 · Browser 가 고정된 채(0.70) |
 | `EXPORTED <INP 전체 경로>` | `EXPORT` 를 다 쓴 뒤 |
 | `EXPORTFAIL <까닭>` | `EXPORT` 를 못 씀 |
 | `SEL LINK <ID>` · `SEL NODE <ID>` · `SEL NONE` | 고른 것이 바뀔 때(지도 클릭 · Browser · 찾기 — 모두 `TBrowserForm.UpdateBrowser` 에서). 같은 것을 연달아 보내지 않음 · 파일을 열 때 저절로 고른 것은 보내지 않음 |
 | `RUN <임시 INP 전체 경로>\|<결과 파일 전체 경로>` | 해석 성공(경고 포함) 뒤 — 결과를 읽고 지도를 새로 그린 다음 |
 | `RUNFAIL <상태 글>` | 해석 실패 — Run Status 창에 찍힌 글 그대로, 결과가 정해지는 순간 |
 | `CHANGED` | 고침 표시(HasChanged)가 거짓 → 참으로 바뀔 때 한 번 |
-| `ADDON PUMP\|VALVE <x> <y> <gap> <관 ID>` | 펌프 · 밸브 도구로 절점이 아닌 관(Pipe) 위를 찍었을 때 — EPANET 은 링크를 만들지 않고 부탁만(관을 끊어 절점 둘 사이에 넣고 끊긴 관 길이를 맞추는 일은 캐드 · 다시 보낸 INP 를 읽으면 생김). x · y = 찍은 자리를 관 위로 내린 지도 좌표 · gap = 새 절점 둘 사이 거리(지금 확대에서 화면 16 px) · 숫자는 소수점 «.» · 도구는 그대로(1205) |
+| `ADDON PUMP\|VALVE <x> <y> <gap> <관 ID>` | 펌프 · 밸브 도구로 절점이 아닌 관(Pipe) 위를 찍었을 때 — EPANET 은 링크를 만들지 않고 부탁만(관을 끊어 절점 둘 사이에 넣는 일은 캐드 · 다시 보낸 INP 를 읽으면 생김). x · y = 찍은 자리를 관(꺾인 점 포함) 위로 내린 지도 좌표 · gap = 화면 16 px 길이(프로토콜 호환으로 계속 보내지만 **캐드는 무시하고 고정 0.1 m** 를 씀 — 펌프 · 밸브 기호는 링크 가운데에 고정 픽셀 크기로 그려지므로 모두 같은 크기가 되게) · 숫자는 소수점 «.» · 도구는 그대로(1205) |
+| `ADDON JUNC <x> <y> 0 <관 ID>` | 절점 도구로 관 위(절점 아님 · Pipe)를 찍었을 때 — 자유 절점을 만들지 않고 부탁만. x · y = 관 위로 내린 점. 캐드가 관(과 캐드 선)을 그 점에서 끊고 RELOAD. 빈 곳은 막힘 — 새 절점 없이 안내만(아래 «연동 중 모양 편집 막음» · 0.70) |
+| `ADDON RES\|TANK <x> <y> 0 <절점 ID>` | 배수지 · 탱크 도구로 기존 절점(Junction)을 찍었을 때 — 새로 만들지 않고 부탁만. x · y = 그 절점 좌표. 캐드가 그 절점을 배수지 · 탱크로 바꾸고 RELOAD. 빈 곳 · 절점이 아닌 노드 위는 막힘 — 안내만(0.70) |
 | `PONG` | `PING` 에 대한 답 |
 | `BYE` | 꺼질 때 |
 
@@ -166,15 +168,22 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 | `EXPORT <INP 전체 경로>` | 지금 관망을 지도까지(File › Export › Network 와 같음 · 좌표 = Map Dimensions 의 자릿수) 그 파일에 쓰고 `EXPORTED` · 고침 표시를 끔(다음 고침에 `CHANGED` 를 다시 보내게). 캐드는 `CHANGED` 를 받으면 0.4초 모아 보내고, 받은 INP 를 보낸 관망과 견줘 값 · 모양을 도면에 넣음(1205) |
 | `RELOADRUN <INP 전체 경로>` | `RELOAD` 다음 `RUN` 을 한 명령으로(차례로). 큰 관망에서 `RELOAD` 뒤 따로 보낸 `RUN` 은 EPANET 이 다시 읽는 동안 보내는 쪽 1초 제한을 넘겨 사라졌다(2026-12-04 · 관 59,513 · 9번 중 9번 해석 안 됨) — 캐드는 `CAPS` 로 이 명령을 아는 판에만 씀 |
 | `ARRANGE` | Window › Arrange 와 같음(주 메뉴에 `WM_COMMAND` 를 보내도 같은 일을 함) |
+| `PIN 0` · `PIN 1` | Network Map · Browser 고정 끄기 · 켜기(JACK 1205 «창 분리»). `PIN 0` = 원본처럼 마우스로 옮기고 크기 바꿈(`DhPin` 의 창 처리는 남되 아무것도 안 막음) · `PIN 1` = 다시 고정. 기본(HELLO 때) = 고정 · 마지막 상태가 그 뒤 고정되는 창에도 그대로. 캐드가 «창 분리»면 연결 직후 `PIN 0`. `0` · `1` 밖의 값은 무시(0.70) |
 | `PING` | `PONG` 을 돌려줌 |
 
 - 해석 중에 온 `WM_CLOSE` 는 해석(과 RUN/RUNFAIL 알림)이 끝난 뒤에 처리합니다.
 - `/dhlink` 로 띄우면 지도에서 휠 = 캐드처럼 확대 · 축소(커서 밑 점 고정 · 한 칸 1.25배 · 전체 보기 ~ 원본 한도) · 휠 버튼 끌기 = 화면 이동(고른 도구는 그대로). 원본 휠(두 배 · 앞 단계로만)은 혼자 띄울 때 그대로(JACK 1205).
   - 휠 좌표: LCL 은 `OnMouseWheel` 의 `MousePos` 를 이미 클라이언트 좌표로 줌(VCL 은 화면 좌표) — 원본처럼 `ScreenToClient` 를 또 하면 창이 화면 왼쪽 위가 아닐 때 기준점이 어긋나고 도킹 자리(화면 오른쪽)에서는 아예 확대가 안 됐음 → 두 경우(연동 · 혼자) 모두 `MousePos` 그대로(1205).
 - `/dhlink` 로 띄우면 Esc(초점이 지도 · Browser · 속성 창 · 다른 MDI 창 어디든): 그리던 관 · 펌프 · 밸브 · 영역 취소 · 강조 풂 · 도구 = Select Object(단추 눌림까지) · 캐드에 `SEL NONE`(캐드 강조도 지움). 그 뒤 캐드가 `RELOAD` 해도 다시 고르지 않음(무엇을 고를 때까지). 키는 그대로 흘려 원본의 Esc 일도 함(속성 목록의 Esc = 속성 창 닫기). 속성 창에서 값을 고치는 중(글 칸 · 고르기 칸)이면 원본대로 그 편집 취소만 · 모달 창과 주 창 밖에 뜬 창(찾기 등)의 Esc 는 원본 그대로(1205).
-- `/dhlink` 로 띄우면 `RELOAD` 뒤에도 링크 도구(관 · 펌프 · 밸브)는 그대로 둠(원본은 다시 열면 Select Object) — `ADDON` 뒤 캐드가 나눠 다시 보내도 다음 관에 이어 찍게(1205).
-- `/dhlink` 로 띄우면 Network Map · Browser 창은 마우스로 옮기거나 크기를 바꿀 수 없습니다(`DhPin` — 제목줄 · 크기 테두리가 `HTBORDER` · 창 메뉴의 Move/Size 막음). Arrange · 프로그램이 놓는 자리는 그대로. 도킹 경계 바로 옆이라 잘못 끄는 일이 잦았음(JACK 1205).
-- Lazarus(LCL)는 앱이 뒤로 갈 때 제 창들의 맨 위(TOPMOST)를 스스로 풉니다(`RemoveStayOnTopFlags` — 원본 델파이는 안 그럼). 캐드가 도킹 자리에 맨 위로 겹쳐 둔 창이 캐드 뒤로 숨던 까닭이라, 캐드 쪽(`EpaDock.Track`)이 풀린 것을 보면 다시 겁니다.
+- `/dhlink` 로 띄우면 `RELOAD` 뒤에도 추가 도구(절점 · 배수지 · 탱크 · 펌프 · 밸브)는 그대로 둠(원본은 다시 열면 Select Object) — `ADDON` 뒤 캐드가 나눠 다시 보내도 다음 관에 이어 찍게(1205). 관 도구는 연동 중 흐림이라 남기지 않음(0.70).
+- `/dhlink` 로 띄우면 Network Map · Browser 창은 마우스로 옮기거나 크기를 바꿀 수 없습니다(`DhPin` — 제목줄 · 크기 테두리가 `HTBORDER` · 창 메뉴의 Move/Size 막음). Arrange · 프로그램이 놓는 자리는 그대로. 도킹 경계 바로 옆이라 잘못 끄는 일이 잦았음(JACK 1205). 캐드가 «창 분리»(EPANET 을 보통 창으로 따로 띄움)면 `PIN 0` 으로 풀어 원본처럼 쓰고, `PIN 1` 로 다시 고정(0.70).
+- `/dhlink` 로 띄우면 **연동 중 모양 편집 막음**(JACK 1205 «모양의 주인 = 캐드» · 0.70): EPANET 에서는 값 · 해석만, 모양(좌표 · 꺾인 점 · 이음 · 개수)은 캐드에서 고칩니다. 캐드는 받은 INP 에서 값만 가져가므로(`TakeEdits`) 여기서 바꾼 모양은 말없이 사라지던 것을 앞에서 막음.
+  - 막는 것: 지도에서 절점 끌기(이름표는 원본대로 옮김) · 꺾인 점(Select Vertex 도구 단추 · Edit 메뉴 · 오른쪽 메뉴 Vertices 흐림 · 눌러도 안 바뀜) · 새 링크 그리기(관 도구 흐림 · 펌프 · 밸브 도구로 절점을 찍으면 링크를 시작하지 않고 안내만 · 관 위는 `ADDON` 그대로) · 절점 · 배수지 · 탱크 도구로 빈 곳 찍기(관 위 `ADDON JUNC` · 절점 위 `ADDON RES/TANK` 는 그대로) · 지우기 모든 길(Edit › Delete · Del 키 · 오른쪽 메뉴 Delete · Browser [Delete] · 영역 고른 뒤 지우기 — 모두 `TBrowserForm.BtnDeleteClick` 로 모임 · 이름표 · 패턴 · 곡선 · 절점이 하나도 없는 영역은 원본) · Browser [Add](Insert 키 포함 · 절점 · 링크 목록일 때 · 패턴 · 곡선은 원본) · 속성 창의 ID(0줄 — 캐드와 맞추는 열쇠) · X · Y 좌표 · 양 끝 절점(Start/End Node) 줄 = 읽기만 · 오른쪽 메뉴 Reverse(방향 바꾸기) 흐림 · File › Import › Map 흐림 · File › Import › Scenario 의 `[COORDINATES]` · `[VERTICES]` 구역은 건너뜀(나머지 구역은 읽음) · 끌기 뒤 관 길이 다시 재기(Auto-Length) 안 함.
+  - 막지 않는 것: 이름표(더하기 · 옮기기 · 지우기) · 보기(확대 · 이동 · 전체 보기) · 고르기 · 값 편집(속성 창 · Group Edit · Import Scenario 의 수요 · 조도 · 관경 · 수질 · 반응 — 시나리오의 나머지 구역은 기존 객체 값만 바꾸고 새 절점 · 링크를 만들지 않음 · 이름표 · 배경도 원본대로) · 해석 · 보고서 · 그래프 · 파일 열기 · 저장. 혼자 띄운 EPANET 은 모두 원본 그대로.
+  - 알림: 대화 창 없이 상태 표시줄 X,Y 칸 뒤에 «모양은 캐드에서 고칩니다(연동 중)» 를 4초(같은 글을 쌓지 않고 한 줄 · 시나리오는 «시나리오의 좌표 · 꺾인 점은 안 읽음(모양은 캐드에서)» 를 한 번). 막힌 편집은 관망을 바꾸지 않고 `CHANGED` 도 보내지 않음(시나리오는 읽은 값 구역 때문에 원본대로 보냄). 흐린 단추 · 메뉴 · 읽기만 줄은 아무 일 없음.
+  - 자리: 눌러서 들어오는 길(지도 끌기 · 그리기 · 찍기 · Browser [Add] · [Delete] · Import Map · 관 · 꺾인 점 도구)은 `TMapForm.DhShapeLocked`(판정만 · 연동이 아니면 False = 원본 그대로)로 묻고 막으면 `TMapForm.DhShapeNote`(상태 표시줄 안내)를 부름. 처음부터 흐리게 · 읽기만으로 두는 것(관 · 꺾인 점 도구 단추 · Edit › Select Vertex · 오른쪽 메뉴 Reverse · Vertices · Delete · Import Map · 속성 창 줄)과 Auto-Length · 시나리오 좌표 구역 건너뛰기는 `DhLink.DhActive` 를 바로 봄(Fmain FormShow · Fmap `ChangeHiliteObject` · `PopupMenu1Popup` · `EndSelecting` · Uimport `ParseImportLine`). 흐린 단추 · 메뉴 처리기 안의 막음은 안전띠(LCL 은 흐린 메뉴의 `Click` 을 부르지 않고 도구 단추는 창이 없어 창 메시지로도 못 누름).
+- 지도에서 펌프 · 밸브 기호 가운데 ±(SYMBOLSIZE + 선 굵기) px 안을 찍으면 절점보다 먼저 그 링크가 잡힙니다(`DhFindSymbol` · 1205). 그래서 0.1 m 펌프 · 밸브의 양 끝 절점(화면에서 한 점에 겹침)은 지도 클릭이 아니라 Browser 목록으로 고릅니다.
+- Lazarus(LCL)는 앱이 뒤로 갈 때 제 창들의 맨 위(TOPMOST)를 스스로 풉니다(`RemoveStayOnTopFlags` — 원본 델파이는 안 그럼). 캐드가 도킹 자리에 맨 위로 겹쳐 둔 창이 캐드 뒤로 숨던 까닭이라, 캐드 쪽(`EpaDock.Track`)이 풀린 것을 보면 다시 겁니다. EPANET 쪽도 `DhAppProc`(숨은 앱 창의 `WM_ACTIVATEAPP 0` 을 가로챔)가, 앞으로 가는 앱이 통로 상대(캐드)이고 캐드에 모달 창이 없으면 LCL 이 푼 맨 위를 같은 메시지 안에서 바로 되걸고(그사이 그림 없음 = 깜박임 없음), 다른 프로그램으로 가면 원본대로 풉니다(0.69). 되거는 것은 도킹(`PIN 1` · 기본) 때만 — 창 분리(`PIN 0`)면 맨 위 폼(속성 창 · 개관 지도 · 찾기 · 질의 · 그래프 · 표 선택)이 캐드 위에, 이어 다른 프로그램 위에까지 남으므로 원본대로 풂. 앞 창이 없을 때(`GetForegroundWindow` = 0 — 작업표시줄 · Alt+Tab 처럼 다른 스레드가 일으킨 전환)도 되걸지 않음(도킹이면 캐드 따라가기가 0.3초 안에 다시 걺 · 0.70).
 - 같은 `RELOADRUN <파일>` 이 이미 큐에서 기다리고 있으면 새로 온 것은 버립니다(캐드는 한 파일 이름으로 갈아 쓰므로 기다리는 쪽이 실행될 때 최신 내용을 읽음). `RUN` 도 `RUN` · `RELOADRUN` 이 기다리고 있으면 버립니다 — 같은 해석을 거듭하지 않게.
 
 ## 시험 도구
@@ -184,7 +193,7 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 | `tools\lfmcheck` (`python tools\mklfmcheck.py` → `lazbuild tools\lfmcheck\lfmcheck.lpi`) | LFM 42개를 실제 폼 클래스로 읽어 없는 속성 · 잘못된 값 · 없는 이벤트 처리기를 찾음 |
 | `tools\compare_run.py <net> <작업폴더>` | 원본 · 이식판으로 같은 파일을 해석해 INP · 보고서 · 결과를 비교 |
 | `tools\smoke_run.py` · `smoke_ui.py` · `smoke_dialogs.py` · `smoke_charts.py` | 메뉴를 눌러 창을 캡처(원본 · 이식판 공통) |
-| `tools\linktest.py <exe> <INP/net> <출력> <링크 ID> <노드 ID> [Find 링크 ID] [Find 노드 ID]` | DH 통로 전체: HELLO · SELECT(되돌림 없음 · 화면 캡처) · Find → SEL · 연달아 같은 것 금지 · RELOAD · RUN 두 경로 · Arrange(주 메뉴 WM_COMMAND 와 `ARRANGE`) · CHANGED · 고친 뒤 RELOAD → 저장 물음 없음 · PING · BYE · (1205) 휠 기준점(커서 밑 월드 좌표 = 상태 표시줄 X,Y) · 화면 오른쪽 아래(900×1000 도킹 크기)에서 휠 확대 · Esc(지도 · Browser 목록 · 그리던 밸브) → `SEL NONE` · Select Object · RELOAD 뒤 안 고름 · 펌프/밸브 도구로 관 위 → `ADDON` · 도구 그대로(RELOAD 뒤에도) |
+| `tools\linktest.py <exe> <INP/net> <출력> <링크 ID> <노드 ID> [Find 링크 ID] [Find 노드 ID]` | DH 통로 전체: HELLO · SELECT(되돌림 없음 · 화면 캡처) · Find → SEL · 연달아 같은 것 금지 · RELOAD · RUN 두 경로 · Arrange(주 메뉴 WM_COMMAND 와 `ARRANGE`) · Map · Browser 고정(HTBORDER) · `CAPS` 의 PIN · `PIN 0` → 원본 끌기 자리(HTCAPTION · 크기 테두리) · RELOAD 뒤에도 풂 · `PIN 1` → 다시 고정 · CHANGED(속성 창에서 관경 고침 — 처음만 · RELOAD 뒤 다시 · 관망에 그 값만) · 고친 뒤 RELOAD → 저장 물음 없음 · PING · BYE · (1205) 휠 기준점(커서 밑 월드 좌표 = 상태 표시줄 X,Y) · 화면 오른쪽 아래(900×1000 도킹 크기)에서 휠 확대 · Esc(지도 · Browser 목록 · 그리던 밸브) → `SEL NONE` · Select Object · RELOAD 뒤 안 고름 · 펌프/밸브 도구로 관 위 → `ADDON` · 도구 그대로(RELOAD 뒤에도) · 절점 도구 관 위 → `ADDON JUNC` · 배수지/탱크 도구 절점 위 → `ADDON RES/TANK` · 0.1 m 펌프 기호 선택 · (0.70) 모양 막음: 빈 곳 절점 · 배수지 · 탱크 · 절점 끌기 · 꺾인 점(Select Vertex 흐림 + Insert) · 관 도구(흐림) · 밸브 도구 절점 → 절점 · Browser [Delete] · 지도 Del · 영역 지우기 · Browser [Add] · 속성 창 X 좌표 · ID(절점 · 관) · Start Node · Import Map — 시험마다 앞뒤 EXPORT 가 같음(기준을 매번 잼) · CHANGED 없음 · 창 없음 · 안내 한 번(안내 없는 새 글에서 시작) · 막지 않음: 관경 고침 → CHANGED · 절점 없는 영역 지우기 → 원본 확인 창 · Import Scenario(파일 창을 창 메시지로) → 좌표 · 꺾인 점 그대로 · 관경은 들어감 · CHANGED · 안내 · 뒤로 갈 때 맨 위(숨은 앱 창 WM_ACTIVATEAPP 0: 상대 스레드 → 유지 · 작업표시줄 스레드 → 풂 · PIN 0 + 속성 창 → 상대로 가도 풂 · PIN 1 + 속성 창 → 유지 · 앞 창이 없거나 잠겼으면 «풂» 기대) · 속성 창 크기(한 번에 넓힘 · 좁힘 · 조금씩 넓힘 · 열린 채 바꿈 → 칸 너비 = 격자 − 0열 − 1 · 예외 창 없음) · 창 메시지만(진짜 마우스 · 키보드 안 움직임) |
 | `tools\linktest.py fail <exe> tools\linktest_fail.inp <출력>` | 해석 실패: RUNFAIL(창이 떠 있는 동안) · Run Status 창 남음 |
 | `tools\linktest.py view <exe> tools\linktest_view.inp <출력>` | RELOAD 확대 범위: 겹치면 유지 · 안 겹치면 전체 보기 |
 | `tools\linktest.py big <exe> <출력> [관 수]` | 큰 격자 관망(기본 6만 관): `CAPS` · `RELOADRUN` 한 명령으로 해석까지 · 해석은 한 번만 |

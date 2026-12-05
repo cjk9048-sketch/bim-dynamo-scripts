@@ -136,6 +136,144 @@ internal static class MapOd
             }
         }
     }
+
+    /// <summary>
+    /// ★[JACK 1205 «EPANET에서는 분할되었는데 캐드에서는 왜 분할이 안되지»] 객체의 객체 자료(OD) 줄을 표마다 그대로 읽어 둔다(skipTable 표는 빼고) —
+    /// 설계 평면선을 잘라 생긴 새 선에 옮겨 적으려고(EpaDockLink). 정수 · 실수 · 글 칸은 그 꼴 그대로 · 그 밖의 칸은 글로. 못 읽으면(지도 부품 없음) 빈 목록.
+    /// ★[검토 1205 보통 1] 칸 이름도 함께(길이 칸을 자른 자리 비율로 나누려고 — SplitLens).
+    /// </summary>
+    internal static List<(string Table, string[] Names, object[] Vals)> Snapshot(ObjectId id, string skipTable = "")
+    {
+        var res = new List<(string, string[], object[])>();
+        try
+        {
+            var tables = Autodesk.Gis.Map.HostMapApplicationServices.Application.ActiveProject.ODTables;
+            using var recs = tables.GetObjectRecords(0, id, Autodesk.Gis.Map.Constants.OpenMode.OpenForRead, false);
+            foreach (Autodesk.Gis.Map.ObjectData.Record rec in recs)
+            {
+                if (string.Equals(rec.TableName, skipTable, StringComparison.OrdinalIgnoreCase)) continue;
+                var names = new string[rec.Count];
+                using (var table = tables[rec.TableName])
+                {
+                    var defs = table.FieldDefinitions;
+                    for (int i = 0; i < rec.Count; i++) names[i] = i < defs.Count ? defs[i].Name : "";
+                }
+                var vals = new object[rec.Count];
+                for (int i = 0; i < rec.Count; i++)
+                {
+                    var v = rec[i];
+                    vals[i] = v.Type switch
+                    {
+                        Autodesk.Gis.Map.Constants.DataType.Integer => v.Int32Value,
+                        Autodesk.Gis.Map.Constants.DataType.Real => v.DoubleValue,
+                        _ => v.StrValue ?? "",
+                    };
+                }
+                res.Add((rec.TableName, names, vals));
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[객체 자료] 읽어 두기 — " + ex.Message); }
+        return res;
+    }
+
+    /// <summary>
+    /// ★[검토 1205 보통 1] 읽어 둔 OD 줄을 둘로 자른 선의 앞 · 뒤 몫으로 — 길이 칸만 frac(앞 조각 / 선 전체) 비율로(PipeWords.SplitLens — 합 = 원래 값 ·
+    /// 관 자료의 «DBF:» 길이 칸과 같은 함수) · 나머지 칸은 그대로(전: 새 선마다 통째로 복사 → 합이 두 배 · 세 배).
+    /// </summary>
+    /// <param name="unsplit">숫자로 못 읽어 못 나눈 길이 칸 수(두 몫 모두 그 값 그대로 — ★[검토 1205 L-a] 부르는 쪽이 알림)</param>
+    internal static (List<(string Table, string[] Names, object[] Vals)> Front, List<(string Table, string[] Names, object[] Vals)> Rear) SplitLens(
+        List<(string Table, string[] Names, object[] Vals)> recs, double frac, out int unsplit)
+    {
+        unsplit = 0;
+        var front = new List<(string, string[], object[])>(recs.Count);
+        var rear = new List<(string, string[], object[])>(recs.Count);
+        foreach (var (t, names, vals) in recs)
+        {
+            var (f, r) = DH.Pipe.Core.Model.PipeWords.SplitLens(names, vals, frac, out int bad);
+            unsplit += bad;
+            front.Add((t, names, f)); rear.Add((t, names, r));
+        }
+        return (front, rear);
+    }
+
+    /// <summary>
+    /// ★[검토 1205 보통 1] 객체에 붙어 있는 OD 줄의 길이 칸만 recs(Snapshot 과 같은 차례 — 표마다 n 번째 줄)의 값으로 고친다(자른 뒤 원래 선 = 앞 조각 몫).
+    /// 명령 안 · 객체를 쓰기로 열어(Write 와 같은 방식). 돌려줌 = 고친 줄 수 · 실패면 −1(★[검토 1205 L-a] 부르는 쪽이 알림 띠에도).
+    /// </summary>
+    internal static int SetLens(Database db, ObjectId id, List<(string Table, string[] Names, object[] Vals)> recs)
+    {
+        if (recs.Count == 0 || id.IsNull || id.IsErased) return 0;
+        int n = 0;
+        try
+        {
+            var tables = Autodesk.Gis.Map.HostMapApplicationServices.Application.ActiveProject.ODTables;
+            using var tr = db.TransactionManager.StartTransaction();
+            if (tr.GetObject(id, OpenMode.ForWrite) is not Entity ent) return 0;
+            foreach (var grp in recs.GroupBy(r => r.Table, StringComparer.OrdinalIgnoreCase))
+            {
+                if (!tables.IsTableDefined(grp.Key)) continue;
+                var mine = grp.ToList();
+                using var table = tables[grp.Key];
+                using var rs = table.GetObjectTableRecords(0, ent, Autodesk.Gis.Map.Constants.OpenMode.OpenForWrite, false);
+                int k = 0;
+                foreach (Autodesk.Gis.Map.ObjectData.Record rec in rs)
+                {
+                    if (k >= mine.Count) break;
+                    var (_, names, vals) = mine[k++];
+                    bool any = false;
+                    for (int i = 0; i < vals.Length && i < rec.Count && i < names.Length; i++)
+                    {
+                        if (!DH.Pipe.Core.Model.PipeWords.IsLen(names[i])) continue;
+                        switch (vals[i])
+                        {
+                            case int iv: rec[i].Assign(iv); break;
+                            case double dv: rec[i].Assign(dv); break;
+                            default: rec[i].Assign(vals[i] as string ?? ""); break;
+                        }
+                        any = true;
+                    }
+                    if (any) { rs.UpdateRecord(rec); n++; }
+                }
+            }
+            tr.Commit();
+        }
+        catch (System.Exception ex) { PipeLog.Line("[객체 자료] 길이 칸 고치기 — " + ex.Message); return -1; }
+        return n;
+    }
+
+    /// <summary>읽어 둔 OD 줄(Snapshot)을 다른 객체에 새 줄로 붙인다(명령 안 · 객체를 쓰기로 열어 — Write 와 같은 방식). 돌려줌 = 붙인 줄 수 · 실패면 −1(★[검토 1205 L-a]).</summary>
+    internal static int Paste(Database db, ObjectId id, List<(string Table, string[] Names, object[] Vals)> recs)
+    {
+        if (recs.Count == 0 || id.IsNull || id.IsErased) return 0;
+        int n = 0;
+        try
+        {
+            var tables = Autodesk.Gis.Map.HostMapApplicationServices.Application.ActiveProject.ODTables;
+            using var tr = db.TransactionManager.StartTransaction();
+            if (tr.GetObject(id, OpenMode.ForWrite) is not Entity ent) return 0;
+            foreach (var (name, _, vals) in recs)
+            {
+                if (!tables.IsTableDefined(name)) continue;
+                using var table = tables[name];
+                using var rec = Autodesk.Gis.Map.ObjectData.Record.Create();
+                table.InitRecord(rec);
+                for (int i = 0; i < vals.Length && i < rec.Count; i++)
+                {
+                    switch (vals[i])
+                    {
+                        case int iv: rec[i].Assign(iv); break;
+                        case double dv: rec[i].Assign(dv); break;
+                        default: rec[i].Assign(vals[i] as string ?? ""); break;
+                    }
+                }
+                table.AddRecord(rec, ent);
+                n++;
+            }
+            tr.Commit();
+        }
+        catch (System.Exception ex) { PipeLog.Line("[객체 자료] 옮겨 붙이기 — " + ex.Message); return -1; }
+        return n;
+    }
 }
 
 /// <summary>관들을 구경별 색으로 그리는 작은 그림(창에 맞춤). 구경 없는 관 = 두꺼운 빨강 · 고른 관 = 흰 테.</summary>

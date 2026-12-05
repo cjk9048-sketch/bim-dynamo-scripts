@@ -244,6 +244,321 @@ def seg_dist(p, a, b):
     return ((p[0] - a[0] - t * dx) ** 2 + (p[1] - a[1] - t * dy) ** 2) ** 0.5
 
 
+# JACK 1205 «모양의 주인 = 캐드»: 연동 중 막은 모양 편집이 보이는 안내(상태 표시줄)
+SHAPE_NOTE = '모양은 캐드에서 고칩니다'
+SHAPE_SECS = ('[JUNCTIONS]', '[RESERVOIRS]', '[TANKS]', '[PIPES]', '[PUMPS]', '[VALVES]',
+              '[COORDINATES]', '[VERTICES]')
+
+
+def net_state(main_hwnd, recv, out, tag):
+    """EXPORT 로 쓴 지금 관망 — 절점 · 링크 · 좌표 · 꺾인 점 구역의 줄(구역 → 줄 목록).
+    EXPORT 는 고침 표시를 끄므로(다음 고침에 CHANGED 를 다시 보냄) CHANGED 는 그 앞에 볼 것."""
+    f = os.path.join(out, 'state_%s.inp' % tag)
+    if os.path.exists(f):
+        os.remove(f)
+    t0 = time.time()
+    send(main_hwnd, recv, 'EXPORT ' + f)
+    wait_for(lambda s: s == 'EXPORTED ' + f, 10, t0)
+    st, sec = {}, ''
+    if os.path.exists(f):
+        with open(f, encoding='cp949', errors='replace') as fh:
+            for ln in fh:
+                s = ln.split(';')[0].strip()
+                if s.startswith('['):
+                    sec = s.upper()
+                elif s and sec in SHAPE_SECS:
+                    st.setdefault(sec, []).append(' '.join(s.split()))
+    return st
+
+
+def state_diff(a, b):
+    """두 net_state 의 다른 구역 이름(보고용)."""
+    return [k for k in SHAPE_SECS if a.get(k) != b.get(k)]
+
+
+def menu_grayed(app, *path):
+    """주 메뉴 항목이 흐린가 — Win32 메뉴 상태(GetMenuState)를 바로 읽음(메뉴를 펼치지 않음:
+    LCL 은 TMenuItem.Enabled 를 바꿀 때 곧바로 EnableMenuItem 으로 Win32 메뉴에 반영)."""
+    mid = app.menu_id(*path)
+    st = user32.GetMenuState(win32gui.GetMenu(app.main), mid, win32con.MF_BYCOMMAND) & 0xFFFFFFFF
+    return st != 0xFFFFFFFF and bool(st & (win32con.MF_GRAYED | win32con.MF_DISABLED))
+
+
+def browser_page(app, main_hwnd):
+    """Browser 의 Data 쪽(항목 목록 격자와 Add · Delete · Edit 단추가 든 창)."""
+    br = next((c for c in app.children(main_hwnd) if win32gui.GetWindowText(c) == 'Browser'), None)
+    if not br:
+        return None
+    grids = [c for c in app.children(br) if win32gui.GetClassName(c) == 'Window'
+             and 100 < win32gui.GetWindowRect(c)[3] - win32gui.GetWindowRect(c)[1] < 180]
+    if not grids:
+        return None
+    grid = min(grids, key=lambda c: (win32gui.GetWindowRect(c)[2] - win32gui.GetWindowRect(c)[0])
+               * (win32gui.GetWindowRect(c)[3] - win32gui.GetWindowRect(c)[1]))
+    return win32gui.GetParent(grid)
+
+
+def browser_button(page, left, width):
+    """Browser Data 쪽 단추 누름(TSpeedButton 은 창이 없어 쪽 창에 보냄 · LFM Top 184 높이 27):
+    Add = (11, 27) · Delete = (38, 30) · Edit = (68, 28)."""
+    lp = win32api.MAKELONG(left + width // 2, 184 + 13)
+    win32gui.PostMessage(page, win32con.WM_LBUTTONDOWN, 1, lp)
+    win32gui.PostMessage(page, win32con.WM_LBUTTONUP, 0, lp)
+
+
+def edit_prop(app, main_hwnd, recv, kind, oid, row, value):
+    """속성 창에서 kind('LINK' | 'NODE') oid 의 row 번째 줄을 value 로 고친다(창 메시지만):
+    SELECT → Browser [Edit] → 격자 맨 위로(↑ 키) → row 줄 값 칸에 누름 · 놓음(PropEdit 의
+    GridMouseUp 이 그 줄 편집을 엶 · 읽기만인 줄이면 안 엶) → 글 칸에 값 → Enter.
+    (격자에 보낸 WM_CHAR Enter 는 LCL 이 바로 앞 ↑ 키의 글자로 여겨 버림 — 그래서 누름 · 놓음)
+    돌려줌 = 글 칸이 떴는가(읽기만인 줄이면 False) · 속성 창을 못 찾으면 None."""
+    got = prop_window(app, main_hwnd, recv, kind, oid)
+    if not got:
+        return None
+    pe, pgrid, fedit, rh = got
+
+    def key(vk):
+        win32gui.PostMessage(pgrid, win32con.WM_KEYDOWN, vk, 0x00480001)
+        win32gui.PostMessage(pgrid, win32con.WM_KEYUP, vk, 0xC0480001)
+
+    for _ in range(25):
+        key(win32con.VK_UP)
+    pump(0.6)
+    gw = win32gui.GetClientRect(pgrid)[2]
+    lp = win32api.MAKELONG(gw * 3 // 4, row * rh + rh // 2)
+    before = set(app.windows())
+    win32gui.PostMessage(pgrid, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lp)
+    win32gui.PostMessage(pgrid, win32con.WM_LBUTTONUP, 0, lp)
+    pump(0.6)
+    # 0.69 까지: 편집 칸이 열리자마자 닫히고 «Cannot focus …» 예외 창(PropEdit Resize) — 닫고 못 고침
+    oops = [h for h in app.windows() if h not in before and win32gui.GetClassName(h) == '#32770']
+    if oops:
+        for h in oops:
+            win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+        pump(1)
+        check(False, '속성 창 편집 칸 열 때 예외 창 없음(PropEdit Resize)')
+        return False
+    shown = bool(win32gui.IsWindow(fedit) and win32gui.IsWindowVisible(fedit))
+    if shown:
+        win32gui.SendMessage(fedit, win32con.WM_SETTEXT, 0, value)
+        win32gui.PostMessage(fedit, win32con.WM_CHAR, 13, 0x001C0001)
+    pump(1)
+    return shown
+
+
+def prop_window(app, main_hwnd, recv, kind, oid):
+    """속성 창을 엶(SELECT → Browser [Edit]) → (창, 격자, 글 칸, 줄 높이) · 못 찾으면 None."""
+    send(main_hwnd, recv, 'SELECT %s %s' % (kind, oid))
+    pump(1)
+    page = browser_page(app, main_hwnd)
+    if not page:
+        return None
+    browser_button(page, 68, 28)
+    pump(1.5)
+    names = ('Pipe', 'Pump', 'Valve') if kind == 'LINK' else ('Junction', 'Reservoir', 'Tank')
+    pe = next((h for h in app.windows() if h != main_hwnd
+               and win32gui.GetWindowText(h) in ['%s %s' % (n, oid) for n in names]), None)
+    if not pe:
+        return None
+    kids = app.children(pe)
+    fedit = next((c for c in kids if win32gui.GetClassName(c) == 'Edit'
+                  and win32gui.GetClassName(win32gui.GetParent(c)) != 'LCLComboBox'), None)
+    grids = [c for c in kids if win32gui.GetClassName(c) == 'Window' and win32gui.GetParent(c) != pe]
+    if not fedit or not grids:
+        return None
+    pgrid = max(grids, key=lambda c: win32gui.GetWindowRect(c)[3] - win32gui.GetWindowRect(c)[1])
+    # 줄 높이 = 콤보 높이 + 1(PropEdit CreateComponents) · 맨 위 줄이 0
+    combo = next((c for c in kids if win32gui.GetClassName(c) == 'LCLComboBox'), None)
+    rh = (win32gui.GetWindowRect(combo)[3] - win32gui.GetWindowRect(combo)[1] + 1) if combo else 24
+    return pe, pgrid, fedit, rh
+
+
+def prop_resize(app, main_hwnd, recv, link_id):
+    """속성 창 크기를 바꾼 뒤 값 칸 너비(PropEdit Resize · 0.70 검토): 넓힘(한 번에 150 px) ·
+    좁힘(되돌림) · 조금씩 넓힘(5 px × 10) 뒤마다 관경 줄 칸을 열어 «칸 너비 = 격자 너비 − 0열 − 1»
+    (격자 너비 = 격자 클라이언트 너비 · 0열 = 칸 왼쪽 − 격자 창 왼쪽) · 칸이 열린 채 크기 바꿈 ·
+    모두 예외 창 없음. 칸은 Esc 로 닫아 값은 안 바뀜. 전: 첫 Resize 때 격자가 아직 옛 너비인데
+    두 번째(같은 크기) Resize 를 건너뛰어 칸이 한 박자 늦었음(150 px 넓혀도 칸 78 = 처음 너비)."""
+    got = prop_window(app, main_hwnd, recv, 'LINK', link_id)
+    check(got is not None, '속성 창 크기 시험: 관 %s 속성 창 엶' % link_id)
+    if not got:
+        return
+    pe, pgrid, fedit, rh = got
+    flags = win32con.SWP_NOMOVE | win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE
+
+    def key(hwnd, vk):
+        win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, vk, 0x00480001)
+        win32gui.PostMessage(hwnd, win32con.WM_KEYUP, vk, 0xC0480001)
+
+    def size(dw, dh=0):
+        l, t, r, b = win32gui.GetWindowRect(pe)
+        win32gui.SetWindowPos(pe, 0, 0, 0, r - l + dw, b - t + dh, flags)
+
+    def oops(before):
+        hs = [h for h in app.windows() if h not in before and win32gui.GetClassName(h) == '#32770']
+        names = [win32gui.GetWindowText(h) for h in hs]
+        for h in hs:
+            win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+        if hs:
+            pump(1)
+        return names
+
+    def open_check(what):
+        for _ in range(25):
+            key(pgrid, win32con.VK_UP)
+        pump(0.6)
+        gw = win32gui.GetClientRect(pgrid)[2]
+        lp = win32api.MAKELONG(gw * 3 // 4, 6 * rh + rh // 2)      # 6 = 관경 줄
+        before = set(app.windows())
+        win32gui.PostMessage(pgrid, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lp)
+        win32gui.PostMessage(pgrid, win32con.WM_LBUTTONUP, 0, lp)
+        pump(0.8)
+        bad = oops(before)
+        if not (win32gui.IsWindow(pe) and win32gui.IsWindow(fedit)):
+            check(False, '속성 창 %s → 속성 창이 사라짐 · 예외 창 %s' % (what, bad or '없음'))
+            return False
+        shown = bool(win32gui.IsWindowVisible(fedit))
+        fl, ft, fr, fb = win32gui.GetWindowRect(fedit)
+        # SetEditBounds: 칸 Left = 격자 Left + CellRect(1).Left(= 0열 너비) — 격자 창 왼쪽 기준
+        col0 = fl - win32gui.GetWindowRect(pgrid)[0]
+        check(not bad and shown and col0 > 0 and fr - fl == gw - col0 - 1,
+              '속성 창 %s → 칸 뜸 %s · 칸 너비 %d = 격자 %d − 0열 %d − 1 · 예외 창 %s'
+              % (what, shown, fr - fl, gw, col0, bad or '없음'))
+        win32gui.PostMessage(fedit, win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0x00010001)
+        win32gui.PostMessage(fedit, win32con.WM_KEYUP, win32con.VK_ESCAPE, 0xC0010001)
+        pump(0.6)
+        return True
+
+    l, t, r, b = win32gui.GetWindowRect(pe)
+    w0, h0 = r - l, b - t
+    try:
+        if not open_check('처음'):
+            return
+        size(150)
+        pump(1)
+        if not open_check('150 px 넓힌 뒤'):
+            return
+        size(-150)
+        pump(1)
+        if not open_check('다시 좁힌 뒤'):
+            return
+        for _ in range(10):
+            size(5)
+            pump(0.05)
+        pump(0.8)
+        if not open_check('5 px × 10 넓힌 뒤'):
+            return
+        # 칸이 열린 채 크기 바꿈(원본: EditExit 로 닫음) — 예외 창 없음
+        for _ in range(25):
+            key(pgrid, win32con.VK_UP)
+        pump(0.6)
+        gw = win32gui.GetClientRect(pgrid)[2]
+        lp = win32api.MAKELONG(gw * 3 // 4, 6 * rh + rh // 2)
+        win32gui.PostMessage(pgrid, win32con.WM_LBUTTONDOWN, win32con.MK_LBUTTON, lp)
+        win32gui.PostMessage(pgrid, win32con.WM_LBUTTONUP, 0, lp)
+        pump(0.8)
+        oops(set(app.windows()) - {h for h in app.windows() if win32gui.GetClassName(h) == '#32770'})
+        if not win32gui.IsWindow(pe):
+            check(False, '속성 창 칸이 열린 채 크기 바꿈 → 속성 창이 사라짐')
+            return
+        before = set(app.windows())
+        size(-60, 40)
+        pump(1)
+        bad = oops(before)
+        check(not bad, '속성 창 칸이 열린 채 크기 바꿈 → 예외 창 없음 %s' % (bad or ''))
+        win32gui.PostMessage(fedit, win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0x00010001)
+        win32gui.PostMessage(fedit, win32con.WM_KEYUP, win32con.VK_ESCAPE, 0xC0010001)
+        pump(0.6)
+        open_check('열린 채 바꾼 뒤 다시')
+    finally:
+        if win32gui.IsWindow(pe):          # (옛 판) 예외 뒤 속성 창이 사라질 수 있음
+            win32gui.SetWindowPos(pe, 0, 0, 0, w0, h0, flags)
+            pump(0.3)
+            win32gui.PostMessage(pe, win32con.WM_CLOSE, 0, 0)
+            pump(0.5)
+
+
+def top_keep(app, main_hwnd, recv, link_id):
+    """뒤로 갈 때 맨 위 유지(EPANET 쪽 `DhLink.DhAppProc`): LCL 은 앱이 뒤로 갈 때(숨은 앱
+    창이 받는 WM_ACTIVATEAPP 0) 제 창들의 맨 위(TOPMOST)를 스스로 푼다. 도킹(PIN 1)이고
+    앞으로 가는 앱이 통로 상대(캐드 · 여기서는 이 시험 프로세스)면 같은 메시지 안에서 되걸고,
+    다른 프로그램(작업표시줄 Shell_TrayWnd 의 탐색기)이면 원본대로 푼다. 창 분리(PIN 0)면
+    상대로 가도 푼다(맨 위 폼 — 여기서는 속성 창 — 이 캐드 · 다른 프로그램 위에 남지 않게).
+    옛 판(0.68)은 상대로 가도 풀렸고 0.70 첫 판은 PIN 0 에서도 되걸었음.
+    되걸기는 그 순간 앞 창이 있고(GetForegroundWindow ≠ 0) 그 창의 맨 위 주인이 잠기지 않았을
+    때만(캐드 모달 창이면 안 가림) — 사용자 바탕화면 상태에 따라 «유지» 기대를 그때그때 맞춤."""
+    import win32process
+
+    def top(h):
+        return bool(win32gui.GetWindowLong(h, win32con.GWL_EXSTYLE) & win32con.WS_EX_TOPMOST)
+
+    def fg_ok():
+        fg = win32gui.GetForegroundWindow()
+        if not fg:
+            return False, '앞 창 없음'
+        root = user32.GetAncestor(fg, 3)               # GA_ROOTOWNER
+        if root and not win32gui.IsWindowEnabled(root):
+            return False, '앞 창의 주인이 잠김(모달)'
+        return True, ''
+
+    app_w = win32gui.GetWindow(main_hwnd, win32con.GW_OWNER)
+    check(app_w != 0, '숨은 앱 창 찾음(주 창의 주인 %X)' % app_w)
+    if not app_w:
+        return
+    me_tid = win32api.GetCurrentThreadId()
+    shell = win32gui.FindWindow('Shell_TrayWnd', None)
+    other_tid = win32process.GetWindowThreadProcessId(shell)[0] if shell else 0
+    check(other_tid != 0, '작업표시줄(Shell_TrayWnd) 스레드 찾음')
+
+    def away(h, tid, want, name, pin_top=True):
+        # 실제처럼 먼저 앞으로 온 뒤(LCL 이 앞서 푼 목록을 되살림) 뒤로 보냄
+        win32gui.SendMessage(app_w, win32con.WM_ACTIVATEAPP, 1, me_tid)
+        pump(0.3)
+        if pin_top:
+            win32gui.SetWindowPos(h, win32con.HWND_TOPMOST, 0, 0, 0, 0,
+                                  win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
+            pump(0.3)
+        t0 = top(h)
+        ok, why = fg_ok()
+        if want and not ok:
+            want = False
+            name += '(바탕화면: %s → 풂 기대)' % why
+        win32gui.SendMessage(app_w, win32con.WM_ACTIVATEAPP, 0, tid)
+        pump(0.3)
+        check(t0 and top(h) == want, '뒤로 감 — %s: 맨 위 %s(기대 %s)' % (name, top(h), want))
+
+    pe = None
+    try:
+        for name, tid, want in (('캐드(통로 상대)로', me_tid, True),
+                                ('다른 프로그램(탐색기)으로', other_tid, False),
+                                ('다시 캐드로', me_tid, True)):
+            away(main_hwnd, tid, want, name)
+        win32gui.SetWindowPos(main_hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0,
+                              win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
+        # 맨 위 폼(속성 창 · fsStayOnTop — LCL 이 앞으로 올 때 맨 위를 되걸음)
+        got = prop_window(app, main_hwnd, recv, 'LINK', link_id)
+        check(got is not None, '맨 위 시험: 속성 창 엶')
+        if not got:
+            return
+        pe = got[0]
+        for pin, name, tid, want in (('0', 'PIN 0(창 분리) · 속성 창 · 캐드로', me_tid, False),
+                                     ('0', 'PIN 0 · 속성 창 · 다른 프로그램으로', other_tid, False),
+                                     ('1', 'PIN 1(도킹) · 속성 창 · 캐드로', me_tid, True),
+                                     ('1', 'PIN 1 · 속성 창 · 다른 프로그램으로', other_tid, False)):
+            send(main_hwnd, recv, 'PIN ' + pin)
+            pump(0.3)
+            away(pe, tid, want, name, pin_top=False)
+    finally:
+        send(main_hwnd, recv, 'PIN 1')
+        win32gui.SendMessage(app_w, win32con.WM_ACTIVATEAPP, 1, me_tid)
+        pump(0.3)
+        if pe:
+            win32gui.PostMessage(pe, win32con.WM_CLOSE, 0, 0)
+            pump(0.5)
+        win32gui.SetWindowPos(main_hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0,
+                              win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
+
+
 def dh_1205(app, main_hwnd, recv, mw, inp, out, ex_path, link_id):
     """JACK 1205 실사용 (2) — 연동으로 띄웠을 때:
     ① 휠: 커서 밑 월드 좌표가 확대 앞뒤로 같음 · 창을 화면 오른쪽 아래(도킹 자리)로
@@ -252,6 +567,11 @@ def dh_1205(app, main_hwnd, recv, mw, inp, out, ex_path, link_id):
     ② Esc: 고른 것 풂(SEL NONE) · 그리던 링크 취소 · 도구 = Select Object · 다시 읽어도 풀린 채.
     ③ 펌프 · 밸브 도구로 관 위(절점 아님)를 찍으면 ADDON <PUMP|VALVE> <x> <y> <gap> <관 ID>
        (관을 끊는 일은 캐드) · 도구는 그대로 · 캐드가 다시 보내도(RELOAD) 그대로.
+    ④ «모양의 주인 = 캐드»: 절점 끌기 · 꺾인 점 · 새 링크(관 · 밸브) · 빈 곳 새 절점 · 지우기
+       (Browser · Del · 영역) · Browser Add · 속성 창 좌표 · ID · 양 끝 절점 · Import Map 은 막힘 —
+       관망 그대로(시험마다 앞뒤 EXPORT 로 견줌) · CHANGED 없음 · 모달 창 없음 · 상태 표시줄 안내
+       (비우고 시작 · 한 번만). 절점 없는 영역 지우기는 원본대로(확인 창). Import Scenario 는
+       좌표 · 꺾인 점만 건너뛰고 값은 넣음(CHANGED · 안내).
     상태 표시줄의 X,Y 칸(지도 위 마우스 자리의 월드 좌표)과 확대 % 칸을 읽어 잰다."""
     import re
     xy_panel = zoom_panel = None
@@ -424,18 +744,20 @@ def dh_1205(app, main_hwnd, recv, mw, inp, out, ex_path, link_id):
         check(got == 'SEL LINK ' + target, 'Esc 뒤 도구 = Select Object(관을 찍으면 고름): %s' % got)
         tool(284)
         t0 = time.time()
-        click(int(round(node_px[0])), int(round(node_px[1])))      # 절점 = 원본대로 링크 시작
+        click(int(round(node_px[0])), int(round(node_px[1])))      # 절점 = 링크 시작 자리(연동 중엔 막힘)
         pump(1)
-        check(not any(s.startswith('ADDON ') for t, s in GOT if t >= t0), '밸브 도구로 절점 찍기 → 원본대로(ADDON 아님)')
+        check(not any(s.startswith('ADDON ') for t, s in GOT if t >= t0)
+              and SHAPE_NOTE in win32gui.GetWindowText(xy_panel),
+              '밸브 도구로 절점 찍기 → ADDON 아님 · 링크 시작 안 함(안내: %r)' % win32gui.GetWindowText(xy_panel).strip())
         t0 = time.time()
         esc(mw)
-        check(wait_for(lambda s: s.startswith('SEL '), 3, t0) == 'SEL NONE', '그리던 밸브 있을 때 Esc → SEL NONE')
+        check(wait_for(lambda s: s.startswith('SEL '), 3, t0) == 'SEL NONE', '밸브 도구로 절점 찍은 뒤 Esc → SEL NONE')
         t0 = time.time()
         click(mx, my)
         got = wait_for(lambda s: s.startswith('SEL ') or s.startswith('ADDON '), 3, t0)
         pump(0.8)
         check(got == 'SEL LINK ' + target and not any(s == 'CHANGED' for t, s in GOT if t >= t0),
-              'Esc 로 그리던 밸브 취소 · 도구 = Select Object: %s' % got)
+              'Esc 뒤 도구 = Select Object(밸브 안 생김 · CHANGED 없음): %s' % got)
         br = next((c for c in app.children(main_hwnd) if win32gui.GetWindowText(c) == 'Browser'), None)
         grids = [c for c in app.children(br) if win32gui.GetClassName(c) == 'Window'
                  and 100 < win32gui.GetWindowRect(c)[3] - win32gui.GetWindowRect(c)[1] < 180] if br else []
@@ -455,6 +777,402 @@ def dh_1205(app, main_hwnd, recv, mw, inp, out, ex_path, link_id):
         t0 = time.time()
         click(mx, my)
         check(wait_for(lambda s: s.startswith('SEL '), 3, t0) == 'SEL LINK ' + target, '그다음 관을 찍으면 다시 SEL LINK')
+
+        # ── JACK 1205 (3): 0.1 m 펌프 기호 선택 · 절점 도구 · 배수지/탱크 도구 ──
+        def remap():
+            nonlocal wa, wb, ppw
+            app.menu('View', 'Full Extent')
+            pump(1.5)
+            wa, wb = world(*pa), world(*pb)
+            ppw = (pb[0] - pa[0]) / (wb[0] - wa[0])
+
+        def junction_ids(path):
+            ids, sec = [], ''
+            with open(path, encoding='cp949', errors='replace') as f:
+                for ln in f:
+                    t = ln.split(';')[0].strip()
+                    if t.startswith('['):
+                        sec = t.upper()
+                    elif t and sec == '[JUNCTIONS]':
+                        ids.append(t.split()[0])
+            return ids
+
+        n_exp = [0]
+
+        def node_count():
+            n_exp[0] += 1
+            f = os.path.join(out, 'count_%d.inp' % n_exp[0])
+            t0 = time.time()
+            send(main_hwnd, recv, 'EXPORT ' + f)
+            wait_for(lambda s: s.startswith('EXPORTED '), 10, t0)
+            return len(inp_geometry(f)[0]) if os.path.exists(f) else -1
+
+        # ① 0.1 m 짧은 펌프: 기호(가운데)를 찍으면 절점이 아니라 펌프가 골라짐
+        tiny = os.path.join(out, 'tiny_pump.inp')
+        # 0.1 m 펌프 망(관 · 펌프 · 절점 ID 는 INP 규칙대로)
+        tiny_txt = '[TITLE]\nTiny pump\n[RESERVOIRS]\nR1 100\n[JUNCTIONS]\nPA 10 0\nPB 10 0\nJ2 10 0\n[PIPES]\nK1 R1 PA 500 300 100 0 Open\nK2 PB J2 500 300 100 0 Open\n[PUMPS]\nPU PA PB POWER 10\n[OPTIONS]\nUnits LPS\nHeadloss H-W\n[COORDINATES]\nR1 0 0\nPA 500 0\nPB 500.1 0\nJ2 1000 0\n[END]\n'
+        with open(tiny, 'w', encoding='cp949', newline='') as f:
+            f.write(tiny_txt)
+        check(send(main_hwnd, recv, 'RELOAD ' + tiny), 'RELOAD 0.1 m 펌프 망')
+        pump(3)
+        remap()
+        sx, sy = pix((500.05, 0))
+        sx, sy = int(round(sx)), int(round(sy))
+        t0 = time.time()
+        click(sx, sy)
+        got = wait_for(lambda s: s.startswith('SEL '), 3, t0)
+        check(got == 'SEL LINK PU', '0.1 m 펌프 기호를 찍으면 절점이 아니라 펌프(기대 SEL LINK PU): %s' % got)
+        t0 = time.time()
+        click(int(round(pix((0, 0))[0])), int(round(pix((0, 0))[1])))
+        got = wait_for(lambda s: s.startswith('SEL '), 3, t0)
+        check(got == 'SEL NODE R1', '펌프에서 떨어진 절점은 그대로 절점 선택: %s' % got)
+
+        # ② 원래 망으로
+        check(send(main_hwnd, recv, 'RELOAD ' + inp), 'RELOAD 원래 망')
+        pump(3)
+        remap()
+        mx, my = int(round(pix(mid)[0])), int(round(pix(mid)[1]))
+        jids = set(junction_ids(ex_path))
+        jn = [(k, v) for k, v in coords.items() if k in jids and 30 < pix(v)[0] < r - 30 and 30 < pix(v)[1] < b - 30]
+        check(bool(jn), '화면 안 절점(Junction) 있음')
+        jid, jw = jn[0]
+        npx = [pix(v) for v in coords.values()]
+        lpx = [(pix(u), pix(v)) for ps in lines.values() for u, v in zip(ps, ps[1:])]
+        empty = None
+        for yy in range(40, b - 40, 8):
+            for xx in range(40, r - 40, 8):
+                if (all(((xx - q[0]) ** 2 + (yy - q[1]) ** 2) ** 0.5 > 40 for q in npx)
+                        and all(seg_dist((xx, yy), u, v) > 30 for u, v in lpx)):
+                    empty = (xx, yy)
+                    break
+            if empty:
+                break
+        check(empty is not None, '빈 자리(절점 · 관에서 떨어진 곳) 고름: %s' % (empty,))
+        if not (empty and jn):
+            return
+
+        def probe(what, kind, expect, left):
+            """expect = (x, y, id) → ADDON 기대 · None → 막힘(«모양의 주인 = 캐드»: ADDON 없고
+            절점 안 늘고 CHANGED 없고 상태 표시줄 안내)."""
+            n0 = node_count()
+            t0 = time.time()
+            pt = what[1]
+            click(int(round(pt[0])), int(round(pt[1])))
+            got = wait_for(lambda s: s.startswith('ADDON '), 2.5 if expect else 1.5, t0)
+            pump(1)
+            note = win32gui.GetWindowText(xy_panel)
+            changed = any(s == 'CHANGED' for t, s in GOT if t >= t0)
+            n1 = node_count()
+            tag = what[0]
+            if expect:
+                p = got.split() if got else []
+                ok = (len(p) == 6 and p[1] == kind and p[4] == '0' and p[5] == expect[2]
+                      and abs(float(p[2]) - expect[0]) <= expect[3] and abs(float(p[3]) - expect[1]) <= expect[3])
+                check(ok, '%s → %s (기대: ADDON %s %.3f %.3f 0 %s)' % (tag, got, kind, expect[0], expect[1], expect[2]))
+                check(n1 == n0, '%s → EPANET 에 절점 안 늘림(%d → %d)' % (tag, n0, n1))
+            else:
+                check(got is None, '%s → ADDON 안 보냄: %s' % (tag, got))
+                check(n1 == n0 and not changed,
+                      '%s → 막힘: 새 절점 안 만듦(%d → %d) · CHANGED 없음' % (tag, n0, n1))
+                check(note.count(SHAPE_NOTE) == 1, '%s → 상태 표시줄 안내 한 번: %r' % (tag, note.strip()))
+
+        tol = 1.5 / ppw + 10 ** -wa[2]
+        tool(169)
+        probe(('절점 도구 · 관 가운데', (mx, my)), 'JUNC', (mid[0], mid[1], target, tol), 169)
+        probe(('절점 도구 · 도구 그대로 한 번 더', (mx, my)), 'JUNC', (mid[0], mid[1], target, tol), 169)
+        check(send(main_hwnd, recv, 'RELOAD ' + inp), 'RELOAD(캐드가 나눈 뒤 흉내)')
+        pump(3)
+        probe(('RELOAD 뒤에도 절점 도구', (mx, my)), 'JUNC', (mid[0], mid[1], target, tol), 169)
+        probe(('절점 도구 · 빈 자리', empty), 'JUNC', None, 169)
+        tool(192)
+        probe(('배수지 도구 · 절점 %s 위' % jid, pix(jw)), 'RES', (jw[0], jw[1], jid, 0.002), 192)
+        probe(('배수지 도구 · 빈 자리', empty), 'RES', None, 192)
+        check(send(main_hwnd, recv, 'RELOAD ' + inp), 'RELOAD(배수지 뒤)')
+        pump(3)
+        tool(215)
+        probe(('탱크 도구 · 절점 %s 위' % jid, pix(jw)), 'TANK', (jw[0], jw[1], jid, 0.002), 215)
+        probe(('탱크 도구 · 빈 자리', empty), 'TANK', None, 215)
+
+        # ── JACK 1205 (4) «모양의 주인 = 캐드»: 연동 중 모양 편집 막음 ──
+        # 막힌 편집마다: 관망 그대로(앞뒤 EXPORT 견줌) · CHANGED 없음 · 모달 창 없음 · 안내
+        check(send(main_hwnd, recv, 'RELOAD ' + inp), 'RELOAD(모양 막음 시험 앞)')
+        pump(3)
+        remap()
+        mx, my = int(round(pix(mid)[0])), int(round(pix(mid)[1]))
+        nx, ny = (int(round(v)) for v in pix(jw))
+        on = [(k, v) for k, v in coords.items() if k != jid
+              and 30 < pix(v)[0] < r - 30 and 30 < pix(v)[1] < b - 30]
+        check(bool(on), '화면 안 다른 절점 있음')
+        if not on:
+            return
+        oid, ow = on[0]
+        ox, oy = (int(round(v)) for v in pix(ow))
+        page = browser_page(app, main_hwnd)
+        check(page is not None, 'Browser Data 쪽 찾음')
+        base = net_state(main_hwnd, recv, out, 'shape_base')
+        check(bool(base.get('[PIPES]')) and bool(base.get('[COORDINATES]')), '기준 관망 EXPORT')
+        nblk = [0]
+        note_t = [time.time()]
+
+        def fresh_panel():
+            """상태 표시줄 X,Y 칸을 안내 없는 새 글로: 앞 안내(4초)가 지난 뒤 지도에 버튼 없는
+            MOUSEMOVE(FormMouseMove 가 X,Y 만 씀). WM_SETTEXT 로 비우면 안 됨 — LCL 은 판(TPanel)의
+            글을 스스로 기억해 같은 안내를 다시 쓰지 않으므로 창에는 빈 글이 남음."""
+            left = 4.3 - (time.time() - note_t[0])
+            if left > 0:
+                pump(left)
+            # 같은 자리로 거듭 온 MOUSEMOVE 는 LCL 이 버리므로 한 점 옆을 거쳐 감
+            ex0, ey0 = empty or (12, 12)
+            for dx in (1, 0):
+                win32gui.SendMessage(mw, win32con.WM_MOUSEMOVE, 0, win32api.MAKELONG(ex0 + dx, ey0))
+            pump(0.2)
+            return win32gui.GetWindowText(xy_panel)
+
+        def blocked(what, act, note=True, wait=1.0, allow=()):
+            """allow = 떠도 되는 창 제목(속성 창 시험의 그 속성 창).
+            기준 관망은 매번 새로 잼(앞 시험이 실패해 관망이 바뀌어도 줄줄이 실패하지 않게) ·
+            상태 표시줄 X,Y 칸은 안내 없는 새 글로 시작(앞 시험의 안내가 남아 거짓 통과하지 않게)."""
+            nblk[0] += 1
+            base = net_state(main_hwnd, recv, out, 'blk%da' % nblk[0])
+            pre = fresh_panel()
+            t0 = time.time()
+            before = set(app.windows())
+            act()
+            pump(wait)
+            note_t[0] = time.time()
+            txt = win32gui.GetWindowText(xy_panel)
+            extra = [h for h in app.windows() if h not in before and win32gui.GetWindowText(h) not in allow]
+            names = [win32gui.GetWindowText(h) for h in extra]
+            for h in extra:              # (옛 판) 확인 창 · 파일 창 — 시험이 멈추지 않게 닫음
+                win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+            if extra:
+                pump(1.5)
+            changed = any(s == 'CHANGED' for t, s in GOT if t >= t0)
+            st = net_state(main_hwnd, recv, out, 'blk%d' % nblk[0])
+            check(not extra, '%s → 창 안 뜸(모달 없음)%s' % (what, ' — 뜬 창 %s' % names if names else ''))
+            check(st == base, '%s → 관망 그대로%s' % (what, '' if st == base else ' — 바뀐 구역 %s' % state_diff(st, base)))
+            check(not changed, '%s → CHANGED 안 보냄' % what)
+            if note:
+                check(SHAPE_NOTE not in pre and txt.count(SHAPE_NOTE) == 1,
+                      '%s → 상태 표시줄 안내 한 번: %r(앞: %r)' % (what, txt.strip(), pre.strip()))
+            return txt
+
+        def key(hwnd, vk):
+            win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, vk, 0x00010001)
+            win32gui.PostMessage(hwnd, win32con.WM_KEYUP, vk, 0xC0010001)
+
+        # 지도에서 절점 끌어 옮기기(Select Object · 고른 절점을 누른 채 MOUSEMOVE — 진짜 커서는 안 움직임)
+        app.menu('Edit', 'Select Object')
+        pump(0.5)
+        t0 = time.time()
+        click(nx, ny)
+        check(wait_for(lambda s: s.startswith('SEL '), 3, t0) == 'SEL NODE ' + jid, '끌기 앞: 절점 %s 고름' % jid)
+        pump(1.2)                        # 바로 누르면 LCL 이 두 번 누름(속성 창 열기)으로 읽음
+
+        def drag_node():
+            # 먼저 절점 위에 올림(버튼 없는 MOUSEMOVE) — 원본의 떠 있는 힌트(GoFlyover · 타이머)가
+            # 마지막 마우스 자리에서 FindObject 를 다시 돌리므로, 예전 자리가 빈 곳이면 고른 것이
+            # 풀려(SelectedObject = -1) 누름이 끌기로 안 이어짐. 진짜 손도 올린 뒤 누름.
+            win32gui.PostMessage(mw, win32con.WM_MOUSEMOVE, 0, win32api.MAKELONG(nx, ny))
+            pump(0.6)
+            MK = win32con.MK_LBUTTON
+            win32gui.PostMessage(mw, win32con.WM_LBUTTONDOWN, MK, win32api.MAKELONG(nx, ny))
+            pump(0.4)
+            for k in (1, 2, 3):
+                win32gui.PostMessage(mw, win32con.WM_MOUSEMOVE, MK, win32api.MAKELONG(nx + 15 * k, ny + 10 * k))
+                pump(0.2)
+            win32gui.PostMessage(mw, win32con.WM_LBUTTONUP, 0, win32api.MAKELONG(nx + 45, ny + 30))
+        blocked('절점 %s 끌어 옮기기' % jid, drag_node)
+
+        # 꺾인 점: 관을 고른 뒤 Edit › Select Vertex(흐림) → Insert 키(원본이면 꺾인 점 더함)
+        t0 = time.time()
+        click(mx, my)
+        check(wait_for(lambda s: s.startswith('SEL '), 3, t0) == 'SEL LINK ' + target, '꺾인 점 앞: 관 %s 고름' % target)
+        check(menu_grayed(app, 'Edit', 'Select Vertex'), '관을 골라도 Edit › Select Vertex 흐림')
+
+        def vertex_add():
+            app.menu('Edit', 'Select Vertex')
+            pump(0.6)
+            key(mw, win32con.VK_INSERT)
+            key(mw, win32con.VK_INSERT)
+        blocked('꺾인 점 더하기(Select Vertex → Insert)', vertex_add, note=False)
+        app.menu('Edit', 'Select Object')
+        pump(0.5)
+
+        # 새 링크: 관 도구(흐림 — 눌러도 도구 안 바뀜) · 밸브 도구로 절점 → 절점
+        # 두 누름 사이 = 두 번 누름 시간보다 길게(LCL 은 자리가 달라도 두 번 누름으로 읽어
+        # Select 도구면 원본 FormDblClick 이 속성 창을 엶)
+        gap = win32gui.GetDoubleClickTime() / 1000.0 + 0.4
+
+        def draw(left):
+            def go():
+                tool(left)
+                click(nx, ny)
+                pump(gap)
+                click(ox, oy)
+            return go
+        blocked('관 도구(흐림)로 절점 %s → %s 새 관' % (jid, oid), draw(238), note=False)
+        blocked('밸브 도구로 절점 %s → %s 새 밸브(안내 두 번 찍혀도 한 줄)' % (jid, oid), draw(284))
+        esc(mw)
+        pump(0.5)
+
+        # 지우기: Browser [Delete] · 지도 Del 키 · 영역(Edit › Select All) 뒤 Del
+        def del_browser():
+            send(main_hwnd, recv, 'SELECT NODE ' + jid)
+            pump(0.8)
+            browser_button(page, 38, 30)
+        blocked('Browser [Delete] — 절점 %s' % jid, del_browser)
+
+        def del_key():
+            send(main_hwnd, recv, 'SELECT LINK ' + target)
+            pump(0.8)
+            key(mw, win32con.VK_DELETE)
+        blocked('지도 Del 키 — 관 %s' % target, del_key)
+
+        def del_region():
+            app.menu('Edit', 'Select All')
+            pump(0.8)
+            key(mw, win32con.VK_DELETE)
+        blocked('영역 고르기(Edit › Select All) 뒤 Del — 영역 지우기', del_region)
+        esc(mw)
+        pump(0.5)
+
+        # 절점 없는 영역(빈 곳의 작은 세모)은 원본대로: 영역 지우기 확인 창이 뜸 · 지울 것 없음 ·
+        # 안내 없음(Edit › Select Region → 누름 세 번 → Enter = EndFencing → Del)
+        ex_, ey_ = empty or (40, 40)
+        tri = [(ex_ - 14, ey_ - 12), (ex_ + 14, ey_ - 12), (ex_, ey_ + 14)]
+        npx_now = [pix(v) for v in coords.values()]
+        check(all(min(((x - q[0]) ** 2 + (y - q[1]) ** 2) ** 0.5 for q in npx_now) > 25 for x, y in tri),
+              '빈 영역 세모 안팎에 절점 없음(%d,%d)' % (ex_, ey_))
+        base_e = net_state(main_hwnd, recv, out, 'region_empty_a')
+        pre = fresh_panel()
+        app.menu('Edit', 'Select Region')
+        pump(0.5)
+        for x, y in tri:
+            click(x, y)
+            pump(gap)
+        key(mw, win32con.VK_RETURN)
+        pump(0.5)
+        t0 = time.time()
+        before = set(app.windows())
+        key(mw, win32con.VK_DELETE)
+        pump(1.2)
+        txt = win32gui.GetWindowText(xy_panel)
+        note_t[0] = time.time()
+        new = [h for h in app.windows() if h not in before]
+        names = [win32gui.GetWindowText(h) for h in new]
+        for h in new:                    # 확인 창 — 닫음(아니오와 같음 · 지울 절점도 없음)
+            win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+        pump(1.5)
+        st = net_state(main_hwnd, recv, out, 'region_empty_b')
+        check(bool(new) and SHAPE_NOTE not in pre + txt and st == base_e,
+              '절점 없는 영역 → 원본대로 영역 지우기 확인 창(%s) · 안내 없음 · 관망 그대로%s'
+              % (names, '' if st == base_e else ' — 바뀐 구역 %s' % state_diff(st, base_e)))
+        esc(mw)
+        pump(0.5)
+
+        # Browser [Add](목록이 절점일 때 — 원본이면 좌표 없는 새 절점)
+        def add_browser():
+            send(main_hwnd, recv, 'SELECT NODE ' + jid)
+            pump(0.8)
+            browser_button(page, 11, 27)
+        blocked('Browser [Add] — 새 절점', add_browser)
+
+        # 속성 창: 절점 X 좌표 · 관 Start Node 는 읽기만(글 칸이 안 뜸)
+        shown = []
+        blocked('속성 창 X 좌표 고치기 — 절점 %s' % jid,
+                lambda: shown.append(edit_prop(app, main_hwnd, recv, 'NODE', jid, 1, '%.4f' % (jw[0] + 37.5))),
+                note=False, wait=0.5, allow=('Junction ' + jid,))
+        check(shown and shown[0] is False, '속성 창 X 좌표 줄 = 읽기만(글 칸 안 뜸): %s' % shown)
+        shown = []
+        blocked('속성 창 ID 바꾸기 — 절점 %s → %sX' % (jid, jid),
+                lambda: shown.append(edit_prop(app, main_hwnd, recv, 'NODE', jid, 0, jid + 'X')),
+                note=False, wait=0.5, allow=('Junction ' + jid,))
+        check(shown and shown[0] is False, '속성 창 절점 ID 줄 = 읽기만(글 칸 안 뜸): %s' % shown)
+        shown = []
+        blocked('속성 창 Start Node 바꾸기 — 관 %s → %s' % (target, oid),
+                lambda: shown.append(edit_prop(app, main_hwnd, recv, 'LINK', target, 1, oid)),
+                note=False, wait=0.5, allow=('Junction ' + jid, 'Pipe ' + target))
+        check(shown and shown[0] is False, '속성 창 Start Node 줄 = 읽기만(글 칸 안 뜸): %s' % shown)
+        shown = []
+        blocked('속성 창 ID 바꾸기 — 관 %s → %sX' % (target, target),
+                lambda: shown.append(edit_prop(app, main_hwnd, recv, 'LINK', target, 0, target + 'X')),
+                note=False, wait=0.5, allow=('Junction ' + jid, 'Pipe ' + target))
+        check(shown and shown[0] is False, '속성 창 관 ID 줄 = 읽기만(글 칸 안 뜸): %s' % shown)
+
+        # File › Import › Map(좌표 · 꺾인 점을 통째로 바꿈) — 흐림 · 눌러도 파일 창 안 뜸
+        check(menu_grayed(app, 'File', 'Import', 'Map...'), 'File › Import › Map 흐림')
+        blocked('File › Import › Map', lambda: app.menu('File', 'Import', 'Map...'), note=False)
+
+        # File › Import › Scenario: [COORDINATES] · [VERTICES] 는 건너뜀(뒷문) · 값([DIAMETERS])은
+        # 들어가고 CHANGED · 상태 표시줄 안내 한 번 — 파일 창은 창 메시지로(이름 칸 WM_SETTEXT · 열기)
+        scn = os.path.normpath(os.path.abspath(os.path.join(out, 'shape.scn')))
+        with open(scn, 'w', encoding='cp949', newline='') as f:
+            f.write('[COORDINATES]\n%s  %.4f  %.4f\n[VERTICES]\n%s  %.4f  %.4f\n[DIAMETERS]\n%s  55\n[END]\n'
+                    % (jid, jw[0] + 37.5, jw[1] + 21.25, target, mid[0] + 11.5, mid[1] + 7.25, target))
+        base_s = net_state(main_hwnd, recv, out, 'scn_a')
+        pre = fresh_panel()
+        before = set(app.windows())
+        t0 = time.time()
+        app.menu('File', 'Import', 'Scenario...')
+        dlg = None
+        end = time.time() + 5
+        while dlg is None and time.time() < end:
+            pump(0.3)
+            dlg = next((h for h in app.windows() if h not in before
+                        and win32gui.GetClassName(h) == '#32770'), None)
+        check(dlg is not None, 'File › Import › Scenario 파일 창 뜸')
+        if dlg:
+            kids = app.children(dlg)
+            fe = next((c for c in kids if win32gui.GetClassName(c) == 'Edit'
+                       and win32gui.GetClassName(win32gui.GetParent(c)) == 'ComboBox'
+                       and win32gui.GetClassName(win32gui.GetParent(win32gui.GetParent(c))) == 'ComboBoxEx32'), None)
+            ok = next((c for c in kids if win32gui.GetClassName(c) == 'Button' and win32gui.GetDlgCtrlID(c) == 1), None)
+            if fe and ok:
+                win32gui.SendMessage(fe, win32con.WM_SETTEXT, 0, scn)
+                pump(0.3)
+                win32gui.PostMessage(ok, win32con.BM_CLICK, 0, 0)
+            end = time.time() + 5
+            while time.time() < end and win32gui.IsWindow(dlg) and win32gui.IsWindowVisible(dlg):
+                pump(0.3)
+            gone = not (win32gui.IsWindow(dlg) and win32gui.IsWindowVisible(dlg))
+            pump(0.5)
+            txt = win32gui.GetWindowText(xy_panel)
+            note_t[0] = time.time()
+            new = [h for h in app.windows() if h not in before]
+            names = [win32gui.GetWindowText(h) for h in new]
+            for h in new:
+                win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+            if new:
+                pump(1.5)
+            got = wait_for(lambda s: s == 'CHANGED', 3, t0)
+            st = net_state(main_hwnd, recv, out, 'scn_b')
+            row = next((x.split() for x in st.get('[PIPES]', []) if x.split()[0] == target), [])
+            check(fe is not None and ok is not None and gone and not new,
+                  'Import Scenario 파일 열림 · 파일 창 닫힘 · 다른 창 없음 %s' % (names or ''))
+            check(st.get('[COORDINATES]') == base_s.get('[COORDINATES]')
+                  and st.get('[VERTICES]') == base_s.get('[VERTICES]'),
+                  'Import Scenario → 좌표 · 꺾인 점 그대로(절점 %s · 관 %s)' % (jid, target))
+            check(len(row) > 4 and float(row[4]) == 55 and state_diff(st, base_s) == ['[PIPES]']
+                  and got is not None,
+                  'Import Scenario → 값(관 %s 관경 55)은 들어감 · CHANGED: %s %s' % (target, row, got))
+            check('시나리오의' not in pre and txt.count('시나리오의 좌표 · 꺾인 점은 안 읽음') == 1,
+                  'Import Scenario → 상태 표시줄 안내 한 번: %r(앞: %r)' % (txt.strip(), pre.strip()))
+
+        # 막지 않는 것: 값(관경)은 여전히 고쳐지고 CHANGED
+        t0 = time.time()
+        shown = edit_prop(app, main_hwnd, recv, 'LINK', target, 6, '77')
+        got = wait_for(lambda s: s == 'CHANGED', 3, t0)
+        st = net_state(main_hwnd, recv, out, 'shape_value')
+        row = next((x.split() for x in st.get('[PIPES]', []) if x.split()[0] == target), [])
+        check(shown and got is not None and len(row) > 4 and float(row[4]) == 77
+              and state_diff(st, base) == ['[PIPES]'],
+              '막지 않음: 속성 창 관경(관 %s → 77) 고침 → CHANGED · 관경만 바뀜: %s' % (target, row))
+        for h in app.windows():                     # 속성 창 닫기
+            if h != main_hwnd and win32gui.GetWindowText(h) in ('Pipe ' + target, 'Junction ' + jid):
+                win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
+        send(main_hwnd, recv, 'RELOAD ' + inp)
+        pump(3)
     finally:
         win32gui.SetWindowPos(main_hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0,
                               win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
@@ -590,17 +1308,44 @@ def main():
         # (Arrange above still places them).
         HTBORDER = 18
         bw = next((c for c in app.children(main_hwnd) if win32gui.GetWindowText(c) == 'Browser'), None)
+
+        def hits(w):
+            l, t, r, b = win32gui.GetWindowRect(w)
+            pts = {'제목줄': ((l + r) // 2 - 20, t + 10), '왼쪽 테두리': (l + 1, (t + b) // 2),
+                   '오른쪽 아래 모서리': (r - 2, b - 2)}
+            return {k: win32gui.SendMessage(w, win32con.WM_NCHITTEST, 0,
+                                            win32api.MAKELONG(x & 0xFFFF, y & 0xFFFF))
+                    for k, (x, y) in pts.items()}
+
         for name, w in (('Network Map', mw), ('Browser', bw)):
             if not w:
                 check(False, '%s 창 찾기' % name)
                 continue
-            l, t, r, b = win32gui.GetWindowRect(w)
-            pts = {'제목줄': ((l + r) // 2 - 20, t + 10), '왼쪽 테두리': (l + 1, (t + b) // 2),
-                   '오른쪽 아래 모서리': (r - 2, b - 2)}
-            got = {k: win32gui.SendMessage(w, win32con.WM_NCHITTEST, 0,
-                                           win32api.MAKELONG(x & 0xFFFF, y & 0xFFFF))
-                   for k, (x, y) in pts.items()}
+            got = hits(w)
             check(all(v == HTBORDER for v in got.values()), '%s 고정 — 잡아 끌 곳 없음 %s' % (name, got))
+
+        # JACK 1205 «창 분리»: PIN 0 → 고정 풂(제목줄 = HTCAPTION · 테두리 = 크기 바꾸기 자리,
+        # 원본 그대로) · RELOAD 뒤에도 풂 유지 · PIN 1 → 다시 고정(모두 HTBORDER)
+        caps = [s for t, s in GOT if s.startswith('CAPS ')]
+        check(bool(caps) and 'PIN' in caps[0].split()[1:], 'CAPS 에 PIN: %s' % (caps[:1],))
+        HTCAPTION, HTLEFT, HTBOTTOMRIGHT = 2, 10, 17
+        free = {'제목줄': HTCAPTION, '왼쪽 테두리': HTLEFT, '오른쪽 아래 모서리': HTBOTTOMRIGHT}
+        check(send(main_hwnd, recv, 'PIN 0'), 'PIN 0 바로 답')
+        pump(0.8)
+        for name, w in (('Network Map', mw), ('Browser', bw)):
+            if w:
+                got = hits(w)
+                check(got == free, 'PIN 0 → %s 고정 풂(원본처럼 끌고 크기 바꿈) %s' % (name, got))
+        check(send(main_hwnd, recv, 'RELOAD ' + inp), 'RELOAD(PIN 0 상태)')
+        pump(3)
+        got = hits(mw)
+        check(got == free, 'RELOAD 뒤에도 PIN 0 유지(마지막 상태) — Network Map %s' % got)
+        check(send(main_hwnd, recv, 'PIN 1'), 'PIN 1 바로 답')
+        pump(0.8)
+        for name, w in (('Network Map', mw), ('Browser', bw)):
+            if w:
+                got = hits(w)
+                check(all(v == HTBORDER for v in got.values()), 'PIN 1 → %s 다시 고정 %s' % (name, got))
 
         # CAD-like wheel zoom and wheel-button pan while docked (JACK 1205):
         # in then out (or there and back) gives the same map as before.
@@ -642,42 +1387,16 @@ def main():
         check(ImageChops.difference(p0, p1).getbbox() is not None, '휠 버튼 끌기 → 지도 이동')
         check(same(p0, p2), '되돌려 끌면 처음 그대로')
 
-        # CHANGED: delete the current object with the Browser's Delete button
-        # (a speed button on the 'Data' page at 38,184 30x27) and answer Yes
-        def delete_current():
-            # the page holding the item list (the grid 132 px high)
-            grid = min([c for c in app.children(br)
-                        if 100 < win32gui.GetWindowRect(c)[3] - win32gui.GetWindowRect(c)[1] < 180
-                        and win32gui.GetClassName(c) == 'Window'],
-                       key=lambda c: (win32gui.GetWindowRect(c)[2] - win32gui.GetWindowRect(c)[0])
-                       * (win32gui.GetWindowRect(c)[3] - win32gui.GetWindowRect(c)[1]))
-            page = win32gui.GetParent(grid)
-            before = set(app.windows())
-            lp = win32api.MAKELONG(38 + 15, 184 + 13)
-            win32gui.PostMessage(page, win32con.WM_LBUTTONDOWN, 1, lp)
-            win32gui.PostMessage(page, win32con.WM_LBUTTONUP, 0, lp)
-            end = time.time() + 5
-            while time.time() < end:
-                pump(0.2)
-                new = [h for h in app.windows() if h not in before]
-                for h in new:
-                    if win32gui.GetWindowText(h) == 'Confirmation':
-                        # LCL dialog buttons (TBitBtn) have no window text:
-                        # Yes is the left one of [Yes] [No]
-                        btns = sorted([c for c in app.children(h)
-                                       if win32gui.GetClassName(c) == 'Button'],
-                                      key=lambda c: win32gui.GetWindowRect(c)[0])
-                        win32gui.PostMessage(btns[0], win32con.BM_CLICK, 0, 0)
-                        pump(1)
-                        return True
-            return False
-
-        br = [c for c in app.children(main_hwnd) if win32gui.GetWindowText(c) == 'Browser'][0]
+        # CHANGED: 값 고침 — 속성 창에서 관 <link_id> 의 관경(줄 6)을 고침(창 메시지만).
+        # (JACK 1205 «모양의 주인 = 캐드»: 연동 중 지우기는 막혀서 예전의 «Browser Delete +
+        #  확인 Yes» 대신 값 고침으로 잼 — 값 고침은 막지 않음)
+        base = net_state(main_hwnd, recv, out, 'value_base')
         t0 = time.time()
-        check(delete_current(), '지우기(확인 창 Yes)')
+        check(edit_prop(app, main_hwnd, recv, 'LINK', link_id, 6, '21') is True,
+              '속성 창 관 %s 관경 고치기(글 칸 뜸)' % link_id)
         check(wait_for(lambda s: s == 'CHANGED', 3, t0) is not None, '처음 고치면 CHANGED')
         t1 = time.time()
-        check(delete_current(), '한 번 더 지우기')
+        check(edit_prop(app, main_hwnd, recv, 'LINK', link_id, 6, '22') is True, '한 번 더 고치기')
         pump(1.5)
         check(not any(s == 'CHANGED' for t, s in GOT if t >= t1),
               '이미 고친 상태에서 또 고치면 CHANGED 안 보냄')
@@ -690,9 +1409,16 @@ def main():
         pump(3)
         check(set(app.windows()) <= before, 'RELOAD(고친 뒤) 저장 물음 없음')
         t1 = time.time()
-        check(delete_current(), 'RELOAD 뒤 다시 지우기')
+        check(edit_prop(app, main_hwnd, recv, 'LINK', link_id, 6, '23') is True, 'RELOAD 뒤 다시 고치기')
         check(wait_for(lambda s: s == 'CHANGED', 3, t1) is not None,
               'RELOAD 뒤 다시 고치면 CHANGED 다시 보냄')
+        st = net_state(main_hwnd, recv, out, 'value_after')
+        row = next((x.split() for x in st.get('[PIPES]', []) if x.split()[0] == link_id), [])
+        check(len(row) > 4 and float(row[4]) == 23 and state_diff(st, base) == ['[PIPES]'],
+              '고친 값이 관망에 들어감(관 %s 관경 23 · 다른 구역 그대로): %s' % (link_id, row))
+        for h in app.windows():                     # 속성 창 닫기(뒤 시험의 키가 그리로 안 가게)
+            if h != main_hwnd and win32gui.GetWindowText(h) == 'Pipe ' + link_id:
+                win32gui.PostMessage(h, win32con.WM_CLOSE, 0, 0)
         send(main_hwnd, recv, 'RELOAD ' + inp)
         pump(3)
 
@@ -715,9 +1441,15 @@ def main():
         txt = open(ex_path, 'rb').read().decode('cp949', 'replace') if os.path.exists(ex_path) else ''
         check('[COORDINATES]' in txt and '[PIPES]' in txt and '[JUNCTIONS]' in txt, 'EXPORT 파일 = 지도까지 든 INP')
 
-        # JACK 1205 (2): 휠 좌표(도킹 자리) · Esc · 관 위 펌프/밸브 → ADDON
+        # JACK 1205 (2): 휠 좌표(도킹 자리) · Esc · 관 위 펌프/밸브 → ADDON · 모양 막음
         if os.path.exists(ex_path):
             dh_1205(app, main_hwnd, recv, mw, inp, out, ex_path, link_id)
+
+        # JACK 1205: 뒤로 갈 때 맨 위 유지(도킹이고 캐드로 가면 유지 · 다른 프로그램 · 창 분리면 풂)
+        top_keep(app, main_hwnd, recv, link_id)
+
+        # 0.70 검토: 속성 창 크기를 바꾼 뒤 값 칸 너비가 바로 따라감
+        prop_resize(app, main_hwnd, recv, link_id)
 
         # close: BYE, no save question
         t0 = time.time()

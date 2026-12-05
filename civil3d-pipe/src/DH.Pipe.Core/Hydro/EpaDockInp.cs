@@ -36,7 +36,10 @@ public static class EpaDockInp
         public IEnumerable<string> NodeIds => Junctions.Keys.Concat(Reservoirs.Keys).Concat(Tanks);
         /// <summary>선 이름 모두(관 · 펌프 · 밸브).</summary>
         public IEnumerable<string> LinkIds => Pipes.Keys.Concat(Pumps).Concat(Valves);
-        /// <summary>★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» — 모양까지] 절점 자리([COORDINATES]) — 지도가 든 INP(Export › Network)에만 있다.</summary>
+        /// <summary>
+        /// 절점 자리([COORDINATES]) — 지도가 든 INP(Export › Network)에만 있다. ★[JACK 1205 결정 «모양의 주인은 캐드»] EPANET 에서 옮긴 절점을 세는 데만 쓴다
+        /// (캐드에 안 넣고 되돌림 — EpaDockLink.ShapeDiff).
+        /// </summary>
         public Dictionary<string, P2> Coords { get; } = new();
         /// <summary>관의 가운데 꺾인 점([VERTICES]) — 시작 절점 쪽부터.</summary>
         public Dictionary<string, List<P2>> Verts { get; } = new();
@@ -201,8 +204,12 @@ public static class EpaDockInp
         foreach (string id in sent.Pipes.Keys) if (!back.Pipes.ContainsKey(id)) c.Removed.Add("Pipe " + id);
         foreach (string id in sent.Junctions.Keys) if (!back.Junctions.ContainsKey(id)) c.Removed.Add("Junction " + id);
         foreach (string id in sent.Reservoirs.Keys) if (!back.Reservoirs.ContainsKey(id)) c.Removed.Add("Reservoir " + id);
+        // ★[JACK 1205 «모양의 주인은 캐드»] 지운 탱크 · 펌프 · 밸브도 센다(모양 차이 — 받지 않고 되돌림)
+        foreach (string id in sent.Tanks) if (!back.Tanks.Contains(id)) c.Removed.Add("Tank " + id);
+        foreach (string id in sent.Pumps) if (!back.Pumps.Contains(id)) c.Removed.Add("Pump " + id);
+        foreach (string id in sent.Valves) if (!back.Valves.Contains(id)) c.Removed.Add("Valve " + id);
         // ★[JACK 1205 «EPANET 에서 펌프와 밸브는 관로상에 찍었을 때 …»] 캐드가 넣은 밸브 · 펌프에 EPANET 속성 창에서 넣은 값(Type · Setting · Status · Curve · Power · Speed …) —
-        //   칸마다 견줘 바뀐 칸만(숫자는 자릿수 차이를 넘어서 · 글은 대소문자 무관). 더하거나 지운 밸브 · 펌프는 위 Added 와 PullShape 의 알림(모양은 캐드에서)
+        //   칸마다 견줘 바뀐 칸만(숫자는 자릿수 차이를 넘어서 · 글은 대소문자 무관). 더하거나 지운 밸브 · 펌프는 위 Added · Removed(모양 차이 — 캐드에서 · EpaDockLink.Pull 이 되돌림)
         bool SameText(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase)
             || double.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out double x) && double.TryParse(b, NumberStyles.Float, CultureInfo.InvariantCulture, out double y) && Same(x, y);
         foreach (var (id, b) in back.Specials)

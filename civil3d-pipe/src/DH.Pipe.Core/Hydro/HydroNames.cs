@@ -101,16 +101,22 @@ public sealed class HydroNames
         var nodeUsed = new HashSet<string>();
         if (reservedNodes != null) foreach (string r in reservedNodes) nodeUsed.Add(r);
         var nmap = new Dictionary<string, string>();
-        // 이미 이름이 있는 것부터 자리를 잡는다(새 번호가 그것과 겹치지 않게)
-        foreach (var n in net.Nodes) if (Map.TryGetValue(n.Id, out var v) && v.Length > 0) nodeUsed.Add(v);
+        // 이미 이름이 있는 것부터 자리를 잡는다(새 번호가 그것과 겹치지 않게) —
+        // ★[검토 1205 보통 3] 이름 책의 모든 짝(지금 관망에 없는 묵은 것까지)의 ID 를 먼저 잡는다: 잠시 없어진 관(되돌리기 · 자르기)의 ID 를 새 관이 가져갔다가
+        //   그 관이 다시 생기면 보이는 ID 가 둘이 되었다(전: 지금 관망에 있는 것만 잡음)
+        var linkUsed = new HashSet<string>();
+        foreach (var (k, v) in Map) if (v.Length > 0) (k.StartsWith("N", StringComparison.Ordinal) ? nodeUsed : linkUsed).Add(v);
+        // 이 고침 전에 이미 두 짝이 같은 ID 를 받아 둔 자료 — 지금 관망에서 뒤의 것은 새 번호(관 이름 겹침으로 막히지 않게)
+        var claimed = new HashSet<string>();
+        foreach (var n in net.Nodes) if (Map.TryGetValue(n.Id, out var v) && v.Length > 0 && !claimed.Add(v)) Forget(n.Id);
+        claimed.Clear();
+        foreach (var p in net.Pipes) if (Map.TryGetValue(p.Id, out var v) && v.Length > 0 && !claimed.Add(v)) Forget(p.Id);
         foreach (var n in net.Nodes)
         {
             int kind = n.Kind == HydroNodeKind.Reservoir ? (n.Tank ? 2 : 1) : 0;
             string id = Ensure(n.Id, kind, nodeUsed);
             nmap[n.Id] = id; n.Id = id;
         }
-        var linkUsed = new HashSet<string>();
-        foreach (var p in net.Pipes) if (Map.TryGetValue(p.Id, out var v) && v.Length > 0) linkUsed.Add(v);
         foreach (var p in net.Pipes)
         {
             p.Id = Ensure(p.Id, p.Kind == "Pump" ? 4 : p.Kind == "Valve" ? 5 : 3, linkUsed);

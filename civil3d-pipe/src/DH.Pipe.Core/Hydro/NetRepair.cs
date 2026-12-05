@@ -245,6 +245,56 @@ public sealed class RepairOptions
 }
 
 /// <summary>
+/// ★[검토 1205 보통 2 · 낮음 L2] 나뉜 토막의 번호(«바탕_차례») 책 — 관망을 만들 때 나누기(NetRepair.Join ②)와 연동의 캐드 선 자르기(CutTees)가 같은 규칙을 쓴다(전: 두 곳에 복사).
+///  · 바탕 = 나눌 관의 번호 · 앞서 나뉘어 생긴 토막(번호 «바탕_s» · 부모 = 바탕)이면 그 바탕이고 차례는 s 다음부터 — 한 선에서 나온 토막들이 한 차례를 나눠 쓴다
+///  · 차례 = 시점에서 가까운 자리부터, 아직 안 쓰인 가장 작은 수(이미 있는 번호는 건너뜀 — 이름이 둘이 되지 않게)
+/// 그래서 캐드 선을 몇 자리만 잘라 둔 관(선 끝 곁 · 잠김 · 앞서 못 자른 자리 · 노선 끝)도, 남은 자리를 관망이 나눌 때 하나도 안 자른 관망과 같은 이름이 된다.
+/// </summary>
+public sealed class TailBook
+{
+    private readonly HashSet<string> _taken = new(StringComparer.Ordinal);
+
+    /// <summary>쓰고 있는 번호로 적는다.</summary>
+    public void Take(string uid) { if (uid.Length > 0) _taken.Add(uid); }
+
+    /// <summary>관 q 를 n 자리에서 나눌 때 뒤 토막의 번호(시점에서 가까운 자리 차례 — [i] = i 번째 자리에서 시작하는 뒤 토막) · 책에 적는다. 번호 없는 관이면 null.</summary>
+    public string[]? Names(RawPipe q, int n)
+    {
+        if (q.Uid.Length == 0 || n <= 0) return null;
+        string b = BaseOf(q, out int c);
+        var res = new string[n];
+        for (int i = 0; i < n; i++) res[i] = Next(b, ref c);
+        return res;
+    }
+
+    /// <summary>바탕 b 에서 c 보다 큰, 안 쓰인 가장 작은 차례의 번호(«b_차례») · 책에 적고 c = 그 차례.</summary>
+    public string Next(string b, ref int c)
+    {
+        while (true)
+        {
+            string u = b + "_" + (++c).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (_taken.Add(u)) return u;
+        }
+    }
+
+    /// <summary>
+    /// 관 q 의 바탕 번호 · 차례(s) — 번호가 «부모_s»(s 숫자)이면 바탕 = 부모 · 차례 s, 아니면 바탕 = 제 번호 · 차례 0.
+    /// ★[검토 1205 N3] 이름을 정해 나눈 뒤 토막의 부모는 이 바탕(NetRepair.Split) — 숫자 번호의 토막(관 위 넣기 «57» · 부모 «5»)을 몇 자리만 잘라도 남은 자리의 번호가 같게.
+    /// </summary>
+    public static string BaseOf(RawPipe q, out int s)
+    {
+        s = 0;
+        if (q.Parent.Length > 0 && q.Uid.Length > q.Parent.Length + 1 && q.Uid.StartsWith(q.Parent + "_", StringComparison.Ordinal)
+            && int.TryParse(q.Uid.AsSpan(q.Parent.Length + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int k))
+        { s = k; return q.Parent; }
+        return q.Uid;
+    }
+
+    /// <inheritdoc cref="BaseOf(RawPipe, out int)"/>
+    public static string BaseOf(RawPipe q) => BaseOf(q, out _);
+}
+
+/// <summary>
 /// ★[JACK 1202 «관망해석은 관의 보정이 중요 — 기존 관망도에서 가져온 관은 여러 오류가 있어 자동으로 해결해야»]
 /// 불러온 관망의 검증 · 자동 보정. 검사만(Check) 하거나, 고른 종류를 고친다(Fix). 고치는 차례:
 ///   겹친 도형 지우기 → 길이 0 지우기 → 벌어진 끝 붙이기 → 연결 자리에서 관 나누기 → (고르면) 엇갈린 곳 잇기 → 독립 관로 지우기.
@@ -563,7 +613,9 @@ public static class NetRepair
         var tailPipe = new RawPipe
         {
             Pts = tail, DiaMm = p.DiaMm, Rough = p.Rough, Existing = p.Existing, Source = p.Source, Label = p.Label, FromMulti = p.FromMulti, Layer = p.Layer,
-            Uid = p.Uid.Length > 0 ? (tailUid ?? net.NewUid()) : "", Parent = p.Parent.Length > 0 ? p.Parent : p.Uid,
+            // ★[검토 1205 N3] 이름을 정해 나누면(Join · 연동의 캐드 선 자르기) 부모 = 번호 책의 바탕(TailBook.BaseOf) — 전: 숫자 번호의 토막(«57» · 부모 «5»)을 자르면
+            //   뒤 토막 «57_1» 의 부모가 «5» 라 바탕이 «57_1» 로 잡혀 남은 자리가 «57_1_1»(안 자른 관망은 «57_2»)
+            Uid = p.Uid.Length > 0 ? (tailUid ?? net.NewUid()) : "", Parent = tailUid != null ? TailBook.BaseOf(p) : p.Parent.Length > 0 ? p.Parent : p.Uid,
             ZFrom = zm, ZTo = p.ZTo, Len = p.Len is double l0 ? l0 * (1 - t) : null,
         };
         p.Pts = head;
@@ -586,8 +638,11 @@ public static class NetRepair
         return (best, bq, bd);
     }
 
-    /// <summary>관을 그 점에서 둘로 나눈다(끝 곁이면 안 나눔). 앞 토막이 원래 번호 · 뒤 토막이 새 번호.</summary>
-    public static bool SplitAt(RawNet net, int index, P2 at, double tol) => Split(net, index, at, tol);
+    /// <summary>
+    /// 관을 그 점에서 둘로 나눈다(끝 곁이면 안 나눔). 앞 토막이 원래 번호 · 뒤 토막이 새 번호(tailUid — 없으면 다음 번호).
+    /// ★[검토 1205 낮음 L3] 뒤 토막의 번호를 정해 두고 부르면(연동의 캐드 선 자르기) 그 번호로 — 전: 새 번호를 하나 헛되이 쓰고 덮어 썼다.
+    /// </summary>
+    public static bool SplitAt(RawNet net, int index, P2 at, double tol, string? tailUid = null) => Split(net, index, at, tol, tailUid);
 
     // ───────────────────────────────────────── 자동 보정
     /// <summary>고른 종류를 고친다. 돌려줌 = 종류마다 고친 수.</summary>
@@ -705,10 +760,35 @@ public static class NetRepair
     /// 자동 보정(Fix)은 기존 관을 영구히 고치지만, 노선은 언제든 옮겨질 수 있으므로 노선과의 잇기는 켤 때마다 새로 센다.
     ///   ① 노선의 끝이 다른 관(기존 관 · 다른 노선) 곁(보정범위 안)이면 그 관 위의 점(끝점 곁이면 그 끝점)으로 붙인다 — 기존 관의 끝은 옮기지 않는다.
     ///   ② 노선의 끝 · 기존 관의 끝이 다른 관의 가운데에 닿으면 그 자리에서 그 관을 나눈다(분기 · T 자). 노선끼리도 같다.
-    /// 나뉘어 생긴 토막의 번호 = «원래 번호 + _ + 차례»(자리 차례라 같은 모양이면 늘 같은 번호).
+    /// 나뉘어 생긴 토막의 번호 = «바탕 번호 + _ + 차례»(<see cref="TailBook"/> — 자리 차례라 같은 모양이면 늘 같은 번호 · 이미 있는 번호는 건너뜀).
     /// </summary>
     public static RawNet Join(RawNet stored, IEnumerable<RawPipe> routes, RepairOptions o)
     {
+        var (net, cuts, _) = Plan(stored, routes, o);
+        // 끝에서부터 잘라 나가면 앞 토막(원래 번호)의 비율이 그대로다
+        foreach (var (j, spots) in cuts)
+            foreach (var (at, name) in spots) Split(net, j, at, o.Tol, name);
+        return net;
+    }
+
+    /// <summary>
+    /// ★[검토 1205 보통 2] Join ② 가 저장 관마다 나눌 자리와 그 뒤 토막의 번호 — Join 과 같은 코드(<see cref="Plan"/>) · 키 = stored.Pipes 의 차례 · 값 = 시점에서 먼 차례.
+    /// 연동의 캐드 선 자르기(CutTees)가 몇 자리만 자를 때(선 끝 곁 · 잠긴 레이어 · 앞서 못 자른 자리 · 노선 끝은 안 자름) 자르는 자리의 번호를 여기서 가져온다
+    /// → 자른 뒤 관망의 이름 = 안 자른 관망의 이름(전: 자르는 자리만의 차례로 매겨 이름이 바뀌거나 서로 바뀌었다).
+    /// Book = Join 이 쓰는 번호 모두(저장 관 · 노선 · 나뉠 토막) — 여기 없는 자리를 자를 때 겹치지 않는 번호를 받는다.
+    /// </summary>
+    public static (Dictionary<int, List<(P2 At, string? Name)>> Cuts, TailBook Book) JoinPlan(RawNet stored, IEnumerable<RawPipe> routes, RepairOptions o)
+    {
+        var (_, cuts, book) = Plan(stored, routes, o);
+        foreach (int j in cuts.Keys.Where(j => j >= stored.Pipes.Count).ToList()) cuts.Remove(j);      // 고리의 뒤 토막 · 노선은 저장 관이 아님
+        return (cuts, book);
+    }
+
+    /// <summary>Join 의 ⓪ ① ② 셈 — 사본 관망(고리 나눔 · 노선 끝 붙임) · 관마다 나눌 자리(시점에서 먼 차례)와 뒤 토막 번호 · 번호 책. 원본은 안 건드림.</summary>
+    private static (RawNet Net, Dictionary<int, List<(P2 At, string? Name)>> Cuts, TailBook Book) Plan(RawNet stored, IEnumerable<RawPipe> routes, RepairOptions o)
+    {
+        var res = new Dictionary<int, List<(P2 At, string? Name)>>();
+        var book = new TailBook();
         var net = new RawNet { NextUid = stored.NextUid };
         foreach (var q in stored.Pipes) net.Pipes.Add(Copy(q));
         // ⓪ 닫힌 고리 관(시점 = 종점 — 닫힌 폴리선)은 시점에서 가장 먼 꼭짓점에서 둘로 — 양 끝이 한 절점인 관은 해석에서 말없이 빠졌다(★검토 1205 신8)
@@ -718,7 +798,7 @@ public static class NetRepair
         foreach (var q in routes) net.Pipes.Add(Copy(q));
         SplitRings(net, first, o);
         net.Meters.AddRange(stored.Meters); net.Roads.AddRange(stored.Roads); net.Sources.AddRange(stored.Sources);
-        if (net.Pipes.Count == first && !o.SplitStored) return net;
+        if (net.Pipes.Count == first && !o.SplitStored) return (net, res, book);
         var grid = new Grid(net.Pipes, CellSize(net));
         // ① 노선의 끝 붙이기
         for (int i = first; i < net.Pipes.Count; i++)
@@ -759,19 +839,61 @@ public static class NetRepair
                     (cuts.TryGetValue(j, out var l) ? l : cuts[j] = new()).Add(pr.T);
                 }
         }
-        foreach (var (j, ts) in cuts)
-        {
-            // 끝에서부터 잘라 나가면 앞 토막(원래 번호)의 비율이 그대로다
-            var order = ts.Select(t => Math.Round(t, 9)).Distinct().OrderByDescending(t => t).Select(t => PointAt(net.Pipes[j], t)).ToList();   // 자르기 전에 자리를 먼저 정한다
-            string uid = net.Pipes[j].Uid;
-            int k = order.Count;
-            foreach (P2 at in order)
+        // ★[검토 1205 높음 «같은 관 이름(EPANET 링크 ID)이 둘» · 보통 2] 뒤 토막의 번호 = 번호 책(TailBook — 이미 있는 번호는 건너뜀 · 연동의 캐드 선 자르기도 같은 책)
+        // ★[검토 1205 N4] 한 선의 여러 토막(같은 바탕)이 함께 자리를 받으면 바탕마다 토막을 선을 따라 차례로 걸으며 자리마다 «지금까지 쓴 가장 큰 차례보다 큰,
+        //   안 쓰인 가장 작은 차례» — 전: 토막마다 제 차례에서(자리 사전의 차례로) 매겨, 몇 자리만 자른 뒤 두 토막의 이름이 서로 바뀌었다(촘촘한 무작위에서 약 20 %)
+        foreach (var q in net.Pipes) book.Take(q.Uid);
+        var fams = new Dictionary<string, List<(int J, int S)>>(StringComparer.Ordinal);
+        foreach (int j in cuts.Keys) if (net.Pipes[j].Uid.Length > 0) fams[TailBook.BaseOf(net.Pipes[j])] = new();
+        if (fams.Count > 0)
+            for (int i = 0; i < n0; i++)
             {
-                Split(net, j, at, o.Tol, uid.Length > 0 ? uid + "_" + k : null);
-                k--;
+                var q = net.Pipes[i];
+                if (q.Uid.Length == 0 || q.Pts.Count < 2) continue;
+                if (fams.TryGetValue(TailBook.BaseOf(q, out int s), out var l)) l.Add((i, s));
+            }
+        var named = new Dictionary<int, List<(P2 At, string? Name)>>();
+        foreach (var (b, members) in fams)
+        {
+            int c = 0;
+            foreach (var (j, s) in ChainOrder(net, members, o.Tol))
+            {
+                c = Math.Max(c, s);
+                if (!cuts.TryGetValue(j, out var ts)) continue;
+                var near = ts.Select(t => Math.Round(t, 9)).Distinct().OrderBy(t => t).Select(t => PointAt(net.Pipes[j], t)).ToList();   // 자르기 전에 자리를 먼저 정한다
+                var list = near.Select(at => (at, (string?)book.Next(b, ref c))).ToList();      // 시점에서 가까운 차례
+                list.Reverse();      // 나누기는 시점에서 먼 자리부터
+                named[j] = list;
             }
         }
-        return net;
+        foreach (var (j, ts) in cuts)      // 차례 = 자리 사전의 차례 그대로(나눈 뒤 관 · 절점 차례가 전과 같게)
+            res[j] = named.TryGetValue(j, out var nl) ? nl
+                : ts.Select(t => Math.Round(t, 9)).Distinct().OrderByDescending(t => t).Select(t => (PointAt(net.Pipes[j], t), (string?)null)).ToList();
+        return (net, res, book);
+    }
+
+    /// <summary>
+    /// 같은 바탕의 토막들을 선을 따라 잇는 차례로(앞 토막의 끝 = 다음 토막의 시점 · 나누기는 방향을 지킴) — 이어지지 않으면 이어진 묶음마다(차례 번호가 작은 묶음부터).
+    /// </summary>
+    private static List<(int J, int S)> ChainOrder(RawNet net, List<(int J, int S)> members, double tol)
+    {
+        if (members.Count < 2) return members;
+        var left = members.OrderBy(m => m.S).ToList();
+        var res = new List<(int J, int S)>(left.Count);
+        while (left.Count > 0)
+        {
+            int k = left.FindIndex(a => !left.Any(x => x.J != a.J && RawPipe.Dist(net.Pipes[x.J].Pts[^1], net.Pipes[a.J].Pts[0]) <= tol));
+            var cur = left[k < 0 ? 0 : k];
+            left.Remove(cur); res.Add(cur);
+            while (true)
+            {
+                P2 e = net.Pipes[cur.J].Pts[^1];
+                int nx = left.FindIndex(x => RawPipe.Dist(net.Pipes[x.J].Pts[0], e) <= tol);
+                if (nx < 0) break;
+                cur = left[nx]; left.RemoveAt(nx); res.Add(cur);
+            }
+        }
+        return res;
     }
 
     // ───────────────────────────────────────── 수요 배분 · 관망 만들기

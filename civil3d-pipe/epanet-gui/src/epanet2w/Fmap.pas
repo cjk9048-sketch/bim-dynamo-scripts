@@ -215,6 +215,8 @@ type
     procedure PlacePanel(aPanel: TPanel; X, Y, W, H: Integer);
     procedure DhWheelZoom(X, Y, Delta: Integer);
     procedure DhAddOnPipe(X, Y, Index: Integer);
+    procedure DhAddNode(X, Y: Integer);
+    function  DhFindSymbol(const X, Y: Integer): Boolean;
     procedure UpdateZoomFactor;
     procedure WMGetMinMaxInfo(var Msg: TWMGetMinMaxInfo);
       message WM_GETMINMAXINFO;
@@ -236,6 +238,8 @@ type
     procedure CopyTo;
     procedure CopyToMetafile(const Fname: String);
     procedure DhCancel;
+    function  DhShapeLocked: Boolean;
+    procedure DhShapeNote(const S: String = '');
     procedure DrawLinkLegend;
     procedure DrawNodeLegend;
     procedure DrawObject(const ObjType: Integer; const Index: Integer);
@@ -762,7 +766,9 @@ begin
     begin
       if (CurrentTool = JUNCS) and not (Map.Options.DispJuncs) then
       begin
-        Uutils.MsgDlg(TXT_RESTORE_JUNCS, mtInformation, [mbOK], MainForm);
+      // ★[DH 0.70] 연동 중엔 대화 없이 켬(RELOAD 뒤 도구 되살리기에서 모달이 뜨던 것)
+        if not DhLink.DhActive then
+          Uutils.MsgDlg(TXT_RESTORE_JUNCS, mtInformation, [mbOK], MainForm);
         Map.Options.DispJuncs := True;
         RedrawMap;
       end;
@@ -936,12 +942,22 @@ begin
   else if (Moving = True) and (GetTickCount - OldTickCount > TICKDELAY)
   and (ssLeft in Shift) then
   begin
-    OldTickCount := 0;
-    HiliteOff;
-    if Vertexing then MoveVertex(CurrentX,CurrentY)
-    else if HiliteObject = LABELS then MoveLabelRect(X,Y)
-    else if HiliteObject in [JUNCS..TANKS] then
-      MoveNode(HiliteObject,HiliteIndex,CurrentX,CurrentY);
+  // ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 절점 · 꺾인 점은 끌어도 안 옮김 —
+  // 이번 끌기를 끝내고(Moving 끔 · 놓을 때 할 일도 없음) 안내 한 번. 이름표는 원본대로 옮김.
+    if (Vertexing or (HiliteObject in [JUNCS..TANKS])) and DhShapeLocked then
+    begin
+      Moving := False;
+      DhShapeNote;
+    end
+    else
+    begin
+      OldTickCount := 0;
+      HiliteOff;
+      if Vertexing then MoveVertex(CurrentX,CurrentY)
+      else if HiliteObject = LABELS then MoveLabelRect(X,Y)
+      else if HiliteObject in [JUNCS..TANKS] then
+        MoveNode(HiliteObject,HiliteIndex,CurrentX,CurrentY);
+    end;
   end;
 
 end;
@@ -965,7 +981,7 @@ begin
   if Button = mbLeft then
   begin
     case CurrentTool of
-    JUNCS..TANKS:  Uinput.AddNode(CurrentTool,CurrentX,CurrentY);
+    JUNCS..TANKS:  DhAddNode(X,Y);
     LABELS:        GoLabeling(X,Y);
     PIPES..VALVES: GoLinking(X,Y);
     SELECT,
@@ -1207,11 +1223,19 @@ begin
 // 생기면서 그 사이에 들어가게 해줘. 물론 끊어진 관은 자동으로 길이 조정되어야 해»]
 // DH 연동 · 펌프/밸브 도구 · 절점이 아닌 관(Pipe) 위를 찍음 → 링크를 시작하지
 // 않고 캐드에 부탁(관을 끊는 일은 캐드 — 다시 보낸 INP 를 읽으면 생김).
-// 절점 위면 원본대로 그 절점에서 시작. 혼자 띄우면 이 길은 없음.
+// 혼자 띄우면 이 길은 없음.
   else if DhLink.DhActive and (CurrentTool in [PUMPS, VALVES])
   and not FindNode(X,Y) and FindLink(X,Y) and (SelectedObject = PIPES) then
   begin
     DhAddOnPipe(X, Y, SelectedIndex);
+  end
+
+// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 두 절점 사이에 새 링크(관 · 펌프 ·
+// 밸브)를 그리지 않음 — 절점을 찍으면(원본이면 거기서 링크 시작) 안내만 · 빈 곳은
+// 원본처럼 아무 일 없음.
+  else if DhLink.DhActive then
+  begin
+    if FindNode(X,Y) then DhShapeNote;
   end
 
 // Otherwise begin linking and capture mouse
@@ -1521,8 +1545,10 @@ procedure TMapForm.DhAddOnPipe(X, Y, Index: Integer);
 // 관에 또 찍게 — RELOAD 뒤에도 TMainForm.DhReload 가 되살림).
 //-------------------------------------------------------------
 const
-  KIND    : array[PUMPS..VALVES] of String = ('PUMP', 'VALVE');
-  KIND_TXT: array[PUMPS..VALVES] of String = ('펌프', '밸브');
+  KIND    : array[JUNCS..VALVES] of String =
+    ('JUNC', 'RES', 'TANK', 'PIPE', 'PUMP', 'VALVE');
+  KIND_TXT: array[JUNCS..VALVES] of String =
+    ('절점', '배수지', '탱크', '관', '펌프', '밸브');
 var
   aLink  : TLink;
   aVertex: PVertex;
@@ -1530,6 +1556,7 @@ var
   Last   : Boolean;
   FS     : TFormatSettings;
   ID     : String;
+  GapTxt : String;
 begin
   aLink := Link(PIPES, Index);
   ID := GetID(PIPES, Index);
@@ -1576,16 +1603,109 @@ begin
 
   FS := DefaultFormatSettings;
   FS.DecimalSeparator := '.';
+// ★[JACK 1205 0.1 m] 캐드는 gap 을 무시하고 고정 0.1 m 를 씀(펌프 · 밸브가 모두
+// 같은 크기가 되게 — 프로토콜 호환으로 칸은 그대로 보냄) · 절점(JUNC)은 0
+  if CurrentTool = JUNCS then GapTxt := '0'
+  else GapTxt := FormatFloat('0.######', 16/Map.Window.PPW, FS);
   DhLink.DhSend('ADDON ' + KIND[CurrentTool] +
     ' ' + FormatFloat('0.######', Qx, FS) +
     ' ' + FormatFloat('0.######', Qy, FS) +
-    ' ' + FormatFloat('0.######', 16/Map.Window.PPW, FS) +
+    ' ' + GapTxt +
     ' ' + ID);
 
 // 상태 표시줄에 잠깐(FormMouseMove 가 4초 동안 좌표 뒤에 붙여 둠)
   DhNote := '캐드에 넣기 부탁: ' + KIND_TXT[CurrentTool] + ' · 관 ' + ID;
   DhNoteTick := GetTickCount;
   MainForm.StatusBarPanel4.Caption := '  ' + DhNote;
+end;
+
+
+procedure TMapForm.DhAddNode(X, Y: Integer);
+//-------------------------------------------------------------
+// ★[JACK 1205] 절점 · 배수지 · 탱크 도구로 지도를 찍었을 때(FormMouseUp).
+// DH 연동일 때만(혼자 띄우면 원본대로 Uinput.AddNode):
+//  · 절점 도구 + 관(Pipe) 위(절점 아님) → 절점을 만들지 않고
+//      ADDON JUNC <x> <y> 0 <관 ID>   (DhAddOnPipe — 캐드가 관과 선을 끊음)
+//  · 배수지 · 탱크 도구 + 기존 절점(Junction) 위 → 새로 만들지 않고
+//      ADDON RES|TANK <x> <y> 0 <절점 ID>  (x, y = 그 절점 좌표 — 캐드가
+//      그 절점을 배수지 · 탱크로 바꿈)
+//  나머지(빈 곳 · 다른 종류 절점)는 새로 만들지 않고 안내만(«모양의 주인 =
+//  캐드» · DhShapeNote). 도구는 그대로.
+//-------------------------------------------------------------
+var
+  FS: TFormatSettings;
+  ID, Kd, KdTxt: String;
+begin
+  if DhLink.DhActive then
+  begin
+    if (CurrentTool = JUNCS) and not FindNode(X,Y) and FindLink(X,Y)
+    and (SelectedObject = PIPES) then
+    begin
+      DhAddOnPipe(X, Y, SelectedIndex);
+      Exit;
+    end;
+    if (CurrentTool in [RESERVS, TANKS]) and FindNode(X,Y)
+    and (SelectedObject = JUNCS) then
+    begin
+      ID := GetID(JUNCS, SelectedIndex);
+      Kd := 'TANK';
+      KdTxt := '탱크';
+      if CurrentTool = RESERVS then
+      begin
+        Kd := 'RES';
+        KdTxt := '배수지';
+      end;
+      FS := DefaultFormatSettings;
+      FS.DecimalSeparator := '.';
+      DhLink.DhSend('ADDON ' + Kd +
+        ' ' + FormatFloat('0.######', Node(JUNCS, SelectedIndex).X, FS) +
+        ' ' + FormatFloat('0.######', Node(JUNCS, SelectedIndex).Y, FS) +
+        ' 0 ' + ID);
+      DhNote := '캐드에 부탁: 절점 ' + ID + ' → ' +
+        KdTxt;
+      DhNoteTick := GetTickCount;
+      MainForm.StatusBarPanel4.Caption := '  ' + DhNote;
+      Exit;
+    end;
+    // ★[JACK 1205 «모양의 주인 = 캐드»] 빈 곳 · 그 밖 = 새 절점을 만들지 않음
+    DhShapeNote;
+    Exit;
+  end;
+  Uinput.AddNode(CurrentTool,CurrentX,CurrentY);
+end;
+
+
+function TMapForm.DhFindSymbol(const X, Y: Integer): Boolean;
+//-------------------------------------------------------------
+// ★[JACK 1205] DH 연동 · FindObject 에서: 찍은 자리가 펌프 · 밸브 기호
+// (링크 가운데 ± (SYMBOLSIZE + 선 굵기) px)에 들면 그 링크를 고름. 펌프 ·
+// 밸브가 0.1 m 로 짧으면 두 절점이 한 픽셀이라 FindNode 가 절점을 먼저 잡기
+// 때문(기호를 두 번 눌러도 펌프 · 밸브 속성이 안 열림).
+//-------------------------------------------------------------
+var
+  i, j, B, mx, my: Integer;
+  p1, p2: TPoint;
+  aLink : TLink;
+begin
+  Result := False;
+  B := SYMBOLSIZE + Map.Options.LinkSize;
+  for i := PUMPS to VALVES do
+    for j := 0 to Network.Lists[i].Count - 1 do
+    begin
+      aLink := Link(i,j);
+      if Map.GetNodePixPos(aLink.Node1,p1) and Map.GetNodePixPos(aLink.Node2,p2) then
+      begin
+        mx := (p1.X + p2.X) div 2;
+        my := (p1.Y + p2.Y) div 2;
+        if (Abs(X - mx) <= B) and (Abs(Y - my) <= B) then
+        begin
+          SelectedObject := i;
+          SelectedIndex := j;
+          Result := True;
+          Exit;
+        end;
+      end;
+    end;
 end;
 
 
@@ -1622,6 +1742,32 @@ begin
 // 도구 = Select Object(도구 단추 눌림까지 · 꼭짓점 고치기도 끝) · 강조 풂
   MainForm.SelectorButtonClick;
   ChangeHiliteObject(-1, -1);
+end;
+
+
+function TMapForm.DhShapeLocked: Boolean;
+//-------------------------------------------------------------
+// ★[JACK 1205 «모양의 주인 = 캐드»] 판정만(부수 효과 없음): DH 연동 중이면 True —
+// 모양을 바꾸는 편집(절점 · 관 · 펌프 · 밸브를 더하기 · 지우기 · 옮기기 · 꺾인 점 ·
+// 다시 잇기)은 캐드에서만 한다. EPANET 에서 고쳐도 캐드는 값만 받으므로 다음 보내기
+// 때 말없이 되돌아가기 때문. 혼자 띄우면 False(원본 그대로). 막은 쪽은 DhShapeNote.
+//-------------------------------------------------------------
+begin
+  Result := DhLink.DhActive;
+end;
+
+
+procedure TMapForm.DhShapeNote(const S: String);
+//-------------------------------------------------------------
+// 막은 편집의 안내: 상태 표시줄에 4초(FormMouseMove 가 좌표 뒤에 붙임 · 같은
+// 글로 갈아 쓰므로 쌓이지 않음 · 모달 창은 안 씀 — 캐드와 맨 위 다툼).
+// S 가 비면 «모양은 캐드에서 고칩니다(연동 중)».
+//-------------------------------------------------------------
+begin
+  if S = '' then DhNote := '모양은 캐드에서 고칩니다(연동 중)'
+  else DhNote := S;
+  DhNoteTick := GetTickCount;
+  MainForm.StatusBarPanel4.Caption := '  ' + DhNote;
 end;
 
 
@@ -1834,7 +1980,10 @@ begin
     if HiliteObject = LABELS then MoveLabel(HiliteIndex)
     else
     begin
-      if AutoLength then Uinput.UpdatePipeLengths(HiliteObject, HiliteIndex);
+    // ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중엔 절점이 안 옮겨졌으므로(FormMouseMove)
+    // 관 길이를 지도 좌표로 다시 재지 않음 — 캐드가 보낸 길이를 말없이 덮지 않게
+      if AutoLength and not DhLink.DhActive then
+        Uinput.UpdatePipeLengths(HiliteObject, HiliteIndex);
       OVMapForm.NeedsUpdating := True;
     end;
     BrowserForm.UpdateBrowser(HiliteObject, HiliteIndex);
@@ -2104,7 +2253,10 @@ function TMapForm.FindObject(const X: Integer; const Y: Integer): Boolean;
 begin
   SelectedObject := -1;
   Result := False;
-  if FindNode(X,Y) or FindLabel(X,Y) or FindLink(X,Y)
+// ★[JACK 1205 «펌프/밸브가 0.1 m 로 짧아져 두 절점이 한 픽셀»] DH 연동: 펌프 ·
+// 밸브 기호(가운데 ± SYMBOLSIZE+선 굵기 px)를 찍으면 절점보다 먼저 그 링크를 고름
+  if DhLink.DhActive and DhFindSymbol(X,Y) then Result := True
+  else if FindNode(X,Y) or FindLabel(X,Y) or FindLink(X,Y)
   then Result := True;
 end;
 
@@ -2381,7 +2533,8 @@ begin
   else SelectedLink := nil;
   with MainForm do
   begin
-    ToolButton14.Enabled := SelectedLink <> nil;
+  // ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중엔 꺾인 점 고치기(Select Vertex) 흐림
+    ToolButton14.Enabled := (SelectedLink <> nil) and not DhLink.DhActive;
     MnuSelectVertex.Enabled := ToolButton14.Enabled;
   end;
   HiliteOff;
@@ -2492,6 +2645,12 @@ begin
 // Reverse & Vertices options appears only if current object is a link
   PopupReverse.Visible := CurrentList in [PIPES..VALVES];
   PopupVertices.Visible := PopupReverse.Visible;
+
+// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 방향 바꾸기(양 끝 절점 · 꺾인 점
+// 순서) · 꺾인 점 고치기 · 지우기(이름표 빼고)는 흐리게
+  PopupReverse.Enabled := not DhLink.DhActive;
+  PopupVertices.Enabled := not DhLink.DhActive;
+  PopupDelete.Enabled := not DhLink.DhActive or (CurrentList = LABELS);
 
 // Paste option appears only if Network clipboard contains same object
   PopupPaste.Enabled := (CurrentList = Network.NetClipboard.ObjType);

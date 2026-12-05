@@ -149,10 +149,11 @@ procedure SetMapDimensions(var NewDimensions: TMapDimensions);
 
 implementation
 
-uses Fmain, Dinperr, Uinput;
+uses Fmain, Dinperr, Uinput, Fmap, DhLink;
 
 var
   FileType     : TFileType;
+  DhShapeSkipped: Boolean;   // DH 연동 중 시나리오의 좌표 · 꺾인 점을 건너뜀
   MapFile      : String;
   ErrList      : TStringlist;
   NodeList     : TStringlist;
@@ -1722,6 +1723,16 @@ function ParseImportLine(Line: String): Integer;
 // Processes line of input from imported scenario or map file
 //-----------------------------------------------------------
 begin
+// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 시나리오(File › Import › Scenario)의
+// [COORDINATES](기존 절점 X · Y) · [VERTICES](기존 링크 꺾인 점)는 읽지 않음 — 모양은
+// 캐드에서. 값 구역(수요 · 조도 · 관경 · 수질 · 반응)과 이름표 · 배경은 원본대로.
+// (Import Map 은 연동 중 메뉴부터 막힘 · 시나리오로 새 절점 · 링크가 생기는 길은 없음)
+  if (Section in [24, 25]) and DhLink.DhActive then
+  begin
+    DhShapeSkipped := True;
+    Result := 0;
+    Exit;
+  end;
   case Section of
     9:    Result := ImportDemandData;
     10:   Result := ImportRoughnessData;
@@ -2070,6 +2081,7 @@ begin
     Screen.Cursor := crHourGlass;
     ErrList := TStringList.Create;
     FileType := ftImport;
+    DhShapeSkipped := False;
     TokList := TStringList.Create;
     NodeList := TStringList.Create;
     LinkList := TStringList.Create;
@@ -2093,6 +2105,9 @@ begin
   if not R then Uutils.MsgDlg(
    Fname + MSG_INVALID_FILE, mtError, [mbOK])
   else HasChanged := True;
+  // 건너뛴 모양 구역이 있었으면 상태 표시줄로 한 번 알림(모달 없음)
+  if DhShapeSkipped then
+    MapForm.DhShapeNote('시나리오의 좌표 · 꺾인 점은 안 읽음(모양은 캐드에서)');
 end;
 
 function ImportMapFile(const Fname: String): Boolean;
