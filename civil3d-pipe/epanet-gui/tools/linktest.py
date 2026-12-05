@@ -215,6 +215,251 @@ def map_window(app):
     return None
 
 
+def inp_geometry(path):
+    """INP 의 절점 좌표 · 관(양 끝) · 꺾인 점."""
+    coords, pipes, verts, sec = {}, {}, {}, ''
+    with open(path, encoding='cp949', errors='replace') as f:
+        for ln in f:
+            s = ln.split(';')[0].strip()
+            if not s:
+                continue
+            if s.startswith('['):
+                sec = s.upper()
+                continue
+            tk = s.split()
+            if sec == '[COORDINATES]' and len(tk) >= 3:
+                coords[tk[0]] = (float(tk[1]), float(tk[2]))
+            elif sec == '[PIPES]' and len(tk) >= 3:
+                pipes[tk[0]] = (tk[1], tk[2])
+            elif sec == '[VERTICES]' and len(tk) >= 3:
+                verts.setdefault(tk[0], []).append((float(tk[1]), float(tk[2])))
+    return coords, pipes, verts
+
+
+def seg_dist(p, a, b):
+    """점 p 에서 선분 ab 까지 거리."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L2 = dx * dx + dy * dy
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2))
+    return ((p[0] - a[0] - t * dx) ** 2 + (p[1] - a[1] - t * dy) ** 2) ** 0.5
+
+
+def dh_1205(app, main_hwnd, recv, mw, inp, out, ex_path, link_id):
+    """JACK 1205 실사용 (2) — 연동으로 띄웠을 때:
+    ① 휠: 커서 밑 월드 좌표가 확대 앞뒤로 같음 · 창을 화면 오른쪽 아래(도킹 자리)로
+       옮겨도 확대됨(전: LCL 이 이미 클라이언트 좌표로 준 MousePos 를 한 번 더 바꿔
+       지도 밖으로 보고 그냥 빠짐).
+    ② Esc: 고른 것 풂(SEL NONE) · 그리던 링크 취소 · 도구 = Select Object · 다시 읽어도 풀린 채.
+    ③ 펌프 · 밸브 도구로 관 위(절점 아님)를 찍으면 ADDON <PUMP|VALVE> <x> <y> <gap> <관 ID>
+       (관을 끊는 일은 캐드) · 도구는 그대로 · 캐드가 다시 보내도(RELOAD) 그대로.
+    상태 표시줄의 X,Y 칸(지도 위 마우스 자리의 월드 좌표)과 확대 % 칸을 읽어 잰다."""
+    import re
+    xy_panel = zoom_panel = None
+    for c in app.children(main_hwnd):
+        t = win32gui.GetWindowText(c)
+        if t.lstrip().startswith('X'):
+            xy_panel = c
+        elif re.fullmatch(r'\d+%', t):
+            zoom_panel = c
+    check(xy_panel is not None and zoom_panel is not None, '상태 표시줄 X,Y 칸 · 확대 % 칸 찾음')
+    if not xy_panel or not zoom_panel:
+        return
+
+    def world(x, y):
+        """지도 클라이언트 점 (x, y) 의 월드 좌표(상태 표시줄) · 소수 자리."""
+        win32gui.SendMessage(mw, win32con.WM_MOUSEMOVE, 0, win32api.MAKELONG(x, y))
+        m = re.search(r'X,Y:\s*(-?[\d.]+),\s*(-?[\d.]+)', win32gui.GetWindowText(xy_panel))
+        if not m:
+            return None
+        d = len(m.group(1).split('.')[1]) if '.' in m.group(1) else 0
+        return float(m.group(1)), float(m.group(2)), d
+
+    def zoom():
+        return int(win32gui.GetWindowText(zoom_panel).rstrip('%') or 0)
+
+    def wheel(sx, sy, d):
+        win32gui.SendMessage(mw, win32con.WM_MOUSEWHEEL, win32api.MAKELONG(0, d & 0xFFFF),
+                             win32api.MAKELONG(sx & 0xFFFF, sy & 0xFFFF))
+        pump(0.8)
+
+    def wheel_anchor(where):
+        l, t, r, b = win32gui.GetClientRect(mw)
+        cx, cy = r // 2 + 37, b // 2 - 23
+        sx, sy = win32gui.ClientToScreen(mw, (cx, cy))
+        z0, w0 = zoom(), world(cx, cy)
+        wheel(sx, sy, 120)
+        z1, w1 = zoom(), world(cx, cy)
+        wheel(sx, sy, -120)
+        z2, w2 = zoom(), world(cx, cy)
+        if None in (w0, w1, w2):
+            check(False, '%s: 상태 표시줄 X,Y 읽기' % where)
+            return
+        tol = 1.5 * 10 ** -w0[2]
+        same = lambda a, b: abs(a[0] - b[0]) <= tol and abs(a[1] - b[1]) <= tol
+        check(z1 > z0, '%s(화면 %d,%d): 휠 올림 → 확대 %d%% → %d%%' % (where, sx, sy, z0, z1))
+        check(same(w0, w1), '%s: 확대 앞뒤 커서 밑 월드 좌표 같음 %s → %s' % (where, w0[:2], w1[:2]))
+        check(z2 == z0 and same(w0, w2), '%s: 휠 내림 → 처음 배율 · 같은 점(%d%% %s)' % (where, z2, w2[:2]))
+
+    # ① 휠 — 처음 자리, 그다음 화면 오른쪽 아래(도킹 자리 — 좁고 긴 창)
+    wheel_anchor('처음 자리')
+    sw, sh = win32api.GetSystemMetrics(0), win32api.GetSystemMetrics(1)
+    w, h = 900, min(1000, sh - 100)
+    nx, ny = max(1200, sw - w - 20), max(0, sh - h - 60)
+    # 맨 위로(다른 창에 가리면 LCL 이 마우스 밑 컨트롤을 못 찾아 도구 단추가 안 눌림)
+    win32gui.SetWindowPos(main_hwnd, win32con.HWND_TOPMOST, nx, ny, w, h, win32con.SWP_NOACTIVATE)
+    pump(1)
+    send(main_hwnd, recv, 'ARRANGE')          # 지도 · Browser 를 새 창 크기에 맞춤(도킹 때처럼)
+    pump(1.5)
+    try:
+        x_now = win32gui.GetWindowRect(main_hwnd)[0]
+        check(x_now >= 1200, '주 창을 화면 오른쪽 아래로 옮김(x=%d · %dx%d · 화면 %dx%d)' % (x_now, w, h, sw, sh))
+        wheel_anchor('오른쪽 아래(도킹 자리)')
+
+        # ③ 관 위 펌프 · 밸브 → ADDON
+        app.menu('View', 'Full Extent')
+        pump(1.5)
+        l, t, r, b = win32gui.GetClientRect(mw)
+        pa, pb = (r // 5, b // 5), (4 * r // 5, 4 * b // 5)
+        wa, wb = world(*pa), world(*pb)
+        if not wa or not wb or wb[0] == wa[0]:
+            check(False, '지도 ↔ 월드 비례 재기')
+            return
+        ppw = (pb[0] - pa[0]) / (wb[0] - wa[0])        # 화면 px / 월드 단위
+
+        def pix(p):
+            return pa[0] + (p[0] - wa[0]) * ppw, pa[1] - (p[1] - wa[1]) * ppw
+
+        coords, pipes, verts = inp_geometry(ex_path)
+        lines = {k: [coords[a]] + verts.get(k, []) + [coords[z]]
+                 for k, (a, z) in pipes.items() if a in coords and z in coords}
+        nodes_px = [pix(p) for p in coords.values()]
+        target = None
+        for k in [link_id] + sorted(lines):
+            if k not in lines:
+                continue
+            pts = lines[k]
+            a, z = max(zip(pts, pts[1:]), key=lambda s: (s[0][0] - s[1][0]) ** 2 + (s[0][1] - s[1][1]) ** 2)
+            pa_, pz_ = pix(a), pix(z)
+            if ((pa_[0] - pz_[0]) ** 2 + (pa_[1] - pz_[1]) ** 2) ** 0.5 < 60:
+                continue
+            mid_w = ((a[0] + z[0]) / 2, (a[1] + z[1]) / 2)
+            m = pix(mid_w)
+            if not (30 < m[0] < r - 30 and 30 < m[1] < b - 30):
+                continue
+            if min(((m[0] - q[0]) ** 2 + (m[1] - q[1]) ** 2) ** 0.5 for q in nodes_px) < 20:
+                continue
+            others = [seg_dist(m, pix(u), pix(v)) for j, ps in lines.items() if j != k
+                      for u, v in zip(ps, ps[1:])]
+            if others and min(others) < 10:
+                continue
+            target, mid, mid_px, node_px = k, mid_w, m, pix(pts[0])
+            break
+        check(target is not None, '시험할 관 고름(화면 안 · 절점 · 다른 관과 떨어진 가운데): %s' % target)
+        if not target:
+            return
+        mx, my = int(round(mid_px[0])), int(round(mid_px[1]))
+
+        # 지도 도구 막대(오른쪽 TToolBar) 단추 — LFM 의 Left: Select 0 · Pump 261 · Valve 284
+        bars = [c for c in app.children(main_hwnd)
+                if 280 <= win32gui.GetWindowRect(c)[2] - win32gui.GetWindowRect(c)[0] <= 360
+                and 18 <= win32gui.GetWindowRect(c)[3] - win32gui.GetWindowRect(c)[1] <= 30]
+        tb = max(bars, key=lambda c: win32gui.GetWindowRect(c)[0]) if bars else None
+        check(tb is not None, '지도 도구 막대 찾음')
+        if not tb:
+            return
+
+        def tool(left):
+            lp = win32api.MAKELONG(left + 11, 11)
+            win32gui.PostMessage(tb, win32con.WM_MOUSEMOVE, 0, lp)
+            win32gui.PostMessage(tb, win32con.WM_LBUTTONDOWN, 1, lp)
+            win32gui.PostMessage(tb, win32con.WM_LBUTTONUP, 0, lp)
+            pump(0.6)
+
+        def click(x, y):
+            lp = win32api.MAKELONG(x, y)
+            win32gui.PostMessage(mw, win32con.WM_LBUTTONDOWN, 1, lp)
+            win32gui.PostMessage(mw, win32con.WM_LBUTTONUP, 0, lp)
+
+        def esc(hwnd):
+            win32gui.PostMessage(hwnd, win32con.WM_KEYDOWN, win32con.VK_ESCAPE, 0x00010001)
+            win32gui.PostMessage(hwnd, win32con.WM_KEYUP, win32con.VK_ESCAPE, 0xC0010001)
+
+        def addon(kind, what):
+            t0 = time.time()
+            click(mx, my)
+            got = wait_for(lambda s: s.startswith('ADDON '), 3, t0)
+            p = got.split() if got else []
+            ok = len(p) == 6 and p[1] == kind and p[5] == target and ',' not in got
+            if ok:
+                x, y, gap = float(p[2]), float(p[3]), float(p[4])
+                tol = 1.5 / ppw + 10 ** -wa[2]
+                ok = (abs(x - mid[0]) <= tol and abs(y - mid[1]) <= tol
+                      and abs(gap * ppw - 16) <= 0.5)
+            check(ok, '%s → %s (기대: ADDON %s ≈%.3f ≈%.3f gap≈%.3f %s)'
+                  % (what, got, kind, mid[0], mid[1], 16 / ppw, target))
+            pump(0.8)
+            check(not any(s == 'CHANGED' for t, s in GOT if t >= t0),
+                  '%s → EPANET 은 스스로 안 넣음(CHANGED 없음 — 넣기는 캐드)' % what)
+
+        tool(261)
+        addon('PUMP', '펌프 도구로 관 %s 가운데 찍기' % target)
+        addon('PUMP', '도구 그대로 — 한 번 더 찍기')
+        check(send(main_hwnd, recv, 'RELOAD ' + inp), 'RELOAD(캐드가 나눈 뒤 다시 보냄 흉내) 바로 답')
+        pump(3)
+        addon('PUMP', 'RELOAD 뒤에도 펌프 도구 그대로')
+        tool(284)
+        addon('VALVE', '밸브 도구로 관 위 찍기')
+
+        # ② Esc
+        t0 = time.time()
+        esc(mw)
+        check(wait_for(lambda s: s.startswith('SEL '), 3, t0) == 'SEL NONE', '지도에서 Esc → SEL NONE')
+        t1 = time.time()
+        esc(mw)
+        pump(1)
+        check(not any(s.startswith('SEL ') for t, s in GOT if t >= t1), 'Esc 또 누름 → 안 보냄(같은 것 연달아 금지)')
+        t0 = time.time()
+        click(mx, my)
+        got = wait_for(lambda s: s.startswith('SEL ') or s.startswith('ADDON '), 3, t0)
+        check(got == 'SEL LINK ' + target, 'Esc 뒤 도구 = Select Object(관을 찍으면 고름): %s' % got)
+        tool(284)
+        t0 = time.time()
+        click(int(round(node_px[0])), int(round(node_px[1])))      # 절점 = 원본대로 링크 시작
+        pump(1)
+        check(not any(s.startswith('ADDON ') for t, s in GOT if t >= t0), '밸브 도구로 절점 찍기 → 원본대로(ADDON 아님)')
+        t0 = time.time()
+        esc(mw)
+        check(wait_for(lambda s: s.startswith('SEL '), 3, t0) == 'SEL NONE', '그리던 밸브 있을 때 Esc → SEL NONE')
+        t0 = time.time()
+        click(mx, my)
+        got = wait_for(lambda s: s.startswith('SEL ') or s.startswith('ADDON '), 3, t0)
+        pump(0.8)
+        check(got == 'SEL LINK ' + target and not any(s == 'CHANGED' for t, s in GOT if t >= t0),
+              'Esc 로 그리던 밸브 취소 · 도구 = Select Object: %s' % got)
+        br = next((c for c in app.children(main_hwnd) if win32gui.GetWindowText(c) == 'Browser'), None)
+        grids = [c for c in app.children(br) if win32gui.GetClassName(c) == 'Window'
+                 and 100 < win32gui.GetWindowRect(c)[3] - win32gui.GetWindowRect(c)[1] < 180] if br else []
+        if grids:
+            grid = min(grids, key=lambda c: (win32gui.GetWindowRect(c)[2] - win32gui.GetWindowRect(c)[0])
+                       * (win32gui.GetWindowRect(c)[3] - win32gui.GetWindowRect(c)[1]))
+            t0 = time.time()
+            esc(grid)
+            check(wait_for(lambda s: s.startswith('SEL '), 3, t0) == 'SEL NONE', 'Browser 목록에서 Esc → SEL NONE')
+        else:
+            check(False, 'Browser 목록 찾기')
+        t0 = time.time()
+        check(send(main_hwnd, recv, 'RELOAD ' + inp), 'RELOAD(Esc 뒤) 바로 답')
+        pump(3)
+        check(not any(s.startswith('SEL ') for t, s in GOT if t >= t0), 'Esc 로 푼 뒤 RELOAD → 다시 고르지 않음(SEL 없음)')
+        app.shot(main_hwnd, os.path.join(out, 'esc_reload.png'))
+        t0 = time.time()
+        click(mx, my)
+        check(wait_for(lambda s: s.startswith('SEL '), 3, t0) == 'SEL LINK ' + target, '그다음 관을 찍으면 다시 SEL LINK')
+    finally:
+        win32gui.SetWindowPos(main_hwnd, win32con.HWND_NOTOPMOST, 0, 0, 0, 0,
+                              win32con.SWP_NOMOVE | win32con.SWP_NOSIZE | win32con.SWP_NOACTIVATE)
+
+
 def main():
     exe, inp, out, link_id, node_id = sys.argv[1:6]
     inp, out = os.path.abspath(inp), os.path.abspath(out)   # EPANET 은 bin 에서 뜸 — 상대 경로는 못 찾음
@@ -469,6 +714,10 @@ def main():
         check(got == 'EXPORTED ' + ex_path, 'EXPORT → EXPORTED <경로> (%s)' % got)
         txt = open(ex_path, 'rb').read().decode('cp949', 'replace') if os.path.exists(ex_path) else ''
         check('[COORDINATES]' in txt and '[PIPES]' in txt and '[JUNCTIONS]' in txt, 'EXPORT 파일 = 지도까지 든 INP')
+
+        # JACK 1205 (2): 휠 좌표(도킹 자리) · Esc · 관 위 펌프/밸브 → ADDON
+        if os.path.exists(ex_path):
+            dh_1205(app, main_hwnd, recv, mw, inp, out, ex_path, link_id)
 
         # close: BYE, no save question
         t0 = time.time()

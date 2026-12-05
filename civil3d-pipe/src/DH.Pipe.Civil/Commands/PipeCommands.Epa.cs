@@ -548,7 +548,7 @@ public sealed partial class PipeCommands
             // ★[JACK 1203 «밸브나 펌프 버튼을 눌러서 관로 위에 추가하면 자동으로 관이 앞뒤로 잘리면서 추가 · 이 길이 때문에 원래 관 길이가 공제되면 안 돼»]
             //   찍은 자리에서 관을 둘로 나누고 그 사이에 밸브 · 펌프(선 꼴 · 10 cm — 두 절점을 구분하려는 것일 뿐)를 넣는다.
             //   양쪽 관의 수리 길이 = 넣기 전 길이를 자리 비율로 나눈 값(합이 넣기 전과 같다). 화면에서는 두 절점이 겹쳐 보이고 그 위에 기호가 뜬다.
-            double gapMin = Math.Max(0.1, 4 * s.P.Options.Tol);      // ★[검토 1203] 오차범위가 크면 벌림도 키운다 — 둘째 나누기가 실패해 반쯤 나뉜 채 저장되지 않게
+            //   ★[JACK 1205 «EPANET 에서 펌프와 밸브는 관로상에 찍었을 때 …»] 나누는 규칙은 도킹 연동(ADDON)과 같이 쓴다 → HydroOps.InsertOnPipe
             // ★[JACK 1204 «밸브 · 가압장을 관로 위에 설치 시 노드가 안 생겨»] 10 cm 로 붙인 두 절점이 기호(반길이 2.6r · 가림 3.2r)에 가려 숨겨졌다
             //   → 넣는 순간의 화면에서 기호 바깥에 두 절점이 보이게 벌린다(절점 반지름 r 의 8배 · 관 길이의 1/3 까지). 수리 길이는 그대로 나눠 가진다.
             double rNode = 0;
@@ -558,51 +558,8 @@ public sealed partial class PipeCommands
             {
                 var near = NetRepair.Nearest(stored, at, r);
                 if (near.Index < 0) { Say("관 위를 찍을 것"); continue; }
-                var pipe = stored.Pipes[near.Index];
-                if (pipe.Kind.Length > 0) { Say("밸브 · 펌프 위에는 못 넣음"); continue; }
-                double geo = pipe.Length, sq = 0, run = 0, bestD = double.MaxValue;
-                for (int k = 0; k + 1 < pipe.Pts.Count; k++)
-                {
-                    double seg = RawPipe.DistPublic(pipe.Pts[k], pipe.Pts[k + 1]);
-                    double vx = pipe.Pts[k + 1].X - pipe.Pts[k].X, vy = pipe.Pts[k + 1].Y - pipe.Pts[k].Y;
-                    double t = seg < 1e-9 ? 0 : Math.Clamp(((near.Q.X - pipe.Pts[k].X) * vx + (near.Q.Y - pipe.Pts[k].Y) * vy) / (seg * seg), 0, 1);
-                    double dq = RawPipe.DistPublic(new P2(pipe.Pts[k].X + vx * t, pipe.Pts[k].Y + vy * t), near.Q);
-                    if (dq < bestD) { bestD = dq; sq = run + seg * t; }
-                    run += seg;
-                }
-                if (geo < 4 * gapMin) { Say("관이 너무 짧음"); continue; }
-                double gap = Math.Max(gapMin, Math.Min(8 * rNode, geo / 3));
-                sq = Math.Clamp(sq, gap, geo - gap);
-                P2 Along(double st)
-                {
-                    double acc = 0;
-                    for (int k = 0; k + 1 < pipe.Pts.Count; k++)
-                    {
-                        double seg = RawPipe.DistPublic(pipe.Pts[k], pipe.Pts[k + 1]);
-                        if (acc + seg >= st - 1e-9 && seg > 1e-9) { double t = Math.Clamp((st - acc) / seg, 0, 1); return new P2(pipe.Pts[k].X + (pipe.Pts[k + 1].X - pipe.Pts[k].X) * t, pipe.Pts[k].Y + (pipe.Pts[k + 1].Y - pipe.Pts[k].Y) * t); }
-                        acc += seg;
-                    }
-                    return pipe.Pts[^1];
-                }
-                string oldId = s.P.Names.Of("P" + pipe.Uid);
-                var oldEdit = s.P.Edits.Pipes.TryGetValue(oldId, out var oe) ? oe : null;
-                double total = oldEdit?.Length is double el && el > 0 ? el : pipe.HydLength;
-                P2 a = Along(sq - gap / 2), b = Along(sq + gap / 2);
-                if (!NetRepair.SplitAt(stored, near.Index, a, s.P.Options.Tol)) { Say("그 자리에서 관을 못 나눔"); continue; }
-                int mi = stored.Pipes.Count - 1;
-                if (!NetRepair.SplitAt(stored, mi, b, s.P.Options.Tol)) { Say("그 자리에서 관을 못 나눔"); continue; }
-                var head = stored.Pipes[near.Index]; var mid = stored.Pipes[mi]; var far = stored.Pipes[^1];
-                head.Len = total * sq / geo; far.Len = total * (1 - sq / geo);
-                mid.Len = null; mid.Kind = what; mid.Parent = ""; mid.Label = ""; mid.ZFrom = null; mid.ZTo = null;
-                if (mid.DiaMm < 1) mid.DiaMm = 300;
-                mid.Props = kind == "V" ? new() { ["Type"] = "PRV", ["Setting"] = "0", ["Status"] = "None" } : new() { ["Curve"] = "", ["Power"] = "", ["Speed"] = "1", ["Status"] = "Open" };
-                // 넣은 값: 길이는 위에서 나눠 가졌다 · 관경 · 조도 등은 뒤 토막도 물려받는다
-                if (oldEdit != null)
-                {
-                    oldEdit.Length = null;
-                    var linkNames = new HashSet<string>(s.Built!.Net.Pipes.Select(q => q.Id));
-                    s.P.Edits.Pipes[s.P.Names.Ensure("P" + far.Uid, 3, linkNames)] = new HydroEdits.PipeEdit { DiaMm = oldEdit.DiaMm, Rough = oldEdit.Rough, Loss = null, Status = oldEdit.Status, Description = oldEdit.Description, Tag = oldEdit.Tag };
-                }
+                string why = HydroOps.InsertOnPipe(s.P, stored, near.Index, near.Q, what, 8 * rNode, () => new HashSet<string>(s.Built!.Net.Pipes.Select(q => q.Id)));
+                if (why.Length > 0) { Say(why); continue; }
                 n++;
                 s.P.TakePipes(stored);
                 EpaMode.Rebuild(doc, s); EpaMode.Draw(doc, s);
@@ -749,7 +706,7 @@ public sealed partial class PipeCommands
     /// 양 끝: 절점 곁이면 그 절점 · 기존 관 위면 그 자리에서 관을 나눔 · 빈 곳이면 새 절점. 가운데 꺾인 점이 기존 관 · 절점에 닿으면 거기서도 나눈다.
     /// 길이 = 그린 길이 · GL = 지표면 / 서버 등고선(다시 만들 때 저절로). 그린 선은 지우고 관망 객체로 바꿔 그린다.
     /// </summary>
-    [CommandMethod("DH_PIPE", "DHEPATAKE", CommandFlags.Modal)]
+    [CommandMethod("DH_PIPE", "DHEPATAKE", CommandFlags.Modal | CommandFlags.NoHistory)]
     public void EpaTake() => Run("EPANET 선 → 관", doc =>
     {
         if (Epa(doc) is not { } s) return;
@@ -841,7 +798,7 @@ public sealed partial class PipeCommands
     ///  · 밸브 · 펌프의 두 절점은 한 몸 — 한쪽을 끌면 반대쪽도 같이 간다(밸브 · 펌프는 늘 한 점)
     ///  · 절점의 이름 · 넣은 값(수요 …)은 그대로 따라간다 · 신설 노선의 절점은 여기서 못 옮김(노선에서) · 관을 끈 것은 되돌린다
     /// </summary>
-    [CommandMethod("DH_PIPE", "DHEPAMOVE", CommandFlags.Modal)]
+    [CommandMethod("DH_PIPE", "DHEPAMOVE", CommandFlags.Modal | CommandFlags.NoHistory)]
     public void EpaMove() => Run("EPANET 절점 옮기기", doc =>
     {
         if (Epa(doc) is not { } s) return;
@@ -1158,7 +1115,16 @@ public sealed partial class PipeCommands
     });
 
     [CommandMethod("DH_PIPE", "DHEPADEL", CommandFlags.Modal | CommandFlags.UsePickSet)]
-    public void EpaDelete() => Run("EPANET Delete", doc =>
+    public void EpaDelete() => DeleteBody();
+
+    /// <summary>
+    /// ★[JACK 1205 «캐드에서 엔터나 스페이스하면 이어서 되는데 그게 안 돼»] 캐드 ERASE 뒤 저절로 부르는 지우기 — 되풀이 기록에 안 남김(Enter = 앞의 ERASE 그대로).
+    /// 사람이 누르는 [Delete](DHEPADEL)는 기록에 남긴다(검토 1205 낮음).
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPADELAUTO", CommandFlags.Modal | CommandFlags.UsePickSet | CommandFlags.NoHistory)]
+    public void EpaDeleteAuto() => DeleteBody();
+
+    private void DeleteBody() => Run("EPANET Delete", doc =>
     {
         if (Epa(doc) is not { } s) return;
         var tags = new List<string>();

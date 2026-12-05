@@ -348,6 +348,7 @@ type
     procedure DhReload(const Fname: String);
     procedure DhRun;
     procedure DhExport(const Fname: String);
+    procedure DhKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
  public
     { Public declarations }
     MRUList:  TStringList;
@@ -527,6 +528,8 @@ begin
     DhLink.DhStart(Handle, DhCommand);
     DhLink.DhBeginQuiet;
     Application.QueueAsyncCall(DhHello, 0);
+    // ★[JACK 1205 Esc] 초점이 어느 창에 있어도 Esc 를 먼저 봄(DhKeyDown)
+    Application.AddOnKeyDownBeforeHandler(DhKeyDown);
   end;
 
   // Open file if one provided on command line,
@@ -547,6 +550,7 @@ var
 begin
 // DH link: tell the add-in that EPANET is closing
   DhLink.DhSend('BYE');
+  if DhLink.DhActive then Application.RemoveOnKeyDownBeforeHandler(DhKeyDown);
 
 // Save preferences to .INI file
   Uinifile.SaveIniFile;
@@ -2692,8 +2696,12 @@ var
   Z0       : Extended;
   I        : Integer;
   vx1, vy1, vx2, vy2: Extended;
+  OldTool  : Integer;
+  Cleared  : Boolean;
 begin
   if (Fname = '') or not FileExists(Fname) then Exit;
+  OldTool := MapForm.CurrentTool;
+  Cleared := DhLink.DhSelCleared;
   OldWin := MapForm.Map.Window;
   OldList := CurrentList;
   OldID := '';
@@ -2758,8 +2766,24 @@ begin
 
   DhLink.DhChangedReset;
 
+  // ★[JACK 1205 Esc] Esc 로 고른 것을 다 풀었으면(캐드도 SEL NONE 을 앎) 다시
+  // 읽어도 풀린 채 — Browser 의 현재 객체를 지도에 다시 강조하거나 SEL 로 보내지 않음
+  if Cleared then MapForm.ChangeHiliteObject(-1, -1)
   // Report the selection if it is not what the add-in last knew
-  DhLink.DhSelected(CurrentList, CurrentItem[CurrentList]);
+  else DhLink.DhSelected(CurrentList, CurrentItem[CurrentList]);
+
+  // ★[JACK 1205 관 위 펌프 · 밸브 «다음 관에 또 찍을 수 있게»] 다시 열면
+  // (ClearAll) 도구가 Select Object 로 돌아감 → 링크 도구(관 · 펌프 · 밸브)였으면
+  // 단추 눌림까지 되살림(ADDON 뒤 캐드가 나눠 다시 보내도 이어 찍게)
+  if OldTool in [PIPES..VALVES] then
+  begin
+    case OldTool of
+      PIPES: ToolButton9.Down := True;
+      PUMPS: ToolButton10.Down := True;
+      else   ToolButton11.Down := True;
+    end;
+    MapForm.ToolButtonClick(OldTool);
+  end;
 end;
 
 procedure TMainForm.DhRun;
@@ -2774,6 +2798,36 @@ begin
   finally
     DhLink.DhSilentRun := False;
   end;
+end;
+
+procedure TMainForm.DhKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+//-----------------------------------------------------------------
+// ★[JACK 1205 «epanet 창 안에서 esc 키를 누를 경우 선택들이 취소되고
+// select object 가 수행되게 해»] 연동(/dhlink)일 때만 거는 앱 전체의 키 훅
+// (LCL 이 어느 컨트롤의 키든 맨 먼저 부름 — MDI 자식 창은 주 창의 KeyPreview
+// 로는 못 봄). 초점이 지도 · Browser · 속성 창 · 다른 MDI 창(주 창 안) 어디에
+// 있어도 Esc 면: 그리던 것 취소 · 고른 것(강조 · 영역) 풂 · 도구 = Select
+// Object · 캐드에 SEL NONE(캐드 강조도 지움).
+// 키는 그대로 흘려 보낸다 — 원본의 Esc 일(속성 창 목록의 Esc = 속성 창 닫기)도 그대로.
+// 넘기는 것: 속성 창에서 값을 고치는 중(글 칸 · 고르기 칸 — 원본대로 그 편집
+// 취소가 먼저, 다음 Esc 부터 여기) · 펼쳐진 고르기 칸(닫기가 먼저) · 모달 창 ·
+// 주 창 밖에 떠 있는 창(찾기 · 개관 지도 등 — 원본 그대로).
+//-----------------------------------------------------------------
+var
+  F: TCustomForm;
+begin
+  if (Key <> VK_ESCAPE) or (Shift * [ssCtrl, ssAlt] <> []) then Exit;
+  if (Application.ModalLevel > 0) or not (Sender is TControl) then Exit;
+  if (Sender is TCustomComboBox) and TCustomComboBox(Sender).DroppedDown then Exit;
+  F := GetParentForm(TControl(Sender));
+  if F = nil then Exit;
+  if F = PropEditForm then
+  begin
+    if (Sender is TCustomEdit) or (Sender is TCustomComboBox) then Exit;
+  end
+  else if (F <> Self) and (F.FormStyle <> fsMDIChild) then Exit;
+  MapForm.DhCancel;
+  DhLink.DhClearSel;
 end;
 
 

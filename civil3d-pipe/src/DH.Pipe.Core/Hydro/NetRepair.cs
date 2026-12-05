@@ -438,11 +438,12 @@ public static class NetRepair
     ///   Touch = 막힌 끝이 다른 관 가운데에 오차범위 안으로 닿았는데 안 나뉨(자동 분할 꺼짐) — 스냅은 걸린 것 · 미확정 연결이라 수만 알림(검토 1205).
     /// 설계기준 7절: 평면 교차와 실제 연결을 같게 다루지 않는다 · 확정된 연결(끝을 관 위에 놓음)만 잇는다.
     /// </summary>
-    public static (List<P2> Cross, List<P2> Loose, List<P2> Touch) Warnings(RawNet net, RepairOptions o)
+    /// <param name="cross">엇갈림도 셀지 — 도킹 연동은 안 셈(JACK 1205 «상하월은 표시하지 마» · 큰 관망에서 시간만 듦).</param>
+    public static (List<P2> Cross, List<P2> Loose, List<P2> Touch) Warnings(RawNet net, RepairOptions o, bool cross = true)
     {
-        var cross = new List<P2>(); var loose = new List<P2>(); var touch = new List<P2>();
+        var crossAt = new List<P2>(); var loose = new List<P2>(); var touch = new List<P2>();
         var pipes = net.Pipes;
-        if (pipes.Count == 0) return (cross, loose, touch);
+        if (pipes.Count == 0) return (crossAt, loose, touch);
         var grid = new Grid(pipes, CellSize(net));
         var (ends, nodes) = Nodes(net, o.Tol);
         var degree = new int[nodes.Count];
@@ -477,6 +478,7 @@ public static class NetRepair
                 else if (near) loose.Add(e);
             }
         }
+        if (!cross) return (crossAt, loose, touch);
         var box = pipes.Select(q => q.Pts.Count >= 2 ? Box(q) : default).ToArray();
         var seen = new Dictionary<(long, long), List<P2>>();
         double cell = Math.Max(o.Tol, 1e-6);
@@ -497,11 +499,11 @@ public static class NetRepair
                             if (seen.TryGetValue((cx + dx, cy + dy), out var l)) dup = l.Any(q => RawPipe.Dist(q, x) <= o.Tol);
                     if (dup) continue;
                     (seen.TryGetValue((cx, cy), out var c) ? c : seen[(cx, cy)] = new()).Add(x);
-                    cross.Add(x);
+                    crossAt.Add(x);
                 }
             }
         }
-        return (cross, loose, touch);
+        return (crossAt, loose, touch);
     }
 
     private static P2 Mid(RawPipe p)

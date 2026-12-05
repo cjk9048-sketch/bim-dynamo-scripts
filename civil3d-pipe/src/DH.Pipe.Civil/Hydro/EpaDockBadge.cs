@@ -81,8 +81,8 @@ internal static class EpaDockBadge
 
     private static TextBlock? _warn;
 
-    /// <summary>지금 확인할 것 — 객체 스냅 상태 · 엇갈림 · 안 닿은 끝 · 안 간 관 · 보낸 차례.</summary>
-    private sealed record Checks(int Snap, int Mode, List<P2> Cross, List<P2> Loose, List<P2> Touch, List<P2> Cut, int Ver, double Tol = 0.01, double Gap = 1.0)
+    /// <summary>지금 확인할 것 — 객체 스냅 상태 · 안 닿은 끝 · 안 이은 끝 · 안 간 관 · 보낸 차례(엇갈림은 안 알림 — JACK 1205 «상하월은 표시하지 마»).</summary>
+    private sealed record Checks(int Snap, int Mode, bool NoSrc, List<P2> Loose, List<P2> Touch, List<P2> Cut, int Ver, double Tol = 0.01, double Gap = 1.0)
     {
         public string Key => Ver + ":" + Mode;
     }
@@ -97,8 +97,8 @@ internal static class EpaDockBadge
         if (_sample != null) return _sample;
         int snap, mode;
         try { snap = SnapState(out mode); } catch { snap = 0; mode = -1; }
-        try { return Read(snap, mode); } catch { return new(snap, mode, new(), new(), new(), new(), 0); }
-        static Checks Read(int s, int m) => new(s, m, EpaDockLink.WarnCross, EpaDockLink.WarnLoose, EpaDockLink.WarnTouch, EpaDockLink.WarnCut, EpaDockLink.WarnVer, EpaDockLink.WarnTol, EpaDockLink.WarnGap);
+        try { return Read(snap, mode); } catch { return new(snap, mode, false, new(), new(), new(), 0); }
+        static Checks Read(int s, int m) => new(s, m, EpaDockLink.WarnNoSource, EpaDockLink.WarnLoose, EpaDockLink.WarnTouch, EpaDockLink.WarnCut, EpaDockLink.WarnVer, EpaDockLink.WarnTol, EpaDockLink.WarnGap);
     }
 
     private static Window Make()
@@ -163,7 +163,7 @@ internal static class EpaDockBadge
         var parts = new List<string>();
         if (c.Snap == 1) parts.Add("스냅 꺼짐");
         else if (c.Snap == 2) parts.Add("관 가운데 스냅 없음");
-        if (c.Cross.Count > 0) parts.Add($"엇갈림 {c.Cross.Count:N0}");
+        if (c.NoSrc) parts.Add("공급 점 없음");
         if (c.Loose.Count > 0) parts.Add($"안 닿은 끝 {c.Loose.Count:N0}");
         if (c.Touch.Count > 0) parts.Add($"안 이은 끝 {c.Touch.Count:N0}");
         if (c.Cut.Count > 0) parts.Add($"안 간 관 {c.Cut.Count:N0}");
@@ -196,7 +196,7 @@ internal static class EpaDockBadge
         return row;
     }
 
-    /// <summary>«지금 확인할 곳» — 객체 스냅 · 엇갈림 · 안 닿은 끝 · EPANET 에 안 간 관. [보기 ▶] 는 누를 때마다 다음 자리로.</summary>
+    /// <summary>«지금 확인할 곳» — 객체 스냅 · 안 닿은 끝 · 안 이은 끝 · EPANET 에 안 간 관. [보기 ▶] 는 누를 때마다 다음 자리로.</summary>
     private static void FillChecks(StackPanel host)
     {
         var c = Now();
@@ -217,16 +217,16 @@ internal static class EpaDockBadge
             go.Click += (_, _) => { if (pts.Count == 0) return; EpaDockLink.ShowAt(pts[k % pts.Count]); k++; };
             host.Children.Add(CheckRow(text, true, go));
         }
-        Add(c.Cross, $"엇갈림 {c.Cross.Count:N0}곳 — 가운데끼리 엇갈린 관은 안 이음(상월 · 하월로 봄 · 노란 마름모) · 이을 곳이면 지나가는 선을 교차점에서 끊기");
+        if (c.NoSrc) host.Children.Add(CheckRow("공급 점(배수지 · 물탱크)이 없음 — EPANET 해석(Run)이 안 되고, 공급 점과 안 이어진 관도 셀 수 없음 · 공급 점은 [신설관 수리검토 작성기]의 [공급 점 찍기]로", true, null));
         Add(c.Loose, $"안 닿은 끝 {c.Loose.Count:N0}곳 — 관 곁({Len(c.Gap)} 안)인데 안 닿은 막힌 끝 · 스냅이 안 걸린 것 같음(빨간 원) · 이을 곳이면 끝을 스냅으로 관 위에");
-        Add(c.Touch, $"닿았지만 안 이은 끝 {c.Touch.Count:N0}곳 — 관 가운데에 닿았는데 자동 분할이 꺼져 안 나뉨(하늘색 원) · 이을 곳이면 자동 분할을 켜거나 그 자리에서 관을 끊기");
+        Add(c.Touch, $"닿았지만 안 이은 끝 {c.Touch.Count:N0}곳 — 관 가운데에 닿았는데 자동 분할이 꺼져 안 나뉨(하늘색 원) · 이을 곳이면 도킹 위 [자동 분할] 을 켜거나 그 자리에서 관을 끊기");
         Add(c.Cut, $"EPANET 에 안 간 관 {c.Cut.Count:N0}개 — 공급 점(배수지)과 안 이어져 해석에서 빠짐");
-        if (snap == 0 && c.Cross.Count + c.Loose.Count + c.Touch.Count + c.Cut.Count == 0)
+        if (snap == 0 && !c.NoSrc && c.Loose.Count + c.Touch.Count + c.Cut.Count == 0)
             host.Children.Add(new TextBlock { Text = "확인할 곳 없음", Foreground = PipeUi.Sub, FontSize = 12 });
     }
 
-    /// <summary>화면 밖 그리기(uishot)용 — 시범 값(스냅 꺼짐 · 엇갈림 2 · 안 닿은 끝 1 · 안 간 관 3)으로 상자 · 설명 창.</summary>
-    private static Checks Sample() => new(1, 16384 | 1 | 512, new() { new(0, 0), new(1, 1) }, new() { new(2, 2) }, new() { new(6, 6) }, new() { new(3, 3), new(4, 4), new(5, 5) }, 0);
+    /// <summary>화면 밖 그리기(uishot)용 — 시범 값(스냅 꺼짐 · 안 닿은 끝 1 · 안 이은 끝 1 · 안 간 관 3)으로 상자 · 설명 창.</summary>
+    private static Checks Sample() => new(1, 16384 | 1 | 512, false, new() { new(2, 2) }, new() { new(6, 6) }, new() { new(3, 3), new(4, 4), new(5, 5) }, 0);
     internal static Window BuildBadgeSample()
     {
         var w = Make();
@@ -250,8 +250,8 @@ internal static class EpaDockBadge
             (string Head, string Body)[] items =
             {
                 ("관 레이어에 그린 선 = 새 관", "PL · LINE 으로 그리면 1초 뒤 EPANET 관으로 들어감 · 관망의 관과 다른 레이어의 선은 안 들어감"),
-                ("끝을 관 위에 놓으면 저절로 분기", $"객체 스냅(근처점 · 교차점 · 직교 · 끝점)으로 기존 관 위에 끝을 놓으면 그 자리에서 관이 나뉘고 절점 생김 · 도면의 선은 안 잘림 · 스냅 없이 놓아 관에서 {Len(now.Tol)} 넘게 떨어진 끝은 안 이어짐(빨간 원)"),
-                ("가운데끼리 엇갈린 관은 안 이어짐", "평면에서 겹쳐 보여도 상월 · 하월로 봄(노란 마름모) · 진짜 십자 접합이면 지나가는 선을 교차점에서 끊기(BREAKATPOINT + 교차점 스냅) → 네 관이 한 절점에"),
+                ("끝을 관 위에 놓으면 저절로 분기", $"객체 스냅(근처점 · 교차점 · 직교 · 끝점)으로 기존 관 위에 끝을 놓으면 그 자리에서 관이 나뉘고 절점 생김(도킹 위 [자동 분할 켬]일 때 — 끄면 캐드처럼 안 나눔) · 도면의 선은 안 잘림 · 스냅 없이 놓아 관에서 {Len(now.Tol)} 넘게 떨어진 끝은 안 이어짐(빨간 원)"),
+                ("가운데끼리 엇갈린 관은 안 이어짐", "평면에서 겹쳐 보여도 상월 · 하월로 봄(따로 표시 안 함) · 진짜 십자 접합이면 지나가는 선을 교차점에서 끊기(BREAKATPOINT + 교차점 스냅) → 네 관이 한 절점에"),
                 ("고치기 · 지우기도 바로 적용", "관 선을 옮기거나 지우면 EPANET 골격이 따라 바뀜 · 해석(Run)은 EPANET 에서 누를 때만"),
                 ("고르면 양쪽이 같이", "도면에서 관을 고르면 EPANET 에서도 골라짐 · EPANET 에서 고르면 도면에 주황 강조"),
                 ("OD «EPANET» = 관 속성", "관경 · 조도 · 부손실 · 상태 · 길이 · 설명을 OD 에서 고치면 EPANET 에 들어감 · Run 결과(유량 · 유속 · 압력)도 OD 에 적힘"),

@@ -169,6 +169,8 @@ type
     Zooming  : Boolean;         //True if user if zooming the map
     DhMidPan : Boolean;         //DH link: panning with the wheel button
     DhMidCursor: TCursor;       //DH link: cursor before the wheel-button pan
+    DhNote   : String;          //DH 연동: 상태 표시줄에 잠깐 붙여 보일 글(캐드에 보낸 부탁)
+    DhNoteTick: DWORD;          //DH 연동: DhNote 를 적은 때
     ZoomRect : TRect;           //Rectangle that defines zoom-in extent
     OldTickCount: DWORD;        //Used to measure a small time delay
     procedure AddVertex;
@@ -212,6 +214,7 @@ type
     procedure MoveVertex(const X,Y: Extended);
     procedure PlacePanel(aPanel: TPanel; X, Y, W, H: Integer);
     procedure DhWheelZoom(X, Y, Delta: Integer);
+    procedure DhAddOnPipe(X, Y, Index: Integer);
     procedure UpdateZoomFactor;
     procedure WMGetMinMaxInfo(var Msg: TWMGetMinMaxInfo);
       message WM_GETMINMAXINFO;
@@ -232,6 +235,7 @@ type
     procedure ClearMap;
     procedure CopyTo;
     procedure CopyToMetafile(const Fname: String);
+    procedure DhCancel;
     procedure DrawLinkLegend;
     procedure DrawNodeLegend;
     procedure DrawObject(const ObjType: Integer; const Index: Integer);
@@ -900,6 +904,12 @@ begin
   MainForm.StatusBarPanel4.Caption :=
     '  X,Y: ' + FloatToStrF(CurrentX,ffFixed,18,MapDimensions.Digits) +
     ', ' + FloatToStrF(CurrentY,ffFixed,18,MapDimensions.Digits);
+// DH 연동: 방금 캐드에 보낸 부탁(DhAddOnPipe)을 4초 동안 좌표 뒤에 함께 보임
+  if DhNote <> '' then
+    if GetTickCount - DhNoteTick < 4000 then
+      MainForm.StatusBarPanel4.Caption :=
+        MainForm.StatusBarPanel4.Caption + '     ' + DhNote
+    else DhNote := '';
 
 // Draw dotted line if fencelining or linking is in progress
   if Fencing or Linking then
@@ -977,7 +987,12 @@ procedure TMapForm.FormMouseWheel(Sender: TObject; Shift: TShiftState;
 var
   Pos: TPoint;
 begin
-  Pos := ScreenToClient(MousePos);
+  // ★[JACK 1205 «휠로 확대 · 축소가 안 됨»] LCL 은 MousePos 를 이미 이 폼의
+  // 클라이언트 좌표로 준다(win32callback.inc · TControl.WMMouseWheel). 원본(VCL =
+  // 화면 좌표)처럼 ScreenToClient 를 한 번 더 하면 창이 화면 왼쪽 위가 아닐 때
+  // 점이 어긋나고, 도킹 자리(화면 오른쪽)에서는 지도 밖으로 보고 그냥 빠졌다.
+  // 혼자 띄울 때의 원본 휠(GoZoomIn/Out)도 같은 Pos 를 쓰므로 둘 다 고침.
+  Pos := MousePos;
 // DH link (docked in the add-in, JACK 1205): zoom as in the CAD -- the
 // point under the cursor stays put, a little per notch, both ways
   if DhLink.DhActive then
@@ -1186,6 +1201,17 @@ begin
   if Linking = True then
   begin
     EndLinking(X,Y);
+  end
+
+// ★[JACK 1205 «EPANET에서 펌프와 밸브는 관로상에 찍었을 때 자동으로 절점 두 개
+// 생기면서 그 사이에 들어가게 해줘. 물론 끊어진 관은 자동으로 길이 조정되어야 해»]
+// DH 연동 · 펌프/밸브 도구 · 절점이 아닌 관(Pipe) 위를 찍음 → 링크를 시작하지
+// 않고 캐드에 부탁(관을 끊는 일은 캐드 — 다시 보낸 INP 를 읽으면 생김).
+// 절점 위면 원본대로 그 절점에서 시작. 혼자 띄우면 이 길은 없음.
+  else if DhLink.DhActive and (CurrentTool in [PUMPS, VALVES])
+  and not FindNode(X,Y) and FindLink(X,Y) and (SelectedObject = PIPES) then
+  begin
+    DhAddOnPipe(X, Y, SelectedIndex);
   end
 
 // Otherwise begin linking and capture mouse
@@ -1479,6 +1505,123 @@ begin
   Map.RedrawBackdrop;
   RedrawMap;
   OVMapForm.ShowMapExtent;
+end;
+
+
+procedure TMapForm.DhAddOnPipe(X, Y, Index: Integer);
+//-------------------------------------------------------------
+// DH 연동(원본에 없음 · GoLinking 에서): 펌프 · 밸브 도구로 관 위를 찍으면
+// 여기서 링크를 만들지 않고 캐드에 부탁한다(★[JACK 1205 관 위 펌프 · 밸브]):
+//   ADDON <PUMP|VALVE> <x> <y> <gap> <관 ID>
+//   x, y = 찍은 자리를 관(양 끝 + 꺾인 점) 위로 내린 점 · 지도(월드) 좌표
+//   gap  = 새 절점 둘 사이 거리 = 지금 확대에서 화면 16 px 의 길이
+//   숫자는 소수점 «.»(캐드는 InvariantCulture 로 읽음) · ID 에는 빈칸 없음(INP 규칙)
+// 캐드가 관을 끊어 절점 둘 사이에 넣고(끊긴 관 길이도 맞춤) INP 를 다시
+// 보내면(RELOAD) 여기에 펌프 · 밸브와 절점 둘이 생긴다. 도구는 그대로(다음
+// 관에 또 찍게 — RELOAD 뒤에도 TMainForm.DhReload 가 되살림).
+//-------------------------------------------------------------
+const
+  KIND    : array[PUMPS..VALVES] of String = ('PUMP', 'VALVE');
+  KIND_TXT: array[PUMPS..VALVES] of String = ('펌프', '밸브');
+var
+  aLink  : TLink;
+  aVertex: PVertex;
+  Px, Py, Ax, Ay, Bx, By, Dx, Dy, T, D2, Best, Qx, Qy: Extended;
+  Last   : Boolean;
+  FS     : TFormatSettings;
+  ID     : String;
+begin
+  aLink := Link(PIPES, Index);
+  ID := GetID(PIPES, Index);
+
+// 찍은 자리에서 관(시점 → 꺾인 점들 → 종점) 위 가장 가까운 점(월드 좌표)
+  Px := Map.GetX(X);
+  Py := Map.GetY(Y);
+  Qx := Px;
+  Qy := Py;
+  Best := -1;
+  Ax := aLink.Node1.X;
+  Ay := aLink.Node1.Y;
+  aVertex := aLink.Vlist;
+  repeat
+    Last := aVertex = nil;
+    if Last then
+    begin
+      Bx := aLink.Node2.X;
+      By := aLink.Node2.Y;
+    end
+    else
+    begin
+      Bx := aVertex^.X;
+      By := aVertex^.Y;
+      aVertex := aVertex^.Next;
+    end;
+    Dx := Bx - Ax;
+    Dy := By - Ay;
+    T := 0;
+    if Dx*Dx + Dy*Dy > 0 then
+      T := ((Px - Ax)*Dx + (Py - Ay)*Dy)/(Dx*Dx + Dy*Dy);
+    if T < 0 then T := 0
+    else if T > 1 then T := 1;
+    D2 :=Sqr(Px - (Ax + T*Dx)) + Sqr(Py - (Ay + T*Dy));
+    if (Best < 0) or (D2 < Best) then
+    begin
+      Best := D2;
+      Qx := Ax + T*Dx;
+      Qy := Ay + T*Dy;
+    end;
+    Ax := Bx;
+    Ay := By;
+  until Last;
+
+  FS := DefaultFormatSettings;
+  FS.DecimalSeparator := '.';
+  DhLink.DhSend('ADDON ' + KIND[CurrentTool] +
+    ' ' + FormatFloat('0.######', Qx, FS) +
+    ' ' + FormatFloat('0.######', Qy, FS) +
+    ' ' + FormatFloat('0.######', 16/Map.Window.PPW, FS) +
+    ' ' + ID);
+
+// 상태 표시줄에 잠깐(FormMouseMove 가 4초 동안 좌표 뒤에 붙여 둠)
+  DhNote := '캐드에 넣기 부탁: ' + KIND_TXT[CurrentTool] + ' · 관 ' + ID;
+  DhNoteTick := GetTickCount;
+  MainForm.StatusBarPanel4.Caption := '  ' + DhNote;
+end;
+
+
+procedure TMapForm.DhCancel;
+//-------------------------------------------------------------
+// ★[JACK 1205 «epanet 창 안에서 esc 키를 누를 경우 선택들이 취소되고
+// select object 가 수행되게 해»] DH 연동(원본에 없음) — Esc
+// (TMainForm.DhKeyDown)에서: 하던 일을 끝내거나 취소하고, 고른 것(강조 ·
+// 영역)을 모두 풀고, 도구를 Select Object 로(도구 단추 눌림까지).
+//-------------------------------------------------------------
+begin
+// 끄는 중이던 것: 옮기던 절점 · 이름표는 그 자리에 놓음 · 확대 네모는 지움 ·
+// 화면 이동은 거기까지
+  if Moving then EndSelecting;
+  if Zooming then
+  begin
+    Zooming := False;
+    DrawZoomRect;
+    Canvas.Pen.Mode := pmCopy;
+    Canvas.Pen.Style := psSolid;
+  end;
+  if Panning then
+  begin
+    DhMidPan := False;
+    EndPanning;
+  end;
+
+// 그리던 관 · 펌프 · 밸브 취소(점선도 지움)
+  if Linking then EndLinking(-1, -1);
+
+// 영역 고르기(그리는 중 · 고른 영역) 풂
+  if NumFencePts > 0 then EraseFenceline;
+
+// 도구 = Select Object(도구 단추 눌림까지 · 꼭짓점 고치기도 끝) · 강조 풂
+  MainForm.SelectorButtonClick;
+  ChangeHiliteObject(-1, -1);
 end;
 
 

@@ -86,18 +86,22 @@ internal static class EpaDockLink
         var sw = System.Diagnostics.Stopwatch.StartNew();
         // 도면 객체를 다시 읽어 바뀐 것은 바로 아래에서 한 번에 저장한다(읽을 때 따로 저장하지 않음 — 큰 관망에서 저장이 두 번이던 것 · 1204 잰 값)
         var s = new EpaMode.State { P = HydroOps.Load(db, saveSynced: false) };
+        LastSyncNote = HydroOps.TakeSyncNotes();      // 도면 다시 읽기에서 알릴 것(밸브를 새 선에 못 놓음 · 넣은 길이 뺌 — 검토 1205)
         // ★[JACK 1205 «연동모드일때 단순히 pl로 그리면 분할이 되어야해»] 도면의 선(저장된 관)끼리도 끝이 닿은 자리에서 나눠 분기(자동 분할 켬일 때 — 처음 값 켬)
         s.P.Options.SplitStored = s.P.AutoJoin;
+        JoinOn = s.P.AutoJoin;      // 도킹 위 [자동 분할] 단추에 보일 값(도면마다)
         long tLoad = sw.ElapsedMilliseconds; sw.Restart();
         EpaMode.Rebuild(doc, s);
         long tBuild = sw.ElapsedMilliseconds; sw.Restart();
         // ★[JACK 1205 «참고자료 교차처리 설계기준 — 표시·경고만» · «OSNAP 쪽도 확인»] 잇지 않고 알리기만 할 곳 —
-        //   엇갈림(상월 · 하월로 봄) · 스냅이 안 걸린 끝 · 공급 점과 안 이어져 EPANET 에 안 간 관(Build 가 해석에서 뺌 — 전에는 말없이 빠졌다)
+        //   스냅이 안 걸린 끝 · 공급 점과 안 이어져 EPANET 에 안 간 관(Build 가 해석에서 뺌 — 전에는 말없이 빠졌다)
+        //   ★[JACK 1205 «먼저 상하월은 표시하지 마»] 가운데끼리 엇갈림(상월 · 하월)은 세지도 알리지도 않는다 — 평면 관망에서 흔한 일
         //   알리기만 하는 일이라 실패해도 보내기는 계속(검토 1205) · 목록은 INP 를 다 쓴 뒤에 바꾼다(아래 Use 뒤 — 중간에 실패하면 옛 것 그대로)
-        List<P2> wCross = new(), wLoose = new(), wTouch = new(), wCut = new();
+        // 세다가 실패하면 앞 목록 그대로(빈 목록이면 표시가 다 사라진다 — 검토 1205)
+        List<P2> wLoose = WarnLoose, wTouch = WarnTouch, wCut = WarnCut;
         try
         {
-            (wCross, wLoose, wTouch) = NetRepair.Warnings(s.Raw, s.P.Options);
+            (_, wLoose, wTouch) = NetRepair.Warnings(s.Raw, s.P.Options, cross: false);
             wCut = s.Built!.Cut.Where(i => i >= 0 && i < s.Raw.Pipes.Count && s.Raw.Pipes[i].Pts.Count >= 2).Select(i => NetRepair.PointAt(s.Raw.Pipes[i], 0.5)).ToList();
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 확인할 곳 세기 못 함 — " + ex.Message); }
@@ -181,12 +185,14 @@ internal static class EpaDockLink
         Use(doc, map, File.ReadAllText(path, HydroRunner.InpEncoding()));
         // ★[JACK 1205] 연동 중이면 설계 평면선마다 OD «EPANET» 한 줄(바뀐 줄만) — 사람이 고치면 위 OdPull 이 받는다
         int odOut = Linked && !PipeLog.Headless ? OdWrite(doc, s) : 0;
-        SetWarn(wCross, wLoose, wTouch, wCut, s.P.Options);
-        if (!PipeLog.Headless) DrawMarks(doc);      // 연동 중이면 확인할 곳에 화면 표시(도면에 저장 안 함)
+        // ★[JACK 1205 «공급점과 안 이어진 관의 수는 어디서 보지?»] 공급 점이 하나도 없으면 «안 이어진 관»을 셀 수 없다(엔진은 공급 점이 있을 때만 셈) → 그것부터 알린다
+        SetWarn(wLoose, wTouch, wCut, s.Raw.Sources.Count == 0 && net.Pipes.Count > 0, s.P.Options);
+        if (!PipeLog.Headless) { DrawMarks(doc); if (ReferenceEquals(Doc, doc) || Doc == null) EpaDock.ShowJoin(); }      // 연동 중이면 확인할 곳에 화면 표시(도면에 저장 안 함) · 자동 분할 단추
         int fatal = net.Validate().Count(i => i.Fatal);
         string warn = WarnNote();
         summary = $"절점 {net.Nodes.Count:N0} · 관 {net.Pipes.Count:N0} · 단위 {map.Units}" + (fatal > 0 ? $" · 입력 오류 {fatal}개(EPANET 에서 확인)" : "")
-            + (odIn > 0 ? $" · OD 에서 고친 값 {odIn}칸 받음" : "") + (odOut > 0 ? $" · OD 적음 {odOut}개" : "") + (warn.Length > 0 ? " · 확인: " + warn : "");
+            + (odIn > 0 ? $" · OD 에서 고친 값 {odIn}칸 받음" : "") + (odOut > 0 ? $" · OD 적음 {odOut}개" : "") + (warn.Length > 0 ? " · 확인: " + warn : "")
+            + (LastSyncNote.Length > 0 ? " · " + LastSyncNote : "");
         // ★[1204 «단계마다 로그»] 어디가 느린지 실사용 기록으로 보게 걸린 시간을 남긴다
         PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary} · 걸린 시간: 자료 읽기 {tLoad} ms · 관망 만들기 {tBuild} ms · 알림 세기 {tWarn} ms · 저장 {tSave} ms · INP · 짝 표 {sw.ElapsedMilliseconds} ms");
         return path;
@@ -195,14 +201,15 @@ internal static class EpaDockLink
     // ───────────────────────────────────────────────────────── 확인할 곳(잇지 않고 알리기만)
     // ★[JACK 1205 «참고자료 Civil3D_EPANET_평면관망_교차처리_설계기준 — 표시·경고만» · «OSNAP 쪽도 확인»]
     //   설계기준: 평면 교차와 실제 연결을 같게 다루지 않는다 · 확정된 연결만 잇는다 · 미확정 교차가 남으면 해석 전에 알린다.
-    //   우리 규칙: 끝을 관 위에 놓음(스냅) = 확정된 연결 → 나눠 잇는다 · 가운데끼리 엇갈림 = 상월 · 하월(1203) → 안 잇고 노란 마름모 ·
+    //   우리 규칙: 끝을 관 위에 놓음(스냅) = 확정된 연결 → 나눠 잇는다 · 가운데끼리 엇갈림 = 상월 · 하월(1203) → 안 잇고 알리지도 않음(JACK 1205 «상하월은 표시하지 마») ·
     //   관 곁(보정범위 1 m 안)인데 안 닿은 막힌 끝 = 스냅이 안 걸린 것 → 안 잇고 빨간 원. 표시는 화면 그림(도면에 저장 안 함 · 연동 중에만).
-    internal static List<P2> WarnCross { get; private set; } = new();
     internal static List<P2> WarnLoose { get; private set; } = new();
     /// <summary>다른 관 가운데에 닿았는데 안 나뉜 끝(자동 분할 꺼짐) — 미확정 연결(재검토 1205 · 설계기준 «해석 전에 알림»).</summary>
     internal static List<P2> WarnTouch { get; private set; } = new();
     /// <summary>공급 점과 안 이어져 해석(EPANET)에서 빠진 관의 가운데 자리.</summary>
     internal static List<P2> WarnCut { get; private set; } = new();
+    /// <summary>관은 있는데 공급 점(배수지 · 물탱크)이 하나도 없음 — 해석도 «안 이어진 관» 세기도 못 함.</summary>
+    internal static bool WarnNoSource { get; private set; }
     /// <summary>확인할 곳이 바뀔 때마다 하나씩 — 열린 설명 창이 새로 그릴 때를 안다(같으면 그대로 — [보기 ▶] 차례가 안 풀리게).</summary>
     internal static int WarnVer { get; private set; }
     /// <summary>알림을 셀 때의 오차범위 · 보정범위(m) — 안내 글에 그 값을 쓴다(검토 1205: 1 cm · 1 m 고정 글은 바꾸면 틀림).</summary>
@@ -211,19 +218,27 @@ internal static class EpaDockLink
     private const int MaxMarks = 500;
     private static readonly List<Entity> _marks = new();
     private static Document? _marksDoc;
+    /// <summary>명령이 끝났으니 표시를 다시 그릴 것(한가할 때).</summary>
+    private static bool _marksAgain;
+    private static int _marksSaid = -1;
+    /// <summary>★[JACK 1205 «자동 분할을 켜고 끄는 단추는 어디 있어?»] 연동한 도면의 자동 분할(마지막 보내기 때 읽은 값) — 도킹 위 단추에 보인다.</summary>
+    internal static bool JoinOn { get; set; } = true;
 
-    private static void SetWarn(List<P2> cross, List<P2> loose, List<P2> touch, List<P2> cut, RepairOptions o)
+    private static void SetWarn(List<P2> loose, List<P2> touch, List<P2> cut, bool noSrc, RepairOptions o)
     {
-        bool same = cross.SequenceEqual(WarnCross) && loose.SequenceEqual(WarnLoose) && touch.SequenceEqual(WarnTouch) && cut.SequenceEqual(WarnCut) && o.Tol == WarnTol && o.Gap == WarnGap;
-        WarnCross = cross; WarnLoose = loose; WarnTouch = touch; WarnCut = cut; WarnTol = o.Tol; WarnGap = o.Gap;
+        bool same = noSrc == WarnNoSource && loose.SequenceEqual(WarnLoose) && touch.SequenceEqual(WarnTouch) && cut.SequenceEqual(WarnCut) && o.Tol == WarnTol && o.Gap == WarnGap;
+        WarnNoSource = noSrc; WarnLoose = loose; WarnTouch = touch; WarnCut = cut; WarnTol = o.Tol; WarnGap = o.Gap;
         if (!same) WarnVer++;
     }
+
+    /// <summary>마지막 보내기에서 도면 다시 읽기가 알린 것(없으면 "") — 상태 띠에도.</summary>
+    internal static string LastSyncNote { get; private set; } = "";
 
     /// <summary>확인할 곳 한 줄 요약(없으면 "").</summary>
     internal static string WarnNote()
     {
         var parts = new List<string>();
-        if (WarnCross.Count > 0) parts.Add($"엇갈림 {WarnCross.Count:N0}곳(안 이음 — 상월 · 하월로 봄)");
+        if (WarnNoSource) parts.Add("공급 점 없음(해석 못 함 · 안 이어진 관도 못 셈)");
         if (WarnLoose.Count > 0) parts.Add($"안 닿은 끝 {WarnLoose.Count:N0}곳(스냅 확인)");
         if (WarnTouch.Count > 0) parts.Add($"닿았지만 안 이은 끝 {WarnTouch.Count:N0}곳(자동 분할 꺼짐)");
         if (WarnCut.Count > 0) parts.Add($"EPANET 에 안 간 관 {WarnCut.Count:N0}개(공급 점과 안 이어짐)");
@@ -235,7 +250,7 @@ internal static class EpaDockLink
     {
         ClearMarks();
         if (!Linked || PipeLog.Headless || !ReferenceEquals(Doc, doc) || !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, doc)) return;
-        if (WarnCross.Count + WarnLoose.Count + WarnTouch.Count == 0) return;
+        if (WarnLoose.Count + WarnTouch.Count == 0) { _marksSaid = 0; return; }
         try
         {
             double view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE"), CultureInfo.InvariantCulture);
@@ -243,18 +258,11 @@ internal static class EpaDockLink
             var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
             _marksDoc = doc;      // 그리기 전에(중간에 실패해도 지울 때 그린 도면을 안다 — 검토 1205)
             void Add(Entity e) { _marks.Add(e); tm.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectTopmost, 128, new IntegerCollection()); }
-            foreach (var q in WarnCross.Take(MaxMarks))
-            {
-                var d = new Autodesk.AutoCAD.DatabaseServices.Polyline { ColorIndex = 2, Closed = true, ConstantWidth = r * 0.25 };      // 노란 마름모 = 엇갈림
-                d.AddVertexAt(0, new Point2d(q.X, q.Y + r * 1.4), 0, 0, 0);
-                d.AddVertexAt(1, new Point2d(q.X + r * 1.4, q.Y), 0, 0, 0);
-                d.AddVertexAt(2, new Point2d(q.X, q.Y - r * 1.4), 0, 0, 0);
-                d.AddVertexAt(3, new Point2d(q.X - r * 1.4, q.Y), 0, 0, 0);
-                Add(d);
-            }
             foreach (var q in WarnLoose.Take(MaxMarks)) Add(new Circle(new Point3d(q.X, q.Y, 0), Vector3d.ZAxis, r) { ColorIndex = 1 });      // 빨간 원 = 안 닿은 끝
             foreach (var q in WarnTouch.Take(MaxMarks)) Add(new Circle(new Point3d(q.X, q.Y, 0), Vector3d.ZAxis, r * 0.7) { ColorIndex = 4 });      // 하늘색 원 = 닿았지만 안 이음(자동 분할 꺼짐)
             doc.Editor.UpdateScreen();
+            // 그린 수가 바뀔 때만 기록(사라졌다는 말이 또 나오면 그때 그린 수를 기록으로 본다)
+            if (_marks.Count != _marksSaid) { _marksSaid = _marks.Count; PipeLog.Line($"[EPANET 도킹] 확인할 곳 표시 {_marks.Count}개(안 닿은 끝 {WarnLoose.Count} · 안 이은 끝 {WarnTouch.Count})"); }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 확인할 곳 표시 — " + ex.Message); }
     }
@@ -379,11 +387,15 @@ internal static class EpaDockLink
     internal static void SetLinked(bool on)
     {
         Linked = on;
+        if (!on) lock (_addOns) _addOns.Clear();      // 끊으면 받아 둔 관 위 넣기(ADDON)도 버림(다시 켤 때 옛 부탁이 들어가지 않게)
         PipeLog.Line("[EPANET 도킹] 연동 " + (on ? "켬" : "끔"));
         EpaDockBadge.Update();      // ★[JACK 1205] 모형 탭 왼쪽 위 «EPANET 연동 모드 작성 중»
         if (!on && !PipeLog.Headless) ClearMarks();      // 일반 캐드로 — 확인할 곳 표시도 걷는다
         if (on && Doc != null && !PipeLog.Headless) { _dirty = true; _dirtyAt = DateTime.UtcNow.AddSeconds(-5); }      // 켜는 순간 한 번 맞춤(표시도 그때)
     }
+
+    /// <summary>곧 다시 보내게 한다(자동 분할을 바꿨을 때 — 나누는 규칙이 바뀜). 연동 중이 아니면 아무것도 안 함.</summary>
+    internal static void Resend() { if (Linked && Doc != null && !PipeLog.Headless) { _dirty = true; _dirtyAt = DateTime.UtcNow.AddSeconds(-5); } }
 
     /// <summary>지켜보는 도면에서 생긴 «새 선» 수(시험용).</summary>
     internal static int PendingNew { get { lock (_newIds) return _newIds.Count; } }
@@ -457,9 +469,10 @@ internal static class EpaDockLink
         Doc = null; Cur = null; Sent = null; _links.Clear(); _nodes.Clear(); _byHandle.Clear(); _odBase.Clear(); _selWatch.Clear();
         EpaDockBadge.Update();      // 연동한 도면이 없어짐 → 표시 숨김
         EpaDock.TakeRun();
+        lock (_addOns) _addOns.Clear();
         ClearHighlight();
         ClearMarks();
-        WarnCross = new(); WarnLoose = new(); WarnTouch = new(); WarnCut = new(); WarnVer++;
+        WarnNoSource = false; WarnLoose = new(); WarnTouch = new(); WarnCut = new(); WarnVer++;
     }
 
     // ───────────────────────────────────────────────────────── 연동 중 OD «EPANET»
@@ -929,6 +942,112 @@ internal static class EpaDockLink
         return note;
     }
 
+    // ───────────────────────────────────────────────────────── ⑤ EPANET 에서 관 위에 펌프 · 밸브(ADDON)
+    // ★[JACK 1205 «EPANET에서 펌프와 밸브는 관로상에 찍었을 때 자동으로 절점 두 개 생기면서 그 사이에 들어가게 해줘. 물론 끊어진 관은 자동으로 길이 조정되어야 해»]
+    //   EPANET 은 부탁만 보낸다(«ADDON PUMP|VALVE x y 벌림 관ID» — 벌림 = EPANET 화면 16 px · 숫자는 소수점 «.») · 나누기는 캐드가(캐드 EPANET 모드의 넣기와 같은 규칙 —
+    //   HydroOps.InsertOnPipe) → 다시 보내기(골격만). 설계 평면선은 한 줄 그대로 · 자료만 세 토막(관 · 펌프/밸브 · 관 — 원본 같음 · EPANET 모드와 같은 방식).
+    //   EPANET 에서 고친 것을 덜 받았으면(CHANGED → EXPORT 중 · 받을 파일이 남음) 받기가 먼저 — 아니면 다시 보내기가 EPANET 에서 고친 것을 덮는다.
+    private static readonly Queue<string> _addOns = new();
+    private static bool _addAsked;
+    private static DateTime _addAt, _exportAt;
+
+    /// <summary>EPANET 이 ADDON 을 보냈다(통로) — 연동 중이면 모아 두고 한가할 때 넣는다(DHEPADOCKADDON). 아니면 안내만.</summary>
+    internal static void PutAddOn(string arg)
+    {
+        if (!Linked || Doc == null)
+        {
+            EpaDock.Status("연동을 켠 뒤에 관 위에 펌프 · 밸브를 넣을 수 있음([EPANET 연동하기])");
+            PipeLog.Line("[EPANET 도킹] ADDON 안 받음(연동 꺼짐) — " + arg);
+            return;
+        }
+        lock (_addOns) _addOns.Enqueue(arg);
+        _addAsked = false;
+    }
+
+    /// <summary>모아 둔 ADDON 하나를 꺼낸다(없으면 null).</summary>
+    internal static string? TakeAddOn() { lock (_addOns) return _addOns.Count > 0 ? _addOns.Dequeue() : null; }
+    private static bool AddOnPending { get { lock (_addOns) return _addOns.Count > 0; } }
+
+    /// <summary>EPANET 이 고쳐 EXPORT 가 갈 것(CHANGED) = on · 받았거나(EXPORTED) 못 썼거나 못 보냈으면 off. 그동안 ADDON 은 기다린다(20초까지 — 답이 없어도 막히지 않게).</summary>
+    internal static void ExportWait(bool on) => _exportAt = on ? DateTime.UtcNow : DateTime.MinValue;
+    private static bool ExportBusy => _exportAt != DateTime.MinValue && (DateTime.UtcNow - _exportAt).TotalSeconds < 20;
+    /// <summary>
+    /// ADDON 을 지금 하면 안 되는가 — EPANET 에서 고친 것이 오는 중(EXPORT)이거나 아직 안 받음. 명령이 막 시작되려는 사이에 CHANGED 가 오면
+    /// 다시 보내기가 받지 않은 EPANET 고침을 덮는다(검토 1205) → 명령 안에서도 한 번 더 보고 미룬다(한가할 때 곧 다시).
+    /// </summary>
+    internal static bool AddOnMustWait() { if (!ExportBusy && _pullPath == null) return false; _addAsked = false; return true; }
+
+    /// <summary>
+    /// ADDON 한 건(«PUMP|VALVE x y 벌림 관ID»)대로 관을 나눠 펌프 · 밸브를 관 자료에 넣는다(DHEPADOCKADDON 명령 안 · 다시 보내기는 부르는 쪽).
+    /// 찍은 자리의 관 = EPANET 이 맞힌 관(짝 표)이면 그 관 위로 옮긴 자리에서 같은 원본의 저장된 관 · 아니면 찍은 자리에서 가장 가까운 관(벌림 거리 안).
+    /// 돌려줌 = 알림 글 · ok = 넣음. 못 넣으면(관이 아님 · 너무 짧음 · 밸브 · 펌프 위 …) 아무것도 안 바꾼다(관 자료를 저장하지 않음).
+    /// </summary>
+    internal static string AddOn(Document doc, string arg, out bool ok)
+    {
+        ok = false;
+        string Fail(string why) { PipeLog.Line($"[EPANET 도킹] 관 위에 넣기 못 함 — {why} · {arg}"); return "관 위에 넣기 못 함 — " + why; }
+        var t = arg.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+        string kind = t.Length > 0 ? t[0].ToUpperInvariant() switch { "PUMP" => "Pump", "VALVE" => "Valve", _ => "" } : "";
+        if (kind.Length == 0 || t.Length < 4 || !double.TryParse(t[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double x)
+            || !double.TryParse(t[2], NumberStyles.Float, CultureInfo.InvariantCulture, out double y) || !double.TryParse(t[3], NumberStyles.Float, CultureInfo.InvariantCulture, out double gap))
+            return Fail("부탁 글을 못 읽음");
+        string what = kind == "Pump" ? "펌프" : "밸브", linkId = t.Length > 4 ? t[4] : "";
+        if (Cur == null || !ReferenceEquals(doc, Doc)) return Fail("연동 중인 도면이 아님");
+        var db = doc.Database;
+        var p = HydroOps.Load(db, saveSynced: false);      // 못 넣으면 저장하지 않는다(넣으면 아래에서 한 번에)
+        var stored = p.ToRaw();
+        double reach = Math.Max(gap, 4 * p.Options.Tol);      // 찍은 자리에서 관까지 받아 주는 거리(EPANET 화면 16 px 쯤)
+        var at = new P2(x, y);
+        string src = "";
+        if (linkId.Length > 0 && _links.TryGetValue(linkId, out var lk) && lk.Pts.Count >= 2)
+        {
+            // EPANET 이 맞힌 관 위로(찍은 자리는 화면에서 몇 px 벗어날 수 있다)
+            double bd = double.MaxValue;
+            P2 on = at;
+            for (int k = 0; k + 1 < lk.Pts.Count; k++)
+            {
+                P2 a0 = Pt(lk.Pts[k]), a1 = Pt(lk.Pts[k + 1]);
+                double vx = a1.X - a0.X, vy = a1.Y - a0.Y, l2 = vx * vx + vy * vy;
+                double tt = l2 < 1e-12 ? 0 : Math.Clamp(((x - a0.X) * vx + (y - a0.Y) * vy) / l2, 0, 1);
+                var q = new P2(a0.X + vx * tt, a0.Y + vy * tt);
+                if (Dist(q, at) < bd) { bd = Dist(q, at); on = q; }
+            }
+            // ★[검토 1205 보통] 받기 · 다시 보내기로 이름이 밀려 그 ID 가 다른 관(멀리)을 가리키면 버리고 가장 가까운 관으로
+            if (bd <= reach)
+            {
+                if (lk.Kind != "Pipe") return Fail($"{lk.Kind} {linkId} 위 — 밸브 · 펌프 위에는 못 넣음");
+                if (lk.Src == HydroProject.RouteSource) return Fail($"관 {linkId} = 신설 노선의 관 — 노선에서 넣을 것");
+                at = on; src = lk.Src;
+            }
+            else { PipeLog.Line($"[EPANET 도킹] 관 위 넣기 — 관 {linkId} 이 찍은 자리에서 {bd:0.##} m(받는 거리 {reach:0.##} m 밖 · 이름이 바뀐 듯) → 가장 가까운 관으로"); linkId = ""; }
+        }
+        // 그 자리의 저장된 관 — 맞힌 관이 있으면 같은 원본(설계 평면선)의 관 토막을 먼저(이웃 관과 만나는 끝 곁을 찍어도 그 관에) · 밸브 · 펌프 토막은 안 봄
+        int index = -1; double best = double.MaxValue, bestRaw = double.MaxValue;
+        for (int i = 0; i < stored.Pipes.Count; i++)
+        {
+            var rp = stored.Pipes[i];
+            if (rp.Pts.Count < 2 || src.Length > 0 && rp.Kind.Length > 0) continue;
+            double d = double.MaxValue;
+            for (int k = 0; k + 1 < rp.Pts.Count; k++) d = Math.Min(d, SegDist(rp.Pts[k], rp.Pts[k + 1], at));
+            double score = d + (src.Length > 0 && rp.Source != src ? reach : 0);
+            if (score < best) { best = score; bestRaw = d; index = i; }
+        }
+        if (index < 0 || bestRaw > reach) return Fail("관 위를 찍을 것" + (linkId.Length > 0 ? $"(관 {linkId} 을 관 자료에서 못 찾음)" : ""));
+        string why = HydroOps.InsertOnPipe(p, stored, index, at, kind, gap,
+            () => new HashSet<string>(_links.Keys.Concat(p.Names.Map.Where(kv => !kv.Key.StartsWith("N", StringComparison.Ordinal)).Select(kv => kv.Value))));
+        if (why.Length > 0) return Fail(why);
+        var head = stored.Pipes[index]; var mid = stored.Pipes[^2]; var far = stored.Pipes[^1];
+        // 앞 토막(원래 이름)에 연동이 받아 둔 값의 자리 지문을 새 끝으로 — 옛 양 끝 그대로면 뒤 토막을 EPANET 에서 고칠 때 앞 토막의 값이 «주인 잃은 값»으로 빠진다
+        if (p.Edits.Pipes.TryGetValue(p.Names.Of("P" + head.Uid), out var he) && he.At.Length > 0)
+            he.At = HydroEdits.AtText((head.Pts[0].X, head.Pts[0].Y), (head.Pts[^1].X, head.Pts[^1].Y));
+        p.TakePipes(stored);
+        HydroOps.Save(db, p);
+        ok = true;
+        string note = $"EPANET 에서 {what} 넣음 — 관 {(linkId.Length > 0 ? linkId : "(가장 가까운 관)")} 을 둘로 나눠 그 사이에 · 두 절점 사이 {mid.Length:0.###} m · 양쪽 관 길이 {head.HydLength:0.###} + {far.HydLength:0.###} m(합 = 넣기 전 길이)";
+        PipeLog.Line("[EPANET 도킹] " + note);
+        return note;
+    }
+
     // ───────────────────────────────────────────────────────── ③ 결과 받기
     internal sealed record Received(int Changed, int Added, int Removed, int Pipes, int Nodes, int Bad, string Units, string Note);
 
@@ -979,6 +1098,28 @@ internal static class EpaDockLink
             if (_nodes.TryGetValue(id, out var nm) && nm.Src >= 0 && nm.Src < p.Sources.Count) { p.Sources[nm.Src].Head = h; applied++; }
             else lostHead++;
         }
+        // ★[JACK 1205 «EPANET 에서 펌프와 밸브는 관로상에 찍었을 때 …»] 캐드가 넣은 밸브 · 펌프에 EPANET 속성 창에서 넣은 값 — 받지 않으면 다음 다시 보내기가 처음 값(PRV 0 · POWER 1)으로 덮는다.
+        //   캐드 EPANET 모드의 속성 창과 같은 자리: Type · Setting · Status · Curve · Power · Speed … = 관 자료(RawPipe.Props) · 밸브 관경 = 관 자료 · 부손실 = 넣은 값.
+        //   곡선은 EPANET 에서 더하거나 고친 것(펌프 곡선 C1 을 EPANET 에서 만들어 고르면 곡선도 함께 와야 다시 보낼 때 «곡선 없음»이 안 됨) · 지운 곡선은 안 받음
+        int lostSpecial = 0;
+        foreach (var c in ch.Specials)
+        {
+            var rp = p.RawOf(c.Id);
+            if (rp == null || rp.Kind != c.Kind) { lostSpecial++; continue; }
+            rp.Props = new Dictionary<string, string>(rp.Props);
+            foreach (var (k, v) in c.Props) rp.Props[k] = v;
+            if (c.Dia is double vd && vd > 0) rp.DiaMm = vd;
+            if (c.Loss is double vl) { if (!p.Edits.Pipes.TryGetValue(c.Id, out var e)) p.Edits.Pipes[c.Id] = e = new HydroEdits.PipeEdit(); e.Loss = vl; }
+            applied++;
+        }
+        foreach (var c in ch.Curves)
+        {
+            var hc = p.Curves.FirstOrDefault(q => q.Id == c.Id);
+            if (hc == null) p.Curves.Add(hc = new HydroCurve { Id = c.Id, Type = c.Type });
+            hc.Pts = c.Pts.Select(q => (double[])q.Clone()).ToList();
+            applied++;
+        }
+        if (lostSpecial > 0) PipeLog.Line($"[EPANET 도킹] 밸브 · 펌프 {lostSpecial}개의 값은 관 자료에서 그 밸브 · 펌프를 못 찾아 안 받음 — " + string.Join(", ", ch.Specials.Select(c => c.Id).Take(10)));
         if (applied > 0) HydroOps.Save(db, p);
         return (applied, lostHead, ch, p);
     }
@@ -1128,8 +1269,10 @@ internal static class EpaDockLink
     {
         if (_hl.Count == 0) return;
         if (_hlDoc != null && !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, _hlDoc)) { _stale.Add((_hlDoc, _hl.ToList())); _hl.Clear(); _hlDoc = null; return; }
+        var d = _hlDoc;
         EraseNow(_hl);
         _hlDoc = null;
+        try { d?.Editor.UpdateScreen(); } catch { }      // ★[JACK 1205 EPANET Esc → SEL NONE] 명령 밖(통로)에서 지워도 강조가 바로 사라지게(ClearMarks 와 같음)
     }
 
     /// <summary>앞 도면에 남은 옛 강조를 지운다(한가할 때).</summary>
@@ -1202,6 +1345,10 @@ internal static class EpaDockLink
         try { d.ImpliedSelectionChanged += (_, _) => { if (ReferenceEquals(d, Doc)) _selDirty = true; }; } catch { }
         // ★[JACK 1205] 지도의 객체 자료 편집 명령이 끝나면 OD 를 모두 견줘 본다(연동 중)
         try { d.CommandEnded += (_, e) => { if (Linked && ReferenceEquals(d, Doc) && IsOdCommand(e.GlobalCommandName)) _odCheckAll = true; }; } catch { }
+        // ★[JACK 1205 «도면상에 여러 표시가 있다가 하나를 수정하면 한번에 표시들이 다 사라져»] 명령이 끝나면(마침 · 취소 · 실패) 표시를 다시 그린다 —
+        //   그 명령이 화면을 새로 그리며 화면 그림(transient)을 걷어 가도 남은 것이 되살아나게. 우리 연동 명령(DHEPADOCK…)은 끝에서 스스로 그림.
+        void Again(CommandEventArgs e) { if (Linked && ReferenceEquals(d, Doc) && !e.GlobalCommandName.StartsWith("DHEPADOCK", StringComparison.OrdinalIgnoreCase)) _marksAgain = true; }
+        try { d.CommandEnded += (_, e) => Again(e); d.CommandCancelled += (_, e) => Again(e); d.CommandFailed += (_, e) => Again(e); } catch { }
     }
 
     /// <summary>한가할 때: EPANET 결과 받기(명령으로) · 화면 옮기기 · 도면에서 고른 관 → EPANET 찾기.</summary>
@@ -1216,6 +1363,7 @@ internal static class EpaDockLink
             bool quiet;
             try { quiet = doc.Editor.IsQuiescent; } catch { return; }
             if (!quiet) return;
+            if (_marksAgain) { _marksAgain = false; if (WarnLoose.Count + WarnTouch.Count > 0) DrawMarks(doc); }      // 명령 뒤 표시 다시 그리기(위 Watch)
             // ③ EPANET 해석 결과 — 반영은 명령 안에서(되돌리기 · 문서 잠금이 한 묶음 — 검토 1204)
             if (EpaDock.HasRun)
             {
@@ -1234,6 +1382,11 @@ internal static class EpaDockLink
             if (_pullPath != null)
             {
                 if (!_pullAsked || (DateTime.UtcNow - _pullAt).TotalSeconds > 5) { _pullAsked = true; _pullAt = DateTime.UtcNow; doc.SendStringToExecute("DHEPADOCKPULL ", true, false, false); }
+            }
+            // ★[JACK 1205 «EPANET 에서 펌프와 밸브는 관로상에 찍었을 때 …»] EPANET 이 부탁한 관 위 넣기(ADDON) — EPANET 에서 고친 것을 다 받은 뒤(EXPORT 중이면 기다림) · 보낸 명령이 묻히면 5초 뒤 다시
+            else if (Linked && AddOnPending)
+            {
+                if (!ExportBusy && (!_addAsked || (DateTime.UtcNow - _addAt).TotalSeconds > 5)) { _addAsked = true; _addAt = DateTime.UtcNow; doc.SendStringToExecute("DHEPADOCKADDON ", true, false, false); }
             }
             // 실시간 연동: 도면이 바뀌고 1초가 지났으면(명령이 끝나 한가함) EPANET 에 다시 적용 — 보낸 명령이 묻히면 5초 뒤 다시
             else if (Linked && _dirty && (DateTime.UtcNow - _dirtyAt).TotalSeconds > 1 && (!_syncAsked || (DateTime.UtcNow - _syncAt).TotalSeconds > 5))

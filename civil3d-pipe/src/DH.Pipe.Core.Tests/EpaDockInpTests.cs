@@ -147,6 +147,35 @@ Headloss	H-W
     }
 
     [Fact]
+    public void 밸브_펌프에_EPANET_에서_넣은_값과_곡선을_찾는다()
+    {
+        // ★[JACK 1205 «EPANET 에서 펌프와 밸브는 관로상에 찍었을 때 …»] 캐드가 넣어 보낸 밸브(PRV 0) · 펌프(처음 값 POWER 1) — 우리 INP 꼴(HydroNet.ToInp)
+        string s0 = Sent.Replace("\r", "").Replace("[COORDINATES]", "[PUMPS]\nU1\tN1\tN2\tPOWER 1\n\n[VALVES]\nV1\tN2\tN3\t200\tPRV\t0\t0\n\n[COORDINATES]");
+        var same = EpaDockInp.Diff(EpaDockInp.Read(s0), EpaDockInp.Read(s0));
+        Assert.Equal(0, same.Count);
+        var d0 = EpaDockInp.Read(s0);
+        Assert.Equal(("1", "1", "Open"), (d0.Specials["U1"].Props["Power"], d0.Specials["U1"].Props["Speed"], d0.Specials["U1"].Props["Status"]));
+        Assert.Equal(("PRV", "0", "None", 200.0), (d0.Specials["V1"].Props["Type"], d0.Specials["V1"].Props["Setting"], d0.Specials["V1"].Props["Status"], d0.Specials["V1"].Dia));
+        // EPANET 이 쓰는 꼴: 펌프 곡선 C1 · 속도 1.2(동력 지움) · 밸브 FCV 12.5 · 관경 250 · 부손실 0.3 · 닫힘([STATUS] 가 앞에 와도) · 곡선 주석 줄 · 숫자 자릿수 다름
+        string back = Sent.Replace("\r", "").Replace("[COORDINATES]",
+            "[STATUS]\n V1   Closed\n\n[PUMPS]\n U1  N1  N2  HEAD C1  SPEED 1.2  ;설명\n\n[VALVES]\n V1  N2  N3  250.000  fcv  12.5  0.3\n\n[CURVES]\n;PUMP: 시험\n C1  10  50\n C1  20  40\n\n[COORDINATES]");
+        var c = EpaDockInp.Diff(EpaDockInp.Read(s0), EpaDockInp.Read(back));
+        var u1 = c.Specials.Single(x => x.Id == "U1");
+        Assert.Equal("Pump", u1.Kind);
+        Assert.Equal("C1", u1.Props["Curve"]); Assert.Equal("1.2", u1.Props["Speed"]); Assert.Equal("", u1.Props["Power"]);
+        Assert.False(u1.Props.ContainsKey("Status"));          // 안 바뀐 칸은 안 줌
+        var v1 = c.Specials.Single(x => x.Id == "V1");
+        Assert.Equal(("FCV", "12.5", "Closed"), (v1.Props["Type"], v1.Props["Setting"], v1.Props["Status"]));
+        Assert.Equal(250, v1.Dia); Assert.Equal(0.3, v1.Loss);
+        var c1 = Assert.Single(c.Curves);
+        Assert.Equal(("C1", "PUMP", 2), (c1.Id, c1.Type, c1.Pts.Count));
+        Assert.Equal(new[] { 20.0, 40.0 }, c1.Pts[1]);
+        // 곡선 점이 같으면 안 셈 · 곡선이 빠져도(지움) 안 셈
+        Assert.Empty(EpaDockInp.Diff(EpaDockInp.Read(back), EpaDockInp.Read(back.Replace(" C1  20  40", " C1  20.000  40"))).Curves);
+        Assert.Empty(EpaDockInp.Diff(EpaDockInp.Read(back), EpaDockInp.Read(s0)).Curves);
+    }
+
+    [Fact]
     public void CMD_의_작은_수요_고침도_찾는다()
     {
         string a = Sent.Replace("N2\t98.5\t0", "N2\t98.5\t1.2"), b = Sent.Replace("N2\t98.5\t0", "N2\t98.5\t1.5");
@@ -232,6 +261,54 @@ Headloss	H-W
         Assert.Empty(ed3.Apply(tee));
         Assert.All(tee.Pipes, p => Assert.Equal(300, p.DiaMm));
         Assert.Equal(40, tee.Pipes[0].Length); Assert.Equal(60, tee.Pipes[1].Length);
+    }
+
+    // ★[검토 1205 높음] EPANET 에서 관 위에 펌프 · 밸브(ADDON)를 넣어 한 평면선이 «앞 관 · 펌프 · 뒤 관»이 된 뒤 EPANET 에서 토막 값을 고치면
+    //   그 토막 제 값이다(전: «통째의 관 값»으로 보아 길이를 버리고 관경을 옆 토막에 번지게 했다)
+    static HydroNet AddOnNet()
+    {
+        var n = new HydroNet();
+        n.Nodes.Add(new HydroNode { Id = "N1", X = 9600, Y = 9300 });
+        n.Nodes.Add(new HydroNode { Id = "N2", X = 9648, Y = 9300 });
+        n.Nodes.Add(new HydroNode { Id = "N3", X = 9652, Y = 9300 });
+        n.Nodes.Add(new HydroNode { Id = "N4", X = 9800, Y = 9300 });
+        n.Pipes.Add(new HydroPipe { Id = "1", From = "N1", To = "N2", Length = 62.5, DiaMm = 200, Source = "DWG:h" });
+        n.Pipes.Add(new HydroPipe { Id = "2", Kind = "Pump", From = "N2", To = "N3", Length = 4, DiaMm = 300, Source = "DWG:h" });
+        n.Pipes.Add(new HydroPipe { Id = "3", From = "N3", To = "N4", Length = 187.5, DiaMm = 200, Source = "DWG:h" });
+        return n;
+    }
+
+    [Fact]
+    public void 펌프를_넣은_뒤_토막에_고친_값은_그_토막에만()
+    {
+        // 앞 관만 길이 70 · 관경 400
+        var e1 = new HydroEdits { Inherit = false };
+        e1.Pipes["1"] = new HydroEdits.PipeEdit { Length = 70, DiaMm = 400, At = HydroEdits.AtText((9600, 9300), (9648, 9300)), Src = "DWG:h" };
+        var n1 = AddOnNet();
+        Assert.Empty(e1.Apply(n1));
+        Assert.Equal(70, n1.Pipes[0].Length); Assert.Equal(400, n1.Pipes[0].DiaMm);
+        Assert.Equal(187.5, n1.Pipes[2].Length); Assert.Equal(200, n1.Pipes[2].DiaMm);      // 뒤 관으로 안 번짐
+        // 둘 다 관경 300(넣기 전 값을 나눠 가짐) · 뒤 관 길이 200
+        var e2 = new HydroEdits { Inherit = false };
+        e2.Pipes["1"] = new HydroEdits.PipeEdit { DiaMm = 300, At = HydroEdits.AtText((9600, 9300), (9648, 9300)), Src = "DWG:h" };
+        e2.Pipes["3"] = new HydroEdits.PipeEdit { DiaMm = 300, Length = 200, At = HydroEdits.AtText((9652, 9300), (9800, 9300)), Src = "DWG:h" };
+        var n2 = AddOnNet();
+        Assert.Empty(e2.Apply(n2));
+        Assert.Equal(62.5, n2.Pipes[0].Length); Assert.Equal(200, n2.Pipes[2].Length);
+        Assert.Equal(300, n2.Pipes[0].DiaMm); Assert.Equal(300, n2.Pipes[2].DiaMm);
+        // 펌프 부손실은 그대로 받음
+        var e3 = new HydroEdits { Inherit = false };
+        e3.Pipes["2"] = new HydroEdits.PipeEdit { Loss = 0.3 };
+        var n3 = AddOnNet();
+        Assert.Empty(e3.Apply(n3));
+        Assert.Equal(0.3, n3.Pipes[1].Loss);
+        // 넣기 전 «통째의 관»(양 끝 = 선의 양 끝)에 넣은 값은 전처럼 관 토막 모두에(길이 빼고 · 펌프는 안 건드림)
+        var e4 = new HydroEdits { Inherit = false };
+        e4.Pipes["1"] = new HydroEdits.PipeEdit { DiaMm = 250, Length = 250, At = HydroEdits.AtText((9600, 9300), (9800, 9300)), Src = "DWG:h" };
+        var n4 = AddOnNet();
+        Assert.Empty(e4.Apply(n4));
+        Assert.Equal(250, n4.Pipes[0].DiaMm); Assert.Equal(250, n4.Pipes[2].DiaMm); Assert.Equal(300, n4.Pipes[1].DiaMm);
+        Assert.Equal(62.5, n4.Pipes[0].Length); Assert.Equal(187.5, n4.Pipes[2].Length);
     }
 
     [Fact]

@@ -102,7 +102,8 @@ public sealed class HydroEdits
     /// <summary>자리 지문 글(«x,y» · «x1,y1;x2,y2»).</summary>
     public static string AtText(params (double X, double Y)[] pts) => string.Join(";", pts.Select(p => p.X.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) + "," + p.Y.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)));
 
-    private static List<(double X, double Y)> ParseAt(string at)
+    /// <summary>자리 지문 글을 점으로(못 읽는 조각은 뺌).</summary>
+    public static List<(double X, double Y)> ParseAt(string at)
     {
         var res = new List<(double, double)>();
         foreach (string part in at.Split(';', StringSplitOptions.RemoveEmptyEntries))
@@ -161,9 +162,16 @@ public sealed class HydroEdits
         {
             if (e0.Src.Length == 0 || !srcCount.TryGetValue(e0.Src, out int n0) || n0 < 2 || ParseAt(e0.At) is not { Count: 2 } at0) continue;
             var ends = new List<(double X, double Y)>();
+            bool piece = false;
             foreach (var q in net.Pipes)
-                if (q.Source == e0.Src && nodes.TryGetValue(q.From, out var qa) && nodes.TryGetValue(q.To, out var qb)) { ends.Add((qa.X, qa.Y)); ends.Add((qb.X, qb.Y)); }
-            if (ends.Any(x => Near(x, at0[0])) && ends.Any(x => Near(x, at0[1]))) splitOf[e0.Src] = (id, e0);
+                if (q.Source == e0.Src && nodes.TryGetValue(q.From, out var qa) && nodes.TryGetValue(q.To, out var qb))
+                {
+                    ends.Add((qa.X, qa.Y)); ends.Add((qb.X, qb.Y));
+                    // ★[검토 1205 높음 — EPANET 에서 관 위에 펌프 · 밸브(ADDON)] 값의 양 끝이 토막 하나의 양 끝과 같으면 그 토막 제 값이지 «통째의 관» 값이 아니다
+                    //   (전: 토막 값도 «토막들의 끝 가운데 둘 다 있음»에 걸려 길이가 버려지고 관경이 옆 토막으로 번졌다)
+                    if ((Near((qa.X, qa.Y), at0[0]) && Near((qb.X, qb.Y), at0[1])) || (Near((qa.X, qa.Y), at0[1]) && Near((qb.X, qb.Y), at0[0]))) piece = true;
+                }
+            if (!piece && ends.Any(x => Near(x, at0[0])) && ends.Any(x => Near(x, at0[1]))) splitOf[e0.Src] = (id, e0);
         }
         foreach (var p in net.Pipes)
         {

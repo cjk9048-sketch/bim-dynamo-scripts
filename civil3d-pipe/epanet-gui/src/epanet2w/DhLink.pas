@@ -13,6 +13,7 @@ unit DhLink;
 {                   SEL LINK|NODE <ID>, SEL NONE,                   }
 {                   RUN <inp>|<out>, RUNFAIL <status>,              }
 {                   CHANGED, EXPORTED <inp>, EXPORTFAIL <why>,      }
+{                   ADDON PUMP|VALVE <x> <y> <gap> <pipe ID>,       }
 {                   PONG, BYE                                       }
 {   CAD -> EPANET : SELECT LINK|NODE <ID>, RELOAD <inp>, RUN,       }
 {                   RELOADRUN <inp>, EXPORT <inp>, ARRANGE, PING    }
@@ -75,6 +76,12 @@ procedure DhEndQuiet;
 // The CAD already knows this selection (it asked for it).
 procedure DhSetKnown(const SelText: String);
 
+// ★[JACK 1205 Esc] 고른 것을 모두 풂 — SEL NONE(같은 것 연달아 금지)을 보내고
+// 다음에 무엇을 고를 때까지 «풀림»으로 둔다(DhSelCleared — 캐드가 다시 보낸
+// RELOAD 가 Browser 의 현재 객체를 다시 고르지 않게).
+procedure DhClearSel;
+function DhSelCleared: Boolean;
+
 // Sends RUN <temp inp>|<temp out> (Ok) or RUNFAIL <StatusText>.
 procedure DhReportRun(Ok: Boolean; const StatusText: String);
 
@@ -106,6 +113,7 @@ type
     FRetry: TTimer;
     FLastChanged: Boolean;
     FLastSel: String;
+    FCleared: Boolean;    // Esc 로 고른 것을 풀었고 그 뒤 아무것도 안 고름
     FQuiet: Integer;
     procedure ProcessQueue(Data: PtrInt);
     procedure WatchChanged(Sender: TObject);
@@ -330,9 +338,22 @@ var
 begin
   if (Link = nil) or (Link.FQuiet > 0) then Exit;
   S := DhSelText(ObjType, Index);
+  Link.FCleared := False;
   if S = Link.FLastSel then Exit;
   Link.FLastSel := S;
   DhSend(S);
+end;
+
+procedure DhClearSel;
+begin
+  if Link = nil then Exit;
+  DhSelected(-1, -1);
+  Link.FCleared := True;
+end;
+
+function DhSelCleared: Boolean;
+begin
+  Result := (Link <> nil) and Link.FCleared;
 end;
 
 procedure DhBeginQuiet;
@@ -347,7 +368,9 @@ end;
 
 procedure DhSetKnown(const SelText: String);
 begin
-  if Link <> nil then Link.FLastSel := SelText;
+  if Link = nil then Exit;
+  Link.FLastSel := SelText;
+  Link.FCleared := False;
 end;
 
 procedure DhReportRun(Ok: Boolean; const StatusText: String);

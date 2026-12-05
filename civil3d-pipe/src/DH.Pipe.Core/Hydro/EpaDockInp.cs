@@ -15,6 +15,12 @@ public static class EpaDockInp
 {
     public sealed record Pipe(string Id, string N1, string N2, double Length, double Dia, double Rough, double Loss, string Status);
     public sealed record Junction(string Id, double Elev, double Demand);
+    /// <summary>
+    /// ★[JACK 1205 «EPANET 에서 펌프와 밸브는 관로상에 찍었을 때 …» — 넣은 펌프 · 밸브에 EPANET 속성 창에서 넣은 값] 밸브 · 펌프 하나.
+    /// Props = 우리 자료(RawPipe.Props)와 같은 칸: 밸브 Type · Setting · Status(None · Open · Closed) / 펌프 Curve · Power · Speed · Pattern · Status(Open · Closed) · EffCurve · EnergyPrice · PricePattern.
+    /// 밸브의 관경(mm) · 부손실은 따로(펌프는 0).
+    /// </summary>
+    public sealed record Special(string Id, string Kind, double Dia, double Loss, Dictionary<string, string> Props);
 
     /// <summary>INP 에서 읽은 것(연동에 쓰는 칸만).</summary>
     public sealed class Data
@@ -34,15 +40,22 @@ public static class EpaDockInp
         public Dictionary<string, P2> Coords { get; } = new();
         /// <summary>관의 가운데 꺾인 점([VERTICES]) — 시작 절점 쪽부터.</summary>
         public Dictionary<string, List<P2>> Verts { get; } = new();
+        /// <summary>밸브 · 펌프의 값([PUMPS] · [VALVES] · [STATUS] · [ENERGY]) — 이름 → 값.</summary>
+        public Dictionary<string, Special> Specials { get; } = new();
+        /// <summary>곡선([CURVES]) — 이름 → 점(x, y) 차례대로.</summary>
+        public Dictionary<string, List<double[]>> Curves { get; } = new();
     }
 
     private static double D(string s) => double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : 0;
 
-    /// <summary>INP 글을 읽는다 — JUNCTIONS · RESERVOIRS · TANKS · PIPES · PUMPS · VALVES · DEMANDS · OPTIONS(Units). 나머지는 건너뛴다.</summary>
+    /// <summary>INP 글을 읽는다 — JUNCTIONS · RESERVOIRS · TANKS · PIPES · PUMPS · VALVES · STATUS · ENERGY(펌프) · CURVES · DEMANDS · OPTIONS(Units). 나머지는 건너뛴다.</summary>
     public static Data Read(string text)
     {
         var d = new Data();
         var demands = new Dictionary<string, double>();
+        // [STATUS] · [ENERGY] 는 [PUMPS] · [VALVES] 보다 앞에 올 수도 있다 → 모아 두었다가 끝에서
+        var status = new Dictionary<string, string>();
+        var energy = new List<(string Id, string What, string Val)>();
         string sec = "";
         foreach (string raw in text.Replace("\r", "").Split('\n'))
         {
@@ -63,8 +76,38 @@ public static class EpaDockInp
                     d.Reservoirs[t[0]] = t.Length > 1 ? D(t[1]) : 0;
                     break;
                 case "[TANKS]": d.Tanks.Add(t[0]); break;
-                case "[PUMPS]": d.Pumps.Add(t[0]); break;
-                case "[VALVES]": d.Valves.Add(t[0]); break;
+                case "[PUMPS]":
+                {
+                    // ID 절점1 절점2 + «HEAD 곡선 · POWER 동력 · SPEED 속도 · PATTERN 패턴»(차례 무관 — EpaNetBridge.ReadInp 와 같은 칸)
+                    d.Pumps.Add(t[0]);
+                    var pp = new Dictionary<string, string> { ["Curve"] = "", ["Power"] = "", ["Speed"] = "1", ["Pattern"] = "", ["Status"] = "Open" };
+                    for (int k = 3; k + 1 < t.Length; k += 2)
+                        switch (t[k].ToUpperInvariant())
+                        {
+                            case "HEAD": pp["Curve"] = t[k + 1]; break;
+                            case "POWER": pp["Power"] = t[k + 1]; break;
+                            case "SPEED": pp["Speed"] = t[k + 1]; break;
+                            case "PATTERN": pp["Pattern"] = t[k + 1]; break;
+                        }
+                    d.Specials[t[0]] = new Special(t[0], "Pump", 0, 0, pp);
+                    break;
+                }
+                case "[VALVES]":
+                    // ID 절점1 절점2 관경 종류 설정 부손실
+                    d.Valves.Add(t[0]);
+                    d.Specials[t[0]] = new Special(t[0], "Valve", t.Length > 3 ? D(t[3]) : 0, t.Length > 6 ? D(t[6]) : 0,
+                        new() { ["Type"] = t.Length > 4 ? t[4].ToUpperInvariant() : "PRV", ["Setting"] = t.Length > 5 ? t[5] : "0", ["Status"] = "None" });
+                    break;
+                case "[STATUS]":
+                    if (t.Length >= 2) status[t[0]] = t[1];
+                    break;
+                case "[ENERGY]":
+                    // «Pump ID Efficiency 곡선 · Price 값 · Pattern 패턴»(전체 값 줄은 안 봄)
+                    if (t.Length >= 4 && t[0].Equals("PUMP", StringComparison.OrdinalIgnoreCase)) energy.Add((t[1], t[2].ToUpperInvariant(), t[3]));
+                    break;
+                case "[CURVES]":
+                    if (t.Length >= 3) { if (!d.Curves.TryGetValue(t[0], out var cl)) d.Curves[t[0]] = cl = new(); cl.Add(new[] { D(t[1]), D(t[2]) }); }
+                    break;
                 case "[PIPES]":
                     if (t.Length >= 3)
                         d.Pipes[t[0]] = new Pipe(t[0], t[1], t[2], t.Length > 3 ? D(t[3]) : 0, t.Length > 4 ? D(t[4]) : 0, t.Length > 5 ? D(t[5]) : 0, t.Length > 6 ? D(t[6]) : 0,
@@ -86,6 +129,16 @@ public static class EpaDockInp
             }
         }
         foreach (var (id, q) in demands) if (d.Junctions.TryGetValue(id, out var j)) d.Junctions[id] = j with { Demand = q };
+        // 정한 상태: 밸브 = Open · Closed(없으면 None) · 펌프 = Closed(없으면 Open)
+        foreach (var (id, st) in status)
+            if (d.Specials.TryGetValue(id, out var sp) && st.ToUpperInvariant() is "OPEN" or "CLOSED") sp.Props["Status"] = st.ToUpperInvariant() == "OPEN" ? "Open" : "Closed";
+        foreach (var (id, what, val) in energy)
+        {
+            if (!d.Specials.TryGetValue(id, out var sp) || sp.Kind != "Pump") continue;
+            if (what.StartsWith("EFFIC", StringComparison.Ordinal)) sp.Props["EffCurve"] = val;
+            else if (what == "PRICE") sp.Props["EnergyPrice"] = val;
+            else if (what == "PATTERN") sp.Props["PricePattern"] = val;
+        }
         return d;
     }
 
@@ -96,13 +149,19 @@ public static class EpaDockInp
     {
         public sealed record PipeChange(string Id, double? Length, double? Dia, double? Rough, double? Loss, string? Status);
         public sealed record NodeChange(string Id, double? Elev, double? Demand);
+        /// <summary>밸브 · 펌프의 바뀐 칸(Props — 바뀐 칸만 · 지운 칸은 "") · 밸브 관경 · 부손실.</summary>
+        public sealed record SpecialChange(string Id, string Kind, double? Dia, double? Loss, Dictionary<string, string> Props);
+        /// <summary>EPANET 에서 더하거나 고친 곡선(점 전부) · 종류는 쓰임새로(펌프 효율 = EFFICIENCY · GPV = HEADLOSS · 그 밖 PUMP).</summary>
+        public sealed record CurveChange(string Id, string Type, List<double[]> Pts);
         public List<PipeChange> Pipes { get; } = new();
         public List<NodeChange> Junctions { get; } = new();
         public Dictionary<string, double> ReservoirHeads { get; } = new();
+        public List<SpecialChange> Specials { get; } = new();
+        public List<CurveChange> Curves { get; } = new();
         /// <summary>EPANET 에서 새로 생긴 것 · 없어진 것(캐드에는 반영하지 않는다 — 모양은 캐드에서).</summary>
         public List<string> Added { get; } = new();
         public List<string> Removed { get; } = new();
-        public int Count => Pipes.Count + Junctions.Count + ReservoirHeads.Count;
+        public int Count => Pipes.Count + Junctions.Count + ReservoirHeads.Count + Specials.Count + Curves.Count;
     }
 
     /// <summary>
@@ -142,6 +201,31 @@ public static class EpaDockInp
         foreach (string id in sent.Pipes.Keys) if (!back.Pipes.ContainsKey(id)) c.Removed.Add("Pipe " + id);
         foreach (string id in sent.Junctions.Keys) if (!back.Junctions.ContainsKey(id)) c.Removed.Add("Junction " + id);
         foreach (string id in sent.Reservoirs.Keys) if (!back.Reservoirs.ContainsKey(id)) c.Removed.Add("Reservoir " + id);
+        // ★[JACK 1205 «EPANET 에서 펌프와 밸브는 관로상에 찍었을 때 …»] 캐드가 넣은 밸브 · 펌프에 EPANET 속성 창에서 넣은 값(Type · Setting · Status · Curve · Power · Speed …) —
+        //   칸마다 견줘 바뀐 칸만(숫자는 자릿수 차이를 넘어서 · 글은 대소문자 무관). 더하거나 지운 밸브 · 펌프는 위 Added 와 PullShape 의 알림(모양은 캐드에서)
+        bool SameText(string a, string b) => string.Equals(a.Trim(), b.Trim(), StringComparison.OrdinalIgnoreCase)
+            || double.TryParse(a, NumberStyles.Float, CultureInfo.InvariantCulture, out double x) && double.TryParse(b, NumberStyles.Float, CultureInfo.InvariantCulture, out double y) && Same(x, y);
+        foreach (var (id, b) in back.Specials)
+        {
+            if (!sent.Specials.TryGetValue(id, out var a) || a.Kind != b.Kind) continue;
+            var props = new Dictionary<string, string>();
+            foreach (string k in a.Props.Keys.Union(b.Props.Keys))
+            {
+                string va = a.Props.TryGetValue(k, out var v1) ? v1 : "", vb = b.Props.TryGetValue(k, out var v2) ? v2 : "";
+                if (!SameText(va, vb)) props[k] = vb.Trim();
+            }
+            double? dia = b.Kind == "Valve" && !Same(a.Dia, b.Dia) ? b.Dia : null, loss = b.Kind == "Valve" && !Same(a.Loss, b.Loss) ? b.Loss : null;
+            if (props.Count > 0 || dia != null || loss != null) c.Specials.Add(new(id, b.Kind, dia, loss, props));
+        }
+        // 곡선: 더하거나 점을 고친 것만(지운 것은 안 셈 — 해석 때 쓰는 INP 에 안 쓰인 곡선이 빠지더라도 우리 자료를 잃지 않게)
+        foreach (var (id, pts) in back.Curves)
+        {
+            if (sent.Curves.TryGetValue(id, out var ap) && ap.Count == pts.Count && ap.Zip(pts).All(z => Same(z.First[0], z.Second[0]) && Same(z.First[1], z.Second[1]))) continue;
+            string type = back.Specials.Values.Any(s => s.Kind == "Pump" && s.Props.TryGetValue("EffCurve", out var ec) && ec == id) ? "EFFICIENCY"
+                : back.Specials.Values.Any(s => s.Kind == "Valve" && s.Props.TryGetValue("Type", out var vt) && vt.Equals("GPV", StringComparison.OrdinalIgnoreCase)
+                    && s.Props.TryGetValue("Setting", out var vs) && vs == id) ? "HEADLOSS" : "PUMP";
+            c.Curves.Add(new(id, type, pts));
+        }
         return c;
     }
 

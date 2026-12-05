@@ -200,7 +200,7 @@ internal static class EpaMode
         {
             string many = string.Join(((char)31).ToString(), s.Erased);
             s.Erased.Clear();
-            Send("DHEPADEL", new Dictionary<string, string> { ["tags"] = many, ["yes"] = "1" });
+            Send("DHEPADELAUTO", new Dictionary<string, string> { ["tags"] = many, ["yes"] = "1" });
         }
         else if (drew && s.NewEnts.Count > 0) Send("DHEPATAKE");
         else if (s.Moved.Count > 0 || s.Reverted) Send("DHEPAMOVE");

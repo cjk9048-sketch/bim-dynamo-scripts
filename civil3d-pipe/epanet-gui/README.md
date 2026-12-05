@@ -154,6 +154,7 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 | `RUN <임시 INP 전체 경로>\|<결과 파일 전체 경로>` | 해석 성공(경고 포함) 뒤 — 결과를 읽고 지도를 새로 그린 다음 |
 | `RUNFAIL <상태 글>` | 해석 실패 — Run Status 창에 찍힌 글 그대로, 결과가 정해지는 순간 |
 | `CHANGED` | 고침 표시(HasChanged)가 거짓 → 참으로 바뀔 때 한 번 |
+| `ADDON PUMP\|VALVE <x> <y> <gap> <관 ID>` | 펌프 · 밸브 도구로 절점이 아닌 관(Pipe) 위를 찍었을 때 — EPANET 은 링크를 만들지 않고 부탁만(관을 끊어 절점 둘 사이에 넣고 끊긴 관 길이를 맞추는 일은 캐드 · 다시 보낸 INP 를 읽으면 생김). x · y = 찍은 자리를 관 위로 내린 지도 좌표 · gap = 새 절점 둘 사이 거리(지금 확대에서 화면 16 px) · 숫자는 소수점 «.» · 도구는 그대로(1205) |
 | `PONG` | `PING` 에 대한 답 |
 | `BYE` | 꺼질 때 |
 
@@ -169,6 +170,9 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 
 - 해석 중에 온 `WM_CLOSE` 는 해석(과 RUN/RUNFAIL 알림)이 끝난 뒤에 처리합니다.
 - `/dhlink` 로 띄우면 지도에서 휠 = 캐드처럼 확대 · 축소(커서 밑 점 고정 · 한 칸 1.25배 · 전체 보기 ~ 원본 한도) · 휠 버튼 끌기 = 화면 이동(고른 도구는 그대로). 원본 휠(두 배 · 앞 단계로만)은 혼자 띄울 때 그대로(JACK 1205).
+  - 휠 좌표: LCL 은 `OnMouseWheel` 의 `MousePos` 를 이미 클라이언트 좌표로 줌(VCL 은 화면 좌표) — 원본처럼 `ScreenToClient` 를 또 하면 창이 화면 왼쪽 위가 아닐 때 기준점이 어긋나고 도킹 자리(화면 오른쪽)에서는 아예 확대가 안 됐음 → 두 경우(연동 · 혼자) 모두 `MousePos` 그대로(1205).
+- `/dhlink` 로 띄우면 Esc(초점이 지도 · Browser · 속성 창 · 다른 MDI 창 어디든): 그리던 관 · 펌프 · 밸브 · 영역 취소 · 강조 풂 · 도구 = Select Object(단추 눌림까지) · 캐드에 `SEL NONE`(캐드 강조도 지움). 그 뒤 캐드가 `RELOAD` 해도 다시 고르지 않음(무엇을 고를 때까지). 키는 그대로 흘려 원본의 Esc 일도 함(속성 목록의 Esc = 속성 창 닫기). 속성 창에서 값을 고치는 중(글 칸 · 고르기 칸)이면 원본대로 그 편집 취소만 · 모달 창과 주 창 밖에 뜬 창(찾기 등)의 Esc 는 원본 그대로(1205).
+- `/dhlink` 로 띄우면 `RELOAD` 뒤에도 링크 도구(관 · 펌프 · 밸브)는 그대로 둠(원본은 다시 열면 Select Object) — `ADDON` 뒤 캐드가 나눠 다시 보내도 다음 관에 이어 찍게(1205).
 - `/dhlink` 로 띄우면 Network Map · Browser 창은 마우스로 옮기거나 크기를 바꿀 수 없습니다(`DhPin` — 제목줄 · 크기 테두리가 `HTBORDER` · 창 메뉴의 Move/Size 막음). Arrange · 프로그램이 놓는 자리는 그대로. 도킹 경계 바로 옆이라 잘못 끄는 일이 잦았음(JACK 1205).
 - Lazarus(LCL)는 앱이 뒤로 갈 때 제 창들의 맨 위(TOPMOST)를 스스로 풉니다(`RemoveStayOnTopFlags` — 원본 델파이는 안 그럼). 캐드가 도킹 자리에 맨 위로 겹쳐 둔 창이 캐드 뒤로 숨던 까닭이라, 캐드 쪽(`EpaDock.Track`)이 풀린 것을 보면 다시 겁니다.
 - 같은 `RELOADRUN <파일>` 이 이미 큐에서 기다리고 있으면 새로 온 것은 버립니다(캐드는 한 파일 이름으로 갈아 쓰므로 기다리는 쪽이 실행될 때 최신 내용을 읽음). `RUN` 도 `RUN` · `RELOADRUN` 이 기다리고 있으면 버립니다 — 같은 해석을 거듭하지 않게.
@@ -180,7 +184,7 @@ Epanet2w_DH.exe "파일.inp" /dhlink=<캐드 쪽 받는 창 핸들(16진)>
 | `tools\lfmcheck` (`python tools\mklfmcheck.py` → `lazbuild tools\lfmcheck\lfmcheck.lpi`) | LFM 42개를 실제 폼 클래스로 읽어 없는 속성 · 잘못된 값 · 없는 이벤트 처리기를 찾음 |
 | `tools\compare_run.py <net> <작업폴더>` | 원본 · 이식판으로 같은 파일을 해석해 INP · 보고서 · 결과를 비교 |
 | `tools\smoke_run.py` · `smoke_ui.py` · `smoke_dialogs.py` · `smoke_charts.py` | 메뉴를 눌러 창을 캡처(원본 · 이식판 공통) |
-| `tools\linktest.py <exe> <INP/net> <출력> <링크 ID> <노드 ID> [Find 링크 ID] [Find 노드 ID]` | DH 통로 전체: HELLO · SELECT(되돌림 없음 · 화면 캡처) · Find → SEL · 연달아 같은 것 금지 · RELOAD · RUN 두 경로 · Arrange(주 메뉴 WM_COMMAND 와 `ARRANGE`) · CHANGED · 고친 뒤 RELOAD → 저장 물음 없음 · PING · BYE |
+| `tools\linktest.py <exe> <INP/net> <출력> <링크 ID> <노드 ID> [Find 링크 ID] [Find 노드 ID]` | DH 통로 전체: HELLO · SELECT(되돌림 없음 · 화면 캡처) · Find → SEL · 연달아 같은 것 금지 · RELOAD · RUN 두 경로 · Arrange(주 메뉴 WM_COMMAND 와 `ARRANGE`) · CHANGED · 고친 뒤 RELOAD → 저장 물음 없음 · PING · BYE · (1205) 휠 기준점(커서 밑 월드 좌표 = 상태 표시줄 X,Y) · 화면 오른쪽 아래(900×1000 도킹 크기)에서 휠 확대 · Esc(지도 · Browser 목록 · 그리던 밸브) → `SEL NONE` · Select Object · RELOAD 뒤 안 고름 · 펌프/밸브 도구로 관 위 → `ADDON` · 도구 그대로(RELOAD 뒤에도) |
 | `tools\linktest.py fail <exe> tools\linktest_fail.inp <출력>` | 해석 실패: RUNFAIL(창이 떠 있는 동안) · Run Status 창 남음 |
 | `tools\linktest.py view <exe> tools\linktest_view.inp <출력>` | RELOAD 확대 범위: 겹치면 유지 · 안 겹치면 전체 보기 |
 | `tools\linktest.py big <exe> <출력> [관 수]` | 큰 격자 관망(기본 6만 관): `CAPS` · `RELOADRUN` 한 명령으로 해석까지 · 해석은 한 번만 |
