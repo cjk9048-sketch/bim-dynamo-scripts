@@ -21,6 +21,11 @@ public sealed class HydroNames
     public int Increment { get; set; } = 1;
 
     private Dictionary<string, string>? _backNode, _backLink;
+    /// <summary>
+    /// ★[검토 1206 보통 4] 뒤 표에서 뺀 ID(«N|…» · «L|…») — 같은 ID 를 가진 다른 짝(자료 오류)이 있을 수 있어 그 ID 를 물으면 표를 다시 만든다.
+    /// 전: Set · Forget 마다 뒤 표를 버려 InnerOf 가 관망 전체를 다시 훑었다(받기에서 지운 관 3천 개 · 관 6만 = 22초).
+    /// </summary>
+    private HashSet<string>? _gone;
 
     /// <summary>보이는 이름 — 얹은 것이 없으면 안쪽 이름 그대로.</summary>
     public string Of(string inner) => Map.TryGetValue(inner, out var v) && v.Length > 0 ? v : inner;
@@ -31,16 +36,40 @@ public sealed class HydroNames
     /// </summary>
     public string InnerOf(string id, bool node)
     {
-        if (_backNode == null || _backLink == null)
-        {
-            _backNode = new(); _backLink = new();
-            foreach (var (k, v) in Map) (k.StartsWith("N", StringComparison.Ordinal) ? _backNode : _backLink)[v] = k;
-        }
-        return (node ? _backNode : _backLink).TryGetValue(id, out var inner) ? inner : id;
+        if (_backNode == null || _backLink == null) Build();
+        if ((node ? _backNode! : _backLink!).TryGetValue(id, out var inner)) return inner;
+        if (_gone == null || !_gone.Contains((node ? "N|" : "L|") + id)) return id;
+        Build();
+        return (node ? _backNode! : _backLink!).TryGetValue(id, out inner) ? inner : id;
     }
 
-    public void Set(string inner, string id) { Map[inner] = id; _backNode = _backLink = null; }
-    public void Forget(string inner) { if (Map.Remove(inner)) _backNode = _backLink = null; }
+    private void Build()
+    {
+        _backNode = new(); _backLink = new(); _gone = null;
+        foreach (var (k, v) in Map) (k.StartsWith("N", StringComparison.Ordinal) ? _backNode : _backLink)[v] = k;
+    }
+
+    /// <summary>뒤 표에서 그 짝을 뺀다(그 자리에서 — 표를 버리지 않음).</summary>
+    private void Unback(string inner, string id)
+    {
+        bool node = inner.StartsWith("N", StringComparison.Ordinal);
+        var back = node ? _backNode : _backLink;
+        if (back == null || !back.TryGetValue(id, out var cur) || cur != inner) return;
+        back.Remove(id);
+        (_gone ??= new()).Add((node ? "N|" : "L|") + id);
+    }
+
+    public void Set(string inner, string id)
+    {
+        if (Map.TryGetValue(inner, out var old)) { if (old == id) return; Unback(inner, old); }
+        Map[inner] = id;
+        if (_backNode == null || _backLink == null) return;
+        bool node = inner.StartsWith("N", StringComparison.Ordinal);
+        (node ? _backNode : _backLink)[id] = inner;
+        _gone?.Remove((node ? "N|" : "L|") + id);
+    }
+
+    public void Forget(string inner) { if (Map.Remove(inner, out var old)) Unback(inner, old); }
 
     /// <summary>
     /// EPANET 이 받는 이름: 31 «바이트» 안 · 공백 · «;» · 따옴표 없음.

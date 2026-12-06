@@ -77,7 +77,7 @@ internal sealed class RouteDrawWindow : Window
         pressed.BorderBrush = PipeUi.Accent;
         bool steel = _sp.IsChecked == true;
         _state.Text = $"D{dn} {(steel ? "강관" : "주철관")} — 평면에 점을 찍고 Enter 로 끝 · 끝나면 다른 구경을 눌러 이어서";
-        PipeArgs.Set(new Dictionary<string, string> { ["name"] = string.IsNullOrWhiteSpace(_name.Text) ? "관로" : _name.Text.Trim(), ["mat"] = steel ? "S" : "D", ["dn"] = dn.ToString(System.Globalization.CultureInfo.InvariantCulture) });
+        PipeArgs.Set("DHPIPEDRAW", new Dictionary<string, string> { ["name"] = string.IsNullOrWhiteSpace(_name.Text) ? "관로" : _name.Text.Trim(), ["mat"] = steel ? "S" : "D", ["dn"] = dn.ToString(System.Globalization.CultureInfo.InvariantCulture) });
         // 도면으로 초점을 넘겨야 찍을 수 있다
         try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch { }
         doc.SendStringToExecute("\u0003\u0003DHPIPEDRAW ", true, false, true);

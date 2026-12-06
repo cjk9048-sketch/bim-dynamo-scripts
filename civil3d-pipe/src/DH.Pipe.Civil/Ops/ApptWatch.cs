@@ -41,7 +41,7 @@ internal static class ApptWatch
                 if (!_erased.TryGetValue(key, out var set) || set.Count == 0) return;
                 string ids = string.Join(",", set);
                 set.Clear();
-                PipeArgs.Set(new Dictionary<string, string> { ["ids"] = ids });
+                PipeArgs.Set("DHPIPEAPPTDEL", new Dictionary<string, string> { ["ids"] = ids });
                 doc.SendStringToExecute("DHPIPEAPPTDEL ", true, false, true);
             }
             doc.CommandEnded += End;

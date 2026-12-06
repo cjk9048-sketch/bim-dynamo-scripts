@@ -31,7 +31,7 @@ internal sealed partial class PipePanel : UserControl
         var doc = AcadApp.DocumentManager.MdiActiveDocument;
         if (doc == null) return;
         // 창에서 보낸 명령은 명령줄에서 묻지 않는다 — 칸의 값(없으면 기본값)을 쓴다
-        PipeArgs.Set(args ?? new Dictionary<string, string>());
+        PipeArgs.Set(command, args ?? new Dictionary<string, string>());
         // ESC 두 번(돌던 명령 끊기) + 명령. "\x03" 은 뒤 글자를 16진으로 먹으므로 \u0003 으로 쓴다.
         doc.SendStringToExecute("\u0003\u0003" + command + " ", true, false, true);
         // ★[JACK 1203 «각 맞춤 후 되돌리기 Ctrl+Z 가 안 돼»] 단추를 누른 뒤 글쇠가 도킹 창에 머물러 Ctrl+Z 가 캐드로 안 갔다 → 도면으로 돌려준다

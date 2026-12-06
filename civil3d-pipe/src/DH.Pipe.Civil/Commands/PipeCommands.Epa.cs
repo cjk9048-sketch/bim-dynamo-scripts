@@ -351,7 +351,7 @@ public sealed partial class PipeCommands
         // [원지반 가져오기]로 닫았으면 서버 지도를 연다([관망 만들기]로 닫았으면 위에서 이미 모형에 다시 그렸다)
         if (w.After.Length > 0 && w.After != "DHEPANET")
         {
-            PipeArgs.Set(w.AfterArgs);
+            PipeArgs.Set(w.After, w.AfterArgs);
             doc.SendStringToExecute(w.After + " ", true, false, true);
         }
     });
@@ -1124,7 +1124,12 @@ public sealed partial class PipeCommands
     [CommandMethod("DH_PIPE", "DHEPADELAUTO", CommandFlags.Modal | CommandFlags.UsePickSet | CommandFlags.NoHistory)]
     public void EpaDeleteAuto() => DeleteBody();
 
-    private void DeleteBody() => Run("EPANET Delete", doc =>
+    /// <summary>
+    /// ★[1206 자가 시험 중 죽음] 두 명령(DHEPADEL · DHEPADELAUTO)의 몸통 — 부른 명령 함수의 이름을 Run 에 넘겨 그 명령에 붙인 값(PipeArgs)을 찾게.
+    /// 전: Run 이 «DeleteBody» 로 명령 이름을 못 찾아 화면 없는 시험(명령 함수를 곧바로 부름 — 도는 명령 = DHPIPESELFTEST)이 값을 못 받고
+    /// «지울 관망 객체 고르기»를 물어 스크립트의 다음 줄을 먹고 accoreconsole 이 죽었다(CER 오류 창).
+    /// </summary>
+    private void DeleteBody([System.Runtime.CompilerServices.CallerMemberName] string member = "") => Run("EPANET Delete", doc =>
     {
         if (Epa(doc) is not { } s) return;
         var tags = new List<string>();
@@ -1221,5 +1226,5 @@ public sealed partial class PipeCommands
         }
         if (done > 0) EpaAgain(doc, s);
         Say((done > 0 ? $"{done}개 지움" : "지운 것 없음") + (notes.Count > 0 ? " · " + string.Join(" · ", notes.Take(3)) : ""));
-    });
+    }, member);
 }

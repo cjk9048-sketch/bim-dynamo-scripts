@@ -76,6 +76,11 @@ function  MsgDlg(const Msg: string; DlgType: TMsgDlgType;
 function  MsgDlg(const Msg: string; DlgType: TMsgDlgType;
           Buttons: TMsgDlgButtons; F: TForm): Integer; overload;
 
+var
+  // ★[DH 0.71b 3차 G4] 참이면 MsgDlg 가 오류 알림(mtError · OK 단추만)을 띄우지 않고 mrOk —
+  // 캐드의 RELOAD 가 속성 창에 치던 값을 조용히 확정해 볼 때만(Fmain.DhCommand).
+  DhQuietErrors: Boolean = False;
+
 function  PtOnLine(const P1: TPoint; const P2: TPoint;
                    const P: TPoint; const Ptol: Integer): Boolean;
 function  StrHoursToFloat(S: String): Single;
@@ -639,6 +644,11 @@ function  MsgDlg(const Msg: string; DlgType: TMsgDlgType;
 var
   R: TRect;
 begin
+  if DhQuietErrors and (DlgType = mtError) and (Buttons = [mbOK]) then
+  begin
+    Result := mrOk;
+    Exit;
+  end;
   if not Assigned(F) then
   begin
     Result := MessageDlg(Msg, DlgType, Buttons, 0);

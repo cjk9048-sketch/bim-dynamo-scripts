@@ -149,11 +149,10 @@ procedure SetMapDimensions(var NewDimensions: TMapDimensions);
 
 implementation
 
-uses Fmain, Dinperr, Uinput, Fmap, DhLink;
+uses Fmain, Dinperr, Uinput;
 
 var
   FileType     : TFileType;
-  DhShapeSkipped: Boolean;   // DH 연동 중 시나리오의 좌표 · 꺾인 점을 건너뜀
   MapFile      : String;
   ErrList      : TStringlist;
   NodeList     : TStringlist;
@@ -166,6 +165,7 @@ var
   PrevID       : String;
   PrevIndex    : Integer;
   DimensionsSet: Boolean;
+  VxLinks      : TList;   // DH: links whose vertices an import replaced
 
 function ReadTitleData(Line: String): Integer;
 //-------------------------------------------
@@ -1282,8 +1282,12 @@ begin
 
   // Locate the node ID in the database
   // Search the NodeList if reading a new input file
+  // ★[DH 1206 · 라자루스 이식] FPC 의 TStringList.Find 는 정렬 표시(Sorted)가 꺼진
+  // 목록에서 예외를 냄(델파이 Find 는 빈 목록이면 그냥 False). 시나리오 가져오기
+  // (ReadScnFile)에서 [COORDINATES] 가 [DEMANDS] · [QUALITY] 보다 앞이면 NodeList 가
+  // 빈 채 정렬 표시 없음 → 찾지 않고 아래(관망에서 찾기)로 — 델파이 원본과 같은 결과.
     aNode := nil;
-    if NodeList.Find(TokList[0],index) then
+    if NodeList.Sorted and NodeList.Find(TokList[0],index) then
       aNode := TNode(NodeList.Objects[index])
     else if (FileType = ftImport)
     and (Uinput.FindNode(TokList[0],ntype,index)) then
@@ -1345,6 +1349,20 @@ begin
         if not Uutils.GetExtended(TokList[2],y) then Result := 201
         else
         begin
+        // ★[DH 0.71 검토] Import Map · Scenario: 파일에 나온 링크의 꺾인 점은 파일
+        // 것으로 바꿈(첫 줄에서 옛것을 지움 · 끝에 그 링크만 뒤집어 파일 차례로 —
+        // ReverseImported). 전: 옛 꺾인 점 앞에 거꾸로 붙고(시나리오) · 끝에 모든
+        // 링크를 뒤집어 파일에 없는 링크의 꺾인 점 차례까지 바뀜(Import Map).
+          if (FileType = ftImport) and (VxLinks.IndexOf(aLink) < 0) then
+          begin
+            VxLinks.Add(aLink);
+            while aLink.Vlist <> nil do
+            begin
+              aVertex := aLink.Vlist;
+              aLink.Vlist := aVertex^.Next;
+              Dispose(aVertex);
+            end;
+          end;
           new(aVertex);
           aVertex^.X := x;
           aVertex^.Y := y;
@@ -1723,16 +1741,6 @@ function ParseImportLine(Line: String): Integer;
 // Processes line of input from imported scenario or map file
 //-----------------------------------------------------------
 begin
-// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 시나리오(File › Import › Scenario)의
-// [COORDINATES](기존 절점 X · Y) · [VERTICES](기존 링크 꺾인 점)는 읽지 않음 — 모양은
-// 캐드에서. 값 구역(수요 · 조도 · 관경 · 수질 · 반응)과 이름표 · 배경은 원본대로.
-// (Import Map 은 연동 중 메뉴부터 막힘 · 시나리오로 새 절점 · 링크가 생기는 길은 없음)
-  if (Section in [24, 25]) and DhLink.DhActive then
-  begin
-    DhShapeSkipped := True;
-    Result := 0;
-    Exit;
-  end;
   case Section of
     9:    Result := ImportDemandData;
     10:   Result := ImportRoughnessData;
@@ -1999,6 +2007,17 @@ begin
       if Link(i,j).Vlist <> nil then Link(i,j).ReverseVlist;
 end;
 
+procedure ReverseImported;
+//--------------------------------------------------------
+// DH: reverses the vertex lists read by an import (VxLinks)
+// only -- ReadVertexData adds each vertex at the front.
+//--------------------------------------------------------
+var
+  i: Integer;
+begin
+  for i := 0 to VxLinks.Count-1 do TLink(VxLinks[i]).ReverseVlist;
+end;
+
 function ReadInpFile(const Fname: String):Boolean;
 //------------------------------------------------
 // Reads network input data from a .INP text file
@@ -2081,10 +2100,10 @@ begin
     Screen.Cursor := crHourGlass;
     ErrList := TStringList.Create;
     FileType := ftImport;
-    DhShapeSkipped := False;
     TokList := TStringList.Create;
     NodeList := TStringList.Create;
     LinkList := TStringList.Create;
+    VxLinks := TList.Create;
     try
       MainForm.ShowProgressBar(MSG_IMPORTING_DATA);
       Section := -1;  //[END]
@@ -2092,6 +2111,8 @@ begin
     finally
       MainForm.HideProgressBar;
       Screen.Cursor := crDefault;
+      ReverseImported;
+      FreeAndNil(VxLinks);
       NodeList.Free;
       LinkList.Free;
       if (R) and (ErrList.Count > 0) then DisplayInpErrForm(Fname);
@@ -2105,9 +2126,6 @@ begin
   if not R then Uutils.MsgDlg(
    Fname + MSG_INVALID_FILE, mtError, [mbOK])
   else HasChanged := True;
-  // 건너뛴 모양 구역이 있었으면 상태 표시줄로 한 번 알림(모달 없음)
-  if DhShapeSkipped then
-    MapForm.DhShapeNote('시나리오의 좌표 · 꺾인 점은 안 읽음(모양은 캐드에서)');
 end;
 
 function ImportMapFile(const Fname: String): Boolean;
@@ -2131,6 +2149,7 @@ begin
     FileType := ftImport;
     TokList := TStringList.Create;
     NodeList := TStringList.Create;
+    VxLinks := TList.Create;
     try
       NodeList.AddStrings(Network.Lists[JUNCS]);
       {$IFDEF FPC}NodeList.Sorted := True;{$ELSE}NodeList.Sort;{$ENDIF}
@@ -2140,10 +2159,11 @@ begin
       NodeList.Free;
       MainForm.HideProgressBar;
       Screen.Cursor := crDefault;
+      ReverseImported;
+      FreeAndNil(VxLinks);
       if (Result) then
       begin
         if ErrList.Count > 0 then DisplayInpErrForm(Fname);
-        ReverseVertexLists;
         if not DimensionsSet then SetMapDimensions(MapDimensions);
         HasChanged := True;
       end;

@@ -156,6 +156,9 @@ type
     procedure SetHeaderSplit(Value: Integer);
   public
     { Public declarations }
+    // ★[DH 0.71b 3차 G4] 참이면 틀린 값에 오류 창(Invalid Property Value)을 띄우지 않음
+    // (캐드의 RELOAD 가 IsValid 로 치던 값을 확정할 때 — 결과만 돌려줌).
+    Quiet: Boolean;
     constructor Create(AOwner: TComponent); override;
     destructor  Destroy; override;
   published
@@ -735,7 +738,7 @@ begin
     // Specific error messages should be displayed in FOnValidate
     on E:EInvalidProperty do
     begin
-      if Length(Errmsg) = 0 then
+      if (Length(Errmsg) = 0) and not Quiet then
         MessageDlg(E.Message, mtError, [mbOK], 0);
     end;
   end;

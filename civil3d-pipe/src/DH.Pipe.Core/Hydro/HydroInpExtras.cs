@@ -90,7 +90,8 @@ public static class HydroInpExtras
             if (Num(p.Prop("Kwall"), out _)) rx.Add("Wall\t" + p.Id + "\t" + p.Prop("Kwall"));
         }
         foreach (var n in net.Nodes.Where(n => n.Tank && Num(P(n.Props, "Kbulk"), out _))) rx.Add("Tank\t" + n.Id + "\t" + P(n.Props, "Kbulk"));
-        if (rx.Count > 0 && HasQuality(o)) { sb.AppendLine().AppendLine("[REACTIONS]"); foreach (string l in rx) sb.AppendLine(l); }
+        // ★[검토 1206 조건 2] 수질을 안 풀어도 적는다 — EPANET 에서 넣은 반응 값이 연동의 다시 보내기로 지워지지 않게(엔진은 수질이 없으면 안 씀)
+        if (rx.Count > 0) { sb.AppendLine().AppendLine("[REACTIONS]"); foreach (string l in rx) sb.AppendLine(l); }
         // 탱크 섞임
         var mix = net.Nodes.Where(n => n.Tank && P(n.Props, "MixModel") is "2Comp" or "FIFO" or "LIFO").ToList();
         if (mix.Count > 0)

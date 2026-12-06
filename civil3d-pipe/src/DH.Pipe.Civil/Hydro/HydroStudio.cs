@@ -109,9 +109,11 @@ internal sealed class HydroStudio : Window
         return string.Join(",", new[] { x0 - 200, y0 - 200, x1 + 200, y1 + 200 }.Select(v => v.ToString("0.###", CultureInfo.InvariantCulture)));
     }
 
-    internal static HydroStudio ShowIt(Document doc)
+    /// <param name="start">처음 보일 단계(0 = ① 불러오기 · 3 = ④ 사용량 설정 — EPANET 도킹 칸의 [수요 넣기] · JACK 1206).</param>
+    internal static HydroStudio ShowIt(Document doc, int start = 0)
     {
         var w = new HydroStudio(doc);
+        if (start > 0) try { w.Go(start); } catch (System.Exception ex) { PipeLog.Line($"[관망해석 작성기] {start + 1}단계로 못 엶 — " + ex.Message); }
         AcadApp.ShowModalWindow(w);
         return w;
     }

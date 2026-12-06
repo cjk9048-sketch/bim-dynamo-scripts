@@ -81,7 +81,7 @@ internal static class EpaDockBadge
 
     private static TextBlock? _warn;
 
-    /// <summary>지금 확인할 것 — 객체 스냅 상태 · 안 닿은 끝 · 안 이은 끝 · 안 간 관 · 보낸 차례(엇갈림은 안 알림 — JACK 1205 «상하월은 표시하지 마»).</summary>
+    /// <summary>지금 확인할 것 — 객체 스냅 상태 · 안 닿은 끝 · 안 이은 끝 · 공급 점과 안 이어진 관 · 보낸 차례(엇갈림은 안 알림 — JACK 1205 «상하월은 표시하지 마»).</summary>
     private sealed record Checks(int Snap, int Mode, bool NoSrc, List<P2> Loose, List<P2> Touch, List<P2> Cut, int Ver, double Tol = 0.01, double Gap = 1.0)
     {
         public string Key => Ver + ":" + Mode;
@@ -166,7 +166,7 @@ internal static class EpaDockBadge
         if (c.NoSrc) parts.Add("공급 점 없음");
         if (c.Loose.Count > 0) parts.Add($"안 닿은 끝 {c.Loose.Count:N0}");
         if (c.Touch.Count > 0) parts.Add($"안 이은 끝 {c.Touch.Count:N0}");
-        if (c.Cut.Count > 0) parts.Add($"안 간 관 {c.Cut.Count:N0}");
+        if (c.Cut.Count > 0) parts.Add($"안 이어진 관 {c.Cut.Count:N0}");
         return parts.Count == 0 ? "" : "⚠ " + string.Join(" · ", parts);
     }
 
@@ -196,7 +196,7 @@ internal static class EpaDockBadge
         return row;
     }
 
-    /// <summary>«지금 확인할 곳» — 객체 스냅 · 안 닿은 끝 · 안 이은 끝 · EPANET 에 안 간 관. [보기 ▶] 는 누를 때마다 다음 자리로.</summary>
+    /// <summary>«지금 확인할 곳» — 객체 스냅 · 안 닿은 끝 · 안 이은 끝 · 공급 점과 안 이어진 관. [보기 ▶] 는 누를 때마다 다음 자리로.</summary>
     private static void FillChecks(StackPanel host)
     {
         var c = Now();
@@ -220,12 +220,12 @@ internal static class EpaDockBadge
         if (c.NoSrc) host.Children.Add(CheckRow("공급 점(배수지 · 물탱크)이 없음 — EPANET 해석(Run)이 안 되고, 공급 점과 안 이어진 관도 셀 수 없음 · 공급 점은 [신설관 수리검토 작성기]의 [공급 점 찍기]로", true, null));
         Add(c.Loose, $"안 닿은 끝 {c.Loose.Count:N0}곳 — 관 곁({Len(c.Gap)} 안)인데 안 닿은 막힌 끝 · 스냅이 안 걸린 것 같음(빨간 원) · 이을 곳이면 끝을 스냅으로 관 위에");
         Add(c.Touch, $"닿았지만 안 이은 끝 {c.Touch.Count:N0}곳 — 관 가운데에 닿았는데 자동 분할이 꺼져 안 나뉨(하늘색 원) · 이을 곳이면 도킹 위 [자동 분할] 을 켜거나 그 자리에서 관을 끊기");
-        Add(c.Cut, $"EPANET 에 안 간 관 {c.Cut.Count:N0}개 — 공급 점(배수지)과 안 이어져 해석에서 빠짐");
+        Add(c.Cut, $"공급 점과 안 이어진 관 {c.Cut.Count:N0}개 — 배수지 · 탱크에 안 닿음(연동 중엔 EPANET 에도 가고 해석하면 끊긴 곳에서 오류 — EPANET 과 같음)");
         if (snap == 0 && !c.NoSrc && c.Loose.Count + c.Touch.Count + c.Cut.Count == 0)
             host.Children.Add(new TextBlock { Text = "확인할 곳 없음", Foreground = PipeUi.Sub, FontSize = 12 });
     }
 
-    /// <summary>화면 밖 그리기(uishot)용 — 시범 값(스냅 꺼짐 · 안 닿은 끝 1 · 안 이은 끝 1 · 안 간 관 3)으로 상자 · 설명 창.</summary>
+    /// <summary>화면 밖 그리기(uishot)용 — 시범 값(스냅 꺼짐 · 안 닿은 끝 1 · 안 이은 끝 1 · 안 이어진 관 3)으로 상자 · 설명 창.</summary>
     private static Checks Sample() => new(1, 16384 | 1 | 512, false, new() { new(2, 2) }, new() { new(6, 6) }, new() { new(3, 3), new(4, 4), new(5, 5) }, 0);
     internal static Window BuildBadgeSample()
     {
@@ -261,7 +261,7 @@ internal static class EpaDockBadge
                 ("일반 캐드로 돌아가기", "도킹 위 [● 연동 중 — 끊기] → 위 동작 모두 멈춤"),
             };
             var list = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };      // 오른쪽 여백 — 세로 스크롤 막대 자리에 글이 잘리지 않게
-            // 맨 위 = 지금 확인할 곳(스냅 · 엇갈림 · 안 닿은 끝 · 안 간 관) — 보낼 때마다 · 스냅을 바꾸면 새로(Tick)
+            // 맨 위 = 지금 확인할 곳(스냅 · 엇갈림 · 안 닿은 끝 · 안 이어진 관) — 보낼 때마다 · 스냅을 바꾸면 새로(Tick)
             _checks = new StackPanel();
             FillChecks(_checks);
             list.Children.Add(new Border { Child = _checks, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 0, 0, 8), Margin = new Thickness(0, 0, 0, 12) });

@@ -402,7 +402,7 @@ internal static class HydroOps
     /// 이어받기로 옮긴 자리(옛 → 새)에 붙은 것을 함께 옮긴다 — 도면 선이 아닌 관(EPANET 에서 그린 관 등)의 끝 · 공급 점 · 떨어진 절점 · 절점 이름표(넣은 수요 · 표고가 따라감).
     /// 모두 옮기기 전 자리로 짝을 찾는다(오차범위 안 가장 가까운 것) — 한 번만. 도면 선(«DWG:»)의 관은 저마다 제 선에서 읽으므로 건드리지 않는다.
     /// </summary>
-    private static void MoveAttached(HydroProject p, List<(P2 From, P2 To)> moves)
+    internal static void MoveAttached(HydroProject p, List<(P2 From, P2 To)> moves)
     {
         if (moves.Count == 0) return;
         double tol = Math.Max(p.Options.Tol, 1e-6);
@@ -752,9 +752,10 @@ internal static class HydroOps
     /// 못 나누면(첫 나누기 전) stored 를 안 바꾼다 — 둘째 나누기가 실패하면 첫 나눔이 남으므로 부르는 쪽은 저장하지 않고 버린다.
     /// </summary>
     /// <param name="kind">"" = 절점(관만 둘로) · "Valve" · "Pump".</param>
-    internal static string SplitOnPipe(HydroProject p, RawNet stored, int index, P2 at, string kind, Func<ISet<string>> linkNames, out RawPipe? far, out RawPipe? mid, out P2 cut)
+    /// <param name="unsplit">★[검토 1205 F8] 원본 속성의 길이 칸 가운데 숫자로 못 읽어 못 나눈 수(SplitProps — 두 토막 모두 원래 값 · 부르는 쪽이 알림).</param>
+    internal static string SplitOnPipe(HydroProject p, RawNet stored, int index, P2 at, string kind, Func<ISet<string>> linkNames, out RawPipe? far, out RawPipe? mid, out P2 cut, out int unsplit)
     {
-        far = null; mid = null; cut = at;
+        far = null; mid = null; cut = at; unsplit = 0;
         var pipe = stored.Pipes[index];
         if (pipe.Kind.Length > 0) return "밸브 · 펌프 위에는 못 넣음";
         double geo = pipe.Length;
@@ -784,7 +785,7 @@ internal static class HydroOps
         if (!NetRepair.SplitAt(stored, index, P, p.Options.Tol)) return "그 자리에서 관을 못 나눔";
         var head = stored.Pipes[index];
         far = stored.Pipes[^1];
-        SplitProps(head, far, withSig: false);      // 원본 속성(OD 의 관경 · 관재질 …)도 같게(길이 칸은 비율로) · 모양 지문은 자른 뒤 부르는 쪽이
+        unsplit = SplitProps(head, far, withSig: false);      // 원본 속성(OD 의 관경 · 관재질 …)도 같게(길이 칸은 비율로) · 모양 지문은 자른 뒤 부르는 쪽이
         if (special)
         {
             var a = NetRepair.PointAt(head, (head.Length - gap) / head.Length);

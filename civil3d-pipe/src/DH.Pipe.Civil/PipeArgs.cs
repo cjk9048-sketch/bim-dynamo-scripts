@@ -7,22 +7,48 @@ namespace DH.Pipe.Civil;
 /// </summary>
 internal static class PipeArgs
 {
-    private static Dictionary<string, string>? _args;
-    private static DateTime _at;
+    /// <summary>
+    /// ★[검토 1206 칸 재검토] 값은 그 명령 이름에 붙인다(명령 이름 → 값 · 둔 때) — 전: 전역 한 몫이라 넣기 단추를 빠르게 두 번 누르면 둘째 명령이 값 없이 기본으로 돌고,
+    /// 한가할 때 저절로 도는 명령(SYNC · PULL · ADDON)이 먼저 돌아 값을 가져갔다.
+    /// ★[검토 1206 L2] 같은 명령을 빠르게 두 번 보내면 둘째 값이 첫째 값을 덮어 첫 명령이 둘째 값으로 · 둘째는 값 없이 돌았다 → 명령마다 줄(먼저 둔 것 먼저 · 3개까지).
+    /// 줄인 이름(acad.pgp 별칭)은 따로 안 다룬다 — 창은 늘 온 명령 이름을 보내고, 명령줄에 직접 친 명령(별칭 포함)은 값 없이 묻는 것이 맞다.
+    /// </summary>
+    private static readonly Dictionary<string, Queue<(Dictionary<string, string> Args, DateTime At)>> _args = new(StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>값을 둔다(바로 뒤에 보내는 명령 한 번 몫).</summary>
-    public static void Set(Dictionary<string, string> args)
+    /// <summary>보낸 글에서 명령 이름만(앞의 Esc(^C) · «_» · «.» · 빈칸을 떼고 첫 낱말 · 대문자).</summary>
+    private static string Key(string? cmd) => (cmd ?? "").Trim().TrimStart('\u0003', '_', '.', '\'', ' ').Split(' ', '\t')[0].ToUpperInvariant();
+
+    /// <summary>
+    /// 값을 둔다 — cmd = 바로 뒤에 보내는 명령(그 명령 한 번 몫). "" = 화면 없는 시험이 명령 함수를 곧바로 부를 때만(다음 명령 아무거나 — 실제 캐드에서는 안 가져감).
+    /// </summary>
+    public static void Set(string cmd, Dictionary<string, string> args)
     {
-        _args = args;
-        _at = DateTime.UtcNow;
+        lock (_args)
+        {
+            string k = Key(cmd);
+            if (!_args.TryGetValue(k, out var q)) _args[k] = q = new();
+            if (k.Length == 0) q.Clear();      // 화면 없는 시험이 곧바로 부를 때 — 늘 마지막 것 하나(전과 같음)
+            q.Enqueue((args, DateTime.UtcNow));
+            while (q.Count > 3) q.Dequeue();
+        }
     }
 
-    /// <summary>둔 값을 가져가며 비운다. 오래된 것(10초)은 버린다 — 명령이 안 돌고 남은 값이 다음 명령에 섞이지 않게.</summary>
-    public static Dictionary<string, string>? Take()
+    /// <summary>
+    /// 그 명령의 값을 가져가며 비운다(cmd = 명령의 이름 · alt = 지금 도는 명령 이름 — 둘 중 맞는 것). 오래된 것(10초)은 버린다 — 명령이 안 돌고 남은 값이 다음에 섞이지 않게.
+    /// </summary>
+    public static Dictionary<string, string>? Take(string cmd, string alt = "")
     {
-        var a = _args;
-        _args = null;
-        return a != null && (DateTime.UtcNow - _at).TotalSeconds < 10 ? a : null;
+        lock (_args)
+        {
+            foreach (var q in _args.Values) while (q.Count > 0 && (DateTime.UtcNow - q.Peek().At).TotalSeconds >= 10) q.Dequeue();
+            var keys = new List<string>();
+            if (Key(cmd) is { Length: > 0 } a) keys.Add(a);
+            if (Key(alt) is { Length: > 0 } b && b != Key(cmd)) keys.Add(b);
+            if (PipeLog.Headless) keys.Add("");
+            foreach (string k in keys)
+                if (_args.TryGetValue(k, out var q) && q.Count > 0) return q.Dequeue().Args;
+            return null;
+        }
     }
 }
 

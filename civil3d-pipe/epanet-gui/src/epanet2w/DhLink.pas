@@ -9,22 +9,29 @@ unit DhLink;
 {   /dhlink=<receiver window handle in hex>; without it nothing     }
 {   here is hooked and the program behaves as the original.         }
 {                                                                   }
-{   EPANET -> CAD : HELLO <main window>, CAPS RELOADRUN EXPORT PIN, }
+{   EPANET -> CAD : HELLO <main window>,                            }
+{                   CAPS RELOADRUN EXPORT PIN TIME RELOADNO,        }
 {                   SEL LINK|NODE <ID>, SEL NONE,                   }
 {                   RUN <inp>|<out>, RUNFAIL <status>,              }
 {                   CHANGED, EXPORTED <inp>, EXPORTFAIL <why>,      }
 {                   ADDON PUMP|VALVE <x> <y> <gap> <pipe ID>,       }
 {                   ADDON JUNC <x> <y> 0 <pipe ID>,                 }
 {                   ADDON RES|TANK <x> <y> 0 <junction ID>,         }
+{                   TIME <k> (사람이 바꿈 — DhTimeChanged),            }
+{                   RELOADNO (마지막 EXPORT 뒤 고친 것이 있어 RELOAD ·  }
+{                   RELOADRUN 을 안 함 — 곧 CHANGED),                }
 {                   PONG, BYE                                       }
 {   CAD -> EPANET : SELECT LINK|NODE <ID>, RELOAD <inp>, RUN,       }
 {                   RELOADRUN <inp>, EXPORT <inp>, ARRANGE, PING,   }
 {                   PIN 0|1 (지도 · 브라우저 고정 풂 | 고정 — 기본 고정) }
+{                   TIME <k> (k = 보고 시각 차례 CurrentPeriod · 양쪽 같음) }
 {                   (executed by TMainForm.DhCommand)               }
 {                                                                   }
 {   A received message is only copied and queued; the window        }
 {   procedure answers 1 at once and the command runs afterwards,    }
 {   so the sender (which waits at most 1 s) is never held up.       }
+{   Commands (but PING) wait while a run, a modal window or a map   }
+{   gesture (drag, link drawing, fence, zoom box, pan) goes on.     }
 {-------------------------------------------------------------------}
 
 {$mode delphi}
@@ -51,6 +58,12 @@ var
 
   // Set once RUN/RUNFAIL has been sent for the current simulation.
   DhRunReported: Boolean = False;
+
+  // ★[DH 0.71 검토] 지도에서 손짓 중인가(끌기 · 꺾인 점 끌기 · 관 그리기 · 영역 ·
+  // 확대 네모 · 화면 이동 — TMapForm.DhBusy, Fmain 이 걸어 둠). 그동안 캐드 명령
+  // (PING 빼고)은 놓을 때까지 기다리고(모달 창 때처럼) CHANGED 도 놓은 뒤 한 번 —
+  // 끄는 도중 CHANGED → 캐드 EXPORT · RELOAD 가 끼어들어 끌기가 끊기던 것.
+  DhMapBusy: function: Boolean of object = nil;
 
 // True when started with /dhlink=
 function DhActive: Boolean;
@@ -88,8 +101,54 @@ function DhSelCleared: Boolean;
 // Sends RUN <temp inp>|<temp out> (Ok) or RUNFAIL <StatusText>.
 procedure DhReportRun(Ok: Boolean; const StatusText: String);
 
-// HasChanged was just reset (RELOAD): the next change sends CHANGED.
+// HasChanged was just reset (RELOAD, EXPORT): the next change sends
+// CHANGED, and nothing is left that the CAD has not got (DhDirty).
 procedure DhChangedReset;
+
+// ★[DH 0.71 RELOADNO] 마지막 EXPORT(또는 다시 읽기) 뒤에 고친 것이 있는가 — 아직
+// 캐드로 안 간 고침. HasChanged 만으로는 모자람(File › Save 가 끔) → 감시 타이머가
+// 본 HasChanged 도 EXPORT · 다시 읽기 때까지 기억.
+function DhDirty: Boolean;
+
+// RELOAD · RELOADRUN 을 하지 않을 때(DhDirty): RELOADNO 다음 곧 CHANGED(캐드가
+// EXPORT 로 고친 것을 받아 간 뒤 다시 보냄).
+procedure DhReloadRefused;
+
+// ★[DH 0.71b 검토 F2] File › Save 가 HasChanged 를 끄기 바로 앞(TMainForm.SaveFile):
+// 감시 타이머(0.25초)가 아직 못 본 고침(고치고 곧바로 저장)도 «캐드로 안 감»(DhDirty)에
+// 남기고 CHANGED 를 아직 안 보냈으면 보냄 — 전: 다음 RELOAD 가 그 고침을 말없이 지움.
+procedure DhSaving;
+
+// ★[DH 0.71b 검토 F4] 기다리는 캐드 명령(PING 빼고)이 있는가 — 지도 그리기 중 알림용.
+function DhWaiting: Boolean;
+
+// ★[DH 0.71b 검토 N1] 같은 EXPORT 를 다시 쓰지 않아도 되는가 — 마지막 EXPORT 뒤 고친 것이
+// 없고(DhDirty 아님) 그때 다 쓴 그 경로 파일이 그대로(크기 · 고친 시각)이며 그 뒤 망을 새로
+// 열지 않음. 캐드는 EXPORTED 를 받을 때까지 같은 EXPORT 를 다시 부탁하므로(H1) 쓰는 중이거나
+// 캐드가 읽는 중인 파일을 또 쓰지 않게(답 EXPORTED 만 다시).
+function DhExportSame(const Fname: String): Boolean;
+// EXPORT 를 다 쓴 뒤 그 파일을 기억(Gen = 쓰기 시작 때의 DhExportGen — 그사이 잊었으면
+// 기억하지 않음) · 쓰기 시작 때 · 망을 새로 열거나 지울 때(ClearAll) 잊음.
+procedure DhExportDone(const Fname: String; Gen: Integer);
+procedure DhExportForget;
+function DhExportGen: Integer;
+// ★[DH 0.71b 검토 Q1] EXPORT 를 끝내 못 씀: 쓰기 앞에 지운 «캐드로 안 간 고침»을 되살림
+// (WasDirty) — 그사이 고친 것은 감시가 이미 봄. CHANGED 는 다시 보내지 않음(원래처럼).
+procedure DhExportFailed(WasDirty: Boolean);
+// ★[DH 0.71b 검토 Q1] EXPORT 가 바꿔 넣기를 기다리며 메시지를 돌리는 동안(On): 캐드 명령은
+// 줄에서 기다리고(PING 은 곧 답) · 창 닫기는 끝난 뒤로 미룸 — 그사이 다른 명령이 끼어들면
+// (같은 EXPORT · RELOAD …) 쓰던 망 · 파일과 엉킴.
+// Changed = 쓰기 앞에 끈 고침 표시(HasChanged) — 기다리는 동안 «보내는 중인 고침»(DhHoldChanged).
+procedure DhHoldQueue(On: Boolean; Changed: Boolean = False);
+// ★[DH 0.71b 3차 G1] 지금 기다리는 중인가 — 그동안 망을 바꾸는 메뉴(New · Open · 불러오기)는 막음.
+function DhHolding: Boolean;
+// 기다리는 중이면 닫기를 끝난 뒤로 미루고 True(FormCloseQuery — File › Exit 는 WM_CLOSE 를
+// 거치지 않고 Close 를 바로 부름).
+function DhHoldClose: Boolean;
+// 기다리는 동안 «보내는 중인 고침»이 있는가(SaveFileDlg 가 고친 것으로 봄).
+function DhHoldChanged: Boolean;
+// ★[DH 0.71b 3차 G1] 닫음: BYE 를 보내고 그 뒤 캐드 명령은 하나도 처리하지 않음(줄도 비움).
+procedure DhBye;
 
 // True (once) if a WM_CLOSE was held back during a run.
 function DhTakePendingClose: Boolean;
@@ -104,6 +163,16 @@ procedure DhPin(Wnd: HWND);
 // 창 프로시저는 그대로 두고 아무것도 막지 않음(원본처럼 마우스로 옮기기 · 크기 바꾸기).
 // True = 다시 고정(기본 · HELLO 때). 상태는 하나라 뒤에 DhPin 하는 창에도 그대로 들어감.
 procedure DhSetPinned(On: Boolean);
+
+// ★[DH 1206 «보고 시각 맞추기»] 사람이 Browser 에서 보고 시각을 바꿈
+// (TBrowserForm.TimeListBoxClick — 목록 · 스크롤 막대 · 재생 · 되감기): 0.3초
+// 묶어 마지막 값만 TIME <k> 로 보냄(k = CurrentPeriod). DhBeginQuiet 중(캐드가
+// 보낸 TIME 을 따르는 중)이면 보내지 않고 기다리던 값도 버림(메아리 막기 ·
+// 캐드가 고른 시각을 사람의 앞 값이 뒤집지 않게).
+procedure DhTimeChanged(Period: Integer);
+
+// 기다리던 TIME 을 버림 — RELOAD · RUN 앞(그 뒤에 낡은 시각이 가지 않게).
+procedure DhTimeCancel;
 
 implementation
 
@@ -120,12 +189,22 @@ type
     FTimer: TTimer;
     FRetry: TTimer;
     FLastChanged: Boolean;
+    FDirty: Boolean;      // 마지막 EXPORT · 다시 읽기 뒤 HasChanged 를 본 적 있음
     FLastSel: String;
     FCleared: Boolean;    // Esc 로 고른 것을 풀었고 그 뒤 아무것도 안 고름
     FQuiet: Integer;
+    FTimeTimer: TTimer;   // TIME 묶음(0.3초)
+    FTimePending: Integer; // 보낼 시각 차례 · -1 = 없음
+    FExportPath: String;   // 마지막으로 다 쓴 EXPORT 파일(N1) · '' = 없음
+    FExportSize, FExportTime: Int64; // 그 파일의 크기 · 고친 시각(FILETIME)
+    FExportGen: Integer;   // DhExportForget 마다 하나씩 늚(Q1)
+    FHold: Boolean;        // DhHoldQueue(Q1)
+    FHoldChanged: Boolean; // 기다리는 동안 보내는 중인 고침(G1)
+    FClosed: Boolean;      // BYE 를 보냄(G1)
     procedure ProcessQueue(Data: PtrInt);
     procedure WatchChanged(Sender: TObject);
     procedure RetryQueue(Sender: TObject);
+    procedure SendTime(Sender: TObject);
   public
     constructor Create(ATarget: HWND);
     destructor Destroy; override;
@@ -209,7 +288,7 @@ var
   CDS: PCopyDataStruct;
   Raw: RawByteString;
 begin
-  if (Msg = WM_CLOSE) and DhRunning then
+  if (Msg = WM_CLOSE) and (DhRunning or ((Link <> nil) and Link.FHold)) then
   begin
     PendingClose := True;
     Result := 0;
@@ -227,7 +306,9 @@ begin
       // strip a trailing #0 and line breaks
       while (Raw <> '') and (Raw[Length(Raw)] in [#0, #10, #13]) do
         SetLength(Raw, Length(Raw) - 1);
-      if not DhIsRepeat(String(Raw)) then
+      if Link.FClosed then
+        // BYE 뒤: 받기만 하고 버림
+      else if not DhIsRepeat(String(Raw)) then
       begin
         Link.FQueue.Add(String(Raw));
         Application.QueueAsyncCall(Link.ProcessQueue, 0);
@@ -338,6 +419,13 @@ begin
           SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE or SWP_NOOWNERZORDER);
     Exit;
   end;
+  // ★[DH 0.71b 3차] EXPORT 가 바꿔 넣기를 기다리는 중 윈도 끄기 물음 → «아니오»(미룸 · 길어야
+  // 10초) — LCL 은 끄기에 폼을 닫지 않고(BYE 없음) 그대로 끝나 쓰던 EXPORT 가 답 없이 사라짐.
+  if (Msg = WM_QUERYENDSESSION) and (Link <> nil) and Link.FHold then
+  begin
+    Result := 0;
+    Exit;
+  end;
   Result := CallWindowProcW(AppOld, Wnd, Msg, WParam, LParam);
 end;
 
@@ -354,21 +442,37 @@ destructor TDhLink.Destroy;
 begin
   FTimer.Free;
   FRetry.Free;
+  FTimeTimer.Free;
   FQueue.Free;
   inherited Destroy;
+end;
+
+function MapBusy: Boolean;
+begin
+  Result := Assigned(DhMapBusy) and DhMapBusy();
 end;
 
 procedure TDhLink.ProcessQueue(Data: PtrInt);
 // Commands wait while a simulation runs or a modal window (a dialog,
 // the Run Status window ...) is up, so that e.g. RELOAD never runs in
 // the middle of a simulation; PING is answered at once.
+// ★[DH 0.71 검토] 지도 손짓 중(DhMapBusy)에도 같이 기다림 — 끄는 도중 RELOAD 는
+// 끌던 것을 지워 놓아도 아무 일 없고 · EXPORT 는 중간 자리를 보내고 · SELECT 는
+// 도구를 Select Object 로 바꿔 끌기를 끊음. 놓으면 200ms 안에 차례로.
 var
   Cmd: String;
   I: Integer;
 begin
+  // ★[DH 0.71b 3차 G1] 닫는 중(BYE 뒤 · 끝내는 중)이면 줄을 비우고 아무것도 안 함 — 폼 ·
+  // 망을 풀어 가는 중에 EXPORT 가 돌면 Access violation(검토 exp14).
+  if FClosed or Application.Terminated then
+  begin
+    FQueue.Clear;
+    Exit;
+  end;
   while FQueue.Count > 0 do
   begin
-    if DhRunning or (Application.ModalLevel > 0) then
+    if DhRunning or (Application.ModalLevel > 0) or MapBusy or FHold then
     begin
       for I := FQueue.Count - 1 downto 0 do
         if SameText(FQueue[I], 'PING') then
@@ -391,9 +495,21 @@ begin
   ProcessQueue(0);
 end;
 
+procedure TDhLink.SendTime(Sender: TObject);
+// ★[DH 0.71 검토] 보낼 때의 시각(CurrentPeriod)을 — 그사이 해석이 시각을 0 으로
+// 되돌렸거나 결과가 없어졌으면(RunFlag 거짓 · 시각 목록 꺼짐) 낡은 값을 보내지 않음.
+begin
+  FTimeTimer.Enabled := False;
+  if (FTimePending >= 0) and RunFlag then DhSend('TIME ' + IntToStr(CurrentPeriod));
+  FTimePending := -1;
+end;
+
 procedure TDhLink.WatchChanged(Sender: TObject);
 // CHANGED is sent once each time HasChanged goes from False to True.
+// ★[DH 0.71 검토] 지도 손짓 중(끄는 중 등)이면 놓을 때까지 미룸 — 놓은 뒤 한 번.
 begin
+  if HasChanged then FDirty := True;
+  if MapBusy then Exit;
   if HasChanged and not FLastChanged then DhSend('CHANGED');
   FLastChanged := HasChanged;
 end;
@@ -421,6 +537,11 @@ begin
   Link.FRetry.Interval := 200;
   Link.FRetry.Enabled := False;
   Link.FRetry.OnTimer := Link.RetryQueue;
+  Link.FTimePending := -1;
+  Link.FTimeTimer := TTimer.Create(nil);
+  Link.FTimeTimer.Interval := 300;
+  Link.FTimeTimer.Enabled := False;
+  Link.FTimeTimer.OnTimer := Link.SendTime;
 end;
 
 procedure DhSend(const S: String);
@@ -501,13 +622,155 @@ end;
 
 procedure DhChangedReset;
 begin
-  if Link <> nil then Link.FLastChanged := HasChanged;
+  if Link = nil then Exit;
+  Link.FLastChanged := HasChanged;
+  Link.FDirty := False;
+end;
+
+function DhDirty: Boolean;
+begin
+  Result := (Link <> nil) and (Link.FDirty or HasChanged);
+end;
+
+procedure DhReloadRefused;
+begin
+  if Link = nil then Exit;
+  DhSend('RELOADNO');
+  DhSend('CHANGED');
+  Link.FLastChanged := HasChanged;
+  Link.FDirty := True;
+end;
+
+procedure DhSaving;
+begin
+  if (Link = nil) or not HasChanged then Exit;
+  Link.FDirty := True;
+  if not Link.FLastChanged then DhSend('CHANGED');
+  Link.FLastChanged := True;
+end;
+
+function DhWaiting: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if Link = nil then Exit;
+  for I := 0 to Link.FQueue.Count - 1 do
+    if not SameText(Link.FQueue[I], 'PING') then Exit(True);
+end;
+
+function DhFileStamp(const Fname: String; out Size, Time: Int64): Boolean;
+var
+  W: UnicodeString;
+  D: WIN32_FILE_ATTRIBUTE_DATA;
+begin
+  W := UTF8Decode(Fname);
+  Result := GetFileAttributesExW(PWideChar(W), GetFileExInfoStandard, @D);
+  if not Result then Exit;
+  Size := (Int64(D.nFileSizeHigh) shl 32) or D.nFileSizeLow;
+  Time := (Int64(D.ftLastWriteTime.dwHighDateTime) shl 32) or D.ftLastWriteTime.dwLowDateTime;
+end;
+
+function DhExportSame(const Fname: String): Boolean;
+var
+  Size, Time: Int64;
+begin
+  Result := (Link <> nil) and not DhDirty and (Link.FExportPath <> '')
+    and SameText(Link.FExportPath, Fname) and DhFileStamp(Fname, Size, Time)
+    and (Size = Link.FExportSize) and (Time = Link.FExportTime);
+end;
+
+procedure DhExportDone(const Fname: String; Gen: Integer);
+begin
+  if (Link = nil) or (Gen <> Link.FExportGen) then Exit;
+  if DhFileStamp(Fname, Link.FExportSize, Link.FExportTime) then
+    Link.FExportPath := Fname
+  else Link.FExportPath := '';
+end;
+
+procedure DhExportForget;
+begin
+  if Link = nil then Exit;
+  Link.FExportPath := '';
+  Inc(Link.FExportGen);
+end;
+
+function DhExportGen: Integer;
+begin
+  if Link = nil then Result := 0 else Result := Link.FExportGen;
+end;
+
+procedure DhExportFailed(WasDirty: Boolean);
+begin
+  if Link = nil then Exit;
+  DhExportForget;
+  if WasDirty then Link.FDirty := True;
+  Link.FLastChanged := HasChanged;
+end;
+
+procedure DhHoldQueue(On: Boolean; Changed: Boolean);
+begin
+  if Link = nil then Exit;
+  Link.FHold := On;
+  Link.FHoldChanged := On and Changed;
+  if On then Exit;
+  if Link.FQueue.Count > 0 then Link.FRetry.Enabled := True;
+  if PendingClose and not DhRunning then
+  begin
+    PendingClose := False;
+    PostMessage(Link.FMainWnd, WM_CLOSE, 0, 0);
+  end;
+end;
+
+function DhHolding: Boolean;
+begin
+  Result := (Link <> nil) and Link.FHold;
+end;
+
+function DhHoldClose: Boolean;
+begin
+  Result := DhHolding;
+  if Result then PendingClose := True;
+end;
+
+function DhHoldChanged: Boolean;
+begin
+  Result := DhHolding and Link.FHoldChanged;
+end;
+
+procedure DhBye;
+begin
+  DhSend('BYE');
+  if Link = nil then Exit;
+  Link.FClosed := True;
+  Link.FQueue.Clear;
 end;
 
 function DhTakePendingClose: Boolean;
 begin
   Result := PendingClose;
   PendingClose := False;
+end;
+
+procedure DhTimeChanged(Period: Integer);
+begin
+  if Link = nil then Exit;
+  if Link.FQuiet > 0 then
+  begin
+    Link.FTimePending := -1;
+    Link.FTimeTimer.Enabled := False;
+    Exit;
+  end;
+  // 첫 바뀜에서 0.3초를 재고 그사이 바뀐 것은 마지막 값만(재생 중에도 0.3초에 한 번)
+  Link.FTimePending := Period;
+  if not Link.FTimeTimer.Enabled then Link.FTimeTimer.Enabled := True;
+end;
+
+procedure DhTimeCancel;
+begin
+  if Link = nil then Exit;
+  Link.FTimePending := -1;
+  Link.FTimeTimer.Enabled := False;
 end;
 
 { Pinned windows }

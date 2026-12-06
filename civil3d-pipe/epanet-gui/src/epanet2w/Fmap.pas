@@ -41,6 +41,9 @@ uses
 
 const
   MAXZOOMRATIO = 1000000;    //Max. zoom-in ratio
+  // ★[JACK 1206 «최초 디멘션 때문에 휠로 줌아웃이 한계에 걸림»] DH 연동 휠 줌 아웃의
+  // 끝 = 전체 범위(Map Dimensions · 100%)의 1%(폭 100배) — 원본은 100% 에서 멈춤
+  DHMINZOOMRATIO = 1;
   MAXVERTICES  = 100;        //Max. number of vertices fenceline
   TICKDELAY    = 100;        //Delay before object can be moved
   MSG_NO_FIND_BACKDROP = 'Could not find backdrop file ';
@@ -48,6 +51,8 @@ const
   TXT_RESTORE_JUNCS = 'Restoring display of junctions on the map.';
   TXT_RESTORE_LABELS = 'Restoring display of labels on the map.';
   TXT_NODE = 'Node ';
+  // ★[DH 0.71b 검토 F4] 관 · 영역을 그리는 중(손을 떼도 이어짐)에 캐드 명령이 기다리면 상태 표시줄에
+  TXT_DH_WAIT = '캐드 명령 대기 — 그리기를 끝내거나 Esc';
 
 type
 
@@ -169,6 +174,7 @@ type
     Zooming  : Boolean;         //True if user if zooming the map
     DhMidPan : Boolean;         //DH link: panning with the wheel button
     DhMidCursor: TCursor;       //DH link: cursor before the wheel-button pan
+    DhMoved  : Boolean;         //DH 연동: 누른 뒤 실제로 옮겼나(Auto-Length 다시 셈은 그때만)
     DhNote   : String;          //DH 연동: 상태 표시줄에 잠깐 붙여 보일 글(캐드에 보낸 부탁)
     DhNoteTick: DWORD;          //DH 연동: DhNote 를 적은 때
     ZoomRect : TRect;           //Rectangle that defines zoom-in extent
@@ -216,6 +222,7 @@ type
     procedure DhWheelZoom(X, Y, Delta: Integer);
     procedure DhAddOnPipe(X, Y, Index: Integer);
     procedure DhAddNode(X, Y: Integer);
+    procedure DhEndDrag;
     function  DhFindSymbol(const X, Y: Integer): Boolean;
     procedure UpdateZoomFactor;
     procedure WMGetMinMaxInfo(var Msg: TWMGetMinMaxInfo);
@@ -238,8 +245,11 @@ type
     procedure CopyTo;
     procedure CopyToMetafile(const Fname: String);
     procedure DhCancel;
-    function  DhShapeLocked: Boolean;
-    procedure DhShapeNote(const S: String = '');
+    procedure DhSetZoom(NewPPW: Extended);
+    function  DhBusy: Boolean;
+    procedure DhShowNote(const S: String);
+    function  DhVertexKeep(out LinkType, VIdx: Integer): String;
+    procedure DhVertexResume(LinkType: Integer; const ID: String; VIdx: Integer);
     procedure DrawLinkLegend;
     procedure DrawNodeLegend;
     procedure DrawObject(const ObjType: Integer; const Index: Integer);
@@ -885,6 +895,9 @@ begin
   begin
     HiliteOff;
     DhMidPan := True;
+    // ★[DH 0.71b 검토 F1] 누른 동안 마우스를 잡음(LCL 은 왼쪽 버튼만 잡음) — 창 밖에서
+    // 놓아도 놓기를 받고, 잡음을 잃으면 DhBusy 가 끌기를 마무리(놓기를 잃어 남지 않게)
+    MouseCapture := True;
     DhMidCursor := Cursor;
     Cursor := crFIST;
     Panning := True;
@@ -942,22 +955,13 @@ begin
   else if (Moving = True) and (GetTickCount - OldTickCount > TICKDELAY)
   and (ssLeft in Shift) then
   begin
-  // ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 절점 · 꺾인 점은 끌어도 안 옮김 —
-  // 이번 끌기를 끝내고(Moving 끔 · 놓을 때 할 일도 없음) 안내 한 번. 이름표는 원본대로 옮김.
-    if (Vertexing or (HiliteObject in [JUNCS..TANKS])) and DhShapeLocked then
-    begin
-      Moving := False;
-      DhShapeNote;
-    end
-    else
-    begin
-      OldTickCount := 0;
-      HiliteOff;
-      if Vertexing then MoveVertex(CurrentX,CurrentY)
-      else if HiliteObject = LABELS then MoveLabelRect(X,Y)
-      else if HiliteObject in [JUNCS..TANKS] then
-        MoveNode(HiliteObject,HiliteIndex,CurrentX,CurrentY);
-    end;
+    OldTickCount := 0;
+    HiliteOff;
+    DhMoved := True;
+    if Vertexing then MoveVertex(CurrentX,CurrentY)
+    else if HiliteObject = LABELS then MoveLabelRect(X,Y)
+    else if HiliteObject in [JUNCS..TANKS] then
+      MoveNode(HiliteObject,HiliteIndex,CurrentX,CurrentY);
   end;
 
 end;
@@ -974,6 +978,7 @@ begin
   if (Button = mbMiddle) and DhMidPan then
   begin
     DhMidPan := False;
+    MouseCapture := False;
     EndPanning;
     Cursor := DhMidCursor;
     Exit;
@@ -1223,19 +1228,11 @@ begin
 // 생기면서 그 사이에 들어가게 해줘. 물론 끊어진 관은 자동으로 길이 조정되어야 해»]
 // DH 연동 · 펌프/밸브 도구 · 절점이 아닌 관(Pipe) 위를 찍음 → 링크를 시작하지
 // 않고 캐드에 부탁(관을 끊는 일은 캐드 — 다시 보낸 INP 를 읽으면 생김).
-// 혼자 띄우면 이 길은 없음.
+// 절점 위면 원본대로 그 절점에서 시작. 혼자 띄우면 이 길은 없음.
   else if DhLink.DhActive and (CurrentTool in [PUMPS, VALVES])
   and not FindNode(X,Y) and FindLink(X,Y) and (SelectedObject = PIPES) then
   begin
     DhAddOnPipe(X, Y, SelectedIndex);
-  end
-
-// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 두 절점 사이에 새 링크(관 · 펌프 ·
-// 밸브)를 그리지 않음 — 절점을 찍으면(원본이면 거기서 링크 시작) 안내만 · 빈 곳은
-// 원본처럼 아무 일 없음.
-  else if DhLink.DhActive then
-  begin
-    if FindNode(X,Y) then DhShapeNote;
   end
 
 // Otherwise begin linking and capture mouse
@@ -1468,7 +1465,10 @@ begin
   with Map.Window do
   begin
   // Exit if can't zoom out any more
+  // (★[JACK 1206] DH 연동: 앞 단계가 지금보다 덜 줄인 배율이어도 — 휠로 전체 범위보다
+  //  줄였을 때 Zoom Out 이 오히려 확대가 되지 않게 · UpdateZoomFactor 와 같은 규칙)
     if ZoomIndex = 0 then exit;
+    if DhLink.DhActive and (ZoomFactor[ZoomIndex-1] >= PPW) then exit;
 
   // Restore previous zoom factor
     Dec(ZoomIndex);
@@ -1490,10 +1490,14 @@ procedure TMapForm.DhWheelZoom(X, Y, Delta: Integer);
 //-------------------------------------------------------------
 // DH link (not part of the original): CAD-like wheel zoom. The
 // world point under the cursor stays where it is; 1.25x per notch;
-// from the full extent (100%) up to MAXZOOMRATIO, as the original.
+// up to MAXZOOMRATIO, as the original.
+// ★[JACK 1206] 줄이기는 전체 범위(100%)에서 멈추지 않고 DHMINZOOMRATIO %
+// 까지(처음 지도 크기 밖에 놓인 절점도 찾아가게) · 100% 를 건너가는 한
+// 칸은 100% 에서 멈춤(전체 범위 배율로 돌아올 수 있게). ZoomIndex ·
+// ZoomFactor 는 DhSetZoom 이 맞춤.
 //-------------------------------------------------------------
 var
-  Wx, Wy, NewPPW, MaxPPW: Extended;
+  Wx, Wy, Z0, NewPPW: Extended;
   Steps, I: Integer;
 begin
   if Zooming or Panning or Fencing or Linking or Moving then Exit;
@@ -1505,30 +1509,139 @@ begin
   begin
     Wx := (X - Poffset.X)/PPW + Woffset.X;
     Wy := (Poffset.Y - Y)/PPW + Woffset.Y;
+    Z0 := ZoomFactor[0];
     NewPPW := PPW;
     for I := 1 to Abs(Steps) do
       if Steps > 0 then NewPPW := NewPPW*1.25 else NewPPW := NewPPW/1.25;
-    MaxPPW := ZoomFactor[0]*MAXZOOMRATIO/100;
-    if NewPPW > MaxPPW then NewPPW := MaxPPW;
-    if NewPPW <= ZoomFactor[0]*1.000001 then
-    begin
-      // back at the full extent's scale: the first zoom level
-      NewPPW := ZoomFactor[0];
-      ZoomIndex := 0;
-    end
-    else
-    begin
-      if ZoomIndex = 0 then ZoomIndex := 1;
-      ZoomFactor[ZoomIndex] := NewPPW;
-    end;
+    if NewPPW > Z0*MAXZOOMRATIO/100 then NewPPW := Z0*MAXZOOMRATIO/100;
+    if NewPPW < Z0*DHMINZOOMRATIO/100 then NewPPW := Z0*DHMINZOOMRATIO/100;
+    if ((PPW > Z0*1.000001) and (NewPPW < Z0))
+    or ((PPW < Z0*0.999999) and (NewPPW > Z0)) then NewPPW := Z0;
     if Abs(NewPPW - PPW) <= 1e-12*PPW then Exit;
-    PPW := NewPPW;
+  end;
+  DhSetZoom(NewPPW);
+  with Map.Window do
+  begin
     Woffset.X := Wx - (X - Poffset.X)/PPW;
     Woffset.Y := Wy - (Poffset.Y - Y)/PPW;
   end;
   Map.RedrawBackdrop;
   RedrawMap;
   OVMapForm.ShowMapExtent;
+end;
+
+
+procedure TMapForm.DhSetZoom(NewPPW: Extended);
+//-------------------------------------------------------------
+// ★[JACK 1206] DH 연동(DhWheelZoom · TMainForm.DhReload): 지도 배율을
+// NewPPW 로 하고 ZoomIndex · ZoomFactor 를 맞춤 —
+//  · ZoomIndex 0 = 전체 범위 배율(ZoomFactor[0]) 그대로일 때만(개관 지도의
+//    빨간 네모 · 이름표 자리 · 확대 % 가 이것을 봄).
+//  · 그 밖(확대 · 전체 범위보다 줄임)은 ZoomIndex 1 이상 · ZoomFactor[ZoomIndex]
+//    = 지금 배율(확대 % = 100 × ZoomFactor[ZoomIndex] / ZoomFactor[0]).
+//  · 앞 단계(도구줄 Zoom Out 이 돌아갈 배율) 가운데 새 배율보다 덜 줄이지 않은
+//    것은 버림 — Zoom Out 이 확대가 되지 않게.
+//-------------------------------------------------------------
+begin
+  with Map.Window do
+  begin
+    if Abs(NewPPW - ZoomFactor[0]) <= 1e-6*ZoomFactor[0] then
+    begin
+      NewPPW := ZoomFactor[0];
+      ZoomIndex := 0;
+    end
+    else
+    begin
+      while (ZoomIndex > 1) and (ZoomFactor[ZoomIndex-1] >= NewPPW) do
+        Dec(ZoomIndex);
+      if ZoomIndex = 0 then ZoomIndex := 1;
+      ZoomFactor[ZoomIndex] := NewPPW;
+    end;
+    PPW := NewPPW;
+  end;
+end;
+
+
+function TMapForm.DhBusy: Boolean;
+//-------------------------------------------------------------
+// ★[DH 0.71 검토] DH 연동(DhLink.DhMapBusy): 지도에서 손짓 중인가 — 절점 ·
+// 이름표 · 꺾인 점 끌기(Moving) · 관 · 펌프 · 밸브 그리기(Linking) · 영역
+// (Fencing) · 확대 네모(Zooming) · 화면 이동(Panning · 휠 버튼 DhMidPan).
+// 그동안 캐드 명령은 기다리고 CHANGED 도 놓은 뒤에 감.
+// ★[DH 0.71b 검토 F1] 끌기 · 확대 네모 · 화면 이동은 누른 동안(마우스 잡음 = 이 창)만
+// 바쁨 — 놓기를 못 받고 잡음을 잃으면(WM_CANCELMODE · 다른 창이 잡음 등) 원본은 그
+// 표시가 남아 캐드 명령이 끝없이 기다렸음 → Esc 때처럼 거기서 마무리(DhEndDrag).
+// ★[F4] 관 · 영역 그리기는 손을 떼도 이어짐 — 그동안 기다리는 캐드 명령이 있으면
+// 상태 표시줄에 알림(TXT_DH_WAIT) · 그리기가 끝나면 지움.
+//-------------------------------------------------------------
+begin
+  if (Moving or Zooming or Panning or DhMidPan) and (GetCapture <> Handle) then
+    DhEndDrag;
+  Result := Moving or Linking or Fencing or Zooming or Panning or DhMidPan;
+  if (Linking or Fencing) and DhLink.DhWaiting then
+  begin
+    if DhNote <> TXT_DH_WAIT then DhShowNote(TXT_DH_WAIT)
+    else DhNoteTick := GetTickCount;
+  end
+  else if DhNote = TXT_DH_WAIT then
+  begin
+    DhNote := '';
+    MainForm.StatusBarPanel4.Caption := '';
+  end;
+end;
+
+
+function TMapForm.DhVertexKeep(out LinkType, VIdx: Integer): String;
+//-------------------------------------------------------------
+// ★[DH 0.71 검토] TMainForm.DhReload 앞: 꺾인 점 고치기(Select Vertex) 중이면
+// 그 링크의 ID(LinkType = 종류 · VIdx = 고른 꺾인 점 차례, 없으면 -1) · 아니면 ''.
+//-------------------------------------------------------------
+var
+  V: PVertex;
+  I: Integer;
+begin
+  Result := '';
+  LinkType := -1;
+  VIdx := -1;
+  if not Vertexing or (SelectedLink = nil) or (HiliteIndex < 0)
+  or not (HiliteObject in [PIPES..VALVES]) then Exit;
+  LinkType := HiliteObject;
+  Result := GetID(HiliteObject, HiliteIndex);
+  I := 0;
+  V := SelectedLink.Vlist;
+  while (V <> nil) and (V <> SelectedVertex) do
+  begin
+    V := V^.Next;
+    Inc(I);
+  end;
+  if V <> nil then VIdx := I;
+end;
+
+
+procedure TMapForm.DhVertexResume(LinkType: Integer; const ID: String; VIdx: Integer);
+//-------------------------------------------------------------
+// ★[DH 0.71 검토] TMainForm.DhReload 뒤: 같은 ID 의 링크가 남아 있으면 그것을
+// 고르고 Select Vertex 도구로(단추 눌림까지) · 고른 꺾인 점은 같은 차례(그만큼
+// 없으면 마지막) — 캐드가 RELOAD 해도 Insert · 꺾인 점 끌기를 이어 감.
+//-------------------------------------------------------------
+var
+  I: Integer;
+begin
+  if not (LinkType in [PIPES..VALVES]) then Exit;
+  I := Network.Lists[LinkType].IndexOf(ID);
+  if I < 0 then Exit;
+  BrowserForm.UpdateBrowser(LinkType, I);
+  if (HiliteObject <> LinkType) or (HiliteIndex <> I) then Exit;
+  MainForm.ToolButton14.Down := True;
+  ToolButtonClick(VERTEXSELECT);
+  if not Vertexing then Exit;
+  while (VIdx > 0) and (SelectedVertex <> nil) and (SelectedVertex^.Next <> nil) do
+  begin
+    SelectedVertex := SelectedVertex^.Next;
+    Dec(VIdx);
+  end;
+  HiliteOff;
+  HiliteOn;
 end;
 
 
@@ -1629,8 +1742,9 @@ procedure TMapForm.DhAddNode(X, Y: Integer);
 //  · 배수지 · 탱크 도구 + 기존 절점(Junction) 위 → 새로 만들지 않고
 //      ADDON RES|TANK <x> <y> 0 <절점 ID>  (x, y = 그 절점 좌표 — 캐드가
 //      그 절점을 배수지 · 탱크로 바꿈)
-//  나머지(빈 곳 · 다른 종류 절점)는 새로 만들지 않고 안내만(«모양의 주인 =
-//  캐드» · DhShapeNote). 도구는 그대로.
+//  나머지(빈 곳 · 다른 종류 절점 위)는 원본대로 Uinput.AddNode(새 절점 →
+//  HasChanged → 캐드가 EXPORT 로 받아 감 · JACK 1206 «EPANET의 원래기능은
+//  다되어야해»). 도구는 그대로.
 //-------------------------------------------------------------
 var
   FS: TFormatSettings;
@@ -1667,9 +1781,6 @@ begin
       MainForm.StatusBarPanel4.Caption := '  ' + DhNote;
       Exit;
     end;
-    // ★[JACK 1205 «모양의 주인 = 캐드»] 빈 곳 · 그 밖 = 새 절점을 만들지 않음
-    DhShapeNote;
-    Exit;
   end;
   Uinput.AddNode(CurrentTool,CurrentX,CurrentY);
 end;
@@ -1709,16 +1820,25 @@ begin
 end;
 
 
-procedure TMapForm.DhCancel;
+procedure TMapForm.DhShowNote(const S: String);
 //-------------------------------------------------------------
-// ★[JACK 1205 «epanet 창 안에서 esc 키를 누를 경우 선택들이 취소되고
-// select object 가 수행되게 해»] DH 연동(원본에 없음) — Esc
-// (TMainForm.DhKeyDown)에서: 하던 일을 끝내거나 취소하고, 고른 것(강조 ·
-// 영역)을 모두 풀고, 도구를 Select Object 로(도구 단추 눌림까지).
+// DH 연동: 상태 표시줄 좌표 칸에 글 S — 마우스를 움직여도 4초 동안 좌표 뒤에
+// 붙여 둠(FormMouseMove · DhNote).
 //-------------------------------------------------------------
 begin
-// 끄는 중이던 것: 옮기던 절점 · 이름표는 그 자리에 놓음 · 확대 네모는 지움 ·
-// 화면 이동은 거기까지
+  DhNote := S;
+  DhNoteTick := GetTickCount;
+  MainForm.StatusBarPanel4.Caption := '  ' + DhNote;
+end;
+
+
+procedure TMapForm.DhEndDrag;
+//-------------------------------------------------------------
+// DH 연동(원본에 없음) — 끄는 중이던 것을 거기서 끝냄(Esc · 잡음을 잃음):
+// 옮기던 절점 · 이름표 · 꺾인 점은 그 자리에 놓음 · 확대 네모는 지움 · 화면
+// 이동은 거기까지(휠 버튼 끌기는 잡음 풂 · 커서 되돌림).
+//-------------------------------------------------------------
+begin
   if Moving then EndSelecting;
   if Zooming then
   begin
@@ -1729,9 +1849,28 @@ begin
   end;
   if Panning then
   begin
-    DhMidPan := False;
+    if DhMidPan then
+    begin
+      DhMidPan := False;
+      MouseCapture := False;
+      Cursor := DhMidCursor;
+    end;
     EndPanning;
   end;
+end;
+
+
+procedure TMapForm.DhCancel;
+//-------------------------------------------------------------
+// ★[JACK 1205 «epanet 창 안에서 esc 키를 누를 경우 선택들이 취소되고
+// select object 가 수행되게 해»] DH 연동(원본에 없음) — Esc
+// (TMainForm.DhKeyDown)에서: 하던 일을 끝내거나 취소하고, 고른 것(강조 ·
+// 영역)을 모두 풀고, 도구를 Select Object 로(도구 단추 눌림까지).
+//-------------------------------------------------------------
+begin
+// 끄는 중이던 것: 옮기던 절점 · 이름표는 그 자리에 놓음 · 확대 네모는 지움 ·
+// 화면 이동은 거기까지
+  DhEndDrag;
 
 // 그리던 관 · 펌프 · 밸브 취소(점선도 지움)
   if Linking then EndLinking(-1, -1);
@@ -1742,32 +1881,6 @@ begin
 // 도구 = Select Object(도구 단추 눌림까지 · 꼭짓점 고치기도 끝) · 강조 풂
   MainForm.SelectorButtonClick;
   ChangeHiliteObject(-1, -1);
-end;
-
-
-function TMapForm.DhShapeLocked: Boolean;
-//-------------------------------------------------------------
-// ★[JACK 1205 «모양의 주인 = 캐드»] 판정만(부수 효과 없음): DH 연동 중이면 True —
-// 모양을 바꾸는 편집(절점 · 관 · 펌프 · 밸브를 더하기 · 지우기 · 옮기기 · 꺾인 점 ·
-// 다시 잇기)은 캐드에서만 한다. EPANET 에서 고쳐도 캐드는 값만 받으므로 다음 보내기
-// 때 말없이 되돌아가기 때문. 혼자 띄우면 False(원본 그대로). 막은 쪽은 DhShapeNote.
-//-------------------------------------------------------------
-begin
-  Result := DhLink.DhActive;
-end;
-
-
-procedure TMapForm.DhShapeNote(const S: String);
-//-------------------------------------------------------------
-// 막은 편집의 안내: 상태 표시줄에 4초(FormMouseMove 가 좌표 뒤에 붙임 · 같은
-// 글로 갈아 쓰므로 쌓이지 않음 · 모달 창은 안 씀 — 캐드와 맨 위 다툼).
-// S 가 비면 «모양은 캐드에서 고칩니다(연동 중)».
-//-------------------------------------------------------------
-begin
-  if S = '' then DhNote := '모양은 캐드에서 고칩니다(연동 중)'
-  else DhNote := S;
-  DhNoteTick := GetTickCount;
-  MainForm.StatusBarPanel4.Caption := '  ' + DhNote;
 end;
 
 
@@ -1785,8 +1898,12 @@ begin
   begin
 
   // Determine if further zooming allowed
+  // (★[JACK 1206] DH 연동: 앞 단계가 지금보다 덜 줄인 배율이면 Zoom Out 흐림 —
+  //  휠로 전체 범위보다 줄였을 때 · GoZoomOut 과 같은 규칙)
      zoominflag  := not (ZoomIndex = High(ZoomFactor));
      zoomoutflag := not (ZoomIndex = Low(ZoomFactor));
+     if zoomoutflag and DhLink.DhActive then
+       zoomoutflag := ZoomFactor[ZoomIndex-1] < ZoomFactor[ZoomIndex];
 
   // Determine current zoom ratio
     if 100*ZoomFactor[ZoomIndex] > MAXZOOMRATIO*ZoomFactor[0] then
@@ -1938,6 +2055,11 @@ procedure TMapForm.BeginSelecting(X: Integer; Y: Integer);
 // Processes MouseDown action when Select tool is active.
 //-------------------------------------------------------
 begin
+// ★[DH 0.71b 검토 F1] 앞 끌기가 놓기를 못 받았어도(잡음을 잃음) 새 누름은 새로 —
+// 원본은 Moving 이 남아 빈 곳을 누르고 놓으면 EndSelecting 이 강조 없는(-1) 것을 처리
+  Moving := False;
+  DhMoved := False;
+
 // Check if mouse is over a currently selected object
   if (Hilited)
   and InRect(X,Y,HiliteRect)
@@ -1975,15 +2097,16 @@ procedure TMapForm.EndSelecting;
 //-----------------------------------------------------
 begin
 // Finish up moving a node or label
-  if Moving and (not Vertexing) then
+// ★[DH 0.71b 검토 F1] 강조된 것이 있을 때만 — 원본은 Moving 이 남은 채 빈 곳(강조 풂 = -1)을
+// 누르고 놓으면 UpdateBrowser(-1, -1) → Network.Lists[-1] 로 Access violation 창
+  if Moving and (not Vertexing) and (HiliteObject >= 0) then
   begin
     if HiliteObject = LABELS then MoveLabel(HiliteIndex)
     else
     begin
-    // ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중엔 절점이 안 옮겨졌으므로(FormMouseMove)
-    // 관 길이를 지도 좌표로 다시 재지 않음 — 캐드가 보낸 길이를 말없이 덮지 않게
-      if AutoLength and not DhLink.DhActive then
-        Uinput.UpdatePipeLengths(HiliteObject, HiliteIndex);
+    // ★[DH 0.71b 검토 F5] Auto-Length 길이 다시 셈은 실제로 옮겼을 때만(MoveNode) — 누르기만
+    // 해도 이어진 관 길이를 다시 재 바꾸고(고침 표시) 캐드로 보내던 것
+      if AutoLength and DhMoved then Uinput.UpdatePipeLengths(HiliteObject, HiliteIndex);
       OVMapForm.NeedsUpdating := True;
     end;
     BrowserForm.UpdateBrowser(HiliteObject, HiliteIndex);
@@ -2533,8 +2656,7 @@ begin
   else SelectedLink := nil;
   with MainForm do
   begin
-  // ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중엔 꺾인 점 고치기(Select Vertex) 흐림
-    ToolButton14.Enabled := (SelectedLink <> nil) and not DhLink.DhActive;
+    ToolButton14.Enabled := SelectedLink <> nil;
     MnuSelectVertex.Enabled := ToolButton14.Enabled;
   end;
   HiliteOff;
@@ -2645,12 +2767,6 @@ begin
 // Reverse & Vertices options appears only if current object is a link
   PopupReverse.Visible := CurrentList in [PIPES..VALVES];
   PopupVertices.Visible := PopupReverse.Visible;
-
-// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 방향 바꾸기(양 끝 절점 · 꺾인 점
-// 순서) · 꺾인 점 고치기 · 지우기(이름표 빼고)는 흐리게
-  PopupReverse.Enabled := not DhLink.DhActive;
-  PopupVertices.Enabled := not DhLink.DhActive;
-  PopupDelete.Enabled := not DhLink.DhActive or (CurrentList = LABELS);
 
 // Paste option appears only if Network clipboard contains same object
   PopupPaste.Enabled := (CurrentList = Network.NetClipboard.ObjType);

@@ -12,6 +12,17 @@ public sealed partial class PipeCommands
     [CommandMethod("DH_PIPE", "DHEPADOCK", CommandFlags.Modal)]
     public void EpaDockSend() => Run("EPANET 보내기", doc =>
     {
+        // ★[검토 1206 칸 재검토] 연동 중 EPANET 에서 고친 것이 오는 중이면(CHANGED · RELOADNO 뒤 · 받아 두고 아직 안 넣음) 지금 보내면 그 고침을 덮는다
+        //   (작성기의 [INP 생성] · 칸 위 [다시 보내기]) → 받은 뒤 보냄(한가할 때 실시간 적용으로)
+        //   ★[검토 1206 P2] 잘린 파일을 다시 읽으며 기다리는 중이면 먼저 그 파일을 곧바로 다시 읽어 봄(다 읽으면 받고 그 뒤 보냄)
+        if (EpaDockLink.SendMustWait(doc))
+        {
+            EpaDockLink.SendLater();
+            string wait = EpaDockLink.PullNow() ? "EPANET 이 쓴 관망 파일을 다시 읽어 봄 — 받은 뒤 보냄" : "EPANET 에서 고친 것을 받는 중 — 받은 뒤 보냄";
+            Say(wait);
+            if (!PipeLog.Headless) EpaDock.Status(wait);
+            return;
+        }
         string path = EpaDockLink.Prepare(doc, out string summary);
         Say($"INP 생성 — {summary}\n  {path}");
         if (PipeLog.Headless) return;
@@ -28,6 +39,7 @@ public sealed partial class PipeCommands
     {
         string note = EpaDockLink.ApplyPending(doc);
         if (note.Length == 0) return;
+        if (note.StartsWith("EPANET 결과", StringComparison.Ordinal)) EpaDockTools.AfterApply(doc);      // ★[JACK 1206 도킹 칸] 넘는 곳 목록 · 시각 · 범례를 새 결과로
         Say(note);
         if (PipeLog.Headless) return;
         EpaDock.Status(EpaDockLink.LastNote.Length > 0 && note.StartsWith("EPANET 결과", StringComparison.Ordinal) ? EpaDockLink.LastNote : note);
@@ -46,6 +58,7 @@ public sealed partial class PipeCommands
     public void EpaDockSync() => Run("EPANET 실시간 적용", doc =>
     {
         if (!EpaDockLink.Linked || !ReferenceEquals(EpaDockLink.Doc, doc)) return;
+        if (EpaDockLink.SendMustWait(doc)) return;      // ★[검토 1206 칸 재검토] EPANET 에서 고친 것을 먼저 받는다(도면 바뀜은 남아 받은 뒤 한가할 때 다시)
         int added = EpaDockLink.TakeNewLines(doc);
         string path = EpaDockLink.Prepare(doc, out string summary, live: true);      // 연동이 저절로 보내는 파일은 한 이름으로 갈아 씀(폴더에 안 쌓이게)
         Say($"EPANET 연동 — 도면 바뀜 적용{(added > 0 ? $" · 새 관 {added}개" : "")} · {summary}");
@@ -57,21 +70,40 @@ public sealed partial class PipeCommands
     });
 
     /// <summary>
-    /// ★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» — 고칠 때마다] EPANET 이 쓴 지금 관망(EXPORTED)에서 고친 값을 관 자료로. 한가할 때 저절로 부른다.
-    /// ★[JACK 1205 결정 «모양의 주인은 캐드»] EPANET 에서 바꾼 모양(옮긴 절점 · 꺾인 점 · 더하거나 지운 것)은 도면에 넣지 않고
-    /// 곧바로 골격을 다시 보내 EPANET 을 캐드 모양으로 되돌린다(알림 «EPANET 에서 바꾼 모양 n개는 안 받음 — 모양은 캐드에서(되돌림)»).
+    /// ★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» — 고칠 때마다] EPANET 이 쓴 지금 관망(EXPORTED)에서 고친 것을 캐드로. 한가할 때 저절로 부른다.
+    /// ★[JACK 1206 «epanet연동하기 모드면 양방향 링크되어야해» · «epanet에서 수정하면 캐드도 수정»] 값 · 모양(옮긴 절점 · 꺾인 점 · 끝 절점 · 더하거나 지운 관 · 펌프 · 밸브 ·
+    /// 절점 · 배수지 · 탱크) · 이름을 도면 선 · 관 자료에 넣고(EpaDockLink.Pull), 모양 · 이름이 바뀌었으면 같은 명령 안에서 곧바로 골격을 다시 보내 짝 표 · 기준을 맞춘다
+    /// (받기 · 다시 보내기가 한 명령 = 캐드 U 한 번 — 되돌리면 EPANET 도 캐드대로 다시 보냄). 1205 의 «모양은 캐드에서만(되돌림)»은 걷음.
     /// </summary>
     [CommandMethod("DH_PIPE", "DHEPADOCKPULL", CommandFlags.Modal | CommandFlags.NoHistory)]
     public void EpaDockPull() => Run("EPANET 고친 것 받기", doc =>
     {
-        string note = EpaDockLink.Pull(doc, out bool revert);
-        if (note.Length == 0) return;
-        Say(note);
-        if (revert)
+        string note = EpaDockLink.Pull(doc, out bool resend);
+        if (note.Length == 0 && !resend) return;
+        if (note.Length > 0) Say(note);
+        if (resend)
         {
             EpaDockLink.TakeNewLines(doc);      // 그사이 관망 레이어에 그린 새 선도 함께(다시 보내기가 지켜보던 새 선을 비우므로 — DHEPADOCKSYNC 와 같이)
             string path = EpaDockLink.Prepare(doc, out _, live: true);
-            if (!PipeLog.Headless) EpaDock.Reload(path);
+            // ★[검토 1206 6차 2] 받기 직전에 EPANET 이 꺼져 있었으면(다 쓴 파일을 남기고 끝남) 다시 띄우지 않음 — 짝 표 · 기준만 맞추고(Prepare) 캐드 앞섬을 켜 다음에 켤 때 보냄
+            //   (전: Reload 가 Start 로 사용자가 막 닫은 EPANET 을 다시 띄움 · 연동 중 일반 SYNC 의 «꺼져 있으면 띄움»은 그대로)
+            if (EpaDockLink.PulledClosed)
+            {
+                string later = EpaDockLink.SendWhenOpen() + (EpaDockLink.TakeRunAfter() ? " · 미룬 해석은 버림(EPANET 을 켠 뒤 [해석 돌리기])" : "");      // ★[검토 1206 7차] 사용자가 닫은 EPANET 의 미룬 해석이 다음에 켤 때 말없이 돌지 않게
+                note = note.Length > 0 ? note + " · " + later : later;
+                Say(later);
+                if (!PipeLog.Headless) EpaDock.Status(note);
+                return;
+            }
+            // ★[검토 1206 조건 1 ⓑ] 다시 보낼 관망이 EPANET 이 보낸 것과 같으면 다시 읽히지 않는다(표식도 EPANET 것 그대로 — 6만 관망 깜박임 줄임)
+            //   ★[검토 1206 L3 → N4] 같은데 해석이 밀려 있으면(거절된 RELOADRUN · 받기 전 관망의 해석) 다시 읽히지 않고 RUN 만(같은 내용을 통째로 다시 읽히면 6만 관망이 깜박임)
+            bool runOnly = EpaDockLink.SameAsEpanet && EpaDockLink.TakeRunAfter();
+            //   ★[검토 1206 P10] EPANET 이 RUN 을 못 받으면(닫는 중 · 1초 안에 답 없음) 표시를 되돌리고(다음 보내기가 RELOADRUN) 알림 — 아래 띠에 받기 알림과 함께
+            if (!PipeLog.Headless)
+            {
+                if (!EpaDockLink.SameAsEpanet) EpaDock.Reload(path);
+                else if (runOnly && !EpaDock.RunNow()) { string lost = EpaDockLink.RunNotTaken(); note = note.Length > 0 ? note + " · " + lost : lost; }
+            }
         }
         if (!PipeLog.Headless) EpaDock.Status(note);      // (다시 보내기가 LastNote 를 비우므로 받은 글을 그대로)
     });
@@ -109,6 +141,7 @@ public sealed partial class PipeCommands
     public void EpaDockClear() => Run("수리검토 결과 지우기", doc =>
     {
         int n = EpaDockLink.ClearResults(doc.Database);
+        n += EpaDockTools.ClearLegend(doc.Database);      // ★[JACK 1206 도킹 칸] 범례도 함께
         EpaDockLink.ClearHighlight();
         Say(n > 0 ? $"수리검토 결과 지움 — 객체 {n:N0}개" : "지울 결과 없음");
         if (!PipeLog.Headless) EpaDock.Status(n > 0 ? "도면의 결과 지움" : "지울 결과 없음");

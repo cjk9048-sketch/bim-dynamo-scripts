@@ -344,7 +344,11 @@ internal static class EpaMode
 
     // ───────────────────────────────────────────────────────── 관망 만들기
     /// <summary>저장된 기존 관망 + 지금의 신설 노선 + 넣어 둔 값 → 해석용 관망. 해석 결과는 버린다(자료가 바뀌었다).</summary>
-    internal static void Rebuild(Document doc, State s)
+    /// <param name="keepCut">
+    /// ★[JACK 1206 «EPANET의 원래기능은 다되어야해» · 양방향 연동] 공급 점과 안 이어진 관도 빼지 않는다(도킹 연동의 보내기 — EPANET 에서 관을 지워 끊긴 덩어리 ·
+    /// 빈 자리에 놓은 절점이 다시 보내도 EPANET 에 그대로 남게. 해석(Run)은 EPANET 처럼 끊긴 곳이 있으면 오류). 모형 탭 EPANET 모드는 전처럼 뺀다.
+    /// </param>
+    internal static void Rebuild(Document doc, State s, bool keepCut = false)
     {
         var db = doc.Database;
         // ★[JACK 1202 «원지반 때문인지 너무 느린데»] 어디가 느린지 재서 기록에 남긴다(노선 읽기 · 잇기 · 지반고 읽기 + 관망 만들기)
@@ -375,7 +379,7 @@ internal static class EpaMode
             int withElev = s.P.Edits.Nodes.Values.Count(e => e.Elev != null);
             bool skipFetch = withElev > 0 && withElev >= 0.9 * (need.Count / 2.0 + 1) * 0.5;
             var elev = HydroOps.ElevFunc(db, tr, s.P, skipFetch ? null : need, glNotes);
-            s.Built = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.EffDepth, s.P.Book);
+            s.Built = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.EffDepth, s.P.Book, keepCut);
             s.Built.Notes.AddRange(glNotes);
             // 관에 안 붙은 절점(먼저 찍어 둔 것) — 관이 붙으면 같은 자리라 같은 이름을 받는다
             s.LooseIds.Clear(); s.LooseRes.Clear();
@@ -1310,7 +1314,7 @@ internal static class EpaMode
     {
         var doc = AcadApp.DocumentManager.MdiActiveDocument;
         if (doc == null) return;
-        PipeArgs.Set(args ?? new Dictionary<string, string>());
+        PipeArgs.Set(command, args ?? new Dictionary<string, string>());
         doc.SendStringToExecute("\u0003\u0003" + command + " ", true, false, true);
     }
 

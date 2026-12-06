@@ -764,9 +764,13 @@ begin
     if (Withmap) then ExportMap(F);
     Writeln(F,'[END]');
 
+  // ★[DH 0.71b 3차 G2] 쓰는 중 예외에도 파일을 닫음 — 전: 열린 채 남아 EXPORT 의 .tmp 를 못 지우고
+  // 다음 EXPORT 도 그 파일을 못 만듦(검토 exp16). 못 열었으면(아래 else) 원본처럼 CloseFile 이
+  // «File not open» 예외를 냄 — 빈 파일을 조용히 넘기지 않게.
   finally
-  end;
-  CloseFile(F);
+    CloseFile(F);
+  end
+  else CloseFile(F);
 end;
 
 end.

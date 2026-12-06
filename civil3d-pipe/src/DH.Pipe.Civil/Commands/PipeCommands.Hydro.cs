@@ -13,7 +13,7 @@ public sealed partial class PipeCommands
         // ③ 원지반 단계의 [원지반 가져오기] — 창을 닫고 부지정지의 원지반 가져오기 창을 연다
         if (w.After.Length > 0)
         {
-            PipeArgs.Set(w.AfterArgs);
+            PipeArgs.Set(w.After, w.AfterArgs);
             doc.SendStringToExecute(w.After + " ", true, false, true);
         }
     });
@@ -29,7 +29,7 @@ public sealed partial class PipeCommands
         var w = PipeImportWindow.ShowIt(doc);
         if (w.ToRoutes.Count == 0) return;
         doc.Editor.SetImpliedSelection(w.ToRoutes.ToArray());
-        PipeArgs.Set(keep ?? new System.Collections.Generic.Dictionary<string, string>());
+        PipeArgs.Set("DHPIPEROUTE", keep ?? new System.Collections.Generic.Dictionary<string, string>());
         doc.SendStringToExecute("DHPIPEROUTE ", true, false, true);
     });
 }

@@ -25,12 +25,32 @@ public sealed partial class PipeCommands
         try { Doc?.Editor.WriteMessage("\n[DH 관로] " + text + "\n"); } catch { }
     }
 
+    private static readonly Dictionary<string, string> _cmdOf = new();
+    /// <summary>명령 함수 이름 → 그 명령 이름(CommandMethod 의 GlobalName — 없으면 "").</summary>
+    private static string CommandOf(string member)
+    {
+        if (member.Length == 0) return "";
+        lock (_cmdOf)
+        {
+            if (_cmdOf.TryGetValue(member, out var c)) return c;
+            c = typeof(PipeCommands).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static)
+                .Where(m => m.Name == member)
+                .Select(m => (m.GetCustomAttributes(typeof(CommandMethodAttribute), false).FirstOrDefault() as CommandMethodAttribute)?.GlobalName)
+                .FirstOrDefault(n => n != null) ?? "";
+            _cmdOf[member] = c;
+            return c;
+        }
+    }
+
     /// <summary>명령 하나를 감싼다: 오류를 한 줄로 알리고 기록에 남긴다.</summary>
-    private static void Run(string name, Action<Document> body)
+    private static void Run(string name, Action<Document> body, [System.Runtime.CompilerServices.CallerMemberName] string member = "")
     {
         var doc = Doc;
         if (doc == null) return;
-        _args = PipeArgs.Take();
+        // ★[검토 1206 칸 재검토] 이 명령에 붙인 값만(명령 함수의 CommandMethod 이름 · 지금 도는 명령 이름) — 다른 명령이 가로채지 않게
+        string live = "";
+        try { live = doc.CommandInProgress ?? ""; } catch { }
+        _args = PipeArgs.Take(CommandOf(member), live);
         // ★[JACK 1130] 설치본은 원지반 · 평면 단계만 — 그 밖의 명령은 직접 쳐도 안 돈다(화면 없는 시험은 그대로)
         if (PipeStage.PlanOnly && !PipeLog.Headless)
         {
@@ -406,7 +426,8 @@ public sealed partial class PipeCommands
         return null;
     }
 
-    private void SheetDecoBody() => Run("평면 꾸미기", doc =>
+    // ★[1206 자가 시험 중 죽음] 두 명령의 몸통 — 부른 명령 함수의 이름을 Run 에 넘겨 그 명령에 붙인 값(PipeArgs)을 찾게(DeleteBody 와 같음)
+    private void SheetDecoBody([System.Runtime.CompilerServices.CallerMemberName] string member = "") => Run("평면 꾸미기", doc =>
     {
         var db = doc.Database;
         var inp = SheetInput.Load(db);
@@ -421,7 +442,7 @@ public sealed partial class PipeCommands
         int n = PipeSheets.ApplyDeco(db, route, inp);
         try { doc.Editor.Regen(); } catch { }
         Say($"평면 뷰포트 {n}개 — 위성사진 {(inp.ShowImage ? "보임" : "숨김")} · 측점 라벨 {(inp.ShowMarks ? "보임" : "숨김")}");
-    });
+    }, member);
 
     private static readonly (string Key, string Text)[] ObstKeys =
     {

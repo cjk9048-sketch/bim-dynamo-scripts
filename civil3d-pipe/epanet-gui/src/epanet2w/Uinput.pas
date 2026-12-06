@@ -2042,14 +2042,22 @@ var
   J    : Integer;
   aNode: TNode;
   aLink: TLink;
+  S    : String;
 begin
-  if not ObjType in [JUNCS..TANKS] then Exit;
+// ★[DH 0.71 검토] 원본 «if not ObjType in [...]» 은 «(not ObjType) in [...]» 로
+// 읽혀 절점이 아니어도 지나갔음(괄호) · 길이가 바뀌면 고침 표시 — Auto-Length 로
+// 바뀐 길이도 CHANGED → 캐드 EXPORT 에 실림
+  if not (ObjType in [JUNCS..TANKS]) then Exit;
   aNode := Node(ObjType,Index);
   for J := Network.Lists[PIPES].Count-1 downto 0 do
   begin
     aLink := Link(PIPES,J);
     if (aLink.Node1 = aNode) or (aLink.Node2 = aNode) then
-      aLink.Data[PIPE_LEN_INDEX] := GetPipeLength(J);
+    begin
+      S := GetPipeLength(J);
+      if aLink.Data[PIPE_LEN_INDEX] <> S then HasChanged := True;
+      aLink.Data[PIPE_LEN_INDEX] := S;
+    end;
   end;
 end;
 

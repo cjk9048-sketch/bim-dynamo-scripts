@@ -398,7 +398,7 @@ public sealed class HydroNet
         sb.AppendLine().AppendLine("[OPTIONS]").AppendLine("Units\t" + HydroOptions.UnitName(Options.FlowUnits)).AppendLine("Headloss\t" + hl).AppendLine("Trials\t" + Math.Clamp(Options.Trials, 1, 10000))
             .AppendLine("Accuracy\t" + F(Math.Clamp(Options.Accuracy, 1e-8, 0.1))).AppendLine("Demand Multiplier\t" + F(Options.DemandMultiplier > 0 ? Options.DemandMultiplier : 1))
             .AppendLine("Specific Gravity\t" + F(Options.SpecificGravity > 0 ? Options.SpecificGravity : 1)).AppendLine("Viscosity\t" + F(Options.Viscosity > 0 ? Options.Viscosity : 1))
-            .AppendLine("Unbalanced\t" + (Options.Unbalanced == "Stop" ? "Stop" : "Continue 10"))
+            .AppendLine("Unbalanced\t" + (Options.Unbalanced == "Stop" ? "Stop" : "Continue " + Options.Ex("Unbalanced N", "10")))      // ★[검토 1206 M3] EPANET 에서 고친 N 도 왕복
             .AppendLine("Demand Model\t" + (Options.DemandModel == "PDA" ? "PDA" : "DDA"));
         if (Options.DemandModel == "PDA")
             sb.AppendLine("Minimum Pressure\t" + F(Options.MinPressure)).AppendLine("Required Pressure\t" + F(Math.Max(Options.RequiredPressure, Options.MinPressure + 0.1))).AppendLine("Pressure Exponent\t" + F(Options.PressureExponent > 0 ? Options.PressureExponent : 0.5));

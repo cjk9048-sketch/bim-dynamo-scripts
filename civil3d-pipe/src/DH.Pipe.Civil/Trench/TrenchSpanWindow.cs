@@ -792,7 +792,7 @@ internal sealed class TrenchSpanWindow : Window
     {
         var doc = AcadApp.DocumentManager.MdiActiveDocument;
         if (doc == null) return;
-        PipeArgs.Set(args ?? new Dictionary<string, string>());
+        PipeArgs.Set(command, args ?? new Dictionary<string, string>());
         doc.SendStringToExecute("\u0003\u0003" + command + " ", true, false, true);
     }
 

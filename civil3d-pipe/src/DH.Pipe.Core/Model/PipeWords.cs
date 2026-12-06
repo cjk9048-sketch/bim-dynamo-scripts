@@ -52,6 +52,23 @@ public static class PipeWords
         return true;
     }
 
+    /// <summary>
+    /// ★[검토 1205 F2] <see cref="TrySplitLen"/> 로 나눈 두 몫을 다시 하나로 — 숫자는 더하고 단위는 그대로(«60 m» + «60 m» = «120 m»).
+    /// 둘 중 하나라도 못 읽거나 단위가 다르면 false(sum = 앞 글 그대로). 못 자른 분기 자리를 다시 붙일 때(EpaDockLink.CutTees).
+    /// </summary>
+    public static bool TryAddLen(string a, string b, out string sum)
+    {
+        sum = a;
+        var ma = LenText.Match(a ?? ""); var mb = LenText.Match(b ?? "");
+        if (!ma.Success || !mb.Success) return false;
+        if (!decimal.TryParse(ma.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal x)
+            || !decimal.TryParse(mb.Groups[1].Value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out decimal y)) return false;
+        string ua = ma.Groups[2].Value, ub = mb.Groups[2].Value;
+        if (ua.Trim() != ub.Trim()) return false;
+        sum = Txt(x + y) + ua;
+        return true;
+    }
+
     /// <summary>길이 글 = 숫자(앞) + 숫자 없는 단위(뒤 · 없어도 됨).</summary>
     private static readonly System.Text.RegularExpressions.Regex LenText =
         new(@"^\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(\s*[^\d\s][^\d]*?)?\s*$", System.Text.RegularExpressions.RegexOptions.CultureInvariant);

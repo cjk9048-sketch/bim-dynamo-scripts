@@ -65,7 +65,7 @@ implementation
 
 {$R *.lfm}
 
-uses Fmain, Fmap;
+uses Fmain, Fmap, DhLink;
 
 procedure TOVMapForm.FormCreate(Sender: TObject);
 //-------------------------------------------------------
@@ -236,6 +236,11 @@ begin
       B := Round(Poffset.Y - (Y1-Woffset.Y)*PPW);
     end;
     FocusRect := Rect(L,T,R,B);
+  // ★[DH 0.71 검토] 연동 중 휠로 전체 범위보다 줄이면 네모가 개관 지도를 다 덮음
+  // (보여 줄 것이 없고 어디를 눌러도 네모 끌기가 됨) → 숨김(전체 범위 때처럼)
+    if DhLink.DhActive and (L <= 0) and (T <= 0)
+    and (R >= ClientWidth) and (B >= ClientHeight) then
+      FocusRect := Rect(-1,-1,-1,-1);
   end;
 end;
 
@@ -243,13 +248,20 @@ procedure TOVMapForm.PaintFocusRect;
 //----------------------------------------
 // Draws focus rectangle on form's canvas.
 //----------------------------------------
+var
+  aRect: TRect;
 begin
+// ★[DH 0.71 검토] 연동 중(휠로 전체 범위 밖까지 줄이거나 옮김) 네모가 개관 지도
+// 밖으로 나가면 나간 변은 안쪽 끝에 그림(빨간 테가 보이게). 끌기 계산은 FocusRect 그대로.
+  aRect := FocusRect;
+  if DhLink.DhActive and not IntersectRect(aRect, FocusRect,
+    Rect(1, 1, ClientWidth - 1, ClientHeight - 1)) then aRect := FocusRect;
   with Canvas do
   begin
     Pen.Width := 3;
     Pen.Color := clRed;
     Brush.Style := bsClear;
-    with FocusRect do
+    with aRect do
       Rectangle(Left,Top,Right,Bottom);
   end;
 end;

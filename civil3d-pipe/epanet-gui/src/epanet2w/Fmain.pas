@@ -348,6 +348,8 @@ type
     procedure DhReload(const Fname: String);
     procedure DhRun;
     procedure DhExport(const Fname: String);
+    function  DhHoldBlocked: Boolean;
+    procedure DhTime(const Arg: String);
     procedure DhKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
  public
     { Public declarations }
@@ -374,7 +376,7 @@ implementation
 {$R mycurs32.res}  // Resource file containing custom cursors
 
 uses
-  DhLink, PropEdit,
+  DhLink,
   Fbrowser, Fcalib, Fcontour, Fenergy, Fgraph, Fmap, Fovmap, Fproped,
   Fsimul, Fstatus, Fsummary, Ftable, Dabout, Dcalib1, Dcalib2, Ddefault,
   Ddataexp, Dfind, Dgraph, Dgrouped, Dmapexp, Dprefers, Dquery,
@@ -504,8 +506,6 @@ procedure TMainForm.FormShow(Sender: TObject);
 // Main form's OnShow handler.
 // Creates Browser and Map forms
 //-----------------------------------------------------
-var
-  I: Integer;
 begin
   if Assigned(BrowserForm) and Assigned(MapForm) then exit;
   {$IFDEF FPC}
@@ -527,30 +527,12 @@ begin
   // file is being opened are not reported.
   if DhLink.DhActive then
   begin
+    DhLink.DhMapBusy := MapForm.DhBusy;
     DhLink.DhStart(Handle, DhCommand);
     DhLink.DhBeginQuiet;
     Application.QueueAsyncCall(DhHello, 0);
     // ★[JACK 1205 Esc] 초점이 어느 창에 있어도 Esc 를 먼저 봄(DhKeyDown)
     Application.AddOnKeyDownBeforeHandler(DhKeyDown);
-    // ★[JACK 1205 «모양의 주인 = 캐드»] 연동 중엔 모양을 캐드에서만 고침 —
-    // 관 그리기 도구(Add Pipe) · 꺾인 점 도구(Select Vertex — 처음부터 · 그 뒤는
-    // ChangeHiliteObject) · File › Import › Map(좌표 · 꺾인 점을 통째로 바꿈)은 흐리게,
-    // 속성 창의 ID(0줄 — 캐드와 맞추는 열쇠) · 좌표(X · Y) · 양 끝 절점(Start · End
-    // Node)은 읽기만. (값 · 해석 · 이름표는 그대로 · 막은 나머지 길은
-    // TMapForm.DhShapeLocked 로 판정하고 DhShapeNote 로 안내)
-    ToolButton9.Enabled := False;
-    ToolButton14.Enabled := False;
-    MnuSelectVertex.Enabled := False;
-    MnuImportMap.Enabled := False;
-    for I := 0 to 2 do
-    begin
-      JuncProps[I].Style := esReadOnly;
-      ReservProps[I].Style := esReadOnly;
-      TankProps[I].Style := esReadOnly;
-      PipeProps[I].Style := esReadOnly;
-      PumpProps[I].Style := esReadOnly;
-      ValveProps[I].Style := esReadOnly;
-    end;
   end;
 
   // Open file if one provided on command line,
@@ -569,8 +551,8 @@ procedure TMainForm.FormClose(Sender: TObject; var Action: TCloseAction);
 var
   i: Integer;
 begin
-// DH link: tell the add-in that EPANET is closing
-  DhLink.DhSend('BYE');
+// DH link: tell the add-in that EPANET is closing (no command is run after BYE)
+  DhLink.DhBye;
   if DhLink.DhActive then Application.RemoveOnKeyDownBeforeHandler(DhKeyDown);
 
 // Save preferences to .INI file
@@ -602,6 +584,14 @@ procedure TMainForm.FormCloseQuery(Sender: TObject; var CanClose: Boolean);
 // or cancel the close request.
 //------------------------------------------------
 begin
+  // ★[DH 0.71b 3차 G1] EXPORT 가 바꿔 넣기를 기다리는 중이면 닫기를 끝난 뒤로 미룸(WM_CLOSE
+  // 훅과 같은 뜻 — File › Exit 는 Close 를 바로 불러 훅을 안 거침 · 전: 기다리는 중에 망을
+  // 풀어 EXPORTFAIL Access violation · 고친 값이 캐드로 못 감 · 검토 exp14).
+  if DhLink.DhHoldClose then
+  begin
+    CanClose := False;
+    Exit;
+  end;
   if SaveFileDlg(Sender) = mrCancel then
     CanClose := False
   else
@@ -642,6 +632,7 @@ procedure TMainForm.MnuNewClick(Sender: TObject);
 // Creates a new project when File|New selected from main menu.
 //-------------------------------------------------------------
 begin
+  if DhHoldBlocked then Exit;   // ★[DH 0.71b 3차 G1]
 // Save current input data if it has changed
   if SaveFileDlg(Sender) = mrCancel then Exit;
 
@@ -670,6 +661,7 @@ procedure TMainForm.MnuOpenClick(Sender: TObject);
 // Opens existing project file when File|Open selected from main menu.
 //------------------------------------------------------------------
 begin
+  if DhHoldBlocked then Exit;   // ★[DH 0.71b 3차 G1]
 // Prompt user to save current network data or cancel
   if SaveFileDlg(Sender) = mrCancel then Exit;
 
@@ -733,6 +725,7 @@ procedure TMainForm.MnuImportScenarioClick(Sender: TObject);
 // Imports previously saved data when File|Import|Scenario selected
 //-----------------------------------------------------------------
 begin
+  if DhHoldBlocked then Exit;   // ★[DH 0.71b 3차 G1]
   with OpenTextFileDialog do
   begin
     Title := TXT_OPEN_SCENARIO_TITLE;
@@ -749,12 +742,7 @@ procedure TMainForm.MnuImportMapClick(Sender: TObject);
 // Imports network map when File|Import|Map selected
 //----------------------------------------------------------
 begin
-// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중엔 메뉴가 흐림 — 다른 길로 와도 안내만
-  if MapForm.DhShapeLocked then
-  begin
-    MapForm.DhShapeNote;
-    Exit;
-  end;
+  if DhHoldBlocked then Exit;   // ★[DH 0.71b 3차 G1]
   with OpenTextFileDialog do
   begin
 
@@ -787,6 +775,7 @@ procedure TMainForm.MnuImportNetworkClick(Sender: TObject);
 // when File|Import|Network selected.
 //---------------------------------------------------------
 begin
+  if DhHoldBlocked then Exit;   // ★[DH 0.71b 3차 G1]
 // Save current network data if it has changed
   if SaveFileDlg(Sender) = mrCancel then Exit;
   with OpenTextFileDialog do
@@ -1834,14 +1823,6 @@ procedure TMainForm.ToolButton1Click(Sender: TObject);
 //    6-12     0-6   Activate Add Object tool
 //----------------------------------------------------
 begin
-// ★[JACK 1205 «모양의 주인 = 캐드»] DH 연동 중: 관 그리기(Add Pipe) · 꺾인 점
-// 고치기(Select Vertex) 도구는 단추가 흐림 — 메뉴(Edit › Select Vertex) · 지도
-// 오른쪽 메뉴(Vertices)로 와도 안내만 · 도구는 그대로
-  if (TToolButton(Sender).Tag in [PIPES, VERTEXSELECT]) and MapForm.DhShapeLocked then
-  begin
-    MapForm.DhShapeNote;
-    Exit;
-  end;
   TToolButton(Sender).Down := True;
   with MapForm do
   begin
@@ -1923,6 +1904,7 @@ var
   Index: Integer;
   Fname: String;
 begin
+  if DhHoldBlocked then Exit;   // ★[DH 0.71b 3차 G1]
   Index := TMenuItem(Sender).Tag;
   Fname := MRUList[Index];
   if not FileExists(Fname) then
@@ -2091,7 +2073,8 @@ function TMainForm.SaveFileDlg(Sender: TObject): Integer;
 //-----------------------------------------------------
 begin
 // Have user confirm the save operation
-  if not ReadOnlyFlag and HasChanged then
+  // ★[DH 0.71b 3차 G1] EXPORT 가 바꿔 넣기를 기다리는 동안은 쓰기 앞에 끈 고침(보내는 중)도 고친 것
+  if not ReadOnlyFlag and (HasChanged or DhLink.DhHoldChanged) then
   begin
     Result := Uutils.MsgDlg(TXT_SAVE_CHANGES,mtConfirmation,mbYesNoCancel, self);
     if Result = mrYes then MnuSaveClick(Sender);
@@ -2122,6 +2105,8 @@ begin
     InputFileType := iftNET;
     Caption := Txt_MAIN_CAPTION + ' - ' + ExtractFileName(InputFileName);
     MRUUpdate(Self,InputFileName);
+    // ★[DH 0.71b 검토 F2] 연동 중: 저장이 끄기 전의 고침을 «캐드로 안 감»에 남김(DhLink.DhSaving)
+    DhLink.DhSaving;
     HasChanged := False;
     ReadOnlyFlag := False;
   end;
@@ -2136,6 +2121,8 @@ procedure TMainForm.ClearAll;
 var
   i: Integer;
 begin
+// ★[DH 0.71b 검토 N1] 망을 새로 열거나 지우면 마지막 EXPORT 파일은 이 망이 아님
+  DhLink.DhExportForget;
 // Clear all output and input data
   Uoutput.ClearOutput;
   DeleteTempFiles;
@@ -2576,7 +2563,9 @@ begin
   // commands this build understands beyond the first set (an add-in
   // that gets no CAPS falls back to RELOAD followed by RUN)
   // (PIN = 지도 · 브라우저 고정 켜고 끄기 — JACK 1205 «창 분리»)
-  DhLink.DhSend('CAPS RELOADRUN EXPORT PIN');
+  // (TIME = 보고 시각 맞추기 — 캐드는 이것이 있을 때만 TIME 을 보냄 · 1206)
+  // (RELOADNO = 마지막 EXPORT 뒤 고친 것이 있으면 RELOAD 를 안 하고 알림 · 0.71)
+  DhLink.DhSend('CAPS RELOADRUN EXPORT PIN TIME RELOADNO');
   // docked in the add-in: the Network Map and the Browser stay where
   // Arrange puts them (the mouse cannot move or resize them) —
   // 캐드가 «창 분리»면 PIN 0 으로 풂(DhCommand)
@@ -2591,6 +2580,7 @@ procedure TMainForm.DhCommand(const Cmd: String);
 var
   Verb, Arg: String;
   P: Integer;
+  Bad: Boolean;
 begin
   P := Pos(' ', Cmd);
   if P > 0 then
@@ -2611,16 +2601,42 @@ begin
       DhSelect(UpperCase(Copy(Arg, 1, P - 1)) = 'LINK',
                Trim(Copy(Arg, P + 1, MaxInt)));
   end
-  else if Verb = 'RELOAD' then DhReload(Arg)
-  else if Verb = 'RELOADRUN' then
+  else if (Verb = 'RELOAD') or (Verb = 'RELOADRUN') then
   begin
-    // RELOAD and RUN as one command. A RUN sent right after RELOAD is
-    // lost when reloading takes longer than the sender's 1 s wait
-    // (measured 2026-12-04 with 59,513 pipes: no run in 9 of 9 tries).
+    // RELOADRUN = RELOAD and RUN as one command. A RUN sent right after
+    // RELOAD is lost when reloading takes longer than the sender's 1 s
+    // wait (measured 2026-12-04 with 59,513 pipes: no run in 9 of 9 tries).
+    // ★[DH 0.71 RELOADNO] 마지막 EXPORT 뒤에 고친 것(아직 캐드로 안 감)이 있으면
+    // 다시 읽지 않음(RELOADRUN 이면 Run 도) — 캐드가 앞 고침을 받아 고치고 다시
+    // 보내는 동안(큰 망은 몇 초) 한 다음 고침이 다시 읽기에 말없이 사라지던 것.
+    // 대신 RELOADNO + CHANGED → 캐드가 EXPORT 로 받아 가서 다시 보냄.
+    // ★[DH 0.71b 검토 F3] 속성 창 글 칸 · 고르기 칸에 치던 값(Enter 전)은 원본이 창을
+    // 떠날 때(TPropEditForm.FormDeactivate)처럼 먼저 확정 → 고친 것이라 RELOADNO.
+    // 잘못된 값이면 확정 못 함 — 다시 읽어 말없이 버리지 않고 RELOADNO(아래 G4).
+    // ★[DH 0.71b 3차 G4] 틀린 값이면 오류 창을 띄우지 않고 상태 표시줄 알림 · 곧 RELOADNO ·
+    // 치던 값은 편집 칸에 그대로 — 오류 창이 캐드 뒤에 가려지면 사람이 닫을 때까지 RELOADNO 가
+    // 늦어졌음. 맞는 값이면 원본처럼 확정(F3).
     if (Arg <> '') and FileExists(Arg) then
     begin
-      DhReload(Arg);
-      DhRun;
+      Bad := False;
+      if PropEditForm.Visible then
+      begin
+        PropEditForm.Editor.Quiet := True;
+        Uutils.DhQuietErrors := True;
+        try
+          Bad := not PropEditForm.Editor.IsValid;
+        finally
+          PropEditForm.Editor.Quiet := False;
+          Uutils.DhQuietErrors := False;
+        end;
+        if Bad then MapForm.DhShowNote('속성 창 값이 틀림 — 고친 뒤 캐드가 다시 보냄');
+      end;
+      if Bad or DhLink.DhDirty then DhLink.DhReloadRefused
+      else
+      begin
+        DhReload(Arg);
+        if Verb = 'RELOADRUN' then DhRun;
+      end;
     end;
   end
   else if Verb = 'RUN' then DhRun
@@ -2632,6 +2648,33 @@ begin
   begin
     if Arg = '0' then DhLink.DhSetPinned(False)
     else if Arg = '1' then DhLink.DhSetPinned(True);
+  end
+  else if Verb = 'TIME' then DhTime(Arg);
+end;
+
+procedure TMainForm.DhTime(const Arg: String);
+//-----------------------------------------------------------------
+// ★[DH 1206 «보고 시각 맞추기»] TIME <k>: 보고 시각을 k 번째(Browser 시각
+// 목록 차례 · 0 = 첫 보고 시각 · CurrentPeriod)로 — 사람이 목록에서 고를 때와
+// 같은 길(TBrowserForm.TimeListBoxClick: 지도 색 · 흐름 화살표 · 시간 범례 ·
+// 질의 · 속성 창 값). 해석 결과가 없거나 k 가 목록 밖 · 수가 아니면 무시.
+// 따르는 동안은 조용히(DhBeginQuiet) — 받은 TIME 을 캐드로 되보내지 않음.
+//-----------------------------------------------------------------
+var
+  K: Integer;
+begin
+  K := StrToIntDef(Arg, -1);
+  if not RunFlag then Exit;
+  with BrowserForm do
+  begin
+    if not TimeListBox.Enabled or (K < 0) or (K >= TimeListBox.Items.Count) then Exit;
+    DhLink.DhBeginQuiet;
+    try
+      TimeListBox.ItemIndex := K;
+      TimeListBoxClick(TimeListBox);
+    finally
+      DhLink.DhEndQuiet;
+    end;
   end;
 end;
 
@@ -2639,23 +2682,114 @@ procedure TMainForm.DhExport(const Fname: String);
 //-----------------------------------------------------------------
 // EXPORT <inp>: writes the network as it is now, with the map
 // (File|Export|Network), for the add-in to take the changes made
-// here (values — 연동 중 모양 편집은 막힘, Fmap DhShapeLocked). The changed flag is then reset, so that
+// here (values and shape). The changed flag is then reset, so that
 // the next change sends CHANGED again. Answers EXPORTED <inp>.
+// ★[DH 0.71b 검토 F6] 못 쓰면 EXPORTFAIL <까닭>(한 줄) — 파일을 못 만들면 OS 가 말한
+// 까닭과 경로(원본 ExportDataBase 는 «File not open» 만 남김). 사람에게도 상태 표시줄로
+// 알림: 고친 것이 캐드로 못 가 그동안 캐드의 RELOAD 는 RELOADNO 로 거절됨.
+// ★[DH 0.71b 검토 N1] 캐드는 EXPORTED 를 받을 때까지 같은 EXPORT 를 다시 부탁함(H1) —
+// 전: 첫 EXPORT 를 쓰는 사이 닿은 같은 부탁(큐가 비어 합쳐지지 않음)이 같은 파일을 처음부터
+// 다시 써, EXPORTED 를 받고 읽는 캐드가 잘린 INP 를 받을 수 있었음.
+//  · 같은 폴더의 <이름>.tmp 에 다 쓴 뒤 원래 이름으로 바꿔 넣음(MoveFileEx) — 읽는 쪽은 늘
+//    온전한 파일.
+//  · 마지막 EXPORT 뒤 고친 것이 없고 그때 쓴 파일이 그대로면 다시 쓰지 않고 EXPORTED 만.
+// ★[DH 0.71b 검토 Q1] 캐드가 원래 파일을 읽는 동안엔 바꿔 넣기가 실패(5 · 큰 망 · NAS 면
+// 1초를 넘음) → 0.1초마다 약 10초까지 다시 · 그사이 메시지를 돌려 화면이 멈추지 않음
+// (캐드 명령은 줄에서 기다림 · 창 닫기는 뒤로 — DhLink.DhHoldQueue). 고침 표시는 쓰기 앞에
+// 끔: 그사이 사람이 고친 것은 «캐드로 안 간 고침»으로 남음. 끝내 못 쓰면 앞 표시를 되살림.
 //-----------------------------------------------------------------
+var
+  H  : THandle;
+  Why, Tmp: String;
+  Err: DWORD;
+  Gen: Integer;
+  WasChanged, WasDirty, Same: Boolean;
+  T0, T1: QWord;
 begin
   if Fname = '' then Exit;
-  try
-    Uexport.ExportDataBase(Fname, True);
-  except
-    on E: Exception do
-    begin
-      DhLink.DhSend('EXPORTFAIL ' + E.Message);
-      Exit;
-    end;
+  if DhLink.DhExportSame(Fname) then
+  begin
+    DhLink.DhSend('EXPORTED ' + Fname);
+    Exit;
   end;
+  DhLink.DhExportForget;      // 쓰는 동안은 «그대로» 아님
+  Gen := DhLink.DhExportGen;
+  WasChanged := HasChanged;
+  WasDirty := DhLink.DhDirty;
   HasChanged := False;
   DhLink.DhChangedReset;
+  Why := '';
+  Tmp := Fname + '.tmp';
+  H := FileCreate(Tmp);
+  if H = feInvalidHandle then
+    Why := SysErrorMessage(GetLastOSError) + ' ' + Fname
+  else
+  begin
+    FileClose(H);
+    try
+      Uexport.ExportDataBase(Tmp, True);
+    except
+      on E: Exception do
+        if E.Message <> '' then Why := E.Message else Why := E.ClassName;
+    end;
+    T0 := GetTickCount64;
+    DhLink.DhHoldQueue(True, WasChanged);
+    try
+      while (Why = '') and not MoveFileExW(PWideChar(UnicodeString(UTF8Decode(Tmp))),
+        PWideChar(UnicodeString(UTF8Decode(Fname))), MOVEFILE_REPLACE_EXISTING) do
+      begin
+        Err := GetLastError;
+        if (GetTickCount64 - T0 >= 10000) or Application.Terminated then
+          Why := SysErrorMessage(Err) + ' ' + Fname
+        else
+        begin
+          // ★[DH 0.71b 3차 G3] 여기서 모달 창(해석 Run Status · 메시지 창 …)이 뜨면 닫힐 때까지
+          // 돌아오지 않아 10초 한도도 멈춤 — 캐드는 기다림 · 다시 부탁(H1)으로 버팀.
+          T1 := GetTickCount64;
+          repeat
+            // ★[DH 0.71b 3차] 다른 일(비동기 호출)이 낸 예외는 LCL 본 루프처럼 여기서 알리고 계속
+            // 기다림 — 전: 이 EXPORT 밖으로 새어 답 없이 끝남(.tmp 남음 · 고침 표시 잃음 · 뒤에
+            // 닫으면 답 없이 BYE).
+            try
+              Application.ProcessMessages;
+            except
+              Application.HandleException(Self);
+            end;
+            Sleep(10);
+          until GetTickCount64 - T1 >= 100;
+        end;
+      end;
+    finally
+      DhLink.DhHoldQueue(False);
+    end;
+    if Why <> '' then SysUtils.DeleteFile(Tmp);
+  end;
+  if Why <> '' then
+  begin
+    // ★[DH 0.71b 3차 G1] 앞 고침 표시는 그사이 망이 그대로일 때만(세대 같음) 되살림 — 새 망이면 앞
+    // 망의 표시를 새 망에 붙이지 않음.
+    Same := Gen = DhLink.DhExportGen;
+    if WasChanged and Same then HasChanged := True;
+    DhLink.DhExportFailed(WasDirty and Same);
+    Why := Trim(StringReplace(StringReplace(Why, #13, ' ', [rfReplaceAll]),
+      #10, ' ', [rfReplaceAll]));
+    DhLink.DhSend('EXPORTFAIL ' + Why);
+    MapForm.DhShowNote('EXPORT 실패 — 고친 것이 캐드로 못 감: ' + Why);
+    Exit;
+  end;
+  DhLink.DhExportDone(Fname, Gen);
   DhLink.DhSend('EXPORTED ' + Fname);
+end;
+
+function TMainForm.DhHoldBlocked: Boolean;
+//-----------------------------------------------------------------
+// ★[DH 0.71b 3차 G1] EXPORT 가 바꿔 넣기를 기다리며 메시지를 돌리는 동안 망을 바꾸는 메뉴
+// (New · Open · 최근 파일 · 불러오기)는 막고 상태 표시줄에 알림 — 전: File › New 가 망을 비운
+// 뒤 기다리던 같은 EXPORT 가 빈 망을 캐드로 보냄(검토 exp14).
+//-----------------------------------------------------------------
+begin
+  Result := DhLink.DhHolding;
+  if Result then MapForm.DhShowNote('캐드로 보내는 중 — 잠시 뒤 다시');
 end;
 
 procedure TMainForm.DhSelect(IsLink: Boolean; const ID: String);
@@ -2742,9 +2876,14 @@ var
   vx1, vy1, vx2, vy2: Extended;
   OldTool  : Integer;
   Cleared  : Boolean;
+  VxType   : Integer;
+  VxIdx    : Integer;
+  VxID     : String;
 begin
   if (Fname = '') or not FileExists(Fname) then Exit;
+  DhLink.DhTimeCancel;
   OldTool := MapForm.CurrentTool;
+  VxID := MapForm.DhVertexKeep(VxType, VxIdx);
   Cleared := DhLink.DhSelCleared;
   OldWin := MapForm.Map.Window;
   OldList := CurrentList;
@@ -2780,7 +2919,10 @@ begin
         ZoomFactor := OldWin.ZoomFactor;
         ZoomFactor[0] := Z0;
         ZoomIndex := OldWin.ZoomIndex;
-        PPW := OldWin.PPW;
+        // ★[JACK 1206] 배율은 그대로(휠로 전체 범위보다 줄인 화면도) · ZoomIndex ·
+        // ZoomFactor 는 새 전체 범위(Z0 — 망이 커지거나 줄면 바뀜)에 맞춰 다시 —
+        // 확대 % · Zoom Out · 개관 지도가 어긋나지 않게
+        MapForm.DhSetZoom(OldWin.PPW);
         Woffset := OldWin.Woffset;
         RedrawBackdrop;
         MapForm.RedrawMap;
@@ -2810,6 +2952,11 @@ begin
 
   DhLink.DhChangedReset;
 
+  // ★[DH 0.71 검토] 꺾인 점 고치기(Select Vertex) 중이었고 그 링크가 남아 있으면
+  // 그 모드로(고른 꺾인 점 차례까지) — 캐드가 RELOAD 해도 Insert · 끌기를 이어 감
+  // (전: 다시 열면 Select Object 로 돌아가 다음 Insert 가 헛돎)
+  if VxID <> '' then MapForm.DhVertexResume(VxType, VxID, VxIdx);
+
   // ★[JACK 1205 Esc] Esc 로 고른 것을 다 풀었으면(캐드도 SEL NONE 을 앎) 다시
   // 읽어도 풀린 채 — Browser 의 현재 객체를 지도에 다시 강조하거나 SEL 로 보내지 않음
   if Cleared then MapForm.ChangeHiliteObject(-1, -1)
@@ -2818,14 +2965,14 @@ begin
 
   // ★[JACK 1205 관 위 펌프 · 밸브 «다음 관에 또 찍을 수 있게»] 다시 열면
   // (ClearAll) 도구가 Select Object 로 돌아감 → 추가 도구(절점 · 배수지 · 탱크 ·
-  // 펌프 · 밸브)였으면 단추 눌림까지 되살림(ADDON 뒤 캐드가 나눠 다시 보내도 이어 찍게)
-  // ★[«모양의 주인 = 캐드»] 관 도구(ToolButton9)는 연동 중 흐림 → 되살리지 않음
-  if OldTool in [JUNCS..TANKS, PUMPS, VALVES] then
+  // 관 · 펌프 · 밸브)였으면 단추 눌림까지 되살림(ADDON 뒤 캐드가 나눠 다시 보내도 이어 찍게)
+  if OldTool in [JUNCS..VALVES] then
   begin
     case OldTool of
       JUNCS: ToolButton6.Down := True;
       RESERVS: ToolButton7.Down := True;
       TANKS: ToolButton8.Down := True;
+      PIPES: ToolButton9.Down := True;
       PUMPS: ToolButton10.Down := True;
       else   ToolButton11.Down := True;
     end;
@@ -2839,6 +2986,7 @@ procedure TMainForm.DhRun;
 // itself when the run succeeds (it stays up when the run fails).
 //-----------------------------------------------------------------
 begin
+  DhLink.DhTimeCancel;
   DhLink.DhSilentRun := True;
   try
     RunSimulation;

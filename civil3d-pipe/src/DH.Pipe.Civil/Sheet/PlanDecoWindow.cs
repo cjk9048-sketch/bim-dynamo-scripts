@@ -115,7 +115,7 @@ internal sealed class PlanDecoWindow : Window
         string busy = "";
         try { busy = doc.CommandInProgress ?? ""; } catch { }
         if (busy.Length > 0) { _state.Text = $"{busy} 명령 중 — 끝난 뒤 다시"; LoadFrom(doc.Database); return; }
-        PipeArgs.Set(new Dictionary<string, string> { ["img"] = _image.IsChecked == true ? "Y" : "N", ["marks"] = _marks.IsChecked == true ? "Y" : "N" });
+        PipeArgs.Set("DHPIPESHEETDECO2", new Dictionary<string, string> { ["img"] = _image.IsChecked == true ? "Y" : "N", ["marks"] = _marks.IsChecked == true ? "Y" : "N" });
         doc.SendStringToExecute("\u0003\u0003DHPIPESHEETDECO2 ", true, false, true);
     }
 }
