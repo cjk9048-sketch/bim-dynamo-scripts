@@ -162,7 +162,7 @@ internal static class EpaFiles
     }
 
     /// <summary>INP 글의 문자 꼴 — BOM 이 있으면 그것 · 없으면 UTF-8(깨지면 한국어 Windows 꼴).</summary>
-    private static string DecodeText(byte[] b)
+    internal static string DecodeText(byte[] b)
     {
         try { return new System.Text.UTF8Encoding(false, true).GetString(b); }
         catch { try { return System.Text.Encoding.GetEncoding(949).GetString(b); } catch { return System.Text.Encoding.Latin1.GetString(b); } }

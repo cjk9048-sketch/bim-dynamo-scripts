@@ -79,6 +79,8 @@ public sealed partial class PipeCommands
         bool here = DockHere(doc);
         bool noExe = !File.Exists(EpaDock.ExePath());
         bool engine = PipeLog.Headless || noExe || Arg("engine") == "1";
+        // ★[JACK 1206] 관망 레이어가 아닌 새 선도(닿았으면 받음) — ★[검토 1206 H2] 먼저 닿음을 봄(안 닿아 기다리는 선 때문에 해석마다 다시 보내지 않게)
+        if (here && EpaDockLink.Linked && EpaDockLink.MaybePending) EpaDockLink.TakeTouching(doc.Database);
         bool behind = here && EpaDockLink.Linked && (EpaDockLink.Dirty || EpaDockLink.PendingNew > 0);
         if (!engine && here && !behind && EpaDock.RunNow())
         {
@@ -327,6 +329,72 @@ public sealed partial class PipeCommands
     });
 
     /// <summary>
+    /// ★[JACK 1206 «관위에 절점넣기가있으면 절점지우기(지워지면 앞뒤관이 연결되어야됨), 밸브, 펌프 지우기도 있어야해(지워지면 생겼던 노드자리는 버텍스로 바뀌고 앞뒤관이 합성되게)»]
+    /// [관 위 절점 지우기] · [펌프 · 밸브 지우기] — 도면에서 찍은 절점 · 펌프 · 밸브(기호 블록을 찍어도)를 지우고 앞뒤 관을 하나로(그 자리 = 꺾인 점 · 수리 길이 = 합 · 캐드 선도 하나로).
+    /// 연동 중(이 도면)에만 · 여러 번 찍기(Enter = 끝) · 한 명령 = U 한 번(찍은 것 모두). 못 지우는 자리(끝 · 분기 · 배수지 · 탱크 · 펌프 · 밸브가 붙음 …)는 아무것도 안 바꾸고 까닭.
+    /// 수요가 있는 절점 · ★[검토 1206 M2] 상태(Open · Closed · CV)가 다른 두 관을 합칠 때는 물어봄(처음 값 = 아니오 · 지우면 수요도 빠짐 · 합친 관 = 앞 관 상태).
+    /// 인자(시험): kind = JUNC · SPECIAL · x · y(한 번) · gap(받는 거리 · m) · yes = 1(수요가 있어도 · 상태가 달라도 지움).
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPADOCKDROP", CommandFlags.Modal)]
+    public void EpaDockDrop() => DockRun("캐드에서 관망 고치기", doc =>
+    {
+        DockNoMode(doc);
+        string kind = (Arg("kind") ?? "JUNC").ToUpperInvariant();
+        bool junc = kind switch { "JUNC" => true, "SPECIAL" => false, _ => throw new InvalidOperationException("지울 것 — JUNC(관 위 절점) · SPECIAL(펌프 · 밸브)") };
+        string what = junc ? "절점" : "펌프 · 밸브";
+        if (!EpaDockLink.Linked || !DockHere(doc)) throw new InvalidOperationException($"{what} 지우기는 [EPANET 연동하기]를 켠 뒤(이 도면)");
+        DockNotPulling();
+        bool once = DockNum("x") != null && DockNum("y") != null;
+        int done = 0;
+        while (true)
+        {
+            P2 at; double gap;
+            if (once) { at = new P2(DockNum("x")!.Value, DockNum("y")!.Value); gap = DockNum("gap") ?? 1.0; }
+            else
+            {
+                var r = doc.Editor.GetPoint($"\n[{what} 지우기] {(junc ? "관 위 절점" : "펌프 · 밸브(기호)")}을 찍으세요(Enter = 끝): ");
+                if (r.Status != PromptStatus.OK) break;
+                var w = r.Value.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+                at = new P2(w.X, w.Y);
+                gap = DockViewSize() * 0.012;      // 화면 10 px 쯤(넣기와 같음)
+                if (EpaDockLink.AddOnMustWait()) { EpaDockTools.Tell((done > 0 ? $"{what} {done}개 지움 · " : "") + "멈춤 — " + DockPulling); return; }
+            }
+            bool ok;
+            string note;
+            bool allowDemand = Arg("yes") == "1", allowStatus = allowDemand;
+            for (int round = 0; ; round++)
+            {
+                string ask;
+                note = junc ? PumpBlocks.DropJunction(doc, at, gap, allowDemand, allowStatus, out ok, out ask) : PumpBlocks.DropSpecial(doc, at, gap, allowStatus, out ok, out ask);
+                if (ask.Length == 0 || round >= 2) break;
+                // 수요가 있는 절점 · ★[검토 1206 M2] 상태가 다른 두 관 — 물어봄(처음 값 = 아니오 · 화면 없는 시험은 인자 yes 로만 — 칸 단추로 불러도 물음)
+                string yn = "N";
+                if (!PipeLog.Headless && Arg("yes") == null)
+                {
+                    var pko = new PromptKeywordOptions($"\n{note} — 지울까요? ") { AllowNone = true };
+                    pko.Keywords.Add("Y", "Y", "예(Y)");
+                    pko.Keywords.Add("N", "N", "아니오(N)");
+                    pko.Keywords.Default = "N";
+                    var kr = doc.Editor.GetKeywords(pko);
+                    if (kr.Status == PromptStatus.OK) yn = kr.StringResult;
+                }
+                if (yn != "Y") { note = $"{what} 지우기 안 함 — " + note + (PipeLog.Headless ? "(yes=1 이면 지움)" : ""); ok = false; break; }
+                if (ask == "demand") allowDemand = true; else allowStatus = true;
+            }
+            if (ok)
+            {
+                done++;
+                EpaDockLink.TakeNewLines(doc);
+                string path = EpaDockLink.Prepare(doc, out _, live: true);
+                if (!PipeLog.Headless) EpaDock.Reload(path);
+            }
+            EpaDockTools.Tell(note);
+            if (once) break;
+        }
+        if (!once && done > 1) EpaDockTools.Tell($"{what} {done}개 지움 — EPANET 에 바로 적용");
+    });
+
+    /// <summary>
     /// [관 방향 뒤집기] — 도면에서 관(설계 평면선 · 결과 그림)을 고르거나 인자 id(EPANET 이름).
     /// 설계 평면선이면 캐드 선의 방향을 뒤집고(모양의 주인은 캐드 — JACK 1205) 관 자료가 그 차례를 따른다 · 불러온 관(SHP)이면 관 자료만 ·
     /// 신설 노선의 관 · 펌프 · 밸브 · 밸브 · 펌프가 든 선은 안 뒤집는다. 연동 중이면 바로 다시 보낸다.
@@ -565,5 +633,42 @@ public sealed partial class PipeCommands
         File.WriteAllText(path, inp, HydroRunner.InpEncoding());      // EPANET 프로그램과 같은 글자표(한글 이름 — Error 252 막기)
         int fatal = net.Validate().Count(i => i.Fatal);
         EpaDockTools.Tell($"INP 저장({from}) — 절점 {net.Nodes.Count:N0} · 관 {net.Pipes.Count:N0}" + (fatal > 0 ? $" · 입력 오류 {fatal}개(EPANET 에서 확인)" : "") + $" · {path}");
+    });
+
+    /// <summary>
+    /// ★[JACK 1206 «도킹팝업에 inp파일부르기기능넣어줘 inp부르면 관망도로 들어오게» · 관망이 있으면 «더하기»(JACK 고름)]
+    /// [INP 불러오기] — EPANET 파일(.inp · .net)을 이 도면의 관망에 더한다(EpaInpLoad): 관 = 파일 이름의 새 레이어 폴리선 · 펌프 · 밸브 = 기호 블록 ·
+    /// 빈 관망이면 파일의 옵션 · 아니면 지금 옵션(단위를 맞춤) · 이름이 겹치면 새 이름 · 같은 자리 절점 = 이음. 한 명령 = U 한 번 · 불러온 범위로 확대.
+    /// 연동 중(이 도면)이면 곧바로 EPANET 에 보냄 · 아니면 [다시 보내기]처럼 보내고 EPANET 을 엶. 인자(시험): path = 파일.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPADOCKLOAD", CommandFlags.Modal)]
+    public void EpaDockLoad() => DockRun("INP 불러오기", doc =>
+    {
+        DockNoMode(doc);
+        string path = Arg("path") ?? "";
+        if (path.Length == 0)
+        {
+            if (PipeLog.Headless) throw new InvalidOperationException("불러올 파일 — path=");
+            string dir = EpaDockLink.WorkDir(doc);
+            var dlg = new Microsoft.Win32.OpenFileDialog { Title = "INP 불러오기 — 지금 관망에 더함", Filter = "EPANET 파일 (*.inp;*.net)|*.inp;*.net|모든 파일 (*.*)|*.*", InitialDirectory = Directory.Exists(dir) ? dir : "" };
+            if (DH.Grading.Civil.DhBrand.ShowFileDialog(dlg) != true) return;
+            path = dlg.FileName;
+        }
+        if (!File.Exists(path)) throw new InvalidOperationException("파일 없음 — " + path);
+        DockNotPulling(doc);      // 연동 중 EPANET 고침을 받는 중이면 거절(곧바로 보내면 덮임)
+        EpaInpLoad.Result r;
+        try { r = EpaInpLoad.Load(doc, path); }
+        catch (InvalidDataException ex) { throw new InvalidOperationException(ex.Message); }
+        ZoomTo(doc, r.Ext);
+        string sent;
+        if (EpaDockLink.Linked && ReferenceEquals(EpaDockLink.Doc, doc)) sent = DockResend(doc);      // (받는 중이면 DockResend 가 받은 뒤로 미룸)
+        else
+        {
+            string inp = EpaDockLink.Prepare(doc, out string summary);
+            if (!PipeLog.Headless) EpaDock.Open(inp);
+            sent = "EPANET 으로 보냄(" + summary + ")";
+        }
+        EpaDockTools.Tell($"INP 불러오기 — {Path.GetFileName(path)} → 레이어 «{r.Layer}» · 관 {r.Pipes:N0} · 펌프 · 밸브 {r.Specials} · 절점 {r.Nodes:N0} · 배수지 · 탱크 {r.Sources}"
+            + (r.Empty ? " · 빈 관망 — 파일의 옵션" : " · 지금 관망에 더함") + (r.Notes.Count > 0 ? " · " + string.Join(" · ", r.Notes) : "") + (sent.Length > 0 ? " · " + sent : ""));
     });
 }

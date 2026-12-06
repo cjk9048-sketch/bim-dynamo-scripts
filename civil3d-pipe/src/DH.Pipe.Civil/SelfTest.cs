@@ -3608,7 +3608,7 @@ public sealed partial class SelfTest
             Check("㊺ ⓕ 빈 자리의 절점 · 배수지 · 탱크 = 다시 보내도 그대로(이름 · 자리 · 표고 · 수요 · 수두 · 탱크 값 · 캐드 객체 없음)", freeOk && nC.Contains("더한 절점 4"),
                 $"FJ {fj?.Elev}/{fj?.Demand} · FR {fr} · FT {string.Join(",", ft ?? new())} · {nC}");
 
-            // ── ⓓ 더한 밸브 · 펌프(절점 → 절점) = 관 자료만(캐드 객체 없음 — 관 위 넣기와 같게) · 값 = EPANET 의 것
+            // ── ⓓ 더한 밸브 · 펌프(절점 → 절점) = 관 자료 + 기호 블록(★JACK 1206 — 같은 명령의 다시 보내기가 그림 · 관 선은 없음) · 값 = EPANET 의 것
             int c1 = Curves();
             string nD = Pull(null,
                 ("[JUNCTIONS]", "NJ2\t5\t0"), ("[JUNCTIONS]", "NJ3\t5\t0"),
@@ -3620,8 +3620,11 @@ public sealed partial class SelfTest
             var s4 = Sent();
             bool spSent = s4.Valves.Contains("NV") && s4.Pumps.Contains("NU") && s4.Specials.TryGetValue("NV", out var sv) && sv.Props.GetValueOrDefault("Setting") == "30"
                 && Math.Abs(sv.Dia - 250) < 1e-6 && s4.Specials.TryGetValue("NU", out var su) && su.Props.GetValueOrDefault("Power") == "5";
-            Check("㊺ ⓓ 더한 밸브 · 펌프 = 관 자료(캐드 객체 없음) · 값(PRV 30 · 관경 250 · 동력 5) 그대로 다시 보냄", spData && spSent && Curves() == c1 && nD.Contains("더한 펌프 · 밸브 2") && nD.Contains("더한 절점 2"),
-                $"관 자료 {spData} · 보냄 {spSent} · 선 {c1} → {Curves()} · {nD}");
+            var symD = SymHandles(db);
+            var wantD = pD.Pipes.Where(q => q.Kind.Length > 0 && q.Source == "EPA").Select(q => q.Props.GetValueOrDefault(PumpBlocks.Key) ?? "").ToHashSet(StringComparer.OrdinalIgnoreCase);
+            bool symOk = symD.Count == 2 && wantD.Count == 2 && symD.SetEquals(wantD);
+            Check("㊺ ⓓ 더한 밸브 · 펌프 = 관 자료 + 기호 블록 둘(관 선은 없음) · 값(PRV 30 · 관경 250 · 동력 5) 그대로 다시 보냄", spData && spSent && symOk && Curves() == c1 && nD.Contains("더한 펌프 · 밸브 2") && nD.Contains("더한 절점 2"),
+                $"관 자료 {spData} · 보냄 {spSent} · 기호 {symD.Count}({symOk}) · 선 {c1} → {Curves()} · {nD}");
 
             // ── ⓕ 빈 자리의 절점 · 배수지에 관을 이음 → 그 관 선의 끝 · 배수지 그대로
             string nE = Pull(null, ("[PIPES]", "FP\tFJ\tFR\t100\t150\t110\t0\tOpen"));
@@ -3662,9 +3665,10 @@ public sealed partial class SelfTest
             bool goneOk = bId.IsErased && cutOk && !pG.Pipes.Any(q => q.Source == "EPA") && pG.Pipes.Count(q => q.Source == "DWG:" + hD2) == 1
                 && !s7.LinkIds.Contains(idB) && !s7.LinkIds.Contains(idD2b2) && !s7.LinkIds.Contains("NV") && !s7.LinkIds.Contains("NU") && !s7.NodeIds.Contains("NJ2")
                 && s7.NodeIds.Contains(idBEnd) && s7.Junctions.ContainsKey("NJ3");
-            Check("㊺ ⓔ 지운 관 = 선 통째 · 한 선의 한 관 = 그 구간만 잘라 냄(원래 선 · 손잡이 그대로) · 지운 절점 · 밸브 · 펌프 = 관 자료에서 · 홀로 남은 절점은 그대로",
-                goneOk && nG.Contains("지운 관 · 펌프 · 밸브 4") && nG.Contains("지운 절점 1"),
-                $"B 지움 {bId.IsErased} · D2 {string.Join(" ", pd2c.Select(q => $"({q.X:0.##},{q.Y:0.##})"))} · 남은 절점 {s7.NodeIds.Contains(idBEnd)} · {nG}");
+            int symG = SymHandles(db).Count;
+            Check("㊺ ⓔ 지운 관 = 선 통째 · 한 선의 한 관 = 그 구간만 잘라 냄(원래 선 · 손잡이 그대로) · 지운 절점 · 밸브 · 펌프 = 관 자료에서(기호 블록도 지움) · 홀로 남은 절점은 그대로",
+                goneOk && symG == 0 && nG.Contains("지운 관 · 펌프 · 밸브 4") && nG.Contains("지운 절점 1"),
+                $"B 지움 {bId.IsErased} · D2 {string.Join(" ", pd2c.Select(q => $"({q.X:0.##},{q.Y:0.##})"))} · 남은 절점 {s7.NodeIds.Contains(idBEnd)} · 기호 {symG} · {nG}");
 
             // ── ⓖ 이름만 바꿈: 절점(C 의 끝 · 둘이 닿은 곳) · 관(NEWP) — 지우고 다시 그리지 않음(선 · 손잡이 · 값 그대로)
             string idE2 = NodeAt(20310, 19990);
@@ -4158,6 +4162,8 @@ public sealed partial class SelfTest
         });
 
         DockTools(doc, db);      // ★[JACK 1206] EPANET 도킹 칸 단추들 — SelfTest.EpaDockTools.cs
+        DockSym(doc, db);        // ★[JACK 1206] 펌프 · 밸브 기호 · 절점 · 펌프 · 밸브 지우기 · 관망에 닿은 새 선 — SelfTest.EpaDockSym.cs
+        DockLoad(doc, db);       // ★[JACK 1206] [INP 불러오기] — SelfTest.EpaDockLoad.cs
         Finish(dir);
     }
 

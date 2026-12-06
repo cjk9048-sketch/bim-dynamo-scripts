@@ -371,7 +371,8 @@ public sealed partial class PipeCommands
             path = d.FileName;
         }
         File.WriteAllText(path, text, HydroRunner.InpEncoding());
-        Say($"INP 생성 — {Path.GetFileName(path)} (절점 {s.Built.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count})");
+        string unsent = s.Built.Net.UnsentNote();      // ★[검토 1206 2차 M3] 관망에 없는 이름을 가리키는 제어 · 규칙은 INP 에서 뺐음
+        Say($"INP 생성 — {Path.GetFileName(path)} (절점 {s.Built.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count})" + (unsent.Length > 0 ? " · " + unsent : ""));
     });
 
     /// <summary>찍은 점을 가까운 절점(관에 붙은 것 · 먼저 찍어 둔 것)에 붙인다 — 없으면 null.</summary>

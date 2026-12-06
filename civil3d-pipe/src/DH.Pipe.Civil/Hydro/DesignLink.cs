@@ -397,7 +397,7 @@ internal static class DesignLink
 
     /// <summary>평면선 레이어 = 원본이 있는 관에 가장 많이 쓰인 레이어(없으면 «DH-수리검토-관로»).</summary>
     private static string PlanLayer(HydroProject p)
-        => p.Pipes.Where(q => q.Source.StartsWith(Dwg, StringComparison.Ordinal) && q.Label.Length > 0).GroupBy(q => q.Label).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? FallbackLayer;
+        => p.Pipes.Where(q => q.Source.StartsWith(Dwg, StringComparison.Ordinal) && q.Label.Length > 0 && !q.Props.ContainsKey(EpaDockLink.TouchKey)).GroupBy(q => q.Label).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault() ?? FallbackLayer;
 
     /// <summary>토막들을 끝점끼리 이어 줄(들)로 — 가장 긴 줄이 앞.</summary>
     internal static List<(List<P2> Pts, List<RawPipe> Pieces)> Chains(List<RawPipe> pieces, double tol)

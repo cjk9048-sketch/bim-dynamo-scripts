@@ -315,13 +315,34 @@ public sealed class HydroNet
         }
         foreach (var n in Nodes) if (!seen.Contains(n.Id) && sources.Count > 0) res.Add(new(true, n.Id, "수원과 이어지지 않음(끊긴 관망)"));
         if (Nodes.All(n => n.Kind != HydroNodeKind.Junction || n.Demand <= 0)) res.Add(new(false, "", "수요량이 모두 0 — 물이 흐르지 않음"));
+        // ★[검토 1206 M3] 제어 · 규칙이 관망에 없는 이름을 가리킴(지운 펌프 · 밸브 · 절점 …) — 치명 아님
+        //   ★[검토 1206 2차 M3] 그 줄(규칙은 묶음 통째)은 INP 에 안 넣음(ToInp · Sendable) — 알림은 한 줄(UnsentNote)
+        var miss = HydroControlRefs.Missing(Controls, Rules, ids, lids);
+        if (miss.Count > 0 && UnsentNote() is { Length: > 0 } unsent) res.Add(new(false, string.Join(" · ", miss.Take(5).Select(m => m.Id)) + (miss.Count > 5 ? " …" : ""), unsent));
         return res;
+    }
+
+    /// <summary>
+    /// ★[검토 1206 2차 M3] INP 로 보낼 제어 · 규칙 — 관망에 없는 이름(절점 · 관 · 펌프 · 밸브)을 가리키는 줄 · RULE 묶음은 뺌(Error 203 · 204 막기).
+    /// 이 관망 글(Controls · Rules)과 관 자료는 그대로. 도킹 보내기 · INP 저장 · 툴킷 해석이 모두 ToInp 로 이것을 쓴다.
+    /// </summary>
+    public (string Controls, string Rules, int Lines, int RulesDropped) Sendable()
+        => HydroControlRefs.KeepKnown(Controls, Rules, new HashSet<string>(Nodes.Select(n => n.Id), StringComparer.Ordinal), new HashSet<string>(Pipes.Select(p => p.Id), StringComparer.Ordinal));
+
+    /// <summary>★[검토 1206 2차 M3] «관망에 없는 이름이라 안 보낸 제어 · 규칙 n줄 …» — 뺀 것이 없으면 "".</summary>
+    public string UnsentNote()
+    {
+        var (_, _, nl, nr) = Sendable();
+        if (nl + nr == 0) return "";
+        var miss = HydroControlRefs.Missing(Controls, Rules, Nodes.Select(n => n.Id), Pipes.Select(p => p.Id));
+        return $"관망에 없는 이름이라 안 보낸 제어 · 규칙 {nl + nr}줄(제어 줄 {nl} · RULE 묶음 {nr} — 이름 {string.Join(" · ", miss.Take(5).Select(m => m.Id))}{(miss.Count > 5 ? " …" : "")} · 관 자료엔 남음)";
     }
 
     private static bool ValidId(string id) => HydroNames.Valid(id);
 
     /// <summary>EPANET 입력 글(INP) — 정상 상태 한 번(Duration 0) · L/s · Hazen-Williams.</summary>
-    public string ToInp()
+    /// <param name="allControls">★[검토 1206 2차 M3] 제어 · 규칙을 거르지 않고 다 씀 — 칸만 견줄 때(절점 · 관 없이 만든 관망 · 도킹 받기의 «지금 캐드 칸»). 보낼 INP 는 거름(처음 값).</param>
+    public string ToInp(bool allControls = false)
     {
         string F(double v) => v.ToString("0.######", CultureInfo.InvariantCulture);
         var sb = new System.Text.StringBuilder();
@@ -407,7 +428,7 @@ public sealed class HydroNet
         if (Options.HeadError > 0) sb.AppendLine("HEADERROR\t" + F(Options.HeadError));
         if (Options.FlowChange > 0) sb.AppendLine("FLOWCHANGE\t" + F(Options.FlowChange));
         HydroInpExtras.Options(sb, this);
-        HydroInpExtras.Sections(sb, this);
+        HydroInpExtras.Sections(sb, this, allControls);
         sb.AppendLine().AppendLine("[END]");
         return sb.ToString();
     }

@@ -46,8 +46,8 @@ public class EpaDockPlanTests
     public void 연동_끔이면_캐드에서_넣기만_흐리고_나머지는_쓴다()
     {
         var s = S(linked: false, connected: true, alive: true, running: true);
-        foreach (string k in new[] { "junc", "pump", "valve", "res", "tank" }) Assert.Contains("[EPANET 연동하기]", EpaDockPlan.Why(k, s));
-        foreach (string k in new[] { "link", "send", "run", "clear", "crit", "join", "reverse", "find", "gl", "prep", "check", "sat", "inp", "close", "front" })
+        foreach (string k in new[] { "junc", "pump", "valve", "res", "tank", "dropj", "drops" }) Assert.Contains("[EPANET 연동하기]", EpaDockPlan.Why(k, s));
+        foreach (string k in new[] { "link", "send", "run", "clear", "crit", "join", "reverse", "find", "gl", "prep", "check", "sat", "inp", "load", "close", "front" })
             Assert.Null(EpaDockPlan.Why(k, s));
         // 결과가 없으면 결과 단추만 흐림 · 지난 결과는 그렇게 말함
         Assert.Equal("결과 없음 → [해석 돌리기]", EpaDockPlan.Why("draw", s));
@@ -64,9 +64,9 @@ public class EpaDockPlanTests
     public void 다른_도면과_연동_중이면_그_도면에서라고_알린다()
     {
         var s = S(linked: true, other: true, alive: true, running: true);
-        foreach (string k in new[] { "link", "draw", "xlsx", "junc", "res", "find" }) Assert.Contains("«다른도면.dwg»", EpaDockPlan.Why(k, s));
+        foreach (string k in new[] { "link", "draw", "xlsx", "junc", "res", "find", "dropj", "drops" }) Assert.Contains("«다른도면.dwg»", EpaDockPlan.Why(k, s));
         // 보내기 · 해석은 이 도면으로 옮겨서 함 · 창 일 · 이 도면의 자료 일은 그대로
-        foreach (string k in new[] { "send", "run", "clear", "join", "reverse", "gl", "prep", "check", "sat", "inp", "close", "front", "dock" }) Assert.Null(EpaDockPlan.Why(k, s));
+        foreach (string k in new[] { "send", "run", "clear", "join", "reverse", "gl", "prep", "check", "sat", "inp", "load", "close", "front", "dock" }) Assert.Null(EpaDockPlan.Why(k, s));
     }
 
     [Fact]
@@ -121,12 +121,40 @@ public class EpaDockPlanTests
         Assert.Equal("24:00", EpaDockPlan.Clock(86400));
     }
 
-    /// <summary>★[검토 0.71 R · 의도] 넣기 단추는 여러 번 찍은 것이 U 한 번에 함께 되돌아감을 풀이에 적는다.</summary>
+    /// <summary>★[검토 0.71 R · 의도] 넣기 단추는 여러 번 찍은 것이 U 한 번에 함께 되돌아감을 풀이에 적는다(★JACK 1206 지우기 단추도).</summary>
     [Fact]
     public void 넣기_단추_풀이에_되돌리기_한_묶음()
     {
-        foreach (string key in new[] { "junc", "pump", "valve", "res", "tank" })
+        foreach (string key in new[] { "junc", "pump", "valve", "res", "tank", "dropj", "drops" })
             Assert.Contains("U 한 번에 함께 되돌아감", EpaDockPlan.Get(key).Tip);
+    }
+
+    /// <summary>★[JACK 1206 «절점지우기 … 밸브, 펌프 지우기도 있어야해»] 지우기 단추 둘 = 넣기 단추 바로 뒤 · 같은 명령(DHEPADOCKDROP)에 kind 만 다름 · 연동 중 · 보낸 관망이 있으면 씀.</summary>
+    [Fact]
+    public void 지우기_단추는_넣기_뒤에_같은_명령()
+    {
+        var keys = EpaDockPlan.Items.Select(i => i.Key).ToList();
+        Assert.Equal(keys.IndexOf("tank") + 1, keys.IndexOf("dropj"));
+        Assert.Equal(keys.IndexOf("dropj") + 1, keys.IndexOf("drops"));
+        Assert.Equal("DHEPADOCKDROP", EpaDockPlan.Get("dropj").Command);
+        Assert.Equal("DHEPADOCKDROP", EpaDockPlan.Get("drops").Command);
+        Assert.Equal("JUNC", EpaDockPlan.ArgsOf(EpaDockPlan.Get("dropj").Args)["kind"]);
+        Assert.Equal("SPECIAL", EpaDockPlan.ArgsOf(EpaDockPlan.Get("drops").Args)["kind"]);
+        Assert.Null(EpaDockPlan.Why("dropj", S(linked: true, connected: true)));
+        Assert.Contains("보낸 관망 없음", EpaDockPlan.Why("drops", S(linked: true)));
+    }
+
+    /// <summary>★[JACK 1206 «도킹팝업에 inp파일부르기기능넣어줘»] [INP 불러오기] = 자료 카드의 [INP 저장] 바로 뒤 · 도면만 있으면(연동 · EPANET 과 상관없이) 씀.</summary>
+    [Fact]
+    public void INP_불러오기는_INP_저장_옆()
+    {
+        var keys = EpaDockPlan.Items.Select(i => i.Key).ToList();
+        Assert.Equal(keys.IndexOf("inp") + 1, keys.IndexOf("load"));
+        Assert.Equal(EpaDockPlan.CardData, EpaDockPlan.Get("load").Card);
+        Assert.Equal("DHEPADOCKLOAD", EpaDockPlan.Get("load").Command);
+        Assert.Null(EpaDockPlan.Why("load", S()));
+        Assert.NotNull(EpaDockPlan.Why("load", S(doc: false)));
+        Assert.NotNull(EpaDockPlan.Why("load", S(mode: true)));
     }
 
     /// <summary>★[검토 0.71 G] 범례가 도면에 있으면(앞 세션에서 넣은 것도) 결과가 없어도 «범례 빼기»를 쓴다.</summary>

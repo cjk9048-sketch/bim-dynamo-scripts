@@ -1025,7 +1025,7 @@ internal static class EpaMode
     }
 
     /// <summary>굽은 선의 가운데 점과 그 자리의 방향(rad).</summary>
-    private static (P2 At, double Ang) MidOf(List<P2> pts)
+    internal static (P2 At, double Ang) MidOf(List<P2> pts)
     {
         double total = 0;
         for (int k = 0; k + 1 < pts.Count; k++) total += RawPipe.DistPublic(pts[k], pts[k + 1]);

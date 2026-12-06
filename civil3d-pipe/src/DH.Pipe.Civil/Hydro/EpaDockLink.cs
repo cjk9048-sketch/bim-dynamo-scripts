@@ -271,6 +271,20 @@ internal static class EpaDockLink
             }
             AfterCutForTest?.Invoke();
         }
+        // ★[JACK 1206 «펌프나 밸브를 캐드에서 넣을때 캐드에도 해당 객체가 보이게 블록으로 넣어줘» · «캐드에서 객체를 다지워도 관망해석엔 펌프랑 밸브가 남아있어»]
+        //   펌프 · 밸브 기호 블록 맞추기(PumpBlocks.Sync) — 연동 보내기마다 · 되돌리기 뒤 다시 보내기는 안 함(자르기와 같은 깃발 — 되돌린 것을 곧바로 다시 고치지 않게)
+        //   실패하면 관 자료를 다시 읽는다(도면 · 관 자료는 그 트랜잭션째 버려짐)
+        LastSymNote = "";
+        if (here && !undoNoCut)
+        {
+            try { LastSymNote = PumpBlocks.Sync(db, s.P); }
+            catch (System.Exception ex)
+            {
+                PipeLog.Line("[EPANET 도킹] 펌프 · 밸브 기호 맞추기 못 함(관 자료 다시 읽음) — " + ex.Message);
+                s.P = HydroOps.Load(db, saveSynced: false); HydroOps.TakeSyncNotes();
+                LastSymNote = "펌프 · 밸브 기호를 못 맞춤(실사용 기록)";
+            }
+        }
         // ★[JACK 1205 «연동모드일때 단순히 pl로 그리면 분할이 되어야해»] 도면의 선(저장된 관)끼리도 끝이 닿은 자리에서 나눠 분기(자동 분할 켬일 때 — 처음 값 켬)
         s.P.Options.SplitStored = s.P.AutoJoin;
         JoinOn = s.P.AutoJoin;      // 도킹 위 [자동 분할] 단추에 보일 값(도면마다)
@@ -343,6 +357,7 @@ internal static class EpaDockLink
         var srcHandles = new HashSet<string>();
         var netLayers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var shape = new Dictionary<string, string>();      // ★[검토 1205 N1] 보낸 모양(지문 · 레이어) — 되돌리기가 그 선을 실제로 바꿨는지(AfterUndo)
+        var touchSrc = new HashSet<string>(s.P.Pipes.Where(q => q.Props.ContainsKey(TouchKey)).Select(q => q.Source));      // 닿아서 받은 선(토막 하나라도 표시 — 그 위에 넣은 펌프 · 밸브 토막도)
         using (var trH = db.TransactionManager.StartOpenCloseTransaction())
             foreach (var rp in s.P.Pipes)
             {
@@ -354,7 +369,8 @@ internal static class EpaDockLink
                 {
                     if (db.TryGetObjectId(new Handle(Convert.ToInt64(h, 16)), out var oid) && !oid.IsErased && trH.GetObject(oid, OpenMode.ForRead) is Entity he)
                     {
-                        if (first) netLayers.Add(he.Layer);
+                        // ★[검토 1206 H1] 닿아서 받은 관(TouchKey)만 있는 레이어는 관망 레이어로 안 올림 — 그 레이어(0 · 치수 …)의 다른 선이 관이 되지 않게(계속 «닿은 선만»)
+                        if (first && !touchSrc.Contains(rp.Source)) netLayers.Add(he.Layer);
                         if (rp.Props.TryGetValue(HydroOps.SigKey, out string? sg) && sg.Length > 0) shape.TryAdd(h, sg + "|" + he.Layer);
                     }
                 }
@@ -362,6 +378,12 @@ internal static class EpaDockLink
             }
         _srcHandles = srcHandles; _netLayers = netLayers;
         _sentShape = shape;
+        // ★[JACK 1206] 펌프 · 밸브 기호 블록(손잡이 → EPANET 이름) — 지우거나 옮기면 다시 보냄(지움 = 그 펌프 · 밸브 지우기 · 옮김 = 제자리로) · 도면에서 고르면 EPANET 에서 찾기
+        var blk = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var rp in s.P.Pipes)
+            if (rp.Kind.Length > 0 && rp.Uid.Length > 0 && rp.Props.TryGetValue(PumpBlocks.Key, out string? bh) && bh.Length > 0) blk[bh] = s.P.Names.Of("P" + rp.Uid);
+        _blkHandles = blk;
+        _netTol = Math.Max(s.P.Options.Tol, 1e-6);
         string body = InpBody(s, verts);      // 관망 글 + 꺾인 점 + 지도 위 글(INP 저장과 한 벌)
         // ★[검토 1206 조건 1 ⓑ] 받기 뒤 다시 보내는 관망이 EPANET 이 보낸 것(그 EXPORT)과 같으면(이름 · 모양 · 값 · 나머지 칸 — 자릿수 차이 허용) 그 표식을 그대로 쓰고
         //   그 EXPORT 를 «EPANET 에 있는 것 = 보낸 것» 기준으로 — 부르는 쪽은 EPANET 을 다시 읽히지 않는다(SameAsEpanet · 6만 관망의 깜박임 · 고르던 것 풀림 줄임)
@@ -399,11 +421,16 @@ internal static class EpaDockLink
         WarnCutSent = here;
         SetWarn(wLoose, wTouch, wCut, s.Raw.Sources.Count == 0 && net.Pipes.Count > 0, s.P.Options);
         if (!PipeLog.Headless) { DrawMarks(doc); if (ReferenceEquals(Doc, doc) || Doc == null) EpaDock.ShowJoin(); }      // 연동 중이면 확인할 곳에 화면 표시(도면에 저장 안 함) · 자동 분할 단추
-        int fatal = net.Validate().Count(i => i.Fatal);
+        var issues = net.Validate();
+        int fatal = issues.Count(i => i.Fatal);
+        // ★[검토 1206 M3 · 2차 M3] 관망에 없는 이름(캐드에서 선을 지워 빠진 펌프 · 밸브 · 관 …)을 가리키는 제어 줄 · 규칙은 INP 에서 뺐음(ToInp) — 요약 · 상태 띠에
+        LastCtrlNote = net.UnsentNote();
         string warn = WarnNote();
         summary = $"절점 {net.Nodes.Count:N0} · 관 {net.Pipes.Count:N0} · 단위 {map.Units}" + (fatal > 0 ? $" · 입력 오류 {fatal}개(EPANET 에서 확인)" : "")
+            + (LastCtrlNote.Length > 0 ? " · " + LastCtrlNote : "")
             + (odIn > 0 ? $" · OD 에서 고친 값 {odIn}칸 받음" : "") + (odOut > 0 ? $" · OD 적음 {odOut}개" : "") + (warn.Length > 0 ? " · 확인: " + warn : "")
-            + (LastSyncNote.Length > 0 ? " · " + LastSyncNote : "") + (LastCutNote.Length > 0 ? " · " + LastCutNote : "") + (cutLog.Length > 0 ? " · " + cutLog : "");
+            + (LastSyncNote.Length > 0 ? " · " + LastSyncNote : "") + (LastCutNote.Length > 0 ? " · " + LastCutNote : "") + (cutLog.Length > 0 ? " · " + cutLog : "")
+            + (LastSymNote.Length > 0 ? " · " + LastSymNote : "");
         // ★[1204 «단계마다 로그»] 어디가 느린지 실사용 기록으로 보게 걸린 시간을 남긴다
         PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary} · 걸린 시간: 자료 읽기 {tLoad} ms · 관망 만들기 {tBuild} ms · 알림 세기 {tWarn} ms · 저장 {tSave} ms · INP · 짝 표 {sw.ElapsedMilliseconds} ms");
         return path;
@@ -523,6 +550,10 @@ internal static class EpaDockLink
     internal static string LastSyncNote { get; private set; } = "";
     /// <summary>★[JACK 1205] 마지막 보내기에서 분기 자리의 캐드 선을 자른 것(«캐드 선 n개를 분기 자리에서 자름» — 없으면 "") — 상태 띠에도.</summary>
     internal static string LastCutNote { get; private set; } = "";
+    /// <summary>★[JACK 1206] 마지막 보내기의 펌프 · 밸브 기호 맞추기 알림(그린 · 지운 기호 · 기호를 지운 펌프 · 밸브 — 없으면 "").</summary>
+    internal static string LastSymNote { get; private set; } = "";
+    /// <summary>★[검토 1206 2차 M3] 마지막 보내기에서 «관망에 없는 이름이라 안 보낸 제어 · 규칙 n줄 …»(없으면 "") — 연동 상태 띠.</summary>
+    internal static string LastCtrlNote { get; private set; } = "";
 
     // ★[JACK 1205 되돌리기] 되돌리기 · 다시 하기(U · UNDO · REDO · MREDO)가 지켜보는 선을 바꿨으면 그 뒤 첫 보내기는 분기 자리 캐드 선을 안 자른다 —
     //   되돌린 자르기를 곧바로 다시 자르면 UNDO 를 눌러도 자르기만 되풀이되어 앞 명령(선 끝 옮기기 · 그리기)까지 못 되돌아간다
@@ -649,6 +680,7 @@ internal static class EpaDockLink
         //   (전: 되돌리기 사이 고쳐진 선의 기준을 지금 OD 로 다시 읽어 아직 안 받은 사람 고침이 덮였다)
         if (moved)
         {
+            _dataGrid = default;      // ★[검토 1206 2차 N2] 되돌리기는 글 값 판 번호를 안 올림 — 닿음 찾기의 저장된 관 자료 격자를 버림
             if (read && _odSnaps.TryGetValue(now, out var snap)) { _odBase.Clear(); foreach (var (h, v) in snap) _odBase[h] = v; _odRebaseAll = false; }
             else if (_odBase.Count > 0) _odRebaseAll = true;
         }
@@ -821,6 +853,22 @@ internal static class EpaDockLink
         EpaDock.TakeRun();      // 앞 보내기 때 받아 둔 해석은 버린다
         WatchDb(doc.Database);
         lock (_newIds) _newIds.Clear();
+        // ★[검토 1206 H2] 안 닿아 기다린 후보 — 보낸 뒤 다시 봄 · ★[검토 1206 2차 N2] 보내기를 셈 · 2분이 지난 것은 다시 안 보고 버림(보내기 2번째 뒤 다시 본 것은 TakeTouching 이 버림)
+        int expired = 0;
+        lock (_maybeIds)
+        {
+            var now = DateTime.UtcNow;
+            foreach (var i in _maybeWait)
+            {
+                if (i.IsNull || i.IsErased) { _waitAge.Remove(i); continue; }
+                (int Sends, DateTime At) age = _waitAge.TryGetValue(i, out var a0) ? a0 : (0, now);
+                if (now - age.At >= WaitFor) { _waitAge.Remove(i); expired++; continue; }
+                _waitAge[i] = (age.Sends + 1, age.At);
+                _maybeIds.Add(i);
+            }
+            _maybeWait.Clear();
+        }
+        if (expired > 0) PipeLog.Line($"[EPANET 도킹] 연동 — 관망 레이어가 아닌 새 선 {expired}개는 {WaitFor.TotalMinutes:0.#}분 동안 관망에 안 닿아 더 안 봄(버림)");
         _dirty = false;
         _holdN = -1;      // ★[검토 1206 N2] 보냈으면 SYNC 막음도 끝
         if (!PipeLog.Headless) Hook();
@@ -836,6 +884,55 @@ internal static class EpaDockLink
     internal static bool Linked { get; private set; }
     private static HashSet<string> _srcHandles = new();
     private static HashSet<string> _netLayers = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>★[JACK 1206] 펌프 · 밸브 기호 블록의 손잡이 → EPANET 이름(마지막 보내기 때).</summary>
+    private static Dictionary<string, string> _blkHandles = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// ★[JACK 1206 «새로 그린 선»] 연동 중 관망 레이어가 아닌 레이어에 그린 새 선 · 폴리선(모형 공간 · 우리 레이어 아님) — 한가할 때 · 새 선 받기에서
+    /// 끝이 관망에 닿았는지 보고(TakeTouching) 닿은 것만 새 선으로 · 나머지는 버림.
+    /// </summary>
+    private static readonly List<ObjectId> _maybeIds = new();
+    /// <summary>
+    /// ★[검토 1206 H2] 끝이 관망에 안 닿아 받지 않은 후보 — 버리지 않고 다음 보내기 뒤 다시 봄(그 사이 이어진 관이 생길 수 있음 · Use 가 _maybeIds 로 돌림) · 오래된 것부터 버림.
+    /// </summary>
+    private static readonly List<ObjectId> _maybeWait = new();
+    /// <summary>
+    /// ★[검토 1206 2차 N2] 기다리는 후보의 나이(그 뒤 보내기 수 · 처음 기다린 때) — «보내기 2번 또는 2분» 가운데 먼저 오는 때까지만 다시 보고 지나면 버림(진단 기록 한 줄).
+    /// 처음 기다릴 때 한 번 기록(전 _waitLogged 를 겸함).
+    /// </summary>
+    private static readonly Dictionary<ObjectId, (int Sends, DateTime At)> _waitAge = new();
+    private const int MaxMaybe = 2000, MaxMaybeWait = 500, WaitSends = 2;
+    /// <summary>기다리는 시간(처음 값 2분 · 시험이 줄임).</summary>
+    internal static TimeSpan WaitFor { get; set; } = TimeSpan.FromMinutes(2);
+    /// <summary>★[검토 1206 H1] 닿아서 받은 선(관망 레이어가 아닌 레이어) — 새 선 받기가 관 자료에 TouchKey 를 적음.</summary>
+    private static readonly HashSet<ObjectId> _touchIds = new();
+    /// <summary>★[검토 1206 H1] 닿아서 받은 관의 표시(Props «SRC:» 칸 — INP · 보고서 · OD 에 안 감). 이 표시만 있는 레이어는 관망 레이어가 아님.</summary>
+    internal const string TouchKey = "SRC:touch";
+    /// <summary>닿아서 받은 선을 알린 레이어(상태 띠 · 명령 줄은 레이어마다 처음 한 번).</summary>
+    private static readonly HashSet<string> _touchSaid = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>마지막 «레이어 X 의 선 n개를 관망에 닿아 관으로 받음» 알림(시험용).</summary>
+    internal static string LastTouchNote { get; private set; } = "";
+    /// <summary>★[검토 1206 H1] 관망 레이어가 아닌 선을 후보로 받는 작도 명령(전역 이름) — 복사 · 간격 띄우기 · 분해 · 삽입 · 붙여넣기 · 대칭 · 배열 · 우리 명령으로 생긴 선은 아님.</summary>
+    private static readonly HashSet<string> DrawCmds = new(StringComparer.OrdinalIgnoreCase) { "LINE", "PLINE", "3DPOLY" };
+    /// <summary>시험용 — 화면 없는 자가 시험은 제 명령 안에서 선을 그리므로 «지금 명령»을 이것으로 흉내(null = 캐드의 CommandInProgress).</summary>
+    internal static string? CmdForTest { get; set; }
+    /// <summary>★[검토 1206 H2 · 2차 N2] 저장된 관 자료의 관 · 끝 격자 — 글 값 판 번호(PipeStore.TextVer)가 같으면 다시 안 만듦(되돌리기가 자료를 바꾸면 AfterUndo 가 버림).</summary>
+    private static (IntPtr Db, long Ver, TouchGrid? Grid) _dataGrid;
+    /// <summary>
+    /// ★[검토 1206 2차 N1] 한 명령(시작 ~ 끝) 안에서 지켜보던 선(_srcHandles)이 고쳐지거나 지워졌으면 — 그 선(손잡이 → 레이어)과 그 명령에 생긴 선 · 폴리선
+    /// (모형 공간 · 우리 레이어 아님)을 모아 명령이 끝날 때(CmdEnd) 같은 레이어의 새 선을 후보로(관망 레이어가 아니면 — 닿음 검사는 그대로) ·
+    /// 그 관의 넣은 값을 물려받게 적어 둠(_heirs). JOIN · PEDIT · BREAK · BREAKATPOINT · TRIM · EXTEND · EXPLODE · FILLET … 은 작도 명령이 아니라
+    /// 전에는 새 선이 후보가 안 돼(검토 1206 H1) 닿아서 받은 선을 고치면 관이 사라졌다.
+    /// </summary>
+    private static int _cmdDepth;
+    private static bool _cmdOn;
+    private static readonly Dictionary<string, string> _cmdEdited = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly List<ObjectId> _cmdNew = new();
+    /// <summary>★[검토 1206 2차 N1] 편집 명령으로 생긴 새 선 → 물려받을 관(고쳐지거나 지워진 선의 관 · 그 관에 EPANET 에서 넣은 값) — 새 선 받기(TakeNewLines)가 씀.</summary>
+    private static readonly Dictionary<ObjectId, (RawPipe From, HydroEdits.PipeEdit? Edit)> _heirs = new();
+    /// <summary>닿음 오차(마지막 보내기의 관망 오차범위).</summary>
+    private static double _netTol = 0.01;
+    /// <summary>★[JACK 1206] 우리가 결과를 그리는 중 — 그 사이 생긴 선은 새 관으로 안 받음.</summary>
+    internal static bool OwnDraw { get; set; }
     private static readonly List<ObjectId> _newIds = new();
     /// <summary>
     /// 연동 중 관망 레이어에 그린 선 모두(새 선 받기가 비워도 남김) — 되돌리기 뒤 관 자료에서 빠진 것을 다시 찾는 데만(_undoRescan).
@@ -844,7 +941,14 @@ internal static class EpaDockLink
     private static readonly HashSet<ObjectId> _drawn = new();
     private static readonly Queue<ObjectId> _drawnOrder = new();
     private const int MaxDrawn = 20000;
-    private static void ClearDrawn() { lock (_drawn) { _drawn.Clear(); _drawnOrder.Clear(); } }
+    private static void ClearDrawn()
+    {
+        lock (_drawn) { _drawn.Clear(); _drawnOrder.Clear(); }
+        lock (_maybeIds) { _maybeIds.Clear(); _maybeWait.Clear(); _waitAge.Clear(); }
+        lock (_touchIds) _touchIds.Clear();
+        _touchSaid.Clear(); _dataGrid = default;
+        _cmdDepth = 0; _cmdOn = false; _cmdEdited.Clear(); lock (_cmdNew) _cmdNew.Clear(); lock (_heirs) _heirs.Clear();
+    }
     private static Database? _watchDb;
     private static bool _dirty, _syncAsked;
     private static DateTime _syncAt, _dirtyAtV;
@@ -888,19 +992,60 @@ internal static class EpaDockLink
 
     private static bool IsLineLike(DBObject o) => o is Line or Autodesk.AutoCAD.DatabaseServices.Polyline or Polyline2d or Polyline3d;
 
+    /// <summary>
+    /// ★[JACK 1206 · 검토 1206 H1] 우리 애드인 · 도면화가 그리는 레이어(«DHP-» · «DH-» · «EPANET-» · «도면화-» — 결과 그림 · 글 · 범례 · 펌프 · 밸브 기호 · 캐드 EPANET 모드 ·
+    /// 작성기의 관망 그림 · 명령마다 다시 그리는 종단 표시 · 가상경계 …) — 관망 레이어가 아니면 그 선은 새 관으로 안 받음(관망 레이어면 전처럼 받음).
+    /// </summary>
+    private static readonly string[] OurPrefixes = { "DHP-", "DH-", "EPANET-", "도면화-" };
+    private static bool OurLayer(string layer) => OurPrefixes.Any(x => layer.StartsWith(x, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>★[검토 1206 H1] 지금 사람이 작도 명령(LINE · PLINE · 3DPOLY)으로 그리는 중인가 — 붙는 순간의 명령(전역 이름).</summary>
+    private static bool UserDraw(Database db)
+    {
+        string cmd = CmdForTest ?? "";
+        if (CmdForTest == null)
+            try { cmd = AcadApp.DocumentManager.GetDocument(db)?.CommandInProgress ?? ""; } catch { cmd = ""; }
+        return DrawCmds.Contains(cmd.Trim().TrimStart('_', '.', '+', '-'));
+    }
+
+    /// <summary>새 선으로 모은다(다음 새 선 받기에서 관으로) · 되돌리기 뒤 다시 찾기에도 남김.</summary>
+    private static void Accept(ObjectId id)
+    {
+        lock (_newIds) _newIds.Add(id);
+        lock (_drawn)
+            if (_drawn.Add(id))
+            {
+                _drawnOrder.Enqueue(id);
+                while (_drawn.Count > MaxDrawn) _drawn.Remove(_drawnOrder.Dequeue());
+            }
+    }
+
     private static void OnAppended(object? sender, ObjectEventArgs e)
     {
         try
         {
-            if (_cutting || !Linked || !IsLineLike(e.DBObject) || e.DBObject is not Entity ent) return;      // 분기 자리 · 관 위 넣기에서 우리가 자른 새 선은 CutLines 가 관 자료에 넣음
-            if (ent.OwnerId != SymbolUtilityServices.GetBlockModelSpaceId(ent.Database) || !_netLayers.Contains(ent.Layer)) return;
-            lock (_newIds) _newIds.Add(ent.ObjectId);
-            lock (_drawn)
-                if (_drawn.Add(ent.ObjectId))
-                {
-                    _drawnOrder.Enqueue(ent.ObjectId);
-                    while (_drawn.Count > MaxDrawn) _drawn.Remove(_drawnOrder.Dequeue());
-                }
+            // 분기 자리 · 관 위 넣기에서 우리가 자른 새 선은 CutLines 가 관 자료에 넣음 · OD 적기 · 결과 그림 · 범례도 우리 것
+            if (_cutting || _odWriting || OwnDraw || !Linked || e.DBObject is not Entity ent) return;
+            if (ent.OwnerId != SymbolUtilityServices.GetBlockModelSpaceId(ent.Database)) return;      // 블록 안 · 종이 공간
+            if (ent is BlockReference)
+            {
+                // ★[JACK 1206] 펌프 · 밸브 기호 블록의 복사본 — 다음 보내기의 맞추기가 지움
+                using var xd = ent.GetXDataForApplication(PumpBlocks.App);
+                if (xd != null) { _dirty = true; _dirtyAt = DateTime.UtcNow; }
+                return;
+            }
+            if (!IsLineLike(ent)) return;
+            // ★[검토 1206 2차 N1] 이 명령에 생긴 선(작도 명령이 아니어도) — 명령 끝에 지켜보던 선이 고쳐지거나 지워졌으면 같은 레이어의 것을 후보로(CmdEnd)
+            if (_cmdOn && !OurLayer(ent.Layer)) lock (_cmdNew) if (_cmdNew.Count < MaxMaybe) _cmdNew.Add(ent.ObjectId);
+            if (!_netLayers.Contains(ent.Layer))
+            {
+                // ★[JACK 1206 «새로 그린 선»] 관망 레이어가 아닌 선 — 끝이 지금 관망에 닿으면 관으로(한가할 때 · 새 선 받기에서 봄)
+                //   ★[검토 1206 H1] 사람이 작도 명령(LINE · PLINE · 3DPOLY)으로 그린 것만 후보(COPY · OFFSET · EXPLODE · INSERT · PASTECLIP · MIRROR · ARRAY · DH 명령으로 생긴 선은 아님)
+                if (!OurLayer(ent.Layer) && UserDraw(ent.Database))
+                    lock (_maybeIds) { _maybeIds.Add(ent.ObjectId); if (_maybeIds.Count > MaxMaybe) _maybeIds.RemoveRange(0, _maybeIds.Count - MaxMaybe); }
+                return;
+            }
+            Accept(ent.ObjectId);
             _dirty = true; _dirtyAt = DateTime.UtcNow;
         }
         catch { }
@@ -911,10 +1056,17 @@ internal static class EpaDockLink
         try
         {
             if (_odWriting || _cutting) return;      // 우리가 OD 를 적느라 · 선을 자르느라 연 것(★1205 — 다시 보내기가 끝없이 돌지 않게)
-            if (!Linked || e.DBObject.IsErased || !IsLineLike(e.DBObject)) return;
-            string h = e.DBObject.Handle.ToString();
+            if (!Linked) return;
+            var o = e.DBObject;
+            bool isBlk = o is BlockReference;
+            if (!isBlk && !IsLineLike(o)) return;      // ★[검토 1206 L9] 종류(선 · 블록)부터 — 손잡이 글은 그 뒤(고칠 때마다 모든 객체의 손잡이 글을 만들지 않게)
+            if (o.IsErased) return;
+            string h = o.Handle.ToString();
+            // ★[JACK 1206] 펌프 · 밸브 기호 블록을 옮김 — 다음 보내기의 맞추기가 제자리로(되돌리기 안은 안 봄 — 관 자료 지문이 맡음)
+            if (isBlk) { if (_blkHandles.ContainsKey(h) && !_inUndo) { _dirty = true; _dirtyAt = DateTime.UtcNow; } return; }
             if (!_srcHandles.Contains(h)) return;
             if (_inUndo) { _undoTouched.Add(h); return; }      // ★[검토 1205 N1] 되돌리기 안 — 끝에서 모양을 견줌(OD 만 되돌아간 것은 안 보냄)
+            if (_cmdOn && o is Entity me) _cmdEdited[h] = me.Layer;      // ★[검토 1206 2차 N1] 이 명령이 지켜보던 선을 고침(BREAK · TRIM · JOIN 의 남는 선 …)
             _dirty = true; _dirtyAt = DateTime.UtcNow;
         }
         catch { }
@@ -927,8 +1079,10 @@ internal static class EpaDockLink
             if (_cutting || !Linked || e.DBObject == null) return;
             string h = e.DBObject.Handle.ToString();
             bool watched = _srcHandles.Contains(h);
-            if (_inUndo) { if (watched) _undoTouched.Add(h); else if (OnNetLayer(e.DBObject)) _undoLines = true; return; }      // ★[검토 1205 N1] 되돌리기 안(지움 · 되살림)
-            if (!watched) return;
+            bool blk = _blkHandles.ContainsKey(h);      // ★[JACK 1206] 펌프 · 밸브 기호를 지움 → 다시 보내기가 그 펌프 · 밸브를 지움(앞뒤 관 합침)
+            if (_inUndo) { if (watched) _undoTouched.Add(h); else if (!blk && OnNetLayer(e.DBObject)) _undoLines = true; return; }      // ★[검토 1205 N1] 되돌리기 안(지움 · 되살림)
+            if (!watched && !blk) return;
+            if (_cmdOn && watched && e.Erased && e.DBObject is Entity ee) _cmdEdited[h] = ee.Layer;      // ★[검토 1206 2차 N1] 이 명령이 지켜보던 선을 지움(JOIN · PEDIT · EXPLODE …)
             _dirty = true; _dirtyAt = DateTime.UtcNow;
         }
         catch { }
@@ -955,8 +1109,383 @@ internal static class EpaDockLink
     /// <summary>모형 공간 · 관망 레이어의 선인가(못 읽으면 그렇다고 봄 — 다시 보내기가 안전).</summary>
     private static bool OnNetLayer(DBObject o)
     {
-        try { return o is Entity en && IsLineLike(o) && _netLayers.Contains(en.Layer) && en.OwnerId == SymbolUtilityServices.GetBlockModelSpaceId(en.Database); }
+        try
+        {
+            if (o is not Entity en || !IsLineLike(o) || en.OwnerId != SymbolUtilityServices.GetBlockModelSpaceId(en.Database)) return false;
+            if (_netLayers.Contains(en.Layer)) return true;
+            lock (_drawn) return _drawn.Contains(o.ObjectId);      // ★[JACK 1206] 관망 레이어가 아니어도 관망에 닿아 받은 새 선
+        }
         catch { return IsLineLike(o); }
+    }
+
+    /// <summary>관망 레이어가 아닌 새 선이 기다리는가(한가할 때 봄 — 안 닿아 다음 보내기 뒤를 기다리는 것은 빼고).</summary>
+    internal static bool MaybePending { get { lock (_maybeIds) return _maybeIds.Count > 0; } }
+    /// <summary>관망 레이어가 아닌 후보 모두(곧 볼 것 + 다음 보내기 뒤를 기다리는 것 — 시험용).</summary>
+    internal static int MaybeCount { get { lock (_maybeIds) return _maybeIds.Count + _maybeWait.Count; } }
+    /// <summary>그 선이 후보(곧 볼 것 · 기다리는 것)에 있나(시험용 — ★검토 1206 2차 N2).</summary>
+    internal static bool MaybeHas(ObjectId id) { lock (_maybeIds) return _maybeIds.Contains(id) || _maybeWait.Contains(id); }
+
+    /// <summary>
+    /// ★[JACK 1206 «shp파일을 가져와서 연동중인데 자동분할 켜져있는데도 분할이안되» → «새로 그린 선»] 관망 레이어가 아닌 레이어에 그린 새 선 · 폴리선 가운데
+    /// 끝(시작 · 끝)이 지금 관망의 관(가운데 포함) · 절점에 오차범위 안으로 닿은 것을 새 선으로 모은다(→ 새 선 받기 · 자동 분할이 그 자리를 자름).
+    /// 그 새 선에 이어 그린 선(LINE 명령은 토막마다 객체)도 함께. 받은 선의 레이어는 그대로이고 관망 레이어로 올리지 않는다(★검토 1206 H1 — 관 자료에 TouchKey · 그 레이어는 계속 «닿은 선만»).
+    /// ★[검토 1206 H2] 닿지 않은 선은 버리지 않고 다음 보내기 뒤 다시 본다(상한 · 오래된 것부터 버림 · 진단 기록에 한 줄).
+    /// 돌려줌 = 받은 수.
+    /// </summary>
+    internal static int TakeTouching(Database db)
+    {
+        List<ObjectId> ids;
+        // ★[검토 1206 2차 d] 보낸 관망(Cur)이 아직 없으면(연동 첫 보내기 전 · 다른 도면) 후보를 비우지 않고 둔다(전: 비운 뒤 돌아가 버려졌다)
+        if (Cur == null || Doc == null || Doc.Database.UnmanagedObject != db.UnmanagedObject) return 0;
+        lock (_maybeIds) { if (_maybeIds.Count == 0) return 0; ids = _maybeIds.Distinct().ToList(); _maybeIds.Clear(); }
+        var gone = ids.Where(i => i.IsNull || i.IsErased || i.Database != db).ToList();
+        if (gone.Count > 0) lock (_maybeIds) foreach (var i in gone) _waitAge.Remove(i);
+        ids = ids.Except(gone).ToList();
+        List<ObjectId> take;
+        var byLayer = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        using (var tr = db.TransactionManager.StartOpenCloseTransaction())
+        {
+            take = Touching(tr, ids);
+            foreach (var id in take) { string ly = ((Entity)tr.GetObject(id, OpenMode.ForRead)).Layer; byLayer[ly] = byLayer.GetValueOrDefault(ly) + 1; }
+        }
+        foreach (var id in take) { Accept(id); lock (_touchIds) _touchIds.Add(id); }
+        var takeSet = new HashSet<ObjectId>(take);
+        var left = ids.Where(i => !takeSet.Contains(i)).ToList();
+        int fresh = 0, expired = 0;
+        lock (_maybeIds)
+        {
+            foreach (var id in take) _waitAge.Remove(id);
+            // ★[검토 1206 2차 N2] 처음 안 닿은 것 = 기다림(나이를 적음) · 보내기 2번 뒤에도 · 2분이 지나도 안 닿은 것 = 버림
+            var now = DateTime.UtcNow;
+            foreach (var i in left)
+            {
+                if (!_waitAge.TryGetValue(i, out var age)) { _waitAge[i] = (0, now); fresh++; _maybeWait.Add(i); continue; }
+                if (age.Sends >= WaitSends || now - age.At >= WaitFor) { _waitAge.Remove(i); expired++; continue; }
+                _maybeWait.Add(i);
+            }
+            if (_maybeWait.Count > MaxMaybeWait)
+            {
+                int over = _maybeWait.Count - MaxMaybeWait;
+                foreach (var i in _maybeWait.Take(over)) _waitAge.Remove(i);
+                _maybeWait.RemoveRange(0, over);
+                expired += over;
+            }
+            if (_waitAge.Count > 5000) _waitAge.Clear();      // 흩어진 나이(다른 길로 사라진 선) — 드묾 · 다시 기다리면 새로 셈
+        }
+        if (fresh > 0) PipeLog.Line($"[EPANET 도킹] 연동 — 관망 레이어가 아닌 새 선 {fresh}개는 끝이 관망에 안 닿아 관으로 안 받음(보내기 {WaitSends}번 · {WaitFor.TotalMinutes:0.#}분 안에 다시 봄)");
+        if (expired > 0) PipeLog.Line($"[EPANET 도킹] 연동 — 관망 레이어가 아닌 새 선 {expired}개는 보내기 {WaitSends}번 · {WaitFor.TotalMinutes:0.#}분 동안 관망에 안 닿아 더 안 봄(버림)");
+        if (take.Count > 0)
+        {
+            PipeLog.Line($"[EPANET 도킹] 연동 — 관망 레이어가 아닌 새 선 {take.Count}개의 끝이 관망에 닿음 → 관으로 받음(" + string.Join(" · ", byLayer.Select(kv => $"«{kv.Key}» {kv.Value}")) + " · 레이어는 관망 레이어로 안 올림)");
+            // 다른 레이어의 선을 처음 받을 때 — 상태 띠 · 명령 줄(레이어마다 한 번)
+            var said = byLayer.Where(kv => _touchSaid.Add(kv.Key)).ToList();
+            if (said.Count > 0)
+            {
+                LastTouchNote = string.Join(" · ", said.Select(kv => $"레이어 «{kv.Key}» 의 선 {kv.Value}개를 관망에 닿아 관으로 받음"));
+                if (!PipeLog.Headless)
+                {
+                    EpaDock.Status(LastTouchNote);
+                    try { AcadApp.DocumentManager.GetDocument(db)?.Editor.WriteMessage("\n[EPANET 연동] " + LastTouchNote + "\n"); } catch { }
+                }
+            }
+        }
+        return take.Count;
+    }
+
+    /// <summary>★[검토 1206 2차 N1] 연동한 도면의 명령이 시작할 때 — 그 명령 안의 지켜보던 선 고침 · 지움과 새 선을 모은다(되돌리기 · 우리 DH 명령은 빼고 · 투명 명령은 바깥 명령에).</summary>
+    internal static void CmdBegin(Document d, string cmd)
+    {
+        if (!Linked || !ReferenceEquals(d, Doc)) return;
+        if (_cmdDepth++ > 0) return;
+        _cmdOn = !IsUndo(cmd) && !cmd.TrimStart('_', '.', '+', '-', '\'').StartsWith("DH", StringComparison.OrdinalIgnoreCase);
+        _cmdEdited.Clear();
+        lock (_cmdNew) _cmdNew.Clear();
+    }
+
+    /// <summary>
+    /// ★[검토 1206 2차 N1] 명령이 끝날 때(마침 · 취소 · 실패) — 그 명령이 지켜보던 선을 고치거나 지웠으면 같은 레이어에 새로 생긴 선 · 폴리선을
+    /// 후보로(관망 레이어가 아닌 것 — 닿음 검사 · 받기는 TakeTouching 그대로) · 고쳐지거나 지워진 관의 넣은 값을 물려받게 적어 둠(관망 레이어의 새 선도).
+    /// </summary>
+    internal static void CmdEnd(Document d, string cmd)
+    {
+        if (!ReferenceEquals(d, Doc) || _cmdDepth == 0) return;
+        if (--_cmdDepth > 0 || !_cmdOn) return;
+        _cmdOn = false;
+        List<ObjectId> fresh;
+        lock (_cmdNew) { fresh = _cmdNew.Distinct().ToList(); _cmdNew.Clear(); }
+        var edited = new Dictionary<string, string>(_cmdEdited, StringComparer.OrdinalIgnoreCase);
+        _cmdEdited.Clear();
+        if (!Linked || edited.Count == 0 || fresh.Count == 0) return;
+        try { Heirs(d.Database, cmd, edited, fresh); }
+        catch (System.Exception ex) { PipeLog.Line($"[EPANET 도킹] 연동 — 편집 명령({cmd}) 뒤 새 선 모으기 못 함 · " + ex.Message); }
+    }
+
+    /// <summary>
+    /// 편집 명령이 만든 새 선(같은 레이어) — 물려받을 관 = 고쳐지거나 지워진 선의 관(저장된 관 자료 · 아직 안 맞춘 옛 모양) 가운데 새 선이 가장 많이 겹치는 것
+    /// (겹치는 것이 없으면 안 물려받음 · 후보는 그대로). 지운 선의 관은 다음 도면 맞추기에서 빠지므로 지금 적어 둔다.
+    /// </summary>
+    private static void Heirs(Database db, string cmd, Dictionary<string, string> edited, List<ObjectId> fresh)
+    {
+        var layers = new HashSet<string>(edited.Values, StringComparer.OrdinalIgnoreCase);
+        var msId = SymbolUtilityServices.GetBlockModelSpaceId(db);
+        var got = new List<(ObjectId Id, string Layer, List<P2> Pts)>();
+        using (var tr = db.TransactionManager.StartOpenCloseTransaction())
+            foreach (var id in fresh)
+                if (!id.IsNull && !id.IsErased && id.Database == db && tr.GetObject(id, OpenMode.ForRead) is Curve c && IsLineLike(c) && c.OwnerId == msId && layers.Contains(c.Layer))
+                {
+                    var pts = CurvePts(c);
+                    if (pts.Count >= 2) got.Add((id, c.Layer, pts));
+                }
+        if (got.Count == 0) return;
+        var p = HydroOps.Peek(db);
+        var bySrc = p.Pipes.Where(q => q.Kind.Length == 0 && q.Pts.Count >= 2).ToLookup(q => q.Source);
+        double tol = Math.Max(_netTol, 1e-6);
+        static bool OnPath(List<P2> path, P2 q, double t)
+        {
+            for (int k = 0; k + 1 < path.Count; k++) if (SegDist(path[k], path[k + 1], q) <= t) return true;
+            return false;
+        }
+        int cand = 0, heirs = 0;
+        foreach (var (id, layer, pts) in got)
+        {
+            // 새 선의 꼭짓점 · 토막 가운데가 옛 관 위에 몇 개 놓이나
+            var probe = new List<P2>(pts);
+            for (int k = 0; k + 1 < pts.Count; k++) probe.Add(new P2((pts[k].X + pts[k + 1].X) / 2, (pts[k].Y + pts[k + 1].Y) / 2));
+            RawPipe? best = null;
+            int bestN = 0;
+            foreach (var (h, ly) in edited)
+            {
+                if (!string.Equals(ly, layer, StringComparison.OrdinalIgnoreCase)) continue;
+                foreach (var q in bySrc["DWG:" + h])
+                {
+                    int n = probe.Count(v => OnPath(q.Pts, v, tol));
+                    if (n > bestN) { bestN = n; best = q; }
+                }
+            }
+            if (best != null)
+            {
+                var e = best.Uid.Length > 0 && p.Edits.Pipes.TryGetValue(p.Names.Of("P" + best.Uid), out var pe) ? pe : null;
+                lock (_heirs) { if (_heirs.Count > MaxMaybe) _heirs.Clear(); _heirs[id] = (best, e); }
+                heirs++;
+            }
+            if (!_netLayers.Contains(layer) && !OurLayer(layer))
+            {
+                lock (_maybeIds) { _maybeIds.Add(id); if (_maybeIds.Count > MaxMaybe) _maybeIds.RemoveRange(0, _maybeIds.Count - MaxMaybe); }
+                cand++;
+            }
+        }
+        PipeLog.Line($"[EPANET 도킹] 연동 — 편집 명령({cmd})이 지켜보던 선 {edited.Count}개를 고치거나 지우며 같은 레이어에 새 선 {got.Count}개"
+            + $" · 관망 레이어가 아닌 것 {cand}개는 후보로(닿음 검사) · 넣은 값을 물려받을 것 {heirs}개");
+    }
+
+    /// <summary>
+    /// 고를 선 가운데 끝(시작 · 끝)이 바탕에 오차범위 안으로 닿는 것 — 모형 공간 · 우리 레이어가 아닌 선 · 폴리선만.
+    /// 바탕 = 보낸 관망의 절점 · 관(가운데 포함) · ★[검토 1206 H2] 저장된 관 자료의 관 · 끝 · 아직 안 보낸 받은 선(_newIds · 보낸 관망에 없는 _drawn) —
+    /// 앞 선이 아직 안 보내진 사이 이어 그린 선도 받게.
+    /// 받은 선에 닿은 후보를 차례로 받는다(받은 선의 토막 · 끝 칸에 든 후보만 봄 — ★검토 1206 L4: 받을 때마다 처음부터 다시 돌지 않게).
+    /// </summary>
+    private static List<ObjectId> Touching(Transaction tr, List<ObjectId> ids)
+    {
+        var take = new List<ObjectId>();
+        var cur = Cur;
+        if (cur == null || ids.Count == 0) return take;
+        var db = tr.GetObject(ids[0], OpenMode.ForRead).Database;
+        var msId = SymbolUtilityServices.GetBlockModelSpaceId(db);
+        var left = new List<(ObjectId Id, List<P2> Pts)>();
+        foreach (var id in ids)
+            if (tr.GetObject(id, OpenMode.ForRead) is Curve c && IsLineLike(c) && !OurLayer(c.Layer) && c.OwnerId == msId)
+            {
+                var pts = CurvePts(c);
+                // ★[검토 1206 2차 a] 닫힌 선(닫힌 폴리선 · 첫 점 = 끝 점 — 건물 · 맨홀 · 표 테두리 …)은 관 후보가 아님
+                if (pts.Count >= 2 && !c.Closed && Dist(pts[0], pts[^1]) > _netTol) left.Add((id, pts));
+            }
+        if (left.Count == 0) return take;
+        var (net, sent) = NetGrid(cur);
+        var data = DataGrid(db);
+        var pend = new TouchGrid(_netTol);
+        var skip = new HashSet<ObjectId>(left.Select(l => l.Id));
+        var pendIds = new List<ObjectId>();
+        lock (_newIds) pendIds.AddRange(_newIds);
+        lock (_drawn) pendIds.AddRange(_drawn);
+        foreach (var pid in pendIds.Distinct())
+        {
+            if (pid.IsNull || pid.IsErased || pid.Database != db || skip.Contains(pid) || sent.Contains(pid.Handle.ToString())) continue;
+            if (tr.GetObject(pid, OpenMode.ForRead) is Curve pc && IsLineLike(pc)) { var pp = CurvePts(pc); if (pp.Count >= 2) pend.AddPath(pp, ends: true); }
+        }
+        bool OnBase(List<P2> pts)
+        {
+            P2 a = pts[0], b = pts[^1];
+            return net.Near(a) || net.Near(b) || data.Near(a) || data.Near(b) || pend.Near(a) || pend.Near(b) || data.EndsOn(pts) || pend.EndsOn(pts);
+        }
+        // 후보의 끝 · 토막 칸 표 — 받은 선 곁의 후보만 다시 봄
+        double tol = _netTol, cell = TouchGrid.CellOf(tol);
+        var endIdx = new Dictionary<(long, long), List<int>>();
+        var segIdx = new Dictionary<(long, long), List<int>>();
+        static void Put(Dictionary<(long, long), List<int>> d, (long, long) k, int i) { if (!d.TryGetValue(k, out var l)) d[k] = l = new(); l.Add(i); }
+        for (int i = 0; i < left.Count; i++)
+        {
+            var pts = left[i].Pts;
+            Put(endIdx, TouchGrid.KeyOf(pts[0], cell), i);
+            Put(endIdx, TouchGrid.KeyOf(pts[^1], cell), i);
+            var cs = new HashSet<(long, long)>();
+            for (int k = 0; k + 1 < pts.Count; k++) foreach (var c in TouchGrid.SegCells(pts[k], pts[k + 1], tol, cell)) cs.Add(c);
+            foreach (var c in cs) Put(segIdx, c, i);
+        }
+        static bool PathNear(List<P2> path, P2 q, double t)
+        {
+            for (int k = 0; k + 1 < path.Count; k++) if (SegDist(path[k], path[k + 1], q) <= t) return true;
+            return false;
+        }
+        var done = new bool[left.Count];
+        var queue = new Queue<int>();
+        for (int i = 0; i < left.Count; i++) if (OnBase(left[i].Pts)) { done[i] = true; queue.Enqueue(i); }
+        while (queue.Count > 0)
+        {
+            int i = queue.Dequeue();
+            var pts = left[i].Pts;
+            take.Add(left[i].Id);
+            var near = new HashSet<int>();
+            for (int k = 0; k + 1 < pts.Count; k++)
+                foreach (var c in TouchGrid.SegCells(pts[k], pts[k + 1], tol, cell))
+                    if (endIdx.TryGetValue(c, out var l)) foreach (int j in l) if (!done[j]) near.Add(j);
+            foreach (var e in new[] { pts[0], pts[^1] })
+                if (segIdx.TryGetValue(TouchGrid.KeyOf(e, cell), out var l)) foreach (int j in l) if (!done[j]) near.Add(j);
+            foreach (int j in near)
+            {
+                var q = left[j].Pts;
+                if (PathNear(pts, q[0], tol) || PathNear(pts, q[^1], tol) || PathNear(q, pts[0], tol) || PathNear(q, pts[^1], tol)) { done[j] = true; queue.Enqueue(j); }
+            }
+        }
+        return take;
+    }
+
+    /// <summary>선 · 폴리선의 꺾은선(호는 잘게) — 닿음 찾기용.</summary>
+    private static List<P2> CurvePts(Curve c)
+    {
+        var res = new List<P2>();
+        if (c is Line ln) { res.Add(new P2(ln.StartPoint.X, ln.StartPoint.Y)); res.Add(new P2(ln.EndPoint.X, ln.EndPoint.Y)); return res; }
+        if (c is Autodesk.AutoCAD.DatabaseServices.Polyline pl)
+        {
+            int n = pl.NumberOfVertices;
+            for (int k = 0; k < n; k++)
+            {
+                var q = pl.GetPoint3dAt(k);
+                res.Add(new P2(q.X, q.Y));
+                bool seg = k + 1 < n || pl.Closed;
+                if (seg && Math.Abs(pl.GetBulgeAt(k)) > 1e-9)
+                    for (int j = 1; j < 8; j++) { var w = pl.GetPointAtParameter(k + j / 8.0); res.Add(new P2(w.X, w.Y)); }
+            }
+            if (pl.Closed && res.Count > 0) res.Add(res[0]);
+            return res;
+        }
+        // 2D · 3D 폴리선 — 매개변수로 고르게
+        double p0 = c.StartParam, p1 = c.EndParam;
+        int m = Math.Clamp((int)Math.Ceiling(p1 - p0), 1, 4000) * 4;
+        for (int j = 0; j <= m; j++) { var w = c.GetPointAtParameter(p0 + (p1 - p0) * j / m); res.Add(new P2(w.X, w.Y)); }
+        return res;
+    }
+
+    private static (object? Of, TouchGrid? Grid, HashSet<string>? Sent) _netGrid;
+
+    /// <summary>보낸 관망(절점 · 관 토막)의 격자 · 보낸 선 손잡이 — 보낸 관망이 바뀔 때만 다시 만듦(큰 관망에서 새 선마다 전부 훑지 않게).</summary>
+    private static (TouchGrid Grid, HashSet<string> Sent) NetGrid(Map cur)
+    {
+        var g = _netGrid;
+        if (ReferenceEquals(g.Of, cur) && g.Grid != null && g.Sent != null) return (g.Grid, g.Sent);
+        var grid = new TouchGrid(_netTol);
+        foreach (var nd in cur.Nodes) grid.AddPath(new List<P2> { new(nd.X, nd.Y) }, ends: false);
+        foreach (var l in cur.Links) grid.AddPath(l.Pts.Select(Pt).ToList(), ends: false);
+        var sent = new HashSet<string>(cur.Links.Select(l => l.Handle).Where(h => h.Length > 0), StringComparer.OrdinalIgnoreCase);
+        _netGrid = (cur, grid, sent);
+        return (grid, sent);
+    }
+
+    /// <summary>
+    /// ★[검토 1206 H2] 저장된 관 자료(아직 안 보낸 관 포함)의 관 · 끝 격자 — 자료 글 지문이 같으면 다시 안 만듦.
+    /// 도면 다시 읽기 · 되돌리기 출발점 없이 읽는다(HydroOps.Peek).
+    /// </summary>
+    private static TouchGrid DataGrid(Database db)
+    {
+        long ver = PipeStore.TextVer;      // ★[검토 1206 2차 N2] 글 전체 지문 대신 값싼 판 번호(적을 때마다 오름)
+        var g = _dataGrid;
+        if (g.Db == db.UnmanagedObject && g.Ver == ver && g.Grid != null) return g.Grid;
+        var grid = new TouchGrid(_netTol);
+        foreach (var q in HydroOps.Peek(db).Pipes) if (q.Pts.Count >= 2) grid.AddPath(q.Pts, ends: true);
+        _dataGrid = (db.UnmanagedObject, ver, grid);
+        return grid;
+    }
+
+    /// <summary>토막 격자 — 점이 오차범위 안으로 닿는 토막이 있나 · 넣은 끝이 꺾은선에 닿나(칸 = 오차의 여러 배 · 긴 토막은 칸 크기로 나눠 넣음 · 끝도 칸에 — ★검토 1206 L4).</summary>
+    private sealed class TouchGrid
+    {
+        private readonly double _tol, _cell;
+        private readonly Dictionary<(long, long), List<(P2 A, P2 B)>> _g = new();
+        private readonly Dictionary<(long, long), List<P2>> _ends = new();
+        internal TouchGrid(double tol) { _tol = tol; _cell = CellOf(tol); }
+        internal static double CellOf(double tol) => Math.Max(tol * 8, 10.0);
+        internal static (long, long) KeyOf(P2 q, double cell) => ((long)Math.Floor(q.X / cell), (long)Math.Floor(q.Y / cell));
+
+        /// <summary>토막 a-b 에서 오차 안의 칸 모두(토막을 칸 크기로 나눠 조각마다의 둘레 칸 — 긴 대각선이 큰 네모 칸을 다 덮지 않게).</summary>
+        internal static IEnumerable<(long, long)> SegCells(P2 a, P2 b, double tol, double cell)
+        {
+            int n = Math.Max(1, (int)Math.Ceiling(Dist(a, b) / cell));
+            for (int j = 0; j < n; j++)
+            {
+                P2 u = new(a.X + (b.X - a.X) * j / n, a.Y + (b.Y - a.Y) * j / n), w = new(a.X + (b.X - a.X) * (j + 1) / n, a.Y + (b.Y - a.Y) * (j + 1) / n);
+                var (x0, y0) = KeyOf(new P2(Math.Min(u.X, w.X) - tol, Math.Min(u.Y, w.Y) - tol), cell);
+                var (x1, y1) = KeyOf(new P2(Math.Max(u.X, w.X) + tol, Math.Max(u.Y, w.Y) + tol), cell);
+                for (long x = x0; x <= x1; x++) for (long y = y0; y <= y1; y++) yield return (x, y);
+            }
+        }
+
+        internal void AddPath(List<P2> pts, bool ends)
+        {
+            if (pts.Count == 1) { AddSeg(pts[0], pts[0]); return; }
+            for (int k = 0; k + 1 < pts.Count; k++)
+            {
+                P2 a = pts[k], b = pts[k + 1];
+                int n = Math.Max(1, (int)Math.Ceiling(Dist(a, b) / _cell));
+                for (int j = 0; j < n; j++)
+                    AddSeg(new P2(a.X + (b.X - a.X) * j / n, a.Y + (b.Y - a.Y) * j / n), new P2(a.X + (b.X - a.X) * (j + 1) / n, a.Y + (b.Y - a.Y) * (j + 1) / n));
+            }
+            if (ends && pts.Count >= 2)
+                foreach (var e in new[] { pts[0], pts[^1] })
+                {
+                    var k = KeyOf(e, _cell);
+                    if (!_ends.TryGetValue(k, out var l)) _ends[k] = l = new();
+                    l.Add(e);
+                }
+        }
+
+        private void AddSeg(P2 a, P2 b)
+        {
+            var (x0, y0) = KeyOf(new P2(Math.Min(a.X, b.X) - _tol, Math.Min(a.Y, b.Y) - _tol), _cell);
+            var (x1, y1) = KeyOf(new P2(Math.Max(a.X, b.X) + _tol, Math.Max(a.Y, b.Y) + _tol), _cell);
+            for (long x = x0; x <= x1; x++)
+                for (long y = y0; y <= y1; y++)
+                {
+                    if (!_g.TryGetValue((x, y), out var l)) _g[(x, y)] = l = new();
+                    l.Add((a, b));
+                }
+        }
+
+        internal bool Near(P2 q)
+        {
+            if (!_g.TryGetValue(KeyOf(q, _cell), out var l)) return false;
+            foreach (var (a, b) in l) if (SegDist(a, b, q) <= _tol) return true;
+            return false;
+        }
+
+        /// <summary>넣은 끝(먼저 받은 선 · 관 자료의 관 끝)이 이 꺾은선(가운데 포함)에 닿나 — 그 끝을 지나게 그린 선. 꺾은선이 지나는 칸의 끝만 봄.</summary>
+        internal bool EndsOn(List<P2> pts)
+        {
+            if (_ends.Count == 0) return false;
+            for (int k = 0; k + 1 < pts.Count; k++)
+                foreach (var c in SegCells(pts[k], pts[k + 1], _tol, _cell))
+                    if (_ends.TryGetValue(c, out var l))
+                        foreach (var e in l) if (SegDist(pts[k], pts[k + 1], e) <= _tol) return true;
+            return false;
+        }
     }
 
     /// <summary>
@@ -965,6 +1494,7 @@ internal static class EpaDockLink
     /// </summary>
     internal static int TakeNewLines(Document doc)
     {
+        if (ReferenceEquals(doc, Doc)) TakeTouching(doc.Database);      // ★[JACK 1206] 관망 레이어가 아닌데 관망에 닿은 새 선도
         List<ObjectId> ids;
         lock (_newIds) { ids = _newIds.Where(i => !i.IsNull && !i.IsErased).Distinct().ToList(); _newIds.Clear(); }
         _dirty = false; _syncAsked = false;
@@ -978,7 +1508,14 @@ internal static class EpaDockLink
             lock (_drawn) again = _drawn.Where(i => !i.IsNull && !i.IsErased && i.Database == db && !fresh.Contains(i)).ToList();      // 지운 선은 쓸 때 거름(N5)
             if (again.Count > 0)
                 using (var tr = db.TransactionManager.StartOpenCloseTransaction())
-                    again = again.Where(i => tr.GetObject(i, OpenMode.ForRead) is Entity en && en.OwnerId == msId && _netLayers.Contains(en.Layer)).ToList();
+                {
+                    var ents = again.Where(i => tr.GetObject(i, OpenMode.ForRead) is Entity en && en.OwnerId == msId).ToList();
+                    var onNet = ents.Where(i => _netLayers.Contains(((Entity)tr.GetObject(i, OpenMode.ForRead)).Layer)).ToList();
+                    // ★[JACK 1206] 관망 레이어가 아닌 선 = 새 선 받기와 같은 기준(끝이 관망 · 받은 선에 닿음) · 닿아서 받은 표시도
+                    var touchAgain = Touching(tr, ents.Except(onNet).ToList());
+                    lock (_touchIds) foreach (var i in touchAgain) _touchIds.Add(i);
+                    again = onNet.Concat(touchAgain).ToList();
+                }
         }
         if (ids.Count + again.Count == 0) return 0;
         var p = HydroOps.Load(db);
@@ -989,10 +1526,57 @@ internal static class EpaDockLink
         if (take.Count == 0) return 0;
         var add = HydroOps.FromEntities(db, take, p.Defaults.PipeDia > 0 ? p.Defaults.PipeDia : 150);
         if (add.Count == 0) return 0;
+        // ★[검토 1206 H1] 관망 레이어가 아닌데 닿아서 받은 선 — 관 자료에 표시(그 레이어를 관망 레이어로 안 올림)
+        HashSet<string> touched;
+        lock (_touchIds) touched = new HashSet<string>(_touchIds.Where(i => !i.IsNull).Select(i => "DWG:" + i.Handle), StringComparer.OrdinalIgnoreCase);
+        foreach (var q in add)
+            if (touched.Contains(q.Source)) q.Props = new Dictionary<string, string>(q.Props) { [TouchKey] = "1" };
+        // ★[검토 1206 2차 N1] 편집 명령(JOIN · BREAK · EXPLODE …)이 만든 새 선 — 고쳐지거나 지워진 관의 넣은 값(관경 · 조도 · 기존/신설 · 속성 칸 ·
+        //   EPANET 에서 넣은 값)을 물려받음(분기 자리 자르기의 토막과 같은 규칙: 모양 지문 · 길이 칸 · 넣은 길이는 새 선 것)
+        Dictionary<string, (RawPipe From, HydroEdits.PipeEdit? Edit)> heirs;
+        lock (_heirs) heirs = _heirs.Where(kv => !kv.Key.IsNull).ToDictionary(kv => "DWG:" + kv.Key.Handle, kv => kv.Value);
+        var withEdit = new List<(RawPipe Q, HydroEdits.PipeEdit E)>();
+        int inherited = 0;
+        foreach (var q in add)
+        {
+            if (!heirs.TryGetValue(q.Source, out var hv)) continue;
+            var f = hv.From;
+            q.DiaMm = f.DiaMm; q.Rough = f.Rough; q.Existing = f.Existing;
+            var props = new Dictionary<string, string>(q.Props);
+            foreach (var (k, v) in f.Props)
+            {
+                if (k.StartsWith("SRC:", StringComparison.Ordinal)) continue;
+                if (k.StartsWith("DBF:", StringComparison.Ordinal) && DH.Pipe.Core.Model.PipeWords.IsLen(k[4..])) continue;
+                if (!props.TryGetValue(k, out string? cur) || string.IsNullOrWhiteSpace(cur)) props[k] = v;
+            }
+            q.Props = props;
+            if (hv.Edit != null) withEdit.Add((q, hv.Edit));
+            inherited++;
+        }
+        if (inherited > 0)
+        {
+            var used = new HashSet<string>(add.Select(q => q.Source));
+            lock (_heirs) foreach (var k in _heirs.Keys.Where(i => i.IsNull || used.Contains("DWG:" + i.Handle)).ToList()) _heirs.Remove(k);
+        }
         p.Pipes.AddRange(add);
+        if (withEdit.Count > 0)
+        {
+            p.ToRaw();      // 새 관의 고유 번호(→ EPANET 이름) — 넣은 값을 그 이름에
+            foreach (var (q, e) in withEdit)
+            {
+                string nm = p.Names.Of("P" + q.Uid);
+                if (q.Uid.Length == 0 || p.Edits.Pipes.ContainsKey(nm)) continue;
+                p.Edits.Pipes[nm] = new HydroEdits.PipeEdit
+                {
+                    DiaMm = e.DiaMm, Rough = e.Rough, Loss = e.Loss, Status = e.Status, Description = e.Description, Tag = e.Tag, Extra = new Dictionary<string, string>(e.Extra),
+                    At = HydroEdits.AtText((q.Pts[0].X, q.Pts[0].Y), (q.Pts[^1].X, q.Pts[^1].Y)), Src = q.Source,
+                };
+            }
+        }
         HydroOps.Save(db, p);
         PipeLog.Line($"[EPANET 도킹] 연동 — 새 관 {add.Count}개 넣음(관경 = 객체 속성 → 레이어 이름의 숫자 → 기본값)"
-            + (again.Count > 0 ? $" · 되돌리기로 관 자료에서 빠진 새 선 {again.Count}개 다시 넣음" : ""));
+            + (again.Count > 0 ? $" · 되돌리기로 관 자료에서 빠진 새 선 {again.Count}개 다시 넣음" : "")
+            + (inherited > 0 ? $" · 편집 명령으로 생긴 선 {inherited}개는 고친 · 지운 관의 넣은 값을 물려받음" : ""));
         return add.Count;
     }
 
@@ -1009,6 +1593,7 @@ internal static class EpaDockLink
         ClearHighlight();
         ClearMarks();
         WarnNoSource = false; WarnLoose = new(); WarnTouch = new(); WarnCut = new(); WarnVer++;
+        _blkHandles = new(StringComparer.OrdinalIgnoreCase);
     }
 
     // ───────────────────────────────────────────────────────── 연동 중 OD «EPANET»
@@ -1260,6 +1845,8 @@ internal static class EpaDockLink
     private static bool _pullAsked;
     /// <summary>분기 자리 · 관 위 넣기 · EPANET 모양 받기에서 우리가 선을 고치는 중 — 지켜보기(새 선 · 고침 · 지움)가 다시 보내기를 부르지 않게.</summary>
     private static bool _cutting;
+    /// <summary>★[JACK 1206] 펌프 · 밸브 기호 맞추기 · 지우기(PumpBlocks)도 같은 깃발 — 우리가 고친 블록 · 선이 다시 보내기를 부르지 않게.</summary>
+    internal static bool Cutting { get => _cutting; set => _cutting = value; }
     private static DateTime _pullAt;
     /// <summary>★[검토 1206 N1 · P1] 잇달아 잘린(쓰는 도중) · 못 연 EXPORT 파일을 읽은 수 — 다 읽었을 때 · 포기할 때(EPANET 꺼짐 · 연동 꺼짐)만 0.</summary>
     private static int _tornN;
@@ -2115,7 +2702,8 @@ internal static class EpaDockLink
             cNewPipe++;
         }
 
-        // ⓓ 더한 펌프 · 밸브(관 위 넣기가 아닌 절점 → 절점) — 관 자료만(캐드 객체 없음 · 관 위 넣기의 밸브 · 펌프와 같게) · 값 = EPANET 의 것
+        // ⓓ 더한 펌프 · 밸브(관 위 넣기가 아닌 절점 → 절점) — 관 자료 · 값 = EPANET 의 것
+        //   ★[JACK 1206 «캐드에도 해당 객체가 보이게 블록으로»] 기호 블록은 같은 명령의 다시 보내기(Prepare → PumpBlocks.Sync)가 그린다(고유 번호가 거기서 붙음 · U 한 번에 함께)
         foreach (string id in newLinks.Where(i => !b.Pipes.ContainsKey(i)))
         {
             if (!b.Ends.TryGetValue(id, out var en) || !b.Coords.TryGetValue(en.N1, out var a) || !b.Coords.TryGetValue(en.N2, out var c)) { fails.Add($"새 펌프 · 밸브 {id} — 절점 자리 없음(안 넣음)"); continue; }
@@ -2480,7 +3068,7 @@ internal static class EpaDockLink
     private static string NetLayer(Database db, Transaction tr, HydroProject p)
     {
         var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
-        var names = p.Pipes.Where(q => q.Kind.Length == 0 && q.Source.StartsWith("DWG:", StringComparison.Ordinal) && q.Label.Length > 0)
+        var names = p.Pipes.Where(q => q.Kind.Length == 0 && q.Source.StartsWith("DWG:", StringComparison.Ordinal) && q.Label.Length > 0 && !q.Props.ContainsKey(TouchKey))      // ★[검토 1206 H1] 닿아서 받은 관의 레이어는 빼고 셈
             .GroupBy(q => q.Label, StringComparer.OrdinalIgnoreCase).OrderByDescending(g => g.Count()).Select(g => g.Key).Concat(_netLayers);
         foreach (string name in names) if (lt.Has(name)) return name;
         return "0";
@@ -2657,7 +3245,7 @@ internal static class EpaDockLink
     /// (무작위 354/1569) → 저장 전에 지금 EPANET 이 가진 관망(_cadSent — 자리 · 양 끝)과 이름 맞추기(Reconcile): 안 바뀐 관 · 절점은 EPANET 의 이름 그대로 ·
     /// 나뉜 관의 새 토막 · 새 절점만 새 이름.
     /// </summary>
-    private static void KeepNames(Database db, HydroProject p)
+    internal static void KeepNames(Database db, HydroProject p)
     {
         var have = _cadSent ?? Sent;
         if (have == null || have.Coords.Count == 0) return;
@@ -2744,12 +3332,38 @@ internal static class EpaDockLink
         {
             // 관 자료 저장도 자르기와 같은 트랜잭션(분기 자리 자르기와 같이 — 저장이 실패하면 자른 것도 함께 버려 아무것도 안 바뀜 · 검토 1205 보통 2)
             var lenBad = new HashSet<(string H, P2 At)>();
-            try { cutN = CutLines(db, p, stored.Pipes, new() { (head.Source[4..], cut) }, notes, finish: () => { p.TakePipes(stored); KeepNames(db, p); HydroOps.Save(db, p, rethrow: true); saved = true; }, odNotes: odNotes, lenBad: lenBad).Count; }
+            //   ★[JACK 1206] 펌프 · 밸브 기호 블록도 같은 트랜잭션(U 한 번에 자르기 · 블록 · 관 자료가 함께)
+            try
+            {
+                cutN = CutLines(db, p, stored.Pipes, new() { (head.Source[4..], cut) }, notes, finish: () =>
+                {
+                    p.TakePipes(stored); KeepNames(db, p);
+                    if (mid != null) PumpBlocks.Make(db, db.TransactionManager.TopTransaction, p, mid, PumpBlocks.ScaleOf(p));
+                    HydroOps.Save(db, p, rethrow: true); saved = true;
+                }, odNotes: odNotes, lenBad: lenBad).Count;
+            }
             catch (System.Exception ex) { return Fail("캐드 선을 못 자름 — " + ex.Message); }      // 기록은 까닭만(Fail 이 남김 · 검토 1205 보통 3)
             if (lenBad.Count > 0) odNotes.Add("OD 길이 칸이 숫자가 아니라 못 나눔(두 선 모두 원래 값 — 고칠 것)");
         }
         else notes.Add("도면 선이 아닌 관이라 관망만 나눔");
-        if (!saved) { p.TakePipes(stored); KeepNames(db, p); HydroOps.Save(db, p); }
+        if (!saved)
+        {
+            p.TakePipes(stored); KeepNames(db, p);
+            if (mid == null) HydroOps.Save(db, p);
+            else
+            {
+                // ★[JACK 1206] 도면 선이 아닌 관의 펌프 · 밸브도 기호 블록(블록 · 관 자료 = 한 트랜잭션)
+                _cutting = true;
+                try
+                {
+                    using var tr = db.TransactionManager.StartTransaction();
+                    PumpBlocks.Make(db, tr, p, mid, PumpBlocks.ScaleOf(p));
+                    HydroOps.Save(db, p, rethrow: true);
+                    tr.Commit();
+                }
+                finally { _cutting = false; }
+            }
+        }
         // ★[검토 1205 F8] 관 자료의 원본 속성 길이 칸(«DBF:연장» …)을 숫자로 못 읽어 못 나눔 — 전: 그 수를 버려 말없이 두 토막 모두 원래 값이었다
         if (unsplit > 0) odNotes.Add($"관 자료의 길이 칸 {unsplit}개가 숫자가 아니라 못 나눔(두 토막 모두 원래 값 — 고칠 것)");
         ok = true;
@@ -3520,7 +4134,8 @@ internal static class EpaDockLink
             },
         };
         // ★[검토 1206 L1] 지금 캐드의 전체 칸(옵션 · 시간 · 패턴 · 제어 · 규칙)만 쓴 INP(넣기 전) — 양쪽이 고친 칸을 «EPANET 값으로 덮음»으로 알리려고
-        var now = EpaDockInp.Read(new HydroNet { Options = p.Hydro, Patterns = p.Patterns, Controls = p.Controls, Rules = p.Rules }.ToInp());
+        //   ★[검토 1206 2차 M3] 절점 · 관 없이 만든 관망 — 제어 · 규칙을 거르지 않고 관 자료 그대로(보낼 때 뺀 줄도 «캐드 값»)
+        var now = EpaDockInp.Read(new HydroNet { Options = p.Hydro, Patterns = p.Patterns, Controls = p.Controls, Rules = p.Rules }.ToInp(allControls: true));
         int extra = EpaDockInp.TakeExtras(Sent!, back, xt, now);
         xt.Overwrote.InsertRange(0, clash);
         if (extra > 0)
@@ -3632,6 +4247,14 @@ internal static class EpaDockLink
     /// 큰 관망(관 3,000 넘게)은 부적합인 것만 글을 단다(객체가 너무 많아지지 않게 — 검토 1204).
     /// </summary>
     internal static int DrawResults(Document doc, EpaDockInp.Data net, HydroResult res, List<HydroCriteria.Verdict> verdicts)
+    {
+        // ★[JACK 1206] 그리는 동안 생긴 선은 새 관으로 안 받음(관망 레이어가 아닌 새 선 받기)
+        OwnDraw = true;
+        try { return DrawResultsNow(doc, net, res, verdicts); }
+        finally { OwnDraw = false; }
+    }
+
+    private static int DrawResultsNow(Document doc, EpaDockInp.Data net, HydroResult res, List<HydroCriteria.Verdict> verdicts)
     {
         if (Cur == null) return 0;
         var db = doc.Database;
@@ -3827,6 +4450,14 @@ internal static class EpaDockLink
             d.CommandFailed += (_, e) => AfterUndo(d, e.GlobalCommandName);
         }
         catch { }
+        // ★[검토 1206 2차 N1] 편집 명령(JOIN · BREAK · EXPLODE …)이 지켜보던 선을 고치거나 지우며 만든 같은 레이어의 새 선 — 명령 끝에 후보로 · 넣은 값 물려받기
+        try
+        {
+            d.CommandWillStart += (_, e) => CmdBegin(d, e.GlobalCommandName);
+            d.CommandEnded += (_, e) => CmdEnd(d, e.GlobalCommandName); d.CommandCancelled += (_, e) => CmdEnd(d, e.GlobalCommandName);
+            d.CommandFailed += (_, e) => CmdEnd(d, e.GlobalCommandName);
+        }
+        catch { }
     }
 
     /// <summary>한가할 때: EPANET 결과 받기(명령으로) · 화면 옮기기 · 도면에서 고른 관 → EPANET 찾기.</summary>
@@ -3856,6 +4487,8 @@ internal static class EpaDockLink
                 _odCheckAll = false;
                 using (doc.LockDocument()) OdCheck(doc, hs);
             }
+            // ★[JACK 1206 «새로 그린 선»] 관망 레이어가 아닌 레이어에 그린 새 선 — 끝이 관망에 닿았으면 새 선으로(아래 저절로 보내기가 받음 · 안 닿으면 버림)
+            if (Linked && MaybePending && ReferenceEquals(doc, Doc) && TakeTouching(doc.Database) > 0) { _dirty = true; _dirtyAt = DateTime.UtcNow; }
             // ★[JACK 1205] EPANET 에서 고친 것(EXPORTED) — 먼저 받는다(받기 전에 캐드 모양을 다시 보내면 EPANET 에서 고친 것이 덮인다)
             if (_pullPath != null)
             {
@@ -3901,6 +4534,7 @@ internal static class EpaDockLink
                                     foreach (TypedValue tv in xd)
                                         if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && t.Length > 2) { hit = t[2..]; hitNode = t.StartsWith("N:", StringComparison.Ordinal); }
                             if (hit == null && _byHandle.TryGetValue(ent.Handle.ToString(), out var lids) && lids.Count > 0) hit = lids[0];
+                            if (hit == null && _blkHandles.TryGetValue(ent.Handle.ToString(), out string? bn)) hit = bn;      // ★[JACK 1206] 펌프 · 밸브 기호 블록
                             if (hit != null) break;
                         }
                     string key = (hitNode ? "N:" : "L:") + hit;

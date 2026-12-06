@@ -65,8 +65,10 @@ public sealed partial class PipeCommands
         if (PipeLog.Headless) return;
         EpaDock.Reload(path);      // ★[JACK 1205] 골격만(해석 안 함) — 해석은 EPANET 에서 Run
         // ★[JACK 1205 «연동모드면 무조건 캐드도»] 분기 자리에서 캐드 선을 자른 것도 상태 띠에(«캐드 선 n개를 분기 자리에서 자름»)
+        // ★[검토 1206 2차 M3 · e] 관망에 없는 이름이라 안 보낸 제어 · 규칙 · 기호를 지운 펌프 · 밸브의 앞뒤 관 상태가 달라 안 합침 — 이 상태 띠가 덮지 않게 함께
+        string alert = string.Join(" · ", new[] { EpaDockLink.LastSymNote.Length > 0 ? PumpBlocks.LastStatusNote : "", EpaDockLink.LastCtrlNote }.Where(t => t.Length > 0));
         EpaDock.Status($"연동 — 골격 적용{(added > 0 ? $" · 새 관 {added}개" : "")}{(EpaDockLink.LastCutNote.Length > 0 ? " · " + EpaDockLink.LastCutNote : "")} · "
-            + (EpaDockLink.LastSyncNote.Length > 0 ? "⚠ " + EpaDockLink.LastSyncNote : "해석은 EPANET 에서 Run"));
+            + (EpaDockLink.LastSyncNote.Length > 0 ? "⚠ " + EpaDockLink.LastSyncNote : "해석은 EPANET 에서 Run") + (alert.Length > 0 ? " · ⚠ " + alert : ""));
     });
 
     /// <summary>

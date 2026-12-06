@@ -37,6 +37,9 @@ public static class EpaDockPlan
         new("valve", CardEdit, "관 위에 밸브 넣기", "DHEPADOCKPUT", "valve", "도면에서 관 위를 찍으면 관을 나눠 밸브(절점 둘 사이 · 처음 값 PRV)를 넣음 — EPANET 의 ADDON 과 같은 길 · 여러 번 찍기(Enter = 끝) — 한 번 누른 넣기는 U 한 번에 함께 되돌아감", "kind=VALVE"),
         new("res", CardEdit, "절점에 배수지 놓기", "DHEPADOCKPUT", "pick", "도면에서 절점을 찍으면 그 절점을 배수지(Reservoir)로 — 수두는 EPANET 속성 창에서 · 여러 번 찍기(Enter = 끝) — 한 번 누른 넣기는 U 한 번에 함께 되돌아감", "kind=RES"),
         new("tank", CardEdit, "절점에 탱크 놓기", "DHEPADOCKPUT", "pick", "도면에서 절점을 찍으면 그 절점을 탱크(Tank)로 — 바닥 표고 = 그 절점 표고 · 여러 번 찍기(Enter = 끝) — 한 번 누른 넣기는 U 한 번에 함께 되돌아감", "kind=TANK"),
+        // ★[JACK 1206 «관위에 절점넣기가있으면 절점지우기(지워지면 앞뒤관이 연결되어야됨), 밸브, 펌프 지우기도 있어야해»]
+        new("dropj", CardEdit, "관 위 절점 지우기", "DHEPADOCKDROP", "del", "도면에서 두 관 사이의 절점을 찍으면 절점을 지우고 앞뒤 관을 하나로(그 자리 = 꺾인 점 · 수리 길이 = 합 · 설계 평면선도 하나로) — 끝 · 분기 · 배수지 · 탱크 · 펌프 · 밸브가 붙은 절점은 안 지움 · 수요가 있으면 물어봄 · 여러 번 찍기(Enter = 끝) — 한 번 누른 지우기는 U 한 번에 함께 되돌아감", "kind=JUNC"),
+        new("drops", CardEdit, "펌프 · 밸브 지우기", "DHEPADOCKDROP", "del", "도면에서 펌프 · 밸브(기호)를 찍으면 지우고 앞뒤 관을 하나로(두 절점 자리 = 꺾인 점 · 수리 길이 = 합 · 설계 평면선도 하나로) — 끝이 분기 · 배수지 · 탱크면 펌프 · 밸브만 뺌 · 기호 블록을 캐드에서 지워도 같음 · 여러 번 찍기(Enter = 끝) — 한 번 누른 지우기는 U 한 번에 함께 되돌아감", "kind=SPECIAL"),
         new("reverse", CardEdit, "관 방향 뒤집기", "DHEPADOCKREVERSE", "ipmove", "도면에서 관(설계 평면선)을 고르면 시점 · 종점을 바꿈(캐드 선의 방향도) — 유량 부호 · 꺾인 점 차례가 바뀜"),
         new("find", CardEdit, "이름으로 찾기", "DHEPADOCKFIND", "coord", "EPANET 의 이름(ID)으로 도면을 그 자리로 확대하고 EPANET 에서도 고름"),
 
@@ -45,6 +48,8 @@ public static class EpaDockPlan
         new("check", CardData, "관망 점검", "DHEPADOCKCHECK", "check", "안 이어진 곳(독립 관로 · 안 닿은 끝 · 공급 점과 안 이어진 관) · 아주 짧은 관 · 겹친 관을 찾아 목록(누르면 그 자리로)"),
         new("sat", CardData, "위성지도 켜기 · 끄기", "DHEPADOCKBACK", "sat", "관망 범위에 위성지도를 깖(부지정지의 위성지도 추가) · 깔려 있으면 지움"),
         new("inp", CardData, "INP 저장", "DHEPADOCKSAVE", "inp", "도면의 지금 관망을 EPANET 입력 파일(.inp)로 저장 — 보낸 연동은 그대로(EPANET 에 안 보냄)"),
+        // ★[JACK 1206 «도킹팝업에 inp파일부르기기능넣어줘 inp부르면 관망도로 들어오게» · 관망이 있으면 «더하기»]
+        new("load", CardData, "INP 불러오기", "DHEPADOCKLOAD", "inp", "EPANET 파일(.inp · .net)을 골라 이 도면의 관망에 더함(지금 관망은 그대로) — 관 = 파일 이름 레이어의 폴리선 · 펌프 · 밸브 = 기호 블록 · 빈 관망이면 파일의 옵션 · 이름이 겹치면 새 이름 · 같은 자리 절점은 이음 · 연동 중이면 곧바로 EPANET 에 · 아니면 보내고 EPANET 을 엶 — U 한 번에 함께 되돌아감"),
     };
 
     public static Item Get(string key) => Items.First(i => i.Key == key);
@@ -84,6 +89,7 @@ public static class EpaDockPlan
             "legend" => s.Legend ? null : Result(),
             "time" => Result() ?? (s.Periods <= 1 ? "고를 시각 없음(보고 시각 1개 — 정상 상태 · 시간 통계)" : null),
             "junc" or "pump" or "valve" or "res" or "tank" => Shape(),
+            "dropj" or "drops" => s.Other ? other : !s.Linked ? "[EPANET 연동하기]를 켠 뒤에 — 지우면 곧바로 EPANET 에 보냄(연동 중에만)" : !s.Connected ? "보낸 관망 없음 → [다시 보내기]부터" : null,
             "find" => s.Other ? other : !s.Connected ? "보낸 관망 없음 → [다시 보내기]부터" : null,
             _ => null,
         };

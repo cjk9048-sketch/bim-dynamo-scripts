@@ -214,6 +214,14 @@ internal static class HydroOps
         return fresh;
     }
 
+    /// <summary>★[검토 1206 H2] 저장된 관 자료 그대로 — 도면 다시 읽기 · 되돌리기 출발점 없음(연동의 닿음 찾기가 아직 안 보낸 관을 볼 때 · 자료를 안 고침).</summary>
+    internal static HydroProject Peek(Database db)
+    {
+        try { string json = PipeStore.GetText(db, Key); if (json.Length > 0) return JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject(); }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 저장된 자료 못 읽음(연동 닿음 찾기 — 보낸 관망만 봄) — " + ex.Message); }
+        return new HydroProject();
+    }
+
     /// <summary>유량 단위를 CMD(m³/d)로 — 도면마다 한 번(그 뒤에 사용자가 Project Defaults 에서 바꾼 것은 지킨다).</summary>
     private static HydroProject ToCmd(HydroProject p)
     {
@@ -436,7 +444,9 @@ internal static class HydroOps
     /// </summary>
     internal static int SyncFromDrawing(Database db, HydroProject p)
     {
-        var groups = p.Pipes.Where(q => q.Kind.Length == 0 && q.Source.StartsWith("DWG:", StringComparison.Ordinal)).GroupBy(q => q.Source).ToList();
+        // ★[JACK 1206 «캐드에서 객체를 다지워도 관망해석엔 펌프랑 밸브가 남아있어»] 선마다 모든 토막(관 · 밸브 · 펌프)을 묶는다 —
+        //   전: 관 토막만 묶어 선이 지워지면 관만 빠지고 그 선 위 밸브 · 펌프 토막(같은 원본)은 홀로 남았다 · 밸브 · 펌프만 남은 원본은 아예 안 봤다
+        var groups = p.Pipes.Where(q => q.Source.StartsWith("DWG:", StringComparison.Ordinal)).GroupBy(q => q.Source).ToList();
         if (groups.Count == 0) return 0;
         int changed = 0, gone = 0, resig = 0, reshaped = 0, relaid = 0;
         var moves = new List<(P2 From, P2 To)>();
@@ -444,12 +454,14 @@ internal static class HydroOps
         using var tr = db.TransactionManager.StartOpenCloseTransaction();
         foreach (var g in groups)
         {
-            var list = g.ToList();
+            var all0 = g.ToList();
+            var list = all0.Where(q => q.Kind.Length == 0).ToList();
             ObjectId id = ObjectId.Null;
             try { id = CivilUtil.FromHandle(db, g.Key[4..]); } catch { }
             Entity? ent = null;
             try { if (!id.IsNull && !id.IsErased) ent = tr.GetObject(id, OpenMode.ForRead) as Entity; } catch { }
-            if (ent == null) { foreach (var q in list) p.Pipes.Remove(q); gone++; continue; }
+            if (ent == null) { foreach (var q in all0) p.Pipes.Remove(q); gone++; continue; }
+            if (list.Count == 0) continue;      // 선은 있고 그 위엔 밸브 · 펌프 토막만 — 맞출 관 모양이 없음(그대로)
             string sig = EntitySig(tr, ent);
             string old = list[0].Props.TryGetValue(SigKey, out string? sv) ? sv : "";
             if (old == sig) continue;

@@ -134,7 +134,14 @@ internal static class PipeStore
         var d = OpenDict(db, tr, true)!;
         WriteText(tr, d, "T_" + key, value);
         tr.Commit();
+        TextVer++;
     }
+
+    /// <summary>
+    /// ★[검토 1206 2차 N2] 글 값의 판 번호 — 적을 때마다(어느 도면 · 어느 칸이든) 하나씩 오른다. 글을 다시 읽어 견주지 않고 «그 뒤 적은 것이 있나»만 볼 때
+    /// (연동의 닿음 찾기가 저장된 관 자료 격자를 다시 만들지). 되돌리기(U)로 돌아간 글은 안 올리므로 그쪽은 부르는 쪽이 따로 본다.
+    /// </summary>
+    internal static long TextVer { get; private set; }
 
     internal static void SetCurrent(Database db, string alignHandle)
     {

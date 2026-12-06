@@ -46,8 +46,8 @@ public static class HydroInpExtras
         }
     }
 
-    /// <summary>[OPTIONS] 뒤에 오는 묶음들 — [TIMES] 까지.</summary>
-    public static void Sections(StringBuilder sb, HydroNet net)
+    /// <summary>[OPTIONS] 뒤에 오는 묶음들 — [TIMES] 까지. allControls = 제어 · 규칙을 거르지 않음(HydroNet.ToInp 의 같은 이름 참고).</summary>
+    public static void Sections(StringBuilder sb, HydroNet net, bool allControls = false)
     {
         var o = net.Options;
         if (net.Patterns.Count > 0)
@@ -59,8 +59,10 @@ public static class HydroInpExtras
                 for (int i = 0; i < m.Count; i += 6) sb.AppendLine(p.Id + "\t" + string.Join("\t", m.Skip(i).Take(6).Select(F)));
             }
         }
-        if (net.Controls.Trim().Length > 0) { sb.AppendLine().AppendLine("[CONTROLS]"); sb.AppendLine(net.Controls.Trim()); }
-        if (net.Rules.Trim().Length > 0) { sb.AppendLine().AppendLine("[RULES]"); sb.AppendLine(net.Rules.Trim()); }
+        // ★[검토 1206 2차 M3] 관망에 없는 이름을 가리키는 제어 줄 · RULE 묶음은 빼고(관망 글 · 관 자료는 그대로 — HydroNet.Sendable)
+        var (ctl, rul, _, _) = allControls ? (net.Controls, net.Rules, 0, 0) : net.Sendable();
+        if (ctl.Trim().Length > 0) { sb.AppendLine().AppendLine("[CONTROLS]"); sb.AppendLine(ctl.Trim()); }
+        if (rul.Trim().Length > 0) { sb.AppendLine().AppendLine("[RULES]"); sb.AppendLine(rul.Trim()); }
 
         // 수질: 처음 농도 · 공급원
         var init = net.Nodes.Where(n => Num(P(n.Props, "InitQual"), out _)).ToList();

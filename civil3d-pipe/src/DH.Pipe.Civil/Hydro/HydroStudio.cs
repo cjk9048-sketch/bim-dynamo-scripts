@@ -927,7 +927,8 @@ internal sealed class HydroStudio : Window
         var d = new Microsoft.Win32.SaveFileDialog { Title = "EPANET 입력 파일 저장", Filter = "EPANET (*.inp)|*.inp", FileName = "관망.inp" };
         if (d.ShowDialog() != true) return;
         File.WriteAllText(d.FileName, _built.Net.ToInp(), HydroRunner.InpEncoding());      // EPANET 프로그램이 읽는 글자표로(한글 이름이 깨지거나 31바이트를 넘지 않게)
-        Say($"INP 저장 — {System.IO.Path.GetFileName(d.FileName)} (절점 {_built.Net.Nodes.Count:N0} · 관 {_built.Net.Pipes.Count:N0})");
+        string unsent = _built.Net.UnsentNote();      // ★[검토 1206 2차 M3] 관망에 없는 이름을 가리키는 제어 · 규칙은 INP 에서 뺐음
+        Say($"INP 저장 — {System.IO.Path.GetFileName(d.FileName)} (절점 {_built.Net.Nodes.Count:N0} · 관 {_built.Net.Pipes.Count:N0})" + (unsent.Length > 0 ? " · " + unsent : ""));
     }
 
     private void Run()
