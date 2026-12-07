@@ -4445,7 +4445,8 @@ internal static class EpaDockLink
     }
 
     /// <summary>EPANET 에서 고른 것(속성 창 제목 «Junction 11» · «Pipe 110» …)을 도면에서 강조 — 화면 그림만(도면의 고르기는 그대로). 화면 밖이면 그쪽으로 옮긴다(한가할 때).</summary>
-    internal static void Highlight(string kind, string id)
+    /// <param name="pan">거짓 = 화면을 옮기지 않음(캐드에서 고른 것 — 이미 보고 있는 자리).</param>
+    internal static void Highlight(string kind, string id, bool pan = true)
     {
         if (Doc == null || Cur == null || PipeLog.Headless) return;
         if (!ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, Doc)) return;      // 다른 도면을 보는 중 — 그 도면에 그리지 않음(검토 1204)
@@ -4470,7 +4471,7 @@ internal static class EpaDockLink
             }
             tm.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectTopmost, 128, new IntegerCollection());
             _hl.Add(e); _hlDoc = Doc;
-            _panTo = pts;
+            _panTo = pan ? pts : null;
             Doc.Editor.UpdateScreen();
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 강조 — " + ex.Message); }
@@ -4608,7 +4609,10 @@ internal static class EpaDockLink
                             if (hit != null) break;
                         }
                     string key = (hitNode ? "N:" : "L:") + hit;
-                    if (hit != null && key != _lastSentSel) { _lastSentSel = key; PipeLog.Line($"[EPANET 도킹] 도면에서 고름 → EPANET 찾기 {(hitNode ? "Node" : "Link")} {hit}"); EpaDock.Find(hitNode, hit); }
+                    if (hit != null && key != _lastSentSel) { _lastSentSel = key; PipeLog.Line($"[EPANET 도킹] 도면에서 고름 → EPANET 찾기 {(hitNode ? "Node" : "Link")} {hit}"); EpaDock.Find(hitNode, hit);
+                        // ★[JACK 1207 «EPANET으로 선택하든 캐드로 선택하든 해당 관로가 주황색 되어야»] 캐드에서 고른 것도 주황 강조를 그리로 옮김 —
+                        //   EPANET 은 캐드가 시킨 선택(SELECT)을 되돌려 알리지 않아(주고받기 되풀이 막기) 전에는 앞서 EPANET 에서 고른 관에 주황이 남았다. 고르기를 풀어도(Esc) EPANET 의 선택이 남으므로 주황도 남김
+                        Highlight(hitNode ? "Junction" : "Pipe", hit, pan: false); }
                     else if (hit == null && _lastSentSel != "-") { _lastSentSel = "-"; PipeLog.Line($"[EPANET 도킹] 도면에서 고른 것 {r.Value.Count}개가 보낸 관망에 없음(설계 평면선 · 결과 그림이 아님)"); }
                 }
                 else _lastSentSel = "";
