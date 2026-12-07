@@ -472,8 +472,11 @@ def export_n1(app, main_hwnd, recv, out, inp, link_id):
     # 0.71b 3차 G1: 바꿔 넣기를 기다리는 동안 File › New · Open 은 막힘(상태 표시줄 알림 · 창 안 뜸) —
     # 전: New 가 망을 비운 뒤 기다리던 같은 EXPORT(캐드의 다시 부탁)가 빈 망을 캐드로 보냄(검토 exp14).
     # 고친 것 없이 다시 쓰게 하려고 파일을 밖에서 바꿔 둠. (최근 파일 · 불러오기 셋도 같은 막음)
-    for item in ('New', 'Open...'):
-        fx = os.path.join(out, 'g1_%s.inp' % item.strip('.').lower())
+    # 0.71.2 I2: 불러오기 셋(File › Import › Map · Scenario · Network)도 같은 막음인지 잼(최근 파일은
+    # 시험 칸의 설정이 비어 있어 줄이 없음 — 같은 DhHoldBlocked 를 거침)
+    for mpath in (('New',), ('Open...',), ('Import', 'Map...'), ('Import', 'Scenario...'), ('Import', 'Network...')):
+        item = ' › '.join(mpath)
+        fx = os.path.join(out, 'g1_%s.inp' % mpath[-1].strip('.').lower())
         t = time.time()
         send(main_hwnd, recv, 'EXPORT ' + fx)
         wait_for(lambda s: s == 'EXPORTED ' + fx, 5, t)
@@ -484,7 +487,7 @@ def export_n1(app, main_hwnd, recv, out, inp, link_id):
         t0 = time.time()
         send(main_hwnd, recv, 'EXPORT ' + fx)
         pump(0.5)
-        win32gui.PostMessage(main_hwnd, win32con.WM_COMMAND, app.menu_id('File', item), 0)
+        win32gui.PostMessage(main_hwnd, win32con.WM_COMMAND, app.menu_id('File', *mpath), 0)
         pump(1.0)
         new = [(win32gui.GetWindowText(h), win32gui.GetClassName(h)) for h in app.windows() if h not in before]
         note = [win32gui.GetWindowText(c) for c in app.children(main_hwnd)
@@ -509,7 +512,7 @@ def export_n1(app, main_hwnd, recv, out, inp, link_id):
                     sec = t_.upper()
                 elif t_ and sec == '[PIPES]':
                     pipes += 1
-        st = net_state(main_hwnd, recv, out, 'g1_' + item.strip('.').lower())
+        st = net_state(main_hwnd, recv, out, 'g1_' + mpath[-1].strip('.').lower())
         alive = app.proc.poll() is None
         check(not new and bool(note) and not during and ans == ['EXPORTED ' + fx] * 2 and pipes > 0
               and any(x.split()[0] == link_id for x in st.get('[PIPES]', [])) and alive,
@@ -2841,6 +2844,10 @@ def main():
                   and len(row) > 4 and float(row[4]) == 55,
                   '속성 창 글 칸에 55 를 치던 중(Enter 전) RELOAD → 먼저 확정 → RELOADNO + CHANGED · '
                   '다시 읽지 않음(관경 %s) · 창 없음 %s: %s' % (row[4:5], new, got))
+            # 0.71.2 I1 뒤: 틀린 값 + «캐드로 안 간 고침»이 함께 있을 때만 RELOADNO(고침이 없으면 미룸 — 아래 I1 시험).
+            # 바로 위 net_state 가 EXPORT 로 55 를 받아 갔으므로 여기서 한 번 더 고쳐(56 · EXPORT 안 함) 고침을 남김
+            edit_prop(app, main_hwnd, recv, 'LINK', link_id, 6, '56')
+            pump(0.5)
             opened = open_row(6)
             fedit = opened[1] if opened else fedit
             win32gui.SendMessage(fedit, win32con.WM_SETTEXT, 0, 'abc')
@@ -2866,9 +2873,43 @@ def main():
             pump(0.5)
             row = pipe_row(net_state(main_hwnd, recv, out, 'typed_bad'))
             check(no == 'RELOADNO' and when < 1.0 and not dlg and bool(note) and kept
-                  and len(row) > 4 and float(row[4]) == 55,
-                  '잘못된 값(abc)을 치던 중 RELOAD → 오류 창 없음 %s · 상태 표시줄 %r · RELOADNO(%.2f초) · 치던 값 '
+                  and len(row) > 4 and float(row[4]) == 56,
+                  '고친 것(56)이 있고 잘못된 값(abc)을 치던 중 RELOAD → 오류 창 없음 %s · 상태 표시줄 %r · RELOADNO(%.2f초) · 치던 값 '
                   '편집 칸에 그대로 %s · 다시 읽지 않음(관경 %s): %s' % (dlg, note[:1], when, kept, row[4:5], got))
+            # 0.71.2 I1: 틀린 값만 있고 캐드로 안 간 고침은 없음(바로 위 net_state 가 EXPORT 로 받아 감) →
+            # RELOADNO 를 보내지 않고 미룸(전: RELOADNO → 캐드 EXPORT · 다시 보냄 → 또 RELOADNO … 값을 고칠
+            # 때까지 되풀이) · 치던 값 그대로 · PING 은 곧 답 · 편집을 취소하면 미룬 RELOAD 가 다시 읽음
+            opened = open_row(6)
+            if not opened or not opened[2]:
+                check(False, 'I1 속성 창 관 %s 관경 줄 편집 칸 열기: %s' % (link_id, opened[3] if opened else '속성 창 못 찾음'))
+            else:
+                pe, fedit = opened[:2]
+                win32gui.SendMessage(fedit, win32con.WM_SETTEXT, 0, 'abc')
+                before = set(app.windows())
+                t0 = time.time()
+                send(main_hwnd, recv, 'RELOAD ' + inp)
+                pump(4)
+                got = [s for t, s in GOT if t >= t0]
+                dlg = [h for h in app.windows() if h not in before and win32gui.GetClassName(h) == '#32770']
+                note = [win32gui.GetWindowText(c) for c in app.children(main_hwnd)
+                        if '창을 닫으면 캐드 관망을 읽음' in win32gui.GetWindowText(c)]
+                buf = ctypes.create_unicode_buffer(64)
+                user32.SendMessageW(fedit, win32con.WM_GETTEXT, 64, buf)
+                kept = win32gui.IsWindow(fedit) and win32gui.IsWindowVisible(fedit) and buf.value == 'abc'
+                t_p = time.time()
+                send(main_hwnd, recv, 'PING')
+                pong = wait_for(lambda s: s == 'PONG', 2, t_p)
+                check('RELOADNO' not in got and 'CHANGED' not in got and not dlg and bool(note) and kept
+                      and pong is not None,
+                      'I1 고친 것 없이 틀린 값(abc)만 남은 채 RELOAD → RELOADNO 없이 미룸(받은 것 %s) · 오류 창 없음 %s · '
+                      '상태 표시줄 %r · 치던 값 그대로 %s · PING 답 %s' % (got, len(dlg), note[:1], kept, pong))
+                win32gui.PostMessage(fedit, win32con.WM_CHAR, 27, 0x00010001)     # 편집 취소(원본 Esc)
+                pump(3)
+                st = net_state(main_hwnd, recv, out, 'defer_done')
+                got = [s for t, s in GOT if t >= t0]
+                check('RELOADNO' not in got and st == base,
+                      'I1 편집을 취소하면 미룬 RELOAD 가 다시 읽음(RELOADNO 없음 · 관 %s 관경 처음 값 %s)'
+                      % (link_id, pipe_row(st)[4:5]))
             win32gui.PostMessage(pe, win32con.WM_CLOSE, 0, 0)
             pump(0.5)
         cad_reload(main_hwnd, recv, out, inp)

@@ -7,7 +7,7 @@ namespace DH.Pipe.Core.Hydro;
 /// </summary>
 public static class EpaDockPlan
 {
-    public const string CardLink = "연동 · 창", CardResult = "해석 · 결과", CardEdit = "캐드에서 관망 고치기", CardData = "자료 · 점검";
+    public const string CardLink = "연동 · 창", CardDemand = "수요 · 누수 · 패턴", CardResult = "해석 · 결과", CardEdit = "캐드에서 관망 고치기", CardData = "자료 · 점검";
 
     /// <summary>
     /// 단추 하나 — Command 가 비어 있으면 칸에서 바로 하는 일(EPANET 창 다루기 · 연동 켜고 끄기). Args = 명령에 넘길 값(«키=값», 여럿이면 «;»).
@@ -22,6 +22,12 @@ public static class EpaDockPlan
         new("front", CardLink, "EPANET 앞으로", "", "toplan", "따로 떠 있는 EPANET 을 앞으로(최소화돼 있으면 되살려서 · 화면 밖이면 끌어와서)"),
         new("dock", CardLink, "창 분리", "", "panel", "창 분리 = EPANET 을 캐드와 따로인 보통 창으로(옮기기 · 크기 · 다른 모니터 자유) · 여기에 붙이기 = 이 칸에 겹쳐 따라감 · 연동은 어느 쪽이든 그대로"),
         new("close", CardLink, "EPANET 닫기", "", "off", "EPANET 을 닫음(저장 물음은 EPANET 이 물음 · 닫는 중에 한 번 더 누르면 강제로) · 명령 줄에서는 DHEPADOCKOFF"),
+
+        // ★[0.72 · JACK 1206 «INP 작성기 자체를 없애고 도킹 팝업창에서 … 수요량 배분 · 누수량 검토 · 패턴 만들기»] 수요 · 누수 · 패턴 카드 — 창에서 값을 정하고 [넣기]
+        new("prep", CardDemand, "수요 넣기(계량기 · 수요점)", "DHEPADOCKPREP", "station", "관망해석 작성기의 «사용량 설정»(수요점 · 계량기)을 엶 — 닫으면 연동 중일 때 바로 다시 보냄"),
+        new("demand", CardDemand, "수요 배분", "DHEPADOCKDEMAND", "station", "총 수요를 접합점에 나눠 넣음 — 관 길이 비례(총 수요 L/s) · 계획 급수량 × 비율(일최대급수량 ㎥/일 × 몫 × 시간계수) · 관경 범위로 받을 관을 고름 · 바꾸기 / 더하기 · 창에서 [넣기] — U 한 번에 되돌아감"),
+        new("leak", CardDemand, "누수 배분", "DHEPADOCKLEAK", "crit", "누수량을 절점 emitter 로 넣음(사용량 패턴과 따로 수압에 따라 움직임) — 일괄(총누수 ㎥/일 ÷ 접합점 수) · 배경누수(BABE: 관 길이 · 급수전 · 옥내관 × ICF) · 지수 N1 · 기준 수압 = 받은 해석 결과(없으면 평균 수압) · 다시 넣으면 앞 누수를 갈음 — U 한 번에 되돌아감"),
+        new("pattern", CardDemand, "패턴 만들기", "DHEPADOCKPATTERN", "info", "유량계 기록(CSV: 시각, 유량)으로 공급 · 사용 · 누수 패턴(24시간 곱수)을 만들어 이 도면의 패턴에 더함 — 야간최소유량(MNF) − 야간사용량 = 야간누수 · 평일 / 주말 · EPANET 의 Patterns 에서 고름"),
 
         new("run", CardResult, "해석 돌리기", "DHEPADOCKRUN", "check", "캐드에서 EPANET 해석(Run)을 돌려 결과를 받아 도면에 색 · 글 — EPANET 이 꺼져 있으면 열어서 · EPANET 이 없으면 같은 엔진(EPANET 2.2 툴킷)으로 바로", Quick: true, Primary: true),
         new("draw", CardResult, "결과 색 · 글 그리기", "DHEPADOCKDRAW", "info", "받은 결과를 도면에 다시 그림(판정 색 + 관경 · 유량 · 유속 · 수압 글) — 시간을 고르면 그 시각으로"),
@@ -44,7 +50,6 @@ public static class EpaDockPlan
         new("find", CardEdit, "이름으로 찾기", "DHEPADOCKFIND", "coord", "EPANET 의 이름(ID)으로 도면을 그 자리로 확대하고 EPANET 에서도 고름"),
 
         new("gl", CardData, "절점 표고 다시 읽기", "DHEPADOCKGL", "ground", "절점 표고를 지표면(원지반 · 없으면 서버 등고선)에서 다시 읽어 보냄 — EPANET 에서 넣은 표고는 버림"),
-        new("prep", CardData, "수요 넣기", "DHEPADOCKPREP", "station", "관망해석 작성기의 «사용량 설정»(수요점 · 계량기)을 엶 — 닫으면 연동 중일 때 바로 다시 보냄"),
         new("check", CardData, "관망 점검", "DHEPADOCKCHECK", "check", "안 이어진 곳(독립 관로 · 안 닿은 끝 · 공급 점과 안 이어진 관) · 아주 짧은 관 · 겹친 관을 찾아 목록(누르면 그 자리로)"),
         new("sat", CardData, "위성지도 켜기 · 끄기", "DHEPADOCKBACK", "sat", "관망 범위에 위성지도를 깖(부지정지의 위성지도 추가) · 깔려 있으면 지움"),
         new("inp", CardData, "INP 저장", "DHEPADOCKSAVE", "inp", "도면의 지금 관망을 EPANET 입력 파일(.inp)로 저장 — 보낸 연동은 그대로(EPANET 에 안 보냄)"),

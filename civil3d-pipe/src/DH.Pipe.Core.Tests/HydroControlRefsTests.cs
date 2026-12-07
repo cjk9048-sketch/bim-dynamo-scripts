@@ -104,6 +104,48 @@ public class HydroControlRefsTests
     }
 
     [Fact]
+    public void 첫_RULE_머리_앞_줄이_없는_이름을_가리키면_그_앞_묶음을_빼고_센다()
+    {
+        // ★[1207 P5] 전: 머리 앞 줄은 걸려도 그대로 보내고 알림도 없었음
+        string rules = "IF NODE J9 PRESSURE BELOW 10\n" + Rules;
+        var (_, r, _, nr) = HydroControlRefs.KeepKnown("", rules, new HashSet<string> { "T1" }, new HashSet<string> { "PU1", "P7" });
+        Assert.Equal(1, nr);
+        Assert.DoesNotContain("J9", r);
+        Assert.Contains("RULE 1", r);
+        Assert.Contains("RULE 2", r);
+    }
+
+    [Fact]
+    public void 받은_글에_보낼_때_뺀_줄을_다시_붙인다()
+    {
+        // ★[1207 P1] 보낼 때 뺀 줄(관망에 없는 PU1) — EPANET 이 제어 · 규칙을 고쳐 받은 글 뒤에 다시 붙여 관 자료에 남김
+        var nodes = new HashSet<string> { "T1" };
+        var links = new HashSet<string> { "P7", "V2" };
+        var (sentC, sentR, _, _) = HydroControlRefs.KeepKnown(Controls, Rules, nodes, links);
+        var (heldC, heldR) = HydroControlRefs.Unknown(Controls, Rules, nodes, links);
+        Assert.Equal("LINK PU1 OPEN IF NODE T1 BELOW 2\nLINK PU1 CLOSED IF NODE T1 ABOVE 5", heldC);
+        Assert.StartsWith("RULE 1", heldR);
+        Assert.DoesNotContain("RULE 2", heldR);
+        // EPANET 에서 제어 한 줄을 고치고 규칙 하나를 더함
+        string backC = sentC.Replace("AT TIME 3", "AT TIME 4");
+        string backR = sentR + "\nRULE 3\nIF SYSTEM TIME > 5\nTHEN PIPE P7 STATUS IS OPEN";
+        string c = HydroControlRefs.Rejoin(backC, heldC, rules: false);
+        string r = HydroControlRefs.Rejoin(backR, heldR, rules: true);
+        Assert.Contains("AT TIME 4", c);
+        Assert.EndsWith("LINK PU1 OPEN IF NODE T1 BELOW 2\nLINK PU1 CLOSED IF NODE T1 ABOVE 5", c);
+        Assert.Contains("RULE 3", r);
+        Assert.Contains("THEN PUMP PU1 STATUS IS OPEN", r);
+        // 다시 보낼 글 = 받은 글 그대로(뺀 줄은 또 빠짐) · 두 번 붙여도 안 늘어남
+        var (againC, againR, _, _) = HydroControlRefs.KeepKnown(c, r, nodes, links);
+        Assert.Equal(backC.Trim(), againC.Trim());
+        Assert.DoesNotContain("PU1", againR);
+        Assert.Equal(c, HydroControlRefs.Rejoin(c, heldC, rules: false));
+        Assert.Equal(r, HydroControlRefs.Rejoin(r, heldR, rules: true));
+        // 뺀 것이 없으면 글 그대로
+        Assert.Equal(backC, HydroControlRefs.Rejoin(backC, "", rules: false));
+    }
+
+    [Fact]
     public void 합쳐_없어진_관_이름은_남는_관_이름으로_바뀐다()
     {
         var map = new Dictionary<string, string>(StringComparer.Ordinal) { ["P7"] = "P1" };

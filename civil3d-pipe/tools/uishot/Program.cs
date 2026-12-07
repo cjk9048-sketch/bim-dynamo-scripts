@@ -27,6 +27,7 @@ internal static class Program
         _ = new Application();                       // pack:// 주소 · 기본 꾸밈을 쓸 수 있게
         if (args.Length > 1 && args[1] == "epa") { EpaWindows(outDir); return 0; }      // EPANET 모드의 창(패턴 · 곡선)만
         if (args.Length > 1 && args[1] == "dock") { DockWindows(outDir); return 0; }    // 도킹 EPANET 연동 표시 · 설명 창(JACK 1205)
+        if (args.Length > 1 && args[1] == "demand") { DemandWindows(outDir); return 0; }    // 도킹 칸 카드 · 수요 · 누수 · 패턴 창(0.72)
         if (args.Length > 1 && args[1] == "icons") { Icons(Path.Combine(outDir, "icons.png")); return 0; }      // 리본 그림만 빨리
 
         // ---------------------------------------------------------------- 시범 자료(엔진 미리보기와 같은 것)
@@ -391,6 +392,90 @@ internal static class Program
             Save(dv, cw, ch, 1.5, Path.Combine(outDir, name));
             w.Hide();
         }
+    }
+
+    /// <summary>
+    /// ★[0.72] 도킹 칸의 카드 화면(EpaDockCards) · 수요 배분 · 누수 배분 · 패턴 만들기 창(EpaFormWindow)을 화면에 띄우지 않고 그림으로.
+    /// 창의 미리 계산은 진짜 셈(EpaDemandOps)을 작은 관망(배수지 1 · 접합점 3 · 관 3)으로 돌린다.
+    /// </summary>
+    private static void DemandWindows(string outDir)
+    {
+        var asm = typeof(PipeIcons).Assembly;
+        Application.Current.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;
+        void Shot(Window w, string name)
+        {
+            w.ShowActivated = false; w.Left = -6000; w.Top = -6000; w.WindowStartupLocation = WindowStartupLocation.Manual;
+            w.Show();
+            w.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var root = (FrameworkElement)w.Content;
+            double cw = w.ActualWidth, ch = w.ActualHeight;
+            var dv = new DrawingVisual();
+            using (var dc = dv.RenderOpen()) { dc.DrawRectangle(w.Background, null, new Rect(0, 0, cw, ch)); dc.DrawRectangle(new VisualBrush(root) { Stretch = Stretch.None, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Top }, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight)); }
+            Save(dv, cw, ch, 1.5, Path.Combine(outDir, name));
+            w.Close();
+        }
+        IEnumerable<T> Find<T>(DependencyObject o) where T : DependencyObject
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++)
+            {
+                var c = VisualTreeHelper.GetChild(o, i);
+                if (c is T t) yield return t;
+                foreach (var x in Find<T>(c)) yield return x;
+            }
+        }
+
+        // 작은 관망
+        var net = new DH.Pipe.Core.Hydro.HydroNet();
+        net.Nodes.Add(new DH.Pipe.Core.Hydro.HydroNode { Id = "R1", Kind = DH.Pipe.Core.Hydro.HydroNodeKind.Reservoir, Head = 80 });
+        for (int i = 1; i <= 3; i++) net.Nodes.Add(new DH.Pipe.Core.Hydro.HydroNode { Id = "J" + i, X = i * 300, Elev = 40, Demand = i == 1 ? 1.5 : 0 });
+        net.Pipes.Add(new DH.Pipe.Core.Hydro.HydroPipe { Id = "P1", From = "R1", To = "J1", Length = 300, DiaMm = 300 });
+        net.Pipes.Add(new DH.Pipe.Core.Hydro.HydroPipe { Id = "P2", From = "J1", To = "J2", Length = 450, DiaMm = 200 });
+        net.Pipes.Add(new DH.Pipe.Core.Hydro.HydroPipe { Id = "P3", From = "J2", To = "J3", Length = 250, DiaMm = 150 });
+        object proj = Activator.CreateInstance(asm.GetType("DH.Pipe.Civil.HydroProject")!, true)!;
+        var ops = asm.GetType("DH.Pipe.Civil.EpaDemandOps")!;
+        var formT = asm.GetType("DH.Pipe.Civil.EpaFormWindow")!;
+        var press = new Dictionary<string, double> { ["J1"] = 38, ["J2"] = 35, ["J3"] = 31 };
+        string csv = Path.Combine(outDir, "유량기록_시범.csv");
+        var sb = new System.Text.StringBuilder("시각,유량(㎥/hr)\n");
+        for (int d = 3; d <= 4; d++) for (int h = 0; h < 24; h++) sb.Append($"2026-11-{d:00} {h:00}:00,{(45 + 20 * Math.Sin((h - 7) / 24.0 * 2 * Math.PI) + (h is >= 1 and <= 4 ? -5 : 0)).ToString("0.0", CultureInfo.InvariantCulture)}\n");
+        File.WriteAllText(csv, sb.ToString(), new System.Text.UTF8Encoding(true));
+
+        (string, IReadOnlyList<string>, bool) Calc(string method, IReadOnlyDictionary<string, string> v)
+        {
+            object?[] a = method == "Leak" ? new object?[] { net, proj, v, press } : new object?[] { net, proj, v };
+            object plan = ops.GetMethod(method, flags)!.Invoke(null, a)!;
+            var pt = plan.GetType();
+            return ((string)pt.GetProperty("Text")!.GetValue(plan)!, (List<string>)pt.GetProperty("Notes")!.GetValue(plan)!, (bool)pt.GetProperty("Ok")!.GetValue(plan)!);
+        }
+        foreach (var (method, fieldsOf, fargs, title, sub, fill, name) in new (string, string, object?[]?, string, string, string[], string)[]
+        {
+            ("Demand", "DemandFields", null, "수요 배분", "총 수요를 접합점에 나눠 넣음", new[] { "25" }, "form_demand.png"),
+            ("Leak", "LeakFields", new object?[] { true }, "누수 배분", "절점 emitter 로 넣음", new[] { "120" }, "form_leak.png"),
+            ("Pattern", "PatternFields", null, "패턴 만들기", "유량계 기록 → 24시간 패턴", new[] { csv, "6" }, "form_pattern.png"),
+        })
+        {
+            object fields = ops.GetMethod(fieldsOf, flags)!.Invoke(null, fargs)!;
+            string m = method;
+            Func<IReadOnlyDictionary<string, string>, (string, IReadOnlyList<string>, bool)> calc = v => Calc(m, v);
+            var w = (Window)formT.GetConstructors(flags)[0].Invoke(new object?[] { title, sub, fields, calc, "넣기" });
+            w.ShowActivated = false; w.Left = -6000; w.Top = -6000; w.WindowStartupLocation = WindowStartupLocation.Manual;
+            w.Show();
+            w.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var boxes = Find<System.Windows.Controls.TextBox>(w).Where(b => b.IsVisible).ToList();
+            for (int i = 0; i < fill.Length && i < boxes.Count; i++) boxes[i].Text = fill[i];
+            w.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Shot(w, name);
+        }
+
+        // 카드 화면(상태 = 연동 중 · 결과 없음)
+        try
+        {
+            var cardsT = asm.GetType("DH.Pipe.Civil.EpaDockCards")!;
+            var cards = (FrameworkElement)cardsT.GetConstructors(flags)[0].Invoke(new object?[] { new Action<string>(_ => { }) });
+            Shot(new Window { Width = 380, Height = 1500, Content = cards, WindowStyle = WindowStyle.None }, "dock_cards.png");
+        }
+        catch (Exception ex) { Console.WriteLine("카드 화면 못 뽑음 — " + (ex.InnerException ?? ex).Message); }
     }
 
     /// <summary>리본 그림 전부: 큰 것(32) · 작은 것(16)과 이름.</summary>

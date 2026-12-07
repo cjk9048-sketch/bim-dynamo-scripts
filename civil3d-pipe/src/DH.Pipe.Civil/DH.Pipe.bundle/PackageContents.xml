@@ -1,7 +1,7 @@
 ﻿<?xml version="1.0" encoding="utf-8"?>
 <!-- Civil 3D 자동 로드 매니페스트 — tools/setup/pkg.py 가 다시 쓴다(손으로 고치지 말 것).
      이 .bundle 폴더를 %APPDATA%\Autodesk\ApplicationPlugins\DH.Pipe.bundle 에 두면 Civil 3D 시작 때 올라온다. -->
-<ApplicationPackage SchemaVersion="1.0" AppVersion="0.71.1" ProductType="Application" Name="DH 관로"
+<ApplicationPackage SchemaVersion="1.0" AppVersion="0.72.0" ProductType="Application" Name="DH 관로"
                     Description="상수 관로 — 노선 · 종단 · 구간 공법 · 횡단 · 토적표 · 3D">
   <CompanyDetails Name="도화엔지니어링 상하수도부" />
   <Components Description="DH Pipe">
@@ -21,14 +21,17 @@
         <Command Global="DHEPADOCKCHECK" Local="DHEPADOCKCHECK" />
         <Command Global="DHEPADOCKCLEAR" Local="DHEPADOCKCLEAR" />
         <Command Global="DHEPADOCKCRIT" Local="DHEPADOCKCRIT" />
+        <Command Global="DHEPADOCKDEMAND" Local="DHEPADOCKDEMAND" />
         <Command Global="DHEPADOCKDRAW" Local="DHEPADOCKDRAW" />
         <Command Global="DHEPADOCKDROP" Local="DHEPADOCKDROP" />
         <Command Global="DHEPADOCKFIND" Local="DHEPADOCKFIND" />
         <Command Global="DHEPADOCKGL" Local="DHEPADOCKGL" />
         <Command Global="DHEPADOCKJOIN" Local="DHEPADOCKJOIN" />
+        <Command Global="DHEPADOCKLEAK" Local="DHEPADOCKLEAK" />
         <Command Global="DHEPADOCKLEGEND" Local="DHEPADOCKLEGEND" />
         <Command Global="DHEPADOCKLOAD" Local="DHEPADOCKLOAD" />
         <Command Global="DHEPADOCKOFF" Local="DHEPADOCKOFF" />
+        <Command Global="DHEPADOCKPATTERN" Local="DHEPADOCKPATTERN" />
         <Command Global="DHEPADOCKPREP" Local="DHEPADOCKPREP" />
         <Command Global="DHEPADOCKPULL" Local="DHEPADOCKPULL" />
         <Command Global="DHEPADOCKPUT" Local="DHEPADOCKPUT" />
@@ -133,14 +136,17 @@
         <Command Global="DHEPADOCKCHECK" Local="DHEPADOCKCHECK" />
         <Command Global="DHEPADOCKCLEAR" Local="DHEPADOCKCLEAR" />
         <Command Global="DHEPADOCKCRIT" Local="DHEPADOCKCRIT" />
+        <Command Global="DHEPADOCKDEMAND" Local="DHEPADOCKDEMAND" />
         <Command Global="DHEPADOCKDRAW" Local="DHEPADOCKDRAW" />
         <Command Global="DHEPADOCKDROP" Local="DHEPADOCKDROP" />
         <Command Global="DHEPADOCKFIND" Local="DHEPADOCKFIND" />
         <Command Global="DHEPADOCKGL" Local="DHEPADOCKGL" />
         <Command Global="DHEPADOCKJOIN" Local="DHEPADOCKJOIN" />
+        <Command Global="DHEPADOCKLEAK" Local="DHEPADOCKLEAK" />
         <Command Global="DHEPADOCKLEGEND" Local="DHEPADOCKLEGEND" />
         <Command Global="DHEPADOCKLOAD" Local="DHEPADOCKLOAD" />
         <Command Global="DHEPADOCKOFF" Local="DHEPADOCKOFF" />
+        <Command Global="DHEPADOCKPATTERN" Local="DHEPADOCKPATTERN" />
         <Command Global="DHEPADOCKPREP" Local="DHEPADOCKPREP" />
         <Command Global="DHEPADOCKPULL" Local="DHEPADOCKPULL" />
         <Command Global="DHEPADOCKPUT" Local="DHEPADOCKPUT" />

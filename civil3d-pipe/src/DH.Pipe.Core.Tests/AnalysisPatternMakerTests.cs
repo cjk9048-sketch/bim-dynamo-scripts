@@ -243,4 +243,24 @@ public class AnalysisPatternMakerTests
         }
         finally { Directory.Delete(dir, true); }
     }
+
+    [Fact]
+    public void 유량계_기록_글을_시계열로_읽는다()
+    {
+        // ★[0.72 도킹 칸 «패턴 만들기»] 머리 줄 · 여러 날짜 꼴 · 날짜와 시각이 두 칸 · 탭 · 못 읽는 줄
+        string text = "\uFEFF시각,유량(㎥/hr)\n2026-11-03 01:15,12.5\n2026/11/03 2:00:00,10\n2026.11.03 03:30\t8.25\n2026-11-03,04:00,7\n\n엉뚱한 줄\n2026-11-03 05:00,abc\n";
+        var warn = new List<string>();
+        var s = PatternMaker.ReadSeries(text, warn);
+        Assert.Equal(new[] { 12.5, 10, 8.25, 7 }, s.Select(x => x.Value).ToArray());
+        Assert.Equal(new DateTime(2026, 11, 3, 1, 15, 0), s[0].Time);
+        Assert.Equal(new DateTime(2026, 11, 3, 4, 0, 0), s[3].Time);
+        Assert.Contains(warn, w => w.StartsWith("못 읽은 줄 2개"));      // 머리 줄은 안 셈
+        // 읽은 기록으로 바로 패턴(1시간 평균 → MNF)
+        var r = PatternMaker.Make(s, null, nightUse: 2, nightFrom: 0, nightTo: 5);
+        Assert.Equal(7, r.Mnf, 9);
+        Assert.Equal(4, r.MnfHour);
+        var none = new List<string>();
+        Assert.Empty(PatternMaker.ReadSeries("", none));
+        Assert.Contains("빈 파일", none);
+    }
 }

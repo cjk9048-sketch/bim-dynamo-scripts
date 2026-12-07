@@ -823,6 +823,23 @@ public sealed partial class SelfTest
                     joinOk && breakOk,
                     $"받음 {kIn} · JOIN: 관 {nJ} → {pJ} · 편집 레이어 관 {eJ} → {afterJ.Count}(관경 {string.Join("/", afterJ.Select(q => q.DiaMm))}) · 새 선 {InData(jId)} · 부손실 {lossJ} · 넣은 값 {editJ} · "
                     + $"BREAK: 관 {pJ} → {Pipes()} · 토막 {k3p.Count}(관경 {string.Join("/", k3p.Select(q => q.DiaMm))}) · 표시 {Touched(bId)}");
+
+                // ⑩ ★[1207 P2 · P4] 편집 명령(EXPLODE 흉내)이 지켜보던 선을 지우며 같은 레이어에 새 선 둘 — 옛 관과 겹치는 선(같은 자리)은 받고(관경 그대로),
+                //    옛 관 끝에 한 점만 닿은 선(건물 조각 같은 것)은 후보도 아니고 값도 안 물려받음(전: 같은 레이어면 후보 → 닿아서 관이 됨)
+                int pB = Pipes();
+                EpaDockLink.CmdForTest = "EXPLODE";
+                EpaDockLink.CmdBegin(doc, "EXPLODE");
+                Erase(bId.Handle.ToString());
+                var b2Id = MakePl(db, ed, (60350, 60200), (60300, 60200));
+                var xId = MakePl(db, ed, (60300, 60200), (60300, 60300));
+                junk.Add(xId);
+                EpaDockLink.CmdEnd(doc, "EXPLODE");
+                EpaDockLink.CmdForTest = "LINE";
+                cmd.EpaDockSync();
+                var b2p = HydroOps.Load(db, saveSynced: false).Pipes.Where(q => q.Kind.Length == 0 && q.Source == "DWG:" + b2Id.Handle).ToList();
+                Check("㊽ ⑩ 편집 명령이 만든 새 선 — 옛 관과 겹치는 선만 후보(관경 그대로) · 한 점만 닿은 같은 레이어의 새 선은 관이 아님(1207 P2 · P4)",
+                    Pipes() == pB && b2p.Count == 1 && Math.Abs(b2p[0].DiaMm - 300) < 1e-6 && !InData(xId),
+                    $"관 {pB} → {Pipes()} · 겹치는 새 선 {b2p.Count}(관경 {string.Join("/", b2p.Select(q => q.DiaMm))}) · 한 점만 닿은 선이 관 자료에 {InData(xId)}");
             }
             finally
             {

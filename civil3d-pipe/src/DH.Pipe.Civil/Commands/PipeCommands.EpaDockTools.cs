@@ -632,7 +632,8 @@ public sealed partial class PipeCommands
         if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
         File.WriteAllText(path, inp, HydroRunner.InpEncoding());      // EPANET 프로그램과 같은 글자표(한글 이름 — Error 252 막기)
         int fatal = net.Validate().Count(i => i.Fatal);
-        EpaDockTools.Tell($"INP 저장({from}) — 절점 {net.Nodes.Count:N0} · 관 {net.Pipes.Count:N0}" + (fatal > 0 ? $" · 입력 오류 {fatal}개(EPANET 에서 확인)" : "") + $" · {path}");
+        EpaDockTools.Tell($"INP 저장({from}) — 절점 {net.Nodes.Count:N0} · 관 {net.Pipes.Count:N0}" + (fatal > 0 ? $" · 입력 오류 {fatal}개(EPANET 에서 확인)" : "")
+            + (net.UnsentNote() is { Length: > 0 } unsent ? " · " + unsent : "") + $" · {path}");      // ★[1207 P3] 뺀 제어 · 규칙 알림
     });
 
     /// <summary>

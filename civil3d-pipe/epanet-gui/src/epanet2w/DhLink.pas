@@ -114,6 +114,17 @@ function DhDirty: Boolean;
 // EXPORT 로 고친 것을 받아 간 뒤 다시 보냄).
 procedure DhReloadRefused;
 
+// ★[DH 0.71.2 I1] RELOAD · RELOADRUN 을 미룸: 속성 창에 틀린 값이 남아 있고 캐드로 안 간
+// 고침은 없을 때 — RELOADNO 를 보내면 캐드가 EXPORT 로 받고(받을 것 없음) 다시 보내 또
+// 거절 … 이 값을 고칠 때까지 되풀이됐음. 그 명령을 줄 맨 앞에 다시 두고 1.5초 뒤 다시 봄
+// (그동안 다른 캐드 명령도 줄에서 기다림 · PING 은 곧 답). 값을 고치면(확정 = 고침)
+// RELOADNO 로, 창을 닫거나 값을 되돌리면 다시 읽기로 이어짐.
+// ★[검토 1207 M5] 한도: 잇달아 20번(약 30초) 미뤘으면 False — 부르는 쪽이 RELOADNO 로 넘겨
+// 줄을 풂(틀린 값을 둔 채 사람이 자리를 뜨면 뒤에 선 RUN · SELECT · TIME 이 끝없이 기다렸음).
+function DhDefer(const Cmd: String): Boolean;
+// 미루지 않고 처리함(다시 읽음 · 거절) — 잇달아 미룬 수를 0 으로.
+procedure DhDeferDone;
+
 // ★[DH 0.71b 검토 F2] File › Save 가 HasChanged 를 끄기 바로 앞(TMainForm.SaveFile):
 // 감시 타이머(0.25초)가 아직 못 본 고침(고치고 곧바로 저장)도 «캐드로 안 감»(DhDirty)에
 // 남기고 CHANGED 를 아직 안 보냈으면 보냄 — 전: 다음 RELOAD 가 그 고침을 말없이 지움.
@@ -201,6 +212,9 @@ type
     FHold: Boolean;        // DhHoldQueue(Q1)
     FHoldChanged: Boolean; // 기다리는 동안 보내는 중인 고침(G1)
     FClosed: Boolean;      // BYE 를 보냄(G1)
+    FBadUntil: QWord;      // 미룬 RELOAD 를 다시 볼 때(I1 · GetTickCount64)
+    FDeferN: Integer;      // 잇달아 미룬 수(M5)
+    FBlockWhy: Boolean;    // 윈도 끄기 미룸 까닭을 걸어 둠(I3)
     procedure ProcessQueue(Data: PtrInt);
     procedure WatchChanged(Sender: TObject);
     procedure RetryQueue(Sender: TObject);
@@ -342,6 +356,12 @@ type
 var
   AppOld: Pointer = nil;    // 숨은 앱 창(Application.Handle)의 LCL 창 처리
 
+// ★[DH 0.71.2 I3] 윈도 끄기를 미룰 때 끄기 화면에 보일 까닭 글(Vista 부터)
+function DhShutdownBlockReasonCreate(Wnd: HWND; Reason: PWideChar): BOOL;
+  stdcall; external 'user32.dll' name 'ShutdownBlockReasonCreate';
+function DhShutdownBlockReasonDestroy(Wnd: HWND): BOOL;
+  stdcall; external 'user32.dll' name 'ShutdownBlockReasonDestroy';
+
 const
   DH_THREAD_QUERY_LIMITED_INFORMATION = $0800;
 
@@ -423,6 +443,10 @@ begin
   // 10초) — LCL 은 끄기에 폼을 닫지 않고(BYE 없음) 그대로 끝나 쓰던 EXPORT 가 답 없이 사라짐.
   if (Msg = WM_QUERYENDSESSION) and (Link <> nil) and Link.FHold then
   begin
+    // ★[DH 0.71.2 I3] 끄기 화면에 까닭을 보임 — 기다림이 끝나면 지움(DhHoldQueue)
+    if not Link.FBlockWhy then
+      Link.FBlockWhy := DhShutdownBlockReasonCreate(Link.FMainWnd,
+        PWideChar(UnicodeString('EPANET 에서 고친 관망을 캐드로 보내는 중입니다(곧 끝남).')));
     Result := 0;
     Exit;
   end;
@@ -472,7 +496,8 @@ begin
   end;
   while FQueue.Count > 0 do
   begin
-    if DhRunning or (Application.ModalLevel > 0) or MapBusy or FHold then
+    if DhRunning or (Application.ModalLevel > 0) or MapBusy or FHold
+    or (GetTickCount64 < FBadUntil) then
     begin
       for I := FQueue.Count - 1 downto 0 do
         if SameText(FQueue[I], 'PING') then
@@ -551,6 +576,9 @@ var
   Res: DWORD_PTR;
 begin
   if Link = nil then Exit;
+  // ★[DH 0.71.2 I4] BYE 뒤에는 아무것도 안 보냄(한 곳에서 막음 — BYE 자신은 DhBye 가
+  // FClosed 를 켜기 앞에 보냄). 닫는 중에 늦게 온 EXPORTED · CHANGED · SEL 이 가지 않게.
+  if Link.FClosed then Exit;
   U := UTF8String(S);
   CDS.dwData := DH_COPYDATA_ID;
   CDS.cbData := Length(U);
@@ -641,6 +669,27 @@ begin
   Link.FDirty := True;
 end;
 
+function DhDefer(const Cmd: String): Boolean;
+begin
+  Result := False;
+  if (Link = nil) or Link.FClosed then Exit;
+  Inc(Link.FDeferN);
+  if Link.FDeferN > 20 then
+  begin
+    Link.FDeferN := 0;
+    Exit;
+  end;
+  if Link.FQueue.IndexOf(Cmd) < 0 then Link.FQueue.Insert(0, Cmd);
+  Link.FBadUntil := GetTickCount64 + 1500;
+  Link.FRetry.Enabled := True;
+  Result := True;
+end;
+
+procedure DhDeferDone;
+begin
+  if Link <> nil then Link.FDeferN := 0;
+end;
+
 procedure DhSaving;
 begin
   if (Link = nil) or not HasChanged then Exit;
@@ -714,6 +763,11 @@ begin
   Link.FHold := On;
   Link.FHoldChanged := On and Changed;
   if On then Exit;
+  if Link.FBlockWhy then
+  begin
+    DhShutdownBlockReasonDestroy(Link.FMainWnd);
+    Link.FBlockWhy := False;
+  end;
   if Link.FQueue.Count > 0 then Link.FRetry.Enabled := True;
   if PendingClose and not DhRunning then
   begin

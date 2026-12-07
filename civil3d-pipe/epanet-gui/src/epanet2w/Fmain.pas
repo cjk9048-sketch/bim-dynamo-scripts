@@ -2629,11 +2629,24 @@ begin
           PropEditForm.Editor.Quiet := False;
           Uutils.DhQuietErrors := False;
         end;
-        if Bad then MapForm.DhShowNote('속성 창 값이 틀림 — 고친 뒤 캐드가 다시 보냄');
+        if Bad and DhLink.DhDirty then
+          MapForm.DhShowNote('속성 창 값이 틀림 — 고친 뒤 캐드가 다시 보냄')
+        else if Bad then
+          MapForm.DhShowNote('속성 창 값이 틀림 — 고치거나 창을 닫으면 캐드 관망을 읽음');
       end;
-      if Bad or DhLink.DhDirty then DhLink.DhReloadRefused
+      // ★[DH 0.71.2 I1] 틀린 값만 있고 캐드로 안 간 고침은 없음 → 거절하지 않고 미룸
+      // (RELOADNO → 캐드 EXPORT · 다시 보냄 → 또 거절 … 되풀이 막음 · DhDefer)
+      // ★[검토 1207 M5] 약 30초 미뤘으면 RELOADNO 로 넘김(줄의 다른 명령이 풀림 — 캐드가 다시 보내면 또 미룸)
+      if Bad and not DhLink.DhDirty and DhLink.DhDefer(Cmd) then
+        // 미룸
+      else if Bad or DhLink.DhDirty then
+      begin
+        DhLink.DhDeferDone;
+        DhLink.DhReloadRefused;
+      end
       else
       begin
+        DhLink.DhDeferDone;
         DhReload(Arg);
         if Verb = 'RELOADRUN' then DhRun;
       end;

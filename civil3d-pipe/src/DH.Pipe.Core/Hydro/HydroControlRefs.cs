@@ -51,7 +51,46 @@ public static class HydroControlRefs
     public static (string Controls, string Rules, int Lines, int RulesDropped) KeepKnown(string controls, string rules, ISet<string> nodes, ISet<string> links)
         => Filter(controls, rules, (node, id) => !(node ? nodes : links).Contains(id));
 
-    private static (string Controls, string Rules, int Lines, int RulesDropped) Filter(string controls, string rules, Func<bool, string, bool> bad)
+    /// <summary>
+    /// ★[1207 P1] KeepKnown 이 뺀 쪽 — 관망에 없는 이름을 가리키는 제어 줄 · 규칙 묶음(없으면 ""). 받기에서 EPANET 의 글이 관 자료의 글을 바꿀 때
+    /// 보낼 때 뺀 줄을 다시 붙이려고(Rejoin).
+    /// </summary>
+    public static (string Controls, string Rules) Unknown(string controls, string rules, ISet<string> nodes, ISet<string> links)
+    {
+        var dropC = new List<string>();
+        var dropR = new List<string>();
+        Filter(controls, rules, (node, id) => !(node ? nodes : links).Contains(id), dropC, dropR);
+        return (string.Join("\n", dropC), string.Join("\n", dropR));
+    }
+
+    /// <summary>
+    /// ★[1207 P1] 글(EPANET 에서 받은 제어 · 규칙) 뒤에 뺀 줄(Unknown)을 다시 붙인다 — 이미 같은 줄(제어) · 같은 머리의 RULE 묶음(규칙)이 있으면 안 붙임.
+    /// rules = 규칙 글인가(묶음 단위) · 아니면 제어(줄 단위). 견줌은 앞뒤 빈칸 · 대소문자 무시.
+    /// </summary>
+    public static string Rejoin(string text, string dropped, bool rules)
+    {
+        text ??= ""; dropped ??= "";
+        if (dropped.Trim().Length == 0) return text;
+        var have = new HashSet<string>(text.Replace("\r", "").Split('\n').Select(l => l.Trim()).Where(l => l.Length > 0), StringComparer.OrdinalIgnoreCase);
+        var add = new List<string>();
+        bool skip = false;
+        foreach (string raw in dropped.Replace("\r", "").Split('\n'))
+        {
+            string line = raw.Trim();
+            if (rules)
+            {
+                if (RuleHead.IsMatch(Code(raw))) skip = have.Contains(line);
+                if (!skip) add.Add(raw.TrimEnd());
+            }
+            else if (line.Length > 0 && have.Add(line)) add.Add(raw.TrimEnd());
+        }
+        if (add.All(l => l.Trim().Length == 0)) return text;
+        string head = text.TrimEnd('\n', '\r', ' ', '\t');
+        return (head.Length > 0 ? head + "\n" : "") + string.Join("\n", add);
+    }
+
+    private static (string Controls, string Rules, int Lines, int RulesDropped) Filter(string controls, string rules, Func<bool, string, bool> bad,
+        List<string>? dropC = null, List<string>? dropR = null)
     {
         controls ??= ""; rules ??= "";
         bool Hits(string line) => Ref.Matches(Code(line)).Any(m => bad(IsNode(m.Groups[1].Value), m.Groups[3].Value));
@@ -59,27 +98,24 @@ public static class HydroControlRefs
         var keepC = new List<string>();
         foreach (string line in controls.Split('\n'))
         {
-            if (Hits(line)) { nl++; continue; }
+            if (Hits(line)) { nl++; dropC?.Add(line.TrimEnd('\r')); continue; }
             keepC.Add(line);
         }
         var keepR = new List<string>();
         var block = new List<string>();
-        bool inRule = false, hit = false;
+        bool hit = false;
+        // ★[1207 P5] 첫 «RULE» 머리 앞 줄들도 한 묶음으로 본다 — 그 줄이 걸리면 그 앞 묶음을 빼고 센다(전: 머리 앞 줄은 걸려도 그대로 보내고 알림도 없었음)
         void Flush()
         {
-            if (inRule && hit) nr++;
+            if (hit) { nr++; dropR?.AddRange(block.Select(l => l.TrimEnd('\r'))); }
             else keepR.AddRange(block);
             block.Clear(); hit = false;
         }
         foreach (string line in rules.Split('\n'))
         {
-            if (RuleHead.IsMatch(Code(line)))
-            {
-                Flush();
-                inRule = true;
-            }
+            if (RuleHead.IsMatch(Code(line))) Flush();
             block.Add(line);
-            if (inRule && Hits(line)) hit = true;
+            if (Hits(line)) hit = true;
         }
         Flush();
         return (nl > 0 ? string.Join("\n", keepC) : controls, nr > 0 ? string.Join("\n", keepR) : rules, nl, nr);

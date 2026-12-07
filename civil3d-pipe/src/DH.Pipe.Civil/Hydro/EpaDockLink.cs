@@ -1253,13 +1253,20 @@ internal static class EpaDockLink
             for (int k = 0; k + 1 < pts.Count; k++) probe.Add(new P2((pts[k].X + pts[k + 1].X) / 2, (pts[k].Y + pts[k + 1].Y) / 2));
             RawPipe? best = null;
             int bestN = 0;
+            double bestLen = 0;
             foreach (var (h, ly) in edited)
             {
                 if (!string.Equals(ly, layer, StringComparison.OrdinalIgnoreCase)) continue;
                 foreach (var q in bySrc["DWG:" + h])
                 {
                     int n = probe.Count(v => OnPath(q.Pts, v, tol));
-                    if (n > bestN) { bestN = n; best = q; }
+                    // ★[1207 P4] 점 하나만 닿은 것(끝만 닿은 선 · 가로지르는 선)은 겹침이 아님 — 둘 이상 · 비기면 겹친 길이(양 끝 · 가운데가 다 옛 관 위인 토막의 길이 합)
+                    if (n < 2 || n < bestN) continue;
+                    double len = 0;
+                    for (int k = 0; k + 1 < pts.Count; k++)
+                        if (OnPath(q.Pts, pts[k], tol) && OnPath(q.Pts, pts[k + 1], tol) && OnPath(q.Pts, new P2((pts[k].X + pts[k + 1].X) / 2, (pts[k].Y + pts[k + 1].Y) / 2), tol))
+                            len += Dist(pts[k], pts[k + 1]);
+                    if (n > bestN || len > bestLen) { bestN = n; bestLen = len; best = q; }
                 }
             }
             if (best != null)
@@ -1268,7 +1275,8 @@ internal static class EpaDockLink
                 lock (_heirs) { if (_heirs.Count > MaxMaybe) _heirs.Clear(); _heirs[id] = (best, e); }
                 heirs++;
             }
-            if (!_netLayers.Contains(layer) && !OurLayer(layer))
+            // ★[1207 P2] 옛 관과 겹치는 새 선만 후보 — 같은 명령에 같은 레이어로 생겼어도 옛 관과 안 겹치는 선(EXPLODE 한 건물 조각 …)은 관이 아님
+            if (best != null && !_netLayers.Contains(layer) && !OurLayer(layer))
             {
                 lock (_maybeIds) { _maybeIds.Add(id); if (_maybeIds.Count > MaxMaybe) _maybeIds.RemoveRange(0, _maybeIds.Count - MaxMaybe); }
                 cand++;
@@ -4135,12 +4143,22 @@ internal static class EpaDockLink
         };
         // ★[검토 1206 L1] 지금 캐드의 전체 칸(옵션 · 시간 · 패턴 · 제어 · 규칙)만 쓴 INP(넣기 전) — 양쪽이 고친 칸을 «EPANET 값으로 덮음»으로 알리려고
         //   ★[검토 1206 2차 M3] 절점 · 관 없이 만든 관망 — 제어 · 규칙을 거르지 않고 관 자료 그대로(보낼 때 뺀 줄도 «캐드 값»)
-        var now = EpaDockInp.Read(new HydroNet { Options = p.Hydro, Patterns = p.Patterns, Controls = p.Controls, Rules = p.Rules }.ToInp(allControls: true));
+        //   ★[1207 P1] 보낼 때 뺀 줄(보낸 관망에 없는 이름의 제어 · 규칙)은 «캐드 값»에서도 뺀다 — 안 빼면 EPANET 이 제어를 고칠 때마다 «양쪽이 고친 칸» 헛알림.
+        //   그리고 EPANET 의 글(뺀 줄이 없는 글)이 관 자료의 글을 바꿀 때 뺀 줄을 뒤에 다시 붙인다(선을 되살리면 다시 가게 — 관 자료에서 사라지지 않게)
+        var sentN = new HashSet<string>(Sent!.NodeIds, StringComparer.Ordinal);
+        var sentL = new HashSet<string>(Sent.LinkIds, StringComparer.Ordinal);
+        var (cadC, cadR, _, _) = HydroControlRefs.KeepKnown(p.Controls, p.Rules, sentN, sentL);
+        var (heldC, heldR) = HydroControlRefs.Unknown(p.Controls, p.Rules, sentN, sentL);
+        string wasC = p.Controls ?? "", wasR = p.Rules ?? "";
+        var now = EpaDockInp.Read(new HydroNet { Options = p.Hydro, Patterns = p.Patterns, Controls = cadC, Rules = cadR }.ToInp(allControls: true));
         int extra = EpaDockInp.TakeExtras(Sent!, back, xt, now);
         xt.Overwrote.InsertRange(0, clash);
         if (extra > 0)
         {
-            p.Controls = xt.Controls; p.Rules = xt.Rules;
+            p.Controls = (xt.Controls ?? "") != wasC ? HydroControlRefs.Rejoin(xt.Controls ?? "", heldC, rules: false) : xt.Controls;
+            p.Rules = (xt.Rules ?? "") != wasR ? HydroControlRefs.Rejoin(xt.Rules ?? "", heldR, rules: true) : xt.Rules;
+            if (heldC.Length + heldR.Length > 0 && ((xt.Controls ?? "") != wasC || (xt.Rules ?? "") != wasR))
+                PipeLog.Line("[EPANET 도킹] 받기 — 보낼 때 뺀 제어 · 규칙(관망에 없는 이름)을 받은 글 뒤에 다시 붙임(관 자료에 남김)");
             if (xt.Labels != null) p.Labels = xt.Labels.Select(LabelOf).OfType<EpaLabel>().ToList();
             applied += extra;
         }

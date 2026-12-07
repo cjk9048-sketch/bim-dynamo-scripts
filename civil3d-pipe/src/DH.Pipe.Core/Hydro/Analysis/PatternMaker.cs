@@ -83,6 +83,41 @@ public static class PatternMaker
         return new HourlyMean(vals, nDays, warn);
     }
 
+    /// <summary>
+    /// ★[0.72 도킹 칸 «패턴 만들기»] 유량계 기록 글(CSV · 탭 · 세미콜론) → 시계열. 줄마다 «시각, 값» —
+    ///   시각 = «2026-11-03 01:15» · «2026/11/03 1:15:00» · «2026.11.03 01:15» · 날짜와 시각이 두 칸으로 나뉜 것(«2026-11-03, 01:15, 12.3») ·
+    ///   값 = 그 줄의 마지막 숫자 칸. 빈 줄 · 못 읽는 줄은 건너뛰고 수를 알린다(첫 줄이 못 읽는 줄이면 머리 줄로 보고 세지 않음). 쉼표가 소수점인 글(«12,3»)은 안 받는다.
+    /// </summary>
+    public static List<(DateTime Time, double Value)> ReadSeries(string? text, List<string>? warnings = null)
+    {
+        var res = new List<(DateTime, double)>();
+        int bad = 0, lines = 0;
+        var inv = CultureInfo.InvariantCulture;
+        string[] fmts =
+        {
+            "yyyy-M-d H:m:s", "yyyy-M-d H:m", "yyyy/M/d H:m:s", "yyyy/M/d H:m", "yyyy.M.d H:m:s", "yyyy.M.d H:m",
+            "yyyy-M-d'T'H:m:s", "yyyy-M-d'T'H:m", "yyyyMMdd HHmm", "yyyyMMddHHmm", "yyyyMMdd H:m", "yyyyMMdd H:m:s",
+        };
+        foreach (string raw in (text ?? "").Replace("\r", "").Split('\n'))
+        {
+            string line = raw.Trim().Trim('\uFEFF');
+            if (line.Length == 0) continue;
+            lines++;
+            var cells = line.Split(new[] { ',', '\t', ';' }).Select(c => c.Trim().Trim('"')).Where(c => c.Length > 0).ToArray();
+            if (cells.Length < 2 || !double.TryParse(cells[^1], NumberStyles.Float, inv, out double v) || !double.IsFinite(v)) { if (lines > 1) bad++; continue; }
+            string when = string.Join(" ", cells.Take(cells.Length - 1).Take(2));
+            if (!DateTime.TryParseExact(when, fmts, inv, DateTimeStyles.AllowWhiteSpaces, out var t)
+                && !DateTime.TryParseExact(cells[0], fmts, inv, DateTimeStyles.AllowWhiteSpaces, out t)) { if (lines > 1) bad++; continue; }
+            res.Add((t, v));
+        }
+        if (warnings != null)
+        {
+            if (bad > 0) warnings.Add($"못 읽은 줄 {bad}개(시각 · 숫자 아님) — 건너뜀");
+            if (res.Count == 0) warnings.Add(lines == 0 ? "빈 파일" : "읽은 기록 없음 — 줄마다 «시각, 유량»(예: 2026-11-03 01:15, 12.3)");
+        }
+        return res;
+    }
+
     /// <summary>시계열로 바로 — 1시간 평균(1단계)을 낸 뒤 <see cref="Make(IReadOnlyList{double}, IReadOnlyList{double}?, double, double, int, int)"/>.</summary>
     public static PatternResult Make(IEnumerable<(DateTime Time, double Flow)> flow, IReadOnlyList<double>? pressure24, double nightUse, double n1 = 1.0, DayKind days = DayKind.All,
         int nightFrom = 0, int nightTo = 5)

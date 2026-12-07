@@ -44,6 +44,10 @@ internal sealed class EpaDockCards : ScrollViewer
         // ① 연동 · 창
         stack.Children.Add(Card(EpaDockPlan.CardLink, _linkInfo, Make("link"), Make("send"), Make("front"), Make("dock"), Make("close")));
 
+        // ★[0.72] 수요 · 누수 · 패턴 — 창에서 값을 정하고 [넣기](작성기를 안 거침 · 수요 넣기(계량기)만 아직 작성기)
+        stack.Children.Add(Card(EpaDockPlan.CardDemand, Stack(Info("넣은 값은 이 도면에 저장 · 연동 중이면 바로 EPANET 에 · U 한 번에 되돌아감")),
+            Make("prep"), Make("demand"), Make("leak"), Make("pattern")));
+
         // ② 해석 · 결과
         var timeRow = new WrapPanel();
         timeRow.Children.Add(Lab("시간"));
@@ -69,13 +73,15 @@ internal sealed class EpaDockCards : ScrollViewer
         _findBox.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter && findBtn.IsEnabled) Press("find"); };
         stack.Children.Add(Card(EpaDockPlan.CardEdit,
             Stack(Info("관 위에 넣기 · 배수지 · 탱크는 EPANET 에서 넣는 것(ADDON)과 같은 길 — 연동 중에만 · 찍은 뒤 바로 EPANET 에")),
-            Make("join"), Make("junc"), Make("pump"), Make("valve"), Make("res"), Make("tank"), Make("reverse"),
+            Make("join"), Make("junc"), Make("pump"), Make("valve"), Make("res"), Make("tank"), Make("dropj"), Make("drops"), Make("reverse"),
             Group(Head("이름으로 찾기(EPANET ID — 비우면 명령 줄에서 물음)"), _findBox), findBtn));
 
         // ④ 자료 · 점검
         stack.Children.Add(Card(EpaDockPlan.CardData, Stack(Info("고친 것은 연동 중이면 바로 EPANET 에 · 아니면 [다시 보내기] 뒤에")),
-            Make("gl"), Make("prep"), Make("check"), Group(_issueNote, List(_issues)), Make("sat"), Make("inp")));
+            Make("gl"), Make("check"), Group(_issueNote, List(_issues)), Make("sat"), Make("inp"), Make("load")));
 
+        // ★[1207] 단추 목록(EpaDockPlan.Items)에 있는데 카드에 안 놓은 단추 — 기록(0.71.1 에서 지우기 둘 · INP 불러오기가 메뉴에만 있었음 · 시간 고르기는 고르기 칸)
+        foreach (var it in EpaDockPlan.Items) if (it.Key != "time" && !_btn.ContainsKey(it.Key)) PipeLog.Line("[EPANET 도킹] 카드에 없는 단추 — " + it.Key);
         Content = stack;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
@@ -325,7 +331,7 @@ internal sealed class EpaDockCards : ScrollViewer
     private static readonly Dictionary<string, string> PickOf = new()
     {
         ["junc"] = "관 위 찍기", ["pump"] = "관 위 찍기", ["valve"] = "관 위 찍기", ["res"] = "절점 찍기", ["tank"] = "절점 찍기",
-        ["reverse"] = "관 고르기", ["legend"] = "자리 찍기",
+        ["reverse"] = "관 고르기", ["legend"] = "자리 찍기", ["dropj"] = "절점 찍기", ["drops"] = "기호 찍기",
     };
 
     /// <summary>한 줄을 다 채우는 단추 — 왼쪽 그림 + 이름(좁으면 줄 바꿈) · 오른쪽에 «⌖ 도면에서 할 일» 또는 ›.</summary>

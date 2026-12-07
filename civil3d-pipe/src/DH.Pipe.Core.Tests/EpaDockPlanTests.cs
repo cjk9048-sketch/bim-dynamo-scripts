@@ -11,11 +11,13 @@ public class EpaDockPlanTests
         => new(doc, mode, linked, connected, other, "다른도면.dwg", alive, running, free, result, stale, periods, legend, join);
 
     [Fact]
-    public void 네_카드_모두에_단추가_있고_빈_단추가_없다()
+    public void 다섯_카드_모두에_단추가_있고_빈_단추가_없다()
     {
         var cards = EpaDockPlan.Items.GroupBy(i => i.Card).ToDictionary(g => g.Key, g => g.Count());
-        Assert.Equal(new[] { EpaDockPlan.CardLink, EpaDockPlan.CardResult, EpaDockPlan.CardEdit, EpaDockPlan.CardData }, cards.Keys.ToArray());
-        Assert.All(cards.Values, n => Assert.True(n >= 5));
+        Assert.Equal(new[] { EpaDockPlan.CardLink, EpaDockPlan.CardDemand, EpaDockPlan.CardResult, EpaDockPlan.CardEdit, EpaDockPlan.CardData }, cards.Keys.ToArray());
+        Assert.All(cards.Values, n => Assert.True(n >= 4));
+        // ★[0.72] 수요 · 누수 · 패턴 카드 — 수요 넣기(계량기)도 이 카드로 옮김
+        Assert.Equal(new[] { "prep", "demand", "leak", "pattern" }, EpaDockPlan.Items.Where(i => i.Card == EpaDockPlan.CardDemand).Select(i => i.Key).ToArray());
         Assert.Equal(EpaDockPlan.Items.Length, EpaDockPlan.Items.Select(i => i.Key).Distinct().Count());
         foreach (var i in EpaDockPlan.Items)
         {
@@ -66,7 +68,7 @@ public class EpaDockPlanTests
         var s = S(linked: true, other: true, alive: true, running: true);
         foreach (string k in new[] { "link", "draw", "xlsx", "junc", "res", "find", "dropj", "drops" }) Assert.Contains("«다른도면.dwg»", EpaDockPlan.Why(k, s));
         // 보내기 · 해석은 이 도면으로 옮겨서 함 · 창 일 · 이 도면의 자료 일은 그대로
-        foreach (string k in new[] { "send", "run", "clear", "join", "reverse", "gl", "prep", "check", "sat", "inp", "load", "close", "front", "dock" }) Assert.Null(EpaDockPlan.Why(k, s));
+        foreach (string k in new[] { "send", "run", "clear", "join", "reverse", "gl", "prep", "demand", "leak", "pattern", "check", "sat", "inp", "load", "close", "front", "dock" }) Assert.Null(EpaDockPlan.Why(k, s));
     }
 
     [Fact]
