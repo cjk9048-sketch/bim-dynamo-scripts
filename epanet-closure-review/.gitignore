@@ -1,0 +1,17 @@
+# 수리 모델 · 해석 결과 · 검토서는 올리지 않음(공개 저장소)
+run/
+out/
+hwp/
+src/
+ver/
+*.inp
+*.net
+*.out
+*.rpt
+*.hwp
+*.hwpx
+*.xlsx
+*.png
+*.bmp
+*.json
+__pycache__/
