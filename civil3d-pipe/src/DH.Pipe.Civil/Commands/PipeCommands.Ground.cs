@@ -113,27 +113,45 @@ public sealed partial class PipeCommands
         if (HasBasemap(db)) { doc.SendStringToExecute("DHMAPOFF ", true, false, true); return; }
         var surfs = RouteBuilder.Surfaces(db);
         if (surfs.Count == 0) throw new InvalidOperationException("원지반 없음 → 먼저 [원지반 작성]");
-        // 원지반이 여럿이면 모두를 감싸는 범위
-        double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+        // ★[JACK 1207 «원지반을 서로 다른 멀리 떨어진 두 곳을 가져오면 엄청 넓게 가져와서 튕겨버려»] 원지반마다의 네모를 모으고,
+        //   가까운 것(200 m 안)끼리만 한 범위로 합친다 → 멀리 떨어진 곳은 따로따로 받는다(전: 모두를 감싸는 네모 하나 — 그 사이의 빈 땅까지 받음)
+        const double Near = 200;
+        var boxes = new List<(double X0, double Y0, double X1, double Y1)>();
         using (var tr = db.TransactionManager.StartTransaction())
         {
             foreach (var (id, _) in surfs)
                 try
                 {
                     var e = ((Entity)tr.GetObject(id, OpenMode.ForRead)).GeometricExtents;
-                    x0 = Math.Min(x0, e.MinPoint.X); y0 = Math.Min(y0, e.MinPoint.Y); x1 = Math.Max(x1, e.MaxPoint.X); y1 = Math.Max(y1, e.MaxPoint.Y);
+                    if (e.MaxPoint.X - e.MinPoint.X >= 1 && e.MaxPoint.Y - e.MinPoint.Y >= 1) boxes.Add((e.MinPoint.X, e.MinPoint.Y, e.MaxPoint.X, e.MaxPoint.Y));
                 }
                 catch { }
             tr.Commit();
         }
-        if (x1 - x0 < 1 || y1 - y0 < 1) throw new InvalidOperationException("원지반의 범위를 못 읽음");
+        if (boxes.Count == 0) throw new InvalidOperationException("원지반의 범위를 못 읽음");
+        for (bool merged = true; merged;)
+        {
+            merged = false;
+            for (int a = 0; a < boxes.Count && !merged; a++)
+                for (int c = a + 1; c < boxes.Count && !merged; c++)
+                {
+                    var (p, q) = (boxes[a], boxes[c]);
+                    if (p.X0 - Near > q.X1 || q.X0 - Near > p.X1 || p.Y0 - Near > q.Y1 || q.Y0 - Near > p.Y1) continue;
+                    boxes[a] = (Math.Min(p.X0, q.X0), Math.Min(p.Y0, q.Y0), Math.Max(p.X1, q.X1), Math.Max(p.Y1, q.Y1));
+                    boxes.RemoveAt(c);
+                    merged = true;
+                }
+        }
         var inv = System.Globalization.CultureInfo.InvariantCulture;
-        Say($"위성지도 — 원지반 범위 {x1 - x0:N0} × {y1 - y0:N0} m");
-        // 부지정지의 «위성지도 추가»에 두 구석을 그대로 넘긴다(그 명령이 좌표계 · 화질 · 그림 붙이기를 다 한다)
+        Say(boxes.Count == 1 ? $"위성지도 — 원지반 범위 {boxes[0].X1 - boxes[0].X0:N0} × {boxes[0].Y1 - boxes[0].Y0:N0} m"
+            : $"위성지도 — 떨어진 원지반 {boxes.Count}곳을 따로 받음({string.Join(" · ", boxes.Take(4).Select(q => $"{q.X1 - q.X0:N0} × {q.Y1 - q.Y0:N0} m"))}{(boxes.Count > 4 ? " …" : "")})");
+        PipeLog.Line($"[위성지도] 원지반 {surfs.Count}개 → 받을 범위 {boxes.Count}곳");
+        // 부지정지의 «위성지도 추가»에 두 구석을 그대로 넘긴다(그 명령이 좌표계 · 화질 · 그림 붙이기를 다 한다 · 여러 번 부르면 여러 곳에 깔린다)
         // ★[JACK 1203 «위성지도 켜기 시 불러오는 시간이 걸리니 부지정지 때처럼 로딩 팝업 — 원지반 경계로 위성지도 다운로드 중»]
-        //   DHMAP 은 이 명령이 끝난 뒤에 돈다 → 지금 띄우고, 그 명령이 끝나면(끝 · 취소 · 실패) 닫는다. 알림 창이 뜨면 팝업이 저절로 숨는다(BusyPopup).
-        DH.Grading.Civil.BusyPopup.Show("원지반 경계로 위성지도 다운로드 중…");
+        //   DHMAP 은 이 명령이 끝난 뒤에 돈다 → 지금 띄우고, 마지막 DHMAP 이 끝나면(끝 · 취소 · 실패) 닫는다. 알림 창이 뜨면 팝업이 저절로 숨는다(BusyPopup).
+        DH.Grading.Civil.BusyPopup.Show(boxes.Count == 1 ? "원지반 경계로 위성지도 다운로드 중…" : $"원지반 경계로 위성지도 다운로드 중… ({boxes.Count}곳)");
         CommandEventHandler? done = null;
+        int left = boxes.Count;
         void Off() { try { doc.CommandEnded -= done; doc.CommandCancelled -= done; doc.CommandFailed -= done; } catch { } try { DH.Grading.Civil.BusyPopup.Close(); } catch { } }
         // ★[JACK 1203 «위성지도도 안 잘려»] 깔린 뒤에 원지반의 테두리 모양대로 오려 낸다(네모로 깔고 → 오림)
         void Clip()
@@ -141,9 +159,13 @@ public sealed partial class PipeCommands
             try { using (doc.LockDocument()) { int n = BasemapClip.Apply(db); if (n > 0) { try { doc.Editor.Regen(); } catch { } } } }
             catch (System.Exception ex) { PipeLog.Line("[위성지도] 오리기 — " + ex.Message); }
         }
-        done = (_, e) => { if (string.Equals(e.GlobalCommandName, "DHMAP", StringComparison.OrdinalIgnoreCase)) { bool ok = HasBasemapSafe(db); Off(); if (ok) Clip(); } };
+        done = (_, e) =>
+        {
+            if (!string.Equals(e.GlobalCommandName, "DHMAP", StringComparison.OrdinalIgnoreCase) || --left > 0) return;
+            bool ok = HasBasemapSafe(db); Off(); if (ok) Clip();
+        };
         doc.CommandEnded += done; doc.CommandCancelled += done; doc.CommandFailed += done;
-        try { doc.SendStringToExecute(string.Format(inv, "DHMAP {0:0.###},{1:0.###} {2:0.###},{3:0.###} ", x0, y0, x1, y1), true, false, true); }
+        try { doc.SendStringToExecute(string.Concat(boxes.Select(q => string.Format(inv, "DHMAP {0:0.###},{1:0.###} {2:0.###},{3:0.###} ", q.X0, q.Y0, q.X1, q.Y1))), true, false, true); }
         catch { Off(); throw; }
     });
 
