@@ -60,8 +60,6 @@ internal sealed class HydroStudio : Window
     private const string DbfKey = "DBF:", MatCol = "관재질", DiaCol = "구경";
     private readonly DbfGrid _dbf = new();
     private Border? _workCard, _listCard, _dbfCard;
-    private readonly TextBox _newCol = new() { Width = 96, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 6), ToolTip = "더할 열의 이름" };
-    private Button? _clearFilter;
     private readonly WrapPanel _viewLegend = new() { Orientation = Orientation.Vertical };
     private static readonly SolidColorBrush NoDiaBrush = new(Color.FromRgb(0xF0, 0x4A, 0x4A)), NoMatBrush = new(Color.FromRgb(0xFF, 0xD8, 0x3D));   // ★[JACK 1204 «어두워서 비활성화 같아 — 밝게»]
     private string _pickLayer = "";
@@ -993,15 +991,9 @@ internal sealed class HydroStudio : Window
     private Border BuildDbfCard()
     {
         var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 2) };
-        bar.Children.Add(PipeUi.Lab("열")); bar.Children.Add(_newCol);
-        var add = B("열 추가", "적은 이름의 열을 표 끝에 더함", AddDbfColumn);
-        var del = B("열 삭제", "지금 칸이 있는 열(여러 열을 골랐으면 그 열들)을 지움 — 구경 · 관재질은 못 지움", () => DeleteDbfColumns(_dbf.SelectedHeads()));
-        _clearFilter = B("필터 지우기", "걸어 둔 필터를 모두 풂 — 필터는 열 제목을 오른쪽 단추로 눌러 건다", _dbf.ClearFilter);
-        _clearFilter.Visibility = System.Windows.Visibility.Collapsed;
-        foreach (var b in new[] { add, del, _clearFilter }) { b.Margin = new Thickness(0, 0, 6, 6); bar.Children.Add(b); }
-        _routes.Margin = new Thickness(8, 0, 0, 6); _routes.VerticalAlignment = VerticalAlignment.Center;
+        // ★[JACK 1207 «열 추가 · 열 삭제는 별도의 칸과 버튼을 두지 말고 엑셀처럼 마우스 오른쪽 버튼으로»] 열 넣기 · 지우기 · 필터 · 정렬 · 찾기는 표 안(DbfGrid)에서
+        _routes.Margin = new Thickness(0, 0, 0, 6); _routes.VerticalAlignment = VerticalAlignment.Center;
         bar.Children.Add(_routes);
-        _newCol.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; Safe(AddDbfColumn); } };
         // 설명 한 줄: 줄 색의 뜻
         var note = new StackPanel { Orientation = Orientation.Horizontal };
         void Sw(Brush b, string t)
@@ -1016,10 +1008,15 @@ internal sealed class HydroStudio : Window
         DockPanel.SetDock(noteBox, Dock.Bottom); body.Children.Add(noteBox);
         body.Children.Add(_dbf);
         _dbf.Tell = (m, w) => Say(m, w);
-        _dbf.RowTint = dr => (dr[3] as string ?? "").Trim().Length == 0 ? NoDiaBrush : (dr[4] as string ?? "").Trim().Length == 0 ? NoMatBrush : null;
+        _dbf.RowTint = dr =>
+        {
+            int di = _dbf.Heads.IndexOf(DiaCol), mi = _dbf.Heads.IndexOf(MatCol);      // (열을 끌어 옮길 수 있어 자리는 이름으로 찾음)
+            return di >= 0 && (dr[di] as string ?? "").Trim().Length == 0 ? NoDiaBrush : mi >= 0 && (dr[mi] as string ?? "").Trim().Length == 0 ? NoMatBrush : null;
+        };
         _dbf.Changed += () => Safe(DbfChanged);
         _dbf.DeleteAsked += names => Safe(() => DeleteDbfColumns(names));
-        _dbf.FilterChanged += () => { if (_clearFilter != null) _clearFilter.Visibility = _dbf.HasFilter ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed; };
+        _dbf.InsertAsked += (name, at) => Safe(() => InsertDbfColumn(name, at));
+        _dbf.OrderChanged += order => PipeSettings.SaveText(DbfOrderKey, string.Join("|", order));
         // ★[JACK 1204 «목록에서 덮어서 다중 선택했으면 뷰도 다중 선택된 채로»] 고른 줄의 관을 모두 고른 선으로(다 들어오게 맞춤)
         _dbf.RowsPicked += keys =>
         {
@@ -1045,8 +1042,14 @@ internal sealed class HydroStudio : Window
     private void LoadDbf()
     {
         var extra = DbfExtraCols();
-        var heads = new List<string> { "번호", "묶음", "길이 m", DiaCol, MatCol };
-        heads.AddRange(extra);
+        // ★[JACK 1207 «테이블 명을 누르고 드래그해서 앞이나 뒤 열로»] 고칠 수 있는 열의 차례 = 사람이 정한 차례(설정에 적어 둠) · 거기 없는 열은 뒤에
+        var cols = new List<string> { DiaCol, MatCol };
+        cols.AddRange(extra);
+        var saved = PipeSettings.LoadText(DbfOrderKey, "").Split('|', StringSplitOptions.RemoveEmptyEntries).Where(cols.Contains).Distinct().ToList();
+        var heads = new List<string> { "번호", "묶음", "길이 m" };
+        heads.AddRange(saved);
+        heads.AddRange(cols.Where(c => !saved.Contains(c)));
+        int diaAt = heads.IndexOf(DiaCol);
         var rows = new List<string[]>();
         for (int i = 0; i < _p.Pipes.Count; i++)
         {
@@ -1054,8 +1057,8 @@ internal sealed class HydroStudio : Window
             if (p.Kind.Length > 0 || (_pickLayer.Length > 0 && p.Layer != _pickLayer)) continue;
             var cells = new string[heads.Count];
             cells[0] = (i + 1).ToString(CultureInfo.InvariantCulture); cells[1] = p.Layer; cells[2] = p.Length.ToString("0.0", CultureInfo.InvariantCulture);
-            cells[3] = p.DiaMm >= 1 ? p.DiaMm.ToString("0.###", CultureInfo.InvariantCulture) : "";
-            for (int c = 4; c < heads.Count; c++) cells[c] = p.Props.TryGetValue(DbfKey + heads[c], out string? v) ? v : "";
+            for (int c = 3; c < heads.Count; c++)
+                cells[c] = c == diaAt ? (p.DiaMm >= 1 ? p.DiaMm.ToString("0.###", CultureInfo.InvariantCulture) : "") : p.Props.TryGetValue(DbfKey + heads[c], out string? v) ? v : "";
             rows.Add(cells);
         }
         _dbf.Load(heads, 3, rows);
@@ -1069,28 +1072,35 @@ internal sealed class HydroStudio : Window
         {
             if (!int.TryParse(dr[0] as string, NumberStyles.Integer, CultureInfo.InvariantCulture, out int no) || no < 1 || no > _p.Pipes.Count) continue;
             var p = _p.Pipes[no - 1];
-            double d = NetImport.Number(dr[3] as string ?? "");
-            p.DiaMm = d >= 1 ? d : 0;
-            for (int c = 4; c < heads.Count; c++) p.Props[DbfKey + heads[c]] = (dr[c] as string ?? "").Trim();
+            for (int c = 3; c < heads.Count; c++)
+            {
+                if (heads[c] == DiaCol) { double d = NetImport.Number(dr[c] as string ?? ""); p.DiaMm = d >= 1 ? d : 0; }
+                else p.Props[DbfKey + heads[c]] = (dr[c] as string ?? "").Trim();
+            }
         }
         Rebuild();
     }
 
-    private void AddDbfColumn()
+    private const string DbfOrderKey = "HydroDbfColumnOrder";
+
+    /// <summary>열 넣기(표의 오른쪽 단추 메뉴) — at = 고칠 수 있는 열들 가운데 몇 번째 앞.</summary>
+    private void InsertDbfColumn(string name, int at)
     {
-        string name = (_newCol.Text ?? "").Trim();
-        if (name.Length == 0) { Say("더할 열의 이름 적기", true); return; }
+        name = (name ?? "").Trim().Replace("|", "");
+        if (name.Length == 0) { Say("넣을 열의 이름 적기", true); return; }
         if (DH.Pipe.Core.Model.PipeWords.IsDia(name) || DH.Pipe.Core.Model.PipeWords.IsMat(name) || _dbf.Heads.Contains(name, StringComparer.OrdinalIgnoreCase)) { Say($"«{name}» 열이 이미 있음", true); return; }
         foreach (var p in _p.Pipes) if (p.Kind.Length == 0) p.Props[DbfKey + name] = "";
-        _newCol.Text = "";
+        var order = _dbf.Heads.Skip(_dbf.FixedCount).ToList();
+        order.Insert(Math.Clamp(at, 0, order.Count), name);
+        PipeSettings.SaveText(DbfOrderKey, string.Join("|", order));
         LoadDbf();
-        Say($"열 «{name}» 추가");
+        Say($"열 «{name}» 넣음");
     }
 
     private void DeleteDbfColumns(List<string> names)
     {
         names = names.Where(n => n != DiaCol && n != MatCol).ToList();
-        if (names.Count == 0) { Say("지울 열의 칸을 먼저 고르기(구경 · 관재질은 못 지움)", true); return; }
+        if (names.Count == 0) { Say("구경 · 관재질 열은 못 지움", true); return; }
         if (MessageBox.Show(this, $"열 {string.Join(" · ", names.Select(n => "«" + n + "»"))} — 지울까요?", "열 삭제", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         foreach (var p in _p.Pipes) foreach (string n in names) p.Props.Remove(DbfKey + n);
         LoadDbf();

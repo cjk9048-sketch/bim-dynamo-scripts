@@ -4523,6 +4523,7 @@ internal static class EpaDockLink
     internal static void Highlight(string kind, string id, bool pan = true)
     {
         if (Doc == null || Cur == null || PipeLog.Headless) return;
+        if (!Linked) return;      // ★[JACK 1207 «연동 중이 아닐 때는 관망해석에서 선택해도 주황색 · 노드 위치 표시는 없어야»] 연동을 껐으면 도면에 아무것도 안 그림
         if (!ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, Doc)) return;      // 다른 도면을 보는 중 — 그 도면에 그리지 않음(검토 1204)
         ClearHighlight();
         var pts = new List<P2>();
@@ -4625,6 +4626,8 @@ internal static class EpaDockLink
                 if (!_applyAsked || (DateTime.UtcNow - _applyAt).TotalSeconds > 5) { _applyAsked = true; _applyAt = DateTime.UtcNow; doc.SendStringToExecute("DHEPADOCKAPPLY ", true, false, false); }
             }
             else _applyAsked = false;
+            // ★[JACK 1207 «노드가 줌인아웃 상관없이 고정»] 확대 · 축소 뒤: 절점 기호를 지금 화면에 맞는 크기로(사람이 끈 기호를 넣기 전에는 기다림)
+            if (Linked && !_dotMoved && ReferenceEquals(doc, Doc)) EpaNodeDots.ResizeIfZoomed(doc);
             // ★[JACK 1205] OD 를 고쳤는지 — 지도 명령이 끝났으면 전부 · 고르기가 바뀌었으면 앞서 고른 선(속성 창에서 고친 뒤 다른 것을 고르거나 Esc)
             if (Linked && _odBase.Count > 0 && (_odCheckAll || (_selDirty && _selWatch.Count > 0)))
             {

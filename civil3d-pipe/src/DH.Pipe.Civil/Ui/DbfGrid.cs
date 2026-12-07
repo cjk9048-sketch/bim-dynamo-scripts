@@ -21,6 +21,26 @@ internal sealed class DbfGrid : Grid
     private readonly Border _handle = new() { Width = 8, Height = 8, Background = PipeUi.Ink, BorderBrush = PipeUi.View, BorderThickness = new Thickness(1), Cursor = Cursors.Cross, Visibility = Visibility.Collapsed, ToolTip = "끌어서 채우기" };
     private readonly System.Windows.Shapes.Rectangle _dragBox = new() { Stroke = PipeUi.Ink, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 3, 2 }, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     private readonly Dictionary<string, HashSet<string>> _filters = new();
+    // ★[JACK 1207 «엑셀처럼 필터 · 찾기 · 열 추가 · 삭제는 마우스 오른쪽 단추 · 열 제목을 끌어 앞뒤로»] 찾기 줄 · 필터 창 · 이름 적는 창
+    private readonly DockPanel _bar = new() { Margin = new Thickness(0, 0, 0, 6), LastChildFill = false };
+    private readonly TextBox _find = Box(190, "찾을 글 — Enter = 다음 · Shift+Enter = 앞 · Esc = 지움 (Ctrl+F)");
+    private readonly TextBlock _findCount = new() { Foreground = PipeUi.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly Border _filterOff;
+    private readonly System.Windows.Controls.Primitives.Popup _pop = new() { StaysOpen = false, AllowsTransparency = true, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+    private readonly List<(int R, int C)> _hits = new();
+    private int _hitAt = -1;
+    private bool _hitsOld = true;
+    private List<FItem> _fItems = new();
+    private ListBox? _fList;
+    private TextBox? _fSearch;
+    private string _fName = "";
+
+    private sealed class FItem
+    {
+        public string Key { get; set; } = "";
+        public string Text { get; set; } = "";
+        public bool On { get; set; }
+    }
     private bool _editing, _dragging, _busy;
     private int _dragTo = -1, _fixed;
     /// <summary>★[JACK 1204 «컨트롤 Z 로 되돌리기가 안 먹어»] 고치기 전의 값(표 전체 · 최근 30번). 표를 새로 채우면(Load) 비운다.</summary>
@@ -35,6 +55,10 @@ internal sealed class DbfGrid : Grid
     internal event Action? Changed;
     /// <summary>열을 지워 달라(열 제목 메뉴) — 받는 쪽이 자료에서 빼고 다시 채운다.</summary>
     internal event Action<List<string>>? DeleteAsked;
+    /// <summary>열을 넣어 달라(오른쪽 단추 메뉴) — 이름 · 넣을 자리(고칠 수 있는 열들 가운데 몇 번째 앞 · 0 = 맨 앞). 받는 쪽이 자료에 더하고 다시 채운다. 안 받으면 메뉴에 안 나온다.</summary>
+    internal event Action<string, int>? InsertAsked;
+    /// <summary>열 제목을 끌어 차례를 바꿈 — 고칠 수 있는 열들의 새 차례(표는 이미 그 차례로 다시 채워짐).</summary>
+    internal event Action<List<string>>? OrderChanged;
     /// <summary>고른 칸이 바뀜 — 지금 칸의 줄 열쇠(첫 고정 열의 값).</summary>
     internal event Action<string>? RowPicked;
     /// <summary>★[JACK 1204 «목록에서 덮어서 다중 선택했으면 뷰도 다중 선택된 채로»] 고른 칸들이 걸친 줄 모두(첫 칸 값 · 표의 차례대로).</summary>
@@ -46,7 +70,7 @@ internal sealed class DbfGrid : Grid
 
     internal DbfGrid()
     {
-        _grid.AutoGenerateColumns = false; _grid.CanUserAddRows = false; _grid.CanUserDeleteRows = false; _grid.CanUserSortColumns = false; _grid.CanUserReorderColumns = false;
+        _grid.AutoGenerateColumns = false; _grid.CanUserAddRows = false; _grid.CanUserDeleteRows = false; _grid.CanUserSortColumns = false; _grid.CanUserReorderColumns = true;
         _grid.SelectionUnit = DataGridSelectionUnit.Cell; _grid.SelectionMode = DataGridSelectionMode.Extended; _grid.ClipboardCopyMode = DataGridClipboardCopyMode.ExcludeHeader;
         _grid.HeadersVisibility = DataGridHeadersVisibility.Column; _grid.GridLinesVisibility = DataGridGridLinesVisibility.All; _grid.VerticalGridLinesBrush = PipeUi.Line;
         _grid.Background = PipeUi.View; _grid.RowBackground = PipeUi.Field; _grid.AlternatingRowBackground = PipeUi.Card; _grid.Foreground = PipeUi.Ink; _grid.BorderBrush = PipeUi.Line;
@@ -56,13 +80,30 @@ internal sealed class DbfGrid : Grid
         hs.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(6, 4, 6, 4))); hs.Setters.Add(new Setter(Control.FontWeightProperty, FontWeights.SemiBold));
         hs.Setters.Add(new Setter(Control.BorderBrushProperty, PipeUi.Line)); hs.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0, 0, 1, 1)));
         hs.Setters.Add(new EventSetter(MouseRightButtonUpEvent, new MouseButtonEventHandler(HeaderMenu)));
+        // 열 제목 = 이름 + 오른쪽의 ▾(엑셀의 필터 단추 — 걸려 있으면 색이 바뀜)
+        hs.Setters.Add(new Setter(Control.HorizontalContentAlignmentProperty, HorizontalAlignment.Stretch));
+        var hd = new FrameworkElementFactory(typeof(DockPanel));
+        var hb = new FrameworkElementFactory(typeof(Border));
+        hb.SetValue(DockPanel.DockProperty, Dock.Right); hb.SetValue(Border.BackgroundProperty, Brushes.Transparent); hb.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 0, 0, 0));
+        hb.SetValue(Border.PaddingProperty, new Thickness(3, 0, 3, 0)); hb.SetValue(FrameworkElement.CursorProperty, Cursors.Hand); hb.SetValue(FrameworkElement.ToolTipProperty, "필터 · 정렬"); hb.SetValue(FrameworkElement.TagProperty, "flt");
+        hb.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(FilterClick));
+        hb.AddHandler(LoadedEvent, new RoutedEventHandler((s, _) => MarkOne(s as Border)));
+        var ha = new FrameworkElementFactory(typeof(TextBlock));
+        ha.SetValue(TextBlock.TextProperty, "▾"); ha.SetValue(TextBlock.FontSizeProperty, 11.0); ha.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        hb.AppendChild(ha);
+        var ht = new FrameworkElementFactory(typeof(TextBlock));
+        ht.SetBinding(TextBlock.TextProperty, new Binding()); ht.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        hd.AppendChild(hb); hd.AppendChild(ht);
+        hs.Setters.Add(new Setter(ContentControl.ContentTemplateProperty, new DataTemplate { VisualTree = hd }));
         _grid.ColumnHeaderStyle = hs;
         var cs = new Style(typeof(DataGridCell));
         cs.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0))); cs.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(4, 0, 4, 0)));
         var sel = new Trigger { Property = DataGridCell.IsSelectedProperty, Value = true };
         sel.Setters.Add(new Setter(Control.BackgroundProperty, PipeUi.Tint)); sel.Setters.Add(new Setter(Control.ForegroundProperty, PipeUi.Ink));
         cs.Triggers.Add(sel);
+        cs.Setters.Add(new EventSetter(MouseRightButtonUpEvent, new MouseButtonEventHandler(CellMenu)));
         _grid.CellStyle = cs;
+        _grid.ColumnReordered += (_, _) => Dispatcher.BeginInvoke(new Action(Reordered));
         _grid.LoadingRow += (_, e) => Paint(e.Row);
         _grid.BeginningEdit += (_, _) => _editing = true;
         _grid.CellEditEnding += (_, e) =>
@@ -91,6 +132,8 @@ internal sealed class DbfGrid : Grid
                 return;
             }
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+            if (ctrl && e.Key == Key.F) { e.Handled = true; _find.Focus(); _find.SelectAll(); return; }
+            if (e.Key == Key.F3) { e.Handled = true; FindStep((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1); return; }
             if (e.Key == Key.Delete) { e.Handled = true; Remember(); FillSelected(""); Done(); }
             else if (ctrl && e.Key == Key.V) { e.Handled = true; Paste(); }
             else if (ctrl && e.Key == Key.Z) { e.Handled = true; Undo(); }
@@ -114,8 +157,48 @@ internal sealed class DbfGrid : Grid
         _handle.MouseMove += (_, e) => { if (_dragging) DragMove(e.GetPosition(_grid)); };
         _handle.MouseLeftButtonUp += (_, e) => { if (!_dragging) return; _dragging = false; _handle.ReleaseMouseCapture(); _dragBox.Visibility = Visibility.Collapsed; e.Handled = true; DragFill(); };
         _overlay.Children.Add(_dragBox); _overlay.Children.Add(_handle);
-        Children.Add(PipeUi.Frame(_grid));
+        // 찾기 줄(위) — 찾기 칸 · 앞 · 다음 · 몇 번째 / 오른쪽 끝 = 필터 풀기(걸려 있을 때만)
+        RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); RowDefinitions.Add(new RowDefinition());
+        _bar.Children.Add(PipeUi.Lab("찾기")); _bar.Children.Add(_find);
+        _bar.Children.Add(Chip("▲", "앞의 것(Shift+Enter)", () => FindStep(-1))); _bar.Children.Add(Chip("▼", "다음 것(Enter · F3)", () => FindStep(1)));
+        _bar.Children.Add(_findCount);
+        _filterOff = Chip("필터 풀기", "걸어 둔 필터를 모두 풂", ClearFilter);
+        _filterOff.Visibility = Visibility.Collapsed; DockPanel.SetDock(_filterOff, Dock.Right);
+        _bar.Children.Add(_filterOff);
+        _find.TextChanged += (_, _) => { _hitsOld = true; _hitAt = -1; FindAll(); };
+        _find.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; FindStep((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1); }
+            else if (e.Key == Key.Escape) { e.Handled = true; _find.Text = ""; _grid.Focus(); }
+            else if (e.Key == Key.F3) { e.Handled = true; FindStep((Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? -1 : 1); }
+        };
+        var frame = PipeUi.Frame(_grid);
+        SetRow(_bar, 0); SetRow(frame, 1); SetRow(_overlay, 1);
+        Children.Add(_bar);
+        Children.Add(frame);
         Children.Add(_overlay);
+        Children.Add(_pop);
+    }
+
+    private static TextBox Box(double width, string tip) => new()
+    {
+        Width = width, Height = 24, FontSize = 12, VerticalContentAlignment = VerticalAlignment.Center, Padding = new Thickness(4, 0, 4, 0), ToolTip = tip,
+        Background = PipeUi.Field, Foreground = PipeUi.Ink, BorderBrush = PipeUi.Line, CaretBrush = PipeUi.Ink,
+    };
+
+    /// <summary>작은 글 단추(창의 큰 단추 꼴을 안 쓰는 것 — 찾기 줄 · 필터 창).</summary>
+    private static Border Chip(string text, string tip, Action run, bool wide = false)
+    {
+        var b = new Border
+        {
+            Child = new TextBlock { Text = text, Foreground = PipeUi.Ink, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = wide ? HorizontalAlignment.Left : HorizontalAlignment.Center },
+            Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 3, 8, 3),
+            Margin = wide ? new Thickness(0, 0, 0, 4) : new Thickness(6, 0, 0, 0), Cursor = Cursors.Hand, ToolTip = tip, MinHeight = 24,
+        };
+        b.MouseEnter += (_, _) => b.Background = PipeUi.Tint;
+        b.MouseLeave += (_, _) => b.Background = PipeUi.Card;
+        b.MouseLeftButtonUp += (_, e) => { e.Handled = true; run(); };
+        return b;
     }
 
     /// <summary>표를 채운다 — heads 의 앞 fixedCount 개는 못 고치는 열. 열 이름이 같으면 필터는 지킨다.</summary>
@@ -135,13 +218,15 @@ internal sealed class DbfGrid : Grid
             bool ro = i < fixedCount;
             var col = new DataGridTextColumn
             {
-                Header = heads[i], IsReadOnly = ro, MinWidth = 46,
+                Header = heads[i], IsReadOnly = ro, MinWidth = 46, CanUserReorder = !ro, SortMemberPath = i.ToString(CultureInfo.InvariantCulture),      // (SortMemberPath = 표의 열 번호 — 끌어 옮긴 뒤 차례를 읽는 데 씀 · 정렬에는 안 씀)
                 Binding = new Binding("[" + i.ToString(CultureInfo.InvariantCulture) + "]") { Mode = ro ? BindingMode.OneWay : BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.LostFocus },
             };
             if (ro) col.ElementStyle = new Style(typeof(TextBlock)) { Setters = { new Setter(UIElement.OpacityProperty, 0.7) } };
             _grid.Columns.Add(col);
         }
+        _grid.FrozenColumnCount = Math.Min(fixedCount, heads.Count);      // 못 고치는 앞 열은 옆으로 밀어도 남고 · 다른 열을 그 앞으로 못 끌어다 놓음
         _grid.ItemsSource = t.DefaultView;
+        _hitsOld = true; _hitAt = -1;
         foreach (string gone in _filters.Keys.Where(k => !heads.Contains(k)).ToList()) _filters.Remove(gone);
         ApplyFilter(false);
     }
@@ -178,7 +263,7 @@ internal sealed class DbfGrid : Grid
         else { row.ClearValue(Control.BackgroundProperty); row.ClearValue(Control.ForegroundProperty); }
     }
 
-    private void Done() { Repaint(); try { Changed?.Invoke(); } catch (Exception ex) { Tell?.Invoke("못 함 — " + ex.Message, true); } }
+    private void Done() { _hitsOld = true; Repaint(); try { Changed?.Invoke(); } catch (Exception ex) { Tell?.Invoke("못 함 — " + ex.Message, true); } }
 
     // ───────────────────────────────────────────────────────── 되돌리기(Ctrl+Z)
     /// <summary>고치기 직전의 값을 적어 둔다(채우기 · 붙여 넣기 · 지우기 · 칸 고치기 앞에서).</summary>
@@ -315,7 +400,8 @@ internal sealed class DbfGrid : Grid
         var parts = new List<string>();
         foreach (var (col, vals) in _filters)
         {
-            if (!Table.Columns.Contains(col) || vals.Count == 0) continue;
+            if (!Table.Columns.Contains(col)) continue;
+            if (vals.Count == 0) { parts.Add($"({ColRef(col)} IS NULL AND {ColRef(col)} IS NOT NULL)"); continue; }      // 하나도 안 고름 = 보일 줄 없음
             var ors = new List<string>();
             var named = vals.Where(v => v.Length > 0).Select(v => "'" + v.Replace("'", "''") + "'").ToList();
             if (named.Count > 0) ors.Add($"{ColRef(col)} IN ({string.Join(",", named)})");
@@ -324,50 +410,328 @@ internal sealed class DbfGrid : Grid
         }
         try { Table.DefaultView.RowFilter = string.Join(" AND ", parts); }
         catch (Exception ex) { Table.DefaultView.RowFilter = ""; _filters.Clear(); Tell?.Invoke("필터를 못 검 — " + ex.Message, true); }
+        _hitsOld = true; _hitAt = -1;
+        _filterOff.Visibility = _filters.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        MarkHeaders();
+        if (_find.Text.Trim().Length > 0) FindAll();
         try { FilterChanged?.Invoke(); } catch { }
         if (tell) Tell?.Invoke(_filters.Count == 0 ? "필터 없음" : $"필터 {_filters.Count}개 — {Table.DefaultView.Count:N0}줄", false);
         Dispatcher.BeginInvoke(new Action(PlaceHandle), System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
+    private static IEnumerable<T> Kids<T>(DependencyObject o) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(o); i++)
+        {
+            var c = VisualTreeHelper.GetChild(o, i);
+            if (c is T t) yield return t;
+            foreach (var x in Kids<T>(c)) yield return x;
+        }
+    }
+
+    private static T? Up<T>(DependencyObject? d) where T : DependencyObject
+    {
+        while (d != null && d is not T) d = VisualTreeHelper.GetParent(d);
+        return d as T;
+    }
+
+    /// <summary>열 제목의 ▾ 하나 — 그 열에 필터가 걸려 있으면 강조색.</summary>
+    private void MarkOne(Border? b)
+    {
+        if (b == null || b.Child is not TextBlock t) return;
+        var hd = Up<System.Windows.Controls.Primitives.DataGridColumnHeader>(b);
+        if (hd?.Column == null) { b.Visibility = Visibility.Collapsed; return; }      // 표 오른쪽의 빈 머리(열이 아님)
+        string name = hd.Column.Header as string ?? "";
+        bool on = name.Length > 0 && _filters.ContainsKey(name);
+        t.Text = on ? "▼" : "▾";
+        t.Foreground = on ? PipeUi.Accent : PipeUi.Sub;
+    }
+
+    private void MarkHeaders()
+    {
+        try { foreach (var b in Kids<Border>(_grid)) if (b.Tag as string == "flt") MarkOne(b); } catch { }
+    }
+
+    private void OpenPop(UIElement target, UIElement content, bool atMouse = false)
+    {
+        _pop.IsOpen = false;
+        _pop.Child = new Border { Child = content, Background = PipeUi.Card, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(10), Margin = new Thickness(0, 2, 8, 8) };
+        _pop.PlacementTarget = target;
+        _pop.Placement = atMouse ? System.Windows.Controls.Primitives.PlacementMode.MousePoint : System.Windows.Controls.Primitives.PlacementMode.Bottom;
+        _pop.IsOpen = true;
+    }
+
+    // ───────────────────────────────────────────────────────── 필터 창(열 제목의 ▾ — 엑셀처럼: 정렬 · 값 찾기 · 값마다 켜고 끄기)
+    private void FilterClick(object sender, MouseButtonEventArgs e)
+    {
+        e.Handled = true;      // 열 끌기가 시작되지 않게
+        var h = Up<System.Windows.Controls.Primitives.DataGridColumnHeader>(sender as DependencyObject);
+        if (h?.Column?.Header is not string name) return;
+        OpenFilter(h, name);
+    }
+
+    private void OpenFilter(UIElement target, string name)
+    {
+        try { _grid.CommitEdit(DataGridEditingUnit.Row, true); } catch { }
+        var panel = BuildFilterPanel(name);
+        if (panel == null) return;
+        OpenPop(target, panel);
+        Dispatcher.BeginInvoke(new Action(() => _fSearch?.Focus()), System.Windows.Threading.DispatcherPriority.Input);
+    }
+
+    /// <summary>필터 창의 속 — 그 열의 값 모두(개수와 함께). 창 그림 도구도 부른다.</summary>
+    internal FrameworkElement? BuildFilterPanel(string name)
+    {
+        int ci = Heads.IndexOf(name);
+        if (ci < 0 || ci >= Table.Columns.Count) return null;
+        _fName = name;
+        _filters.TryGetValue(name, out var on);
+        _fItems = Table.Rows.Cast<DataRow>().Select(r => (r[ci] as string ?? "").Trim()).GroupBy(v => v)
+            .OrderBy(g => g.Key.Length == 0 ? 0 : 1).ThenBy(g => IsNum(g.Key) ? 0 : 1).ThenBy(g => NetImport.Number(g.Key)).ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase)
+            .Select(g => new FItem { Key = g.Key, Text = (g.Key.Length == 0 ? "(빈 칸)" : g.Key) + $"   · {g.Count():N0}", On = on == null || on.Contains(g.Key) }).ToList();
+        var sp = new StackPanel { Width = 230 };
+        sp.Children.Add(new TextBlock { Text = name, Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 8) });
+        sp.Children.Add(Chip("오름차순 정렬  (작은 값 → 큰 값)", "이 열의 값으로 줄을 차례대로", () => { _pop.IsOpen = false; SortBy(name, true); }, true));
+        sp.Children.Add(Chip("내림차순 정렬  (큰 값 → 작은 값)", "이 열의 값으로 줄을 거꾸로", () => { _pop.IsOpen = false; SortBy(name, false); }, true));
+        sp.Children.Add(new Border { Height = 1, Background = PipeUi.Line, Margin = new Thickness(0, 4, 0, 8) });
+        _fSearch = Box(230, "값 찾기 — 적은 글이 든 값만 아래에 보임");
+        _fSearch.Margin = new Thickness(0, 0, 0, 6);
+        sp.Children.Add(_fSearch);
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(-6, 0, 0, 6) };
+        row.Children.Add(Chip("모두 고르기", "이 열의 필터를 풂(모든 값이 보임)", () => { foreach (var it in _fItems) it.On = true; FilterFromItems(); }));
+        row.Children.Add(Chip("찾은 것만", "아래에 보이는 값만 남기고 나머지는 숨김", () => { var seen = new HashSet<FItem>(Shown()); foreach (var it in _fItems) it.On = seen.Contains(it); FilterFromItems(); }));
+        row.Children.Add(Chip("모두 끄기", "모든 값을 끔 — 그 뒤 볼 값만 켜기", () => { foreach (var it in _fItems) it.On = false; FilterFromItems(); }));
+        sp.Children.Add(row);
+        _fList = new ListBox { MaxHeight = 280, MinHeight = 60, Background = PipeUi.Field, BorderBrush = PipeUi.Line, Foreground = PipeUi.Ink, FontSize = 12 };
+        ScrollViewer.SetHorizontalScrollBarVisibility(_fList, ScrollBarVisibility.Disabled);
+        VirtualizingPanel.SetIsVirtualizing(_fList, true);
+        var cb = new FrameworkElementFactory(typeof(CheckBox));
+        cb.SetBinding(ContentControl.ContentProperty, new Binding(nameof(FItem.Text)));
+        cb.SetBinding(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, new Binding(nameof(FItem.On)) { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+        cb.SetValue(Control.ForegroundProperty, PipeUi.Ink); cb.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 1, 0, 1));
+        cb.AddHandler(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, new RoutedEventHandler((_, _) => FilterFromItems(false)));
+        _fList.ItemTemplate = new DataTemplate { VisualTree = cb };
+        _fList.ItemsSource = Shown();
+        _fSearch.TextChanged += (_, _) => { if (_fList != null) _fList.ItemsSource = Shown(); };
+        _fSearch.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; _pop.IsOpen = false; _grid.Focus(); } };
+        sp.Children.Add(_fList);
+        return sp;
+    }
+
+    private List<FItem> Shown()
+    {
+        string q = (_fSearch?.Text ?? "").Trim();
+        return q.Length == 0 ? _fItems : _fItems.Where(i => i.Text.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    /// <summary>필터 창의 켜고 끈 것을 필터로 — 모두 켜져 있으면 그 열의 필터 없음.</summary>
+    private void FilterFromItems(bool relist = true)
+    {
+        if (_fName.Length == 0) return;
+        if (_fItems.All(i => i.On)) _filters.Remove(_fName);
+        else _filters[_fName] = new HashSet<string>(_fItems.Where(i => i.On).Select(i => i.Key));
+        ApplyFilter();
+        if (relist && _fList != null) { _fList.ItemsSource = null; _fList.ItemsSource = Shown(); }
+    }
+
+    // ───────────────────────────────────────────────────────── 정렬(줄의 차례를 바꿈 — 수는 수로 · 빈 칸은 맨 뒤)
+    private static bool IsNum(string v) => double.TryParse(v.Trim().Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out _);
+    private static double NumOf(string v) => double.TryParse(v.Trim().Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out double d) ? d : 0;
+
+    internal void SortBy(string name, bool asc)
+    {
+        int ci = Heads.IndexOf(name);
+        if (ci < 0 || ci >= Table.Columns.Count) return;
+        try { _grid.CommitEdit(DataGridEditingUnit.Row, true); } catch { }
+        var rows = Table.Rows.Cast<DataRow>().Select(r => r.ItemArray).ToList();
+        string V(object?[] a) => (a[ci] as string ?? "").Trim();
+        var text = StringComparer.CurrentCultureIgnoreCase;
+        var filled = rows.Where(a => V(a).Length > 0);
+        var sorted = (asc
+            ? filled.OrderBy(a => IsNum(V(a)) ? 0 : 1).ThenBy(a => NumOf(V(a))).ThenBy(a => V(a), text)
+            : filled.OrderBy(a => IsNum(V(a)) ? 1 : 0).ThenByDescending(a => NumOf(V(a))).ThenByDescending(a => V(a), text)).ToList();
+        sorted.AddRange(rows.Where(a => V(a).Length == 0));
+        _busy = true;
+        try
+        {
+            Table.BeginLoadData();
+            Table.Rows.Clear();
+            foreach (var a in sorted) Table.Rows.Add(a);
+            Table.EndLoadData();
+        }
+        finally { _busy = false; }
+        _undo.Clear();      // 되돌리기 기록은 줄의 차례로 적혀 있다 — 차례가 바뀌면 맞지 않는다
+        _hitsOld = true; _hitAt = -1;
+        Dispatcher.BeginInvoke(new Action(() => { Repaint(); PlaceHandle(); }), System.Windows.Threading.DispatcherPriority.Loaded);
+        Tell?.Invoke($"«{name}» {(asc ? "오름차순" : "내림차순")} 정렬", false);
+    }
+
+    // ───────────────────────────────────────────────────────── 열 제목을 끌어 차례 바꾸기
+    /// <summary>끌어 옮긴 뒤 — 표를 그 차례로 다시 채워(화면의 차례 = 표의 차례) 받는 쪽에 알린다. 못 고치는 앞 열은 늘 앞.</summary>
+    private void Reordered()
+    {
+        try
+        {
+            var shown = _grid.Columns.OrderBy(c => c.DisplayIndex).Select(c => int.Parse(c.SortMemberPath, CultureInfo.InvariantCulture)).ToList();
+            if (shown.Count != Heads.Count) return;
+            var order = Enumerable.Range(0, _fixed).Concat(shown.Where(i => i >= _fixed)).ToList();
+            bool moved = !order.SequenceEqual(Enumerable.Range(0, order.Count));
+            if (!moved && shown.SequenceEqual(order)) return;
+            var heads = order.Select(i => Heads[i]).ToList();
+            var rows = Table.Rows.Cast<DataRow>().Select(r => order.Select(i => r[i] as string ?? "").ToArray()).ToList();
+            Load(heads, _fixed, rows);
+            if (!moved) return;
+            try { OrderChanged?.Invoke(heads.Skip(_fixed).ToList()); } catch (Exception ex) { Tell?.Invoke("못 함 — " + ex.Message, true); }
+            Tell?.Invoke("열 차례 바꿈", false);
+        }
+        catch (Exception ex) { Tell?.Invoke("열을 못 옮김 — " + ex.Message, true); }
+    }
+
+    // ───────────────────────────────────────────────────────── 오른쪽 단추 메뉴(열 제목 · 칸) — 열 넣기 · 지우기 · 정렬 · 필터 · 복사 · 붙여 넣기
+    private static MenuItem Item(string text, Action run, bool enabled = true)
+    {
+        var it = new MenuItem { Header = text, IsEnabled = enabled };
+        it.Click += (_, _) => run();
+        return it;
+    }
+
+    /// <summary>열에 얽힌 항목들 — ci = 그 열의 자리.</summary>
+    private void ColumnItems(ContextMenu m, UIElement target, int ci)
+    {
+        string name = ci >= 0 && ci < Heads.Count ? Heads[ci] : "";
+        if (name.Length == 0) return;
+        if (InsertAsked != null)
+        {
+            m.Items.Add(Item("왼쪽에 열 삽입", () => AskName(target, ci - _fixed), ci >= _fixed));
+            m.Items.Add(Item("오른쪽에 열 삽입", () => AskName(target, ci + 1 - _fixed), ci + 1 >= _fixed));
+        }
+        if (DeleteAsked != null)
+        {
+            var names = SelectedHeads();
+            if (!names.Contains(name)) names = new List<string> { name };
+            m.Items.Add(Item(names.Count > 1 ? $"열 삭제 ({names.Count}개)" : "열 삭제", () => DeleteAsked?.Invoke(names), ci >= _fixed));
+        }
+        if (m.Items.Count > 0) m.Items.Add(new Separator());
+        m.Items.Add(Item("오름차순 정렬", () => SortBy(name, true)));
+        m.Items.Add(Item("내림차순 정렬", () => SortBy(name, false)));
+        m.Items.Add(new Separator());
+        m.Items.Add(Item("필터 …", () => OpenFilter(target, name)));
+        if (_filters.ContainsKey(name)) m.Items.Add(Item("이 열의 필터 풀기", () => { _filters.Remove(name); ApplyFilter(); }));
+        if (_filters.Count > 0) m.Items.Add(Item("모든 필터 풀기", ClearFilter));
+    }
+
     private void HeaderMenu(object sender, MouseButtonEventArgs e)
     {
         if (sender is not System.Windows.Controls.Primitives.DataGridColumnHeader h || h.Column == null) return;
-        string name = h.Column.Header as string ?? "";
-        if (!Table.Columns.Contains(name)) return;
         var m = new ContextMenu();
-        int ci = Table.Columns.IndexOf(name);
-        var values = Table.Rows.Cast<DataRow>().Select(r => (r[ci] as string ?? "").Trim()).GroupBy(v => v).OrderBy(g => g.Key.Length == 0 ? 0 : 1).ThenBy(g => NetImport.Number(g.Key)).ThenBy(g => g.Key).ToList();
-        m.Items.Add(new MenuItem { Header = $"필터 — «{name}»의 값", IsEnabled = false });
-        _filters.TryGetValue(name, out var on);
-        foreach (var g in values.Take(40))
-        {
-            string v = g.Key;
-            var it = new MenuItem { Header = (v.Length == 0 ? "(빈 칸)" : v) + $"  · {g.Count():N0}", IsCheckable = true, IsChecked = on != null && on.Contains(v), StaysOpenOnClick = true };
-            it.Click += (_, _) =>
-            {
-                if (!_filters.TryGetValue(name, out var set)) _filters[name] = set = new HashSet<string>();
-                if (it.IsChecked) set.Add(v); else set.Remove(v);
-                if (set.Count == 0) _filters.Remove(name);
-                ApplyFilter();
-            };
-            m.Items.Add(it);
-        }
-        if (values.Count > 40) m.Items.Add(new MenuItem { Header = $"… 값이 {values.Count - 40:N0}가지 더 있음", IsEnabled = false });
-        if (on != null)
-        {
-            var off = new MenuItem { Header = "이 열의 필터 풀기" };
-            off.Click += (_, _) => { _filters.Remove(name); ApplyFilter(); };
-            m.Items.Add(off);
-        }
-        if (h.Column.DisplayIndex >= _fixed)
-        {
-            m.Items.Add(new Separator());
-            var del = new MenuItem { Header = "열 삭제" };
-            del.Click += (_, _) => DeleteAsked?.Invoke(new List<string> { name });
-            m.Items.Add(del);
-        }
+        ColumnItems(m, h, h.Column.DisplayIndex);
+        if (m.Items.Count == 0) return;
         m.PlacementTarget = h; m.IsOpen = true;
         e.Handled = true;
+    }
+
+    private void CellMenu(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not DataGridCell cell || cell.Column == null || _editing) return;
+        if (!cell.IsSelected)
+        {
+            var info = new DataGridCellInfo(cell);
+            _grid.SelectedCells.Clear(); _grid.SelectedCells.Add(info); _grid.CurrentCell = info;
+        }
+        var m = new ContextMenu();
+        string value = cell.DataContext is DataRowView rv ? (rv.Row[cell.Column.DisplayIndex] as string ?? "").Trim() : "";
+        string name = cell.Column.Header as string ?? "";
+        m.Items.Add(Item("복사", () => { try { ApplicationCommands.Copy.Execute(null, _grid); } catch { } }));
+        m.Items.Add(Item("붙여 넣기", Paste, Clipboard.ContainsText()));
+        m.Items.Add(Item("지우기", () => { Remember(); FillSelected(""); Done(); }));
+        m.Items.Add(new Separator());
+        m.Items.Add(Item($"이 값만 보기 — «{(value.Length == 0 ? "(빈 칸)" : value)}»", () => { _filters[name] = new HashSet<string> { value }; ApplyFilter(); }, name.Length > 0));
+        m.Items.Add(Item("찾기 …", () => { _find.Focus(); _find.SelectAll(); }));
+        m.Items.Add(new Separator());
+        ColumnItems(m, cell, cell.Column.DisplayIndex);
+        m.PlacementTarget = cell; m.IsOpen = true;
+        e.Handled = true;
+    }
+
+    /// <summary>넣을 열의 이름을 묻는 작은 창 — Enter = 넣기 · Esc = 그만.</summary>
+    private void AskName(UIElement target, int at)
+    {
+        var sp = new StackPanel { Width = 200 };
+        sp.Children.Add(new TextBlock { Text = "넣을 열의 이름", Foreground = PipeUi.Sub, FontSize = 11.5, Margin = new Thickness(0, 0, 0, 6) });
+        var tb = Box(200, "이름을 적고 Enter");
+        sp.Children.Add(tb);
+        void Go()
+        {
+            string name = tb.Text.Trim();
+            if (name.Length == 0) return;
+            _pop.IsOpen = false;
+            try { InsertAsked?.Invoke(name, Math.Max(0, at)); } catch (Exception ex) { Tell?.Invoke("못 함 — " + ex.Message, true); }
+        }
+        tb.PreviewKeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Enter) { e.Handled = true; Go(); }
+            else if (e.Key == Key.Escape) { e.Handled = true; _pop.IsOpen = false; _grid.Focus(); }
+        };
+        var ok = Chip("넣기", "이 이름의 열을 넣음(Enter)", Go);
+        ok.Margin = new Thickness(0, 8, 0, 0); ok.HorizontalAlignment = HorizontalAlignment.Right;
+        sp.Children.Add(ok);
+        OpenPop(target, sp);
+        Dispatcher.BeginInvoke(new Action(() => tb.Focus()), System.Windows.Threading.DispatcherPriority.Input);
+    }
+
+    // ───────────────────────────────────────────────────────── 찾기(보이는 줄에서 · 대소문자 안 가림)
+    private void FindAll()
+    {
+        _hits.Clear();
+        string q = _find.Text.Trim();
+        if (q.Length > 0)
+        {
+            var v = Table.DefaultView;
+            int cols = Math.Min(Table.Columns.Count, _grid.Columns.Count);
+            for (int r = 0; r < v.Count; r++)
+            {
+                var row = v[r].Row;
+                for (int c = 0; c < cols; c++)
+                    if ((row[c] as string ?? "").Contains(q, StringComparison.OrdinalIgnoreCase)) _hits.Add((r, c));
+            }
+        }
+        _hitsOld = false;
+        if (_hitAt >= _hits.Count) _hitAt = -1;
+        ShowCount();
+    }
+
+    private void ShowCount()
+    {
+        bool none = _find.Text.Trim().Length > 0 && _hits.Count == 0;
+        _findCount.Text = _find.Text.Trim().Length == 0 ? "" : none ? "없음" : _hitAt >= 0 ? $"{_hitAt + 1:N0} / {_hits.Count:N0}" : $"{_hits.Count:N0}곳";
+        _findCount.Foreground = none ? PipeUi.Warn : PipeUi.Sub;
+    }
+
+    /// <summary>다음(+1) · 앞(-1)의 찾은 칸으로 — 처음에는 지금 칸의 다음 것부터.</summary>
+    private void FindStep(int d)
+    {
+        if (_find.Text.Trim().Length == 0) { _find.Focus(); return; }
+        if (_hitsOld) { FindAll(); }
+        if (_hits.Count == 0) { ShowCount(); return; }
+        if (_hitAt < 0)
+        {
+            int cr = -1, cc = -1;
+            if (_grid.CurrentCell.Item is DataRowView rv && _grid.CurrentCell.Column != null) { cr = ViewIndex(rv); cc = _grid.CurrentCell.Column.DisplayIndex; }
+            int first = _hits.FindIndex(h => h.R > cr || (h.R == cr && h.C >= cc));
+            _hitAt = d > 0 ? (first < 0 ? 0 : first) : (first <= 0 ? _hits.Count - 1 : first - 1);
+        }
+        else _hitAt = ((_hitAt + d) % _hits.Count + _hits.Count) % _hits.Count;
+        var (r, c) = _hits[_hitAt];
+        if (r < Table.DefaultView.Count && c < _grid.Columns.Count)
+        {
+            var item = Table.DefaultView[r];
+            var info = new DataGridCellInfo(item, _grid.Columns[c]);
+            _grid.SelectedCells.Clear();
+            _grid.SelectedCells.Add(info);
+            _grid.CurrentCell = info;
+            _grid.ScrollIntoView(item, _grid.Columns[c]);
+        }
+        ShowCount();
     }
 
     // ───────────────────────────────────────────────────────── 칸 옮기기 · 채우기 · 붙여 넣기

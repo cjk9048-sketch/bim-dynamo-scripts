@@ -21,9 +21,58 @@ namespace DH.Pipe.Civil;
 /// </summary>
 internal static class EpaNodeDots
 {
-    internal const string Layer = "DHP-수리검토-절점기호", JuncName = "DH_EPA_NODE", SrcName = "DH_EPA_SOURCE";
+    internal const string Layer = "DHP-수리검토-절점기호", JuncName = "DH_EPA_NODE", SrcName = "DH_EPA_SOURCE", ResName = "DH_EPA_RESERVOIR", TankName = "DH_EPA_TANK";
 
-    private static bool IsOurs(string name) => name == JuncName || name == SrcName;
+    /// <summary>우리 기호 블록(옛 네모 «DH_EPA_SOURCE»도 — 맞추기가 새 기호로 바꿔 그림).</summary>
+    private static bool IsOurs(string name) => name == JuncName || name == SrcName || name == ResName || name == TankName;
+
+    /// <summary>
+    /// ★[JACK 1207 «노드가 줌인아웃 상관없이 고정되어야 하는데 계속 크기가 바껴 · 과거에 했던 내용»] 기호 크기 = 화면 높이의 일정 비율(예전 EPANET 모드의 NodeRatio 와 같은 값) —
+    /// 확대 · 축소해도 화면에서 같은 크기로 보이게 한가할 때 배율만 다시 맞춘다(<see cref="ResizeIfZoomed"/> · 되돌리기 기록에 안 남김).
+    /// </summary>
+    private const double NodeRatio = 0.0042;
+    private static double _drawnView;
+    private static readonly List<ObjectId> _ids = new();
+
+    private static double ViewSize()
+    {
+        if (PipeLog.Headless) return 0;
+        try { return Convert.ToDouble(Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("VIEWSIZE"), CultureInfo.InvariantCulture); } catch { return 0; }
+    }
+
+    /// <summary>기호의 배율(절점 반지름) — 화면이 있으면 화면 높이 기준 · 없으면(시험) 관망 크기 기준.</summary>
+    private static double Radius(IReadOnlyList<EpaDockLink.NodeMap> nodes, double view) => view > 0 ? view * NodeRatio : SizeOf(nodes) * 0.3;
+
+    /// <summary>화면 배율이 바뀌었으면(12 % 넘게) 절점 기호의 배율만 다시 맞춘다 — 한가할 때 부른다(문서 잠금은 여기서).</summary>
+    internal static void ResizeIfZoomed(Autodesk.AutoCAD.ApplicationServices.Document doc)
+    {
+        double view = ViewSize();
+        if (view <= 0 || _drawnView <= 0 || _ids.Count == 0) return;
+        double k = view / _drawnView;
+        if (k < 1.12 && k > 0.89) return;
+        var db = doc.Database;
+        if (_ids[0].Database != db) { _ids.Clear(); return; }
+        double r = view * NodeRatio;
+        bool was = EpaDockLink.Cutting, undoOff = false;
+        EpaDockLink.Cutting = true;      // 우리가 고치는 것 — «사람이 기호를 옮김»으로 보지 않게
+        try
+        {
+            using var _lock = doc.LockDocument();
+            try { db.DisableUndoRecording(true); undoOff = true; } catch { }
+            using var tr = db.TransactionManager.StartTransaction();
+            foreach (var id in _ids)
+            {
+                if (id.IsNull || id.IsErased) continue;
+                if (tr.GetObject(id, OpenMode.ForRead, false, true) is not BlockReference br || Locked(tr, br)) continue;
+                br.UpgradeOpen();
+                br.ScaleFactors = new Scale3d(r);
+            }
+            tr.Commit();
+            _drawnView = view;
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 절점 기호 크기 맞추기 — " + ex.Message); _drawnView = view; }
+        finally { if (undoOff) try { db.DisableUndoRecording(false); } catch { } EpaDockLink.Cutting = was; }
+    }
 
     /// <summary>우리 절점 기호인가(연 객체).</summary>
     internal static bool IsDot(DBObject? o)
@@ -41,18 +90,32 @@ internal static class EpaNodeDots
         var btr = new BlockTableRecord { Name = name, Origin = Point3d.Origin };
         var id = bt.Add(btr);
         tr.AddNewlyCreatedDBObject(btr, true);
-        var pl = new AcPolyline { Closed = true, LayerId = lay, ColorIndex = 256 };
+        // ★[JACK 1207 «배수지도 단순한 네모야. EPANET처럼»] 원본 EPANET 지도의 기호(예전 EPANET 모드와 같은 꼴 · 배율 1 = 절점 반지름 1):
+        //   접합점 = 채운 점 / 배수지 = 물(폭 4 · 높이 2 채움) + 위가 트인 통의 벽(물 위로 1 솟음) / 탱크 = 윗판(폭 4 · 높이 2) + 기둥(폭 2 · 높이 2)
+        void Put(AcPolyline p) { p.LayerId = lay; p.ColorIndex = 256; btr.AppendEntity(p); tr.AddNewlyCreatedDBObject(p, true); }
         if (name == JuncName)
         {
+            var pl = new AcPolyline { Closed = true };
             pl.AddVertexAt(0, new Point2d(-0.5, 0), 1, 1, 1);
             pl.AddVertexAt(1, new Point2d(0.5, 0), 1, 1, 1);
+            Put(pl);
+        }
+        else if (name == TankName)
+        {
+            var pl = new AcPolyline();
+            pl.AddVertexAt(0, new Point2d(0, 2), 0, 4, 4); pl.AddVertexAt(1, new Point2d(0, 0), 0, 2, 2); pl.AddVertexAt(2, new Point2d(0, -2), 0, 0, 0);
+            Put(pl);
         }
         else
         {
-            pl.AddVertexAt(0, new Point2d(-1, -1), 0, 0, 0); pl.AddVertexAt(1, new Point2d(1, -1), 0, 0, 0);
-            pl.AddVertexAt(2, new Point2d(1, 1), 0, 0, 0); pl.AddVertexAt(3, new Point2d(-1, 1), 0, 0, 0);
+            var water = new AcPolyline();
+            water.AddVertexAt(0, new Point2d(-2, 0), 0, 2, 2); water.AddVertexAt(1, new Point2d(2, 0), 0, 0, 0);
+            Put(water);
+            var wall = new AcPolyline();
+            wall.AddVertexAt(0, new Point2d(-2, 2), 0, 0.25, 0.25); wall.AddVertexAt(1, new Point2d(-2, -1), 0, 0.25, 0.25);
+            wall.AddVertexAt(2, new Point2d(2, -1), 0, 0.25, 0.25); wall.AddVertexAt(3, new Point2d(2, 2), 0, 0, 0);
+            Put(wall);
         }
-        btr.AppendEntity(pl); tr.AddNewlyCreatedDBObject(pl, true);
         return id;
     }
 
@@ -102,7 +165,9 @@ internal static class EpaNodeDots
                 if (tag.Length == 0 || have.ContainsKey(tag)) extra.Add(br); else have[tag] = br;
             }
             if (cur.Nodes.Count == 0 && have.Count == 0 && extra.Count == 0) return (0, 0, 0);
-            double h = SizeOf(cur.Nodes);
+            double view = ViewSize();
+            double rad = Radius(cur.Nodes, view);
+            _ids.Clear();
             ObjectId lay = CivilUtil.EnsureLayer(db, tr, Layer, 7);
             var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
             if (!rat.Has(EpaDockLink.XApp)) { rat.UpgradeOpen(); var rec = new RegAppTableRecord { Name = EpaDockLink.XApp }; rat.Add(rec); tr.AddNewlyCreatedDBObject(rec, true); }
@@ -110,18 +175,20 @@ internal static class EpaNodeDots
             foreach (var n in cur.Nodes)
             {
                 live.Add(n.Id);
-                string want = n.Kind == "Junction" ? JuncName : SrcName;
+                string want = n.Kind == "Junction" ? JuncName : n.Kind == "Tank" ? TankName : ResName;
                 if (have.TryGetValue(n.Id, out var br) && br.Name != want) { extra.Add(br); have.Remove(n.Id); br = null; }
                 if (br == null)
                 {
                     if (!ms.IsWriteEnabled) ms.UpgradeOpen();
-                    double sc = n.Kind == "Junction" ? h * 0.3 : h * 0.9;
-                    var nb = new BlockReference(new Point3d(n.X, n.Y, 0), Def(db, tr, want, lay)) { ScaleFactors = new Scale3d(sc), LayerId = lay, ColorIndex = 256 };
+                    var nb = new BlockReference(new Point3d(n.X, n.Y, 0), Def(db, tr, want, lay)) { ScaleFactors = new Scale3d(rad), LayerId = lay, ColorIndex = 256 };
                     ms.AppendEntity(nb); tr.AddNewlyCreatedDBObject(nb, true);
                     using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, EpaDockLink.XApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, "N:" + n.Id))) nb.XData = rb;
+                    _ids.Add(nb.ObjectId);
                     made++;
                     continue;
                 }
+                _ids.Add(br.ObjectId);
+                if (Math.Abs(br.ScaleFactors.X - rad) > rad * 0.01 && !Locked(tr, br)) { br.UpgradeOpen(); br.ScaleFactors = new Scale3d(rad); }
                 if (keep != null && keep.Contains(br.Handle.ToString())) continue;
                 if ((Math.Abs(br.Position.X - n.X) > 1e-6 || Math.Abs(br.Position.Y - n.Y) > 1e-6 || Math.Abs(br.Position.Z) > 1e-6) && !Locked(tr, br))
                 {
@@ -137,6 +204,7 @@ internal static class EpaNodeDots
                 br.UpgradeOpen(); br.Erase(); erased++;
             }
             tr.Commit();
+            _drawnView = view;
         }
         finally { EpaDockLink.Cutting = was; }
         if (made + erased > 0) EpaDockLink.ShapeTouched = true;

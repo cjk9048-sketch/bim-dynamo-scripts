@@ -28,6 +28,7 @@ internal static class Program
         if (args.Length > 1 && args[1] == "epa") { EpaWindows(outDir); return 0; }      // EPANET 모드의 창(패턴 · 곡선)만
         if (args.Length > 1 && args[1] == "dock") { DockWindows(outDir); return 0; }    // 도킹 EPANET 연동 표시 · 설명 창(JACK 1205)
         if (args.Length > 1 && args[1] == "demand") { DemandWindows(outDir); return 0; }    // 도킹 칸 카드 · 수요 · 누수 · 패턴 창(0.72)
+        if (args.Length > 1 && args[1] == "dbf") { DbfShots(outDir); return 0; }      // DBF 속성편집기 표(찾기 줄 · 필터 창 — JACK 1207)
         if (args.Length > 1 && args[1] == "icons") { Icons(Path.Combine(outDir, "icons.png")); return 0; }      // 리본 그림만 빨리
 
         // ---------------------------------------------------------------- 시범 자료(엔진 미리보기와 같은 것)
@@ -398,6 +399,34 @@ internal static class Program
     /// ★[0.72] 도킹 칸의 카드 화면(EpaDockCards) · 수요 배분 · 누수 배분 · 패턴 만들기 창(EpaFormWindow)을 화면에 띄우지 않고 그림으로.
     /// 창의 미리 계산은 진짜 셈(EpaDemandOps)을 작은 관망(배수지 1 · 접합점 3 · 관 3)으로 돌린다.
     /// </summary>
+    /// <summary>DBF 속성편집기의 표(DbfGrid) — 찾기 줄 · 열 제목의 ▾ · 필터가 걸린 모습 · 필터 창의 속.</summary>
+    private static void DbfShots(string outDir)
+    {
+        var asm = typeof(PipeIcons).Assembly;
+        var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static;
+        var gt = asm.GetType("DH.Pipe.Civil.DbfGrid")!;
+        var ui = asm.GetType("DH.Pipe.Civil.PipeUi")!;
+        var skin = (ResourceDictionary)ui.GetProperty("Skin", flags)!.GetValue(null)!;
+        var wall = (Brush)ui.GetField("Wall", flags)!.GetValue(null)!;
+        var card = (Brush)ui.GetField("Card", flags)!.GetValue(null)!;
+        var grid = (FrameworkElement)Activator.CreateInstance(gt, true)!;
+        var heads = new List<string> { "번호", "묶음", "길이 m", "구경", "관재질", "비고" };
+        var mats = new[] { "DCIP", "PE", "STS", "", "DCIP", "PE" };
+        var rows = new List<string[]>();
+        for (int i = 1; i <= 18; i++) rows.Add(new[] { i.ToString(), i % 2 == 0 ? "송수" : "배수", (40 + i * 13.5).ToString("0.0"), i % 5 == 0 ? "" : (i % 3 == 0 ? "300" : i % 3 == 1 ? "150" : "80"), mats[i % 6], i % 4 == 0 ? "교체" : "" });
+        gt.GetMethod("Load", flags)!.Invoke(grid, new object[] { heads, 3, rows });
+        var host = new System.Windows.Controls.Border { Background = wall, Padding = new Thickness(12), Child = grid };
+        host.Resources.MergedDictionaries.Add(skin);
+        Shot(host, 760, 420, Path.Combine(outDir, "dbf_grid.png"));
+        var panel = (FrameworkElement)gt.GetMethod("BuildFilterPanel", flags)!.Invoke(grid, new object[] { "관재질" })!;
+        var ph = new System.Windows.Controls.Border { Background = card, Padding = new Thickness(10), Child = panel };
+        ph.Resources.MergedDictionaries.Add(skin);
+        Shot(ph, 250, 380, Path.Combine(outDir, "dbf_filter.png"));
+        gt.GetMethod("SortBy", flags)!.Invoke(grid, new object[] { "구경", false });
+        Shot(host, 760, 420, Path.Combine(outDir, "dbf_sorted.png"));
+        Console.WriteLine("dbf 그림 → " + outDir);
+    }
+
     private static void DemandWindows(string outDir)
     {
         var asm = typeof(PipeIcons).Assembly;
