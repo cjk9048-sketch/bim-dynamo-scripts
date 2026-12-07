@@ -226,6 +226,10 @@ internal static class EpaDockBadge
             int kc = 0;
             var goCut = new Button { Content = "보기 ▶", ToolTip = "누를 때마다 다음 덩어리로(큰 것부터) — 덩어리 전체가 화면에 들어오고 굵은 자홍 선으로 보임" };
             goCut.Click += (_, _) => { EpaDockLink.ShowCutGroup(kc); kc++; };
+            // ★[JACK 1207 «덩어리 그룹을 그룹별로 색상으로»] 모든 덩어리를 덩어리마다 다른 색으로(켜고 끄기)
+            var colors = new Button { Content = EpaDockLink.CutColorsOn ? "덩어리 색 끄기" : "덩어리 색 보기", ToolTip = "안 이어진 덩어리를 모두 덩어리마다 다른 색 굵은 선으로 — 색이 바뀌는 자리가 끊긴 자리(확대해서 확인)" };
+            colors.Click += (_, _) => { EpaDockLink.ToggleCutColors(); colors.Content = EpaDockLink.CutColorsOn ? "덩어리 색 끄기" : "덩어리 색 보기"; };
+            host.Children.Add(CheckRow("안 이어진 덩어리를 덩어리마다 다른 색으로 — 색이 바뀌는 자리 = 끊긴 자리", true, colors));
             host.Children.Add(CheckRow($"공급 점과 안 이어진 관 {c.Cut.Count:N0}개 — 배수지 · 탱크에 안 닿음(연동 중엔 EPANET 에도 가고 해석하면 끊긴 곳에서 오류 — EPANET 과 같음)", true, goCut));
         }
         if (snap == 0 && !c.NoSrc && c.Loose.Count + c.Touch.Count + c.Cut.Count == 0)

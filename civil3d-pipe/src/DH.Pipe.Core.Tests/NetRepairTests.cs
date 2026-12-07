@@ -468,4 +468,41 @@ public class NetRepairTests
         Assert.Equal(0.7, net.Pipes[3].Pts[^1].X, 6);                           // 분기관 끝도 그대로(본관에 포개지지 않음)
         Assert.Equal(2.0, net.Pipes[4].Pts[0].X, 6);                            // 진짜 벌어진 끝만 붙음
     }
+    /// <summary>검토 1207 — 나뉜 본관의 옆 토막 · 짧은 관을 거쳐 붙은 막힌 가지(JACK 스샷 P69 실측 꼴) · 덜 붙은 분기관(어느 쪽부터 그렸든) · 곧은 넘침.</summary>
+    [Fact]
+    public void 가까이_이어진_관_곁의_막힌_끝은_안_잡고_덜_붙은_끝과_곧은_넘침은_잡는다()
+    {
+        var o = new RepairOptions();
+        // ① 본관이 (0,5) · (0,5.8) 에서 나뉨 + 짧은 관(0.28)을 거쳐 붙은 0.26 m 막힌 가지 — 끝은 본관 토막들에서 0.5 m 안
+        var net = new RawNet();
+        net.Pipes.Add(P(100, (0, -10), (0, 5)));
+        net.Pipes.Add(P(100, (0, 5), (0, 5.8)));
+        net.Pipes.Add(P(100, (0, 5.8), (0, 20)));
+        net.Pipes.Add(P(25, (0, 5), (0.28, 5.02)));
+        net.Pipes.Add(P(25, (0.28, 5.02), (0.29, 4.9), (0.43, 4.9)));
+        net.Pipes.Add(P(25, (0, 5.8), (-3, 5.8)));
+        Assert.DoesNotContain(NetRepair.Check(net, o), i => i.Kind == NetCheck.Gap);
+        Assert.Empty(NetRepair.Warnings(net, o, cross: false).Loose);
+
+        // ② 5 cm 덜 붙은 짧은 분기관 — 덜 붙은 끝만 잡히고, 그린 방향과 상관없이 그 끝만 붙는다
+        foreach (bool flip in new[] { false, true })
+        {
+            var n2 = new RawNet();
+            n2.Pipes.Add(P(100, (0, -10), (0, 20)));
+            n2.Pipes.Add(flip ? P(25, (0.7, 5.5), (0.05, 5)) : P(25, (0.05, 5), (0.7, 5.5)));
+            var g = NetRepair.Check(n2, o).Where(i => i.Kind == NetCheck.Gap).ToList();
+            Assert.Single(g);
+            Assert.Equal(0.05, g[0].At.X, 6);
+            NetRepair.Fix(n2, o, new[] { NetCheck.Gap });
+            var br = n2.Pipes[1];
+            Assert.Equal(0.0, Math.Min(br.Pts[0].X, br.Pts[^1].X), 6);
+            Assert.Equal(0.7, Math.Max(br.Pts[0].X, br.Pts[^1].X), 6);
+        }
+
+        // ③ 곧게 0.3 m 넘친 가지 = 벌어진 끝(전처럼 붙임)
+        var n3 = new RawNet();
+        n3.Pipes.Add(P(100, (0, -10), (0, 20)));
+        n3.Pipes.Add(P(50, (5, 3), (-0.3, 3)));
+        Assert.Contains(NetRepair.Check(n3, o), i => i.Kind == NetCheck.Gap && i.Pipe == 1);
+    }
 }

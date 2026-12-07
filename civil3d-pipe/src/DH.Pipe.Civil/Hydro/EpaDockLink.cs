@@ -765,9 +765,9 @@ internal static class EpaDockLink
             foreach (var q in WarnTouch.Take(MaxMarks)) Add(new Circle(new Point3d(q.X, q.Y, 0), Vector3d.ZAxis, r * 0.7) { ColorIndex = 4 });      // 하늘색 원 = 닿았지만 안 이음(자동 분할 꺼짐)
             // ★[JACK 1207 «공급점과 안 이어진 관은 누르면 그 안 이어진 덩어리 전체가 가시적이게»] [보기 ▶]로 고른 덩어리 — 굵은 자홍 선(굵기 = 화면 높이에 맞춤)
             if (_cutShow != null)
-                foreach (var ln in _cutShow.Take(MaxMarks * 4))
+                foreach (var (ln, col) in _cutShow.Take(MaxMarks * 8))
                 {
-                    var pl = new Polyline(ln.Count) { ColorIndex = 6, ConstantWidth = Math.Max(view, 1) * 0.004 };
+                    var pl = new Polyline(ln.Count) { ColorIndex = col, ConstantWidth = Math.Max(view, 1) * 0.004 };
                     for (int k = 0; k < ln.Count; k++) pl.AddVertexAt(k, new Point2d(ln[k].X, ln[k].Y), 0, 0, 0);
                     pl.ConstantWidth = Math.Max(view, 1) * 0.004;
                     Add(pl);
@@ -793,13 +793,17 @@ internal static class EpaDockLink
     /// <summary>공급 점과 안 이어진 관의 모양(<see cref="WarnCut"/> 와 같은 차례).</summary>
     internal static List<List<P2>> WarnCutLines { get; private set; } = new();
     /// <summary>[보기 ▶]로 고른 «안 이어진 덩어리»의 관들 — 확인할 곳이 바뀌면 지움.</summary>
-    private static List<List<P2>>? _cutShow;
+    private static List<(List<P2> Line, short Color)>? _cutShow;
+    /// <summary>덩어리마다 다른 색(빨강 = 안 닿은 끝 원 · 하늘 = 안 이은 끝 원 과 겹치지 않게 고름).</summary>
+    private static readonly short[] GroupColors = { 6, 2, 3, 30, 5, 210, 140, 50, 190, 110, 40, 230 };
+    internal static bool CutColorsOn => _cutShow != null && _cutAll;
+    private static bool _cutAll;
 
     /// <summary>안 이어진 관을 끝이 맞닿은 것끼리(오차범위의 2배 안) 덩어리로 묶는다 — 큰 덩어리부터.</summary>
     internal static List<List<List<P2>>> CutGroups()
     {
         var lines = WarnCutLines;
-        double cell = Math.Max(WarnTol * 2, 1e-6);
+        double cell = Math.Max(WarnTol, 1e-6);      // 절점 묶기와 같은 오차범위 — 더 넓히면 미세하게 끊긴 두 덩어리가 하나로 보인다
         var parent = Enumerable.Range(0, lines.Count).ToArray();
         int Root(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
         var at = new Dictionary<(long, long), List<(int I, P2 P)>>();
@@ -810,7 +814,7 @@ internal static class EpaDockLink
                 for (long dx = -1; dx <= 1; dx++)
                     for (long dy = -1; dy <= 1; dy++)
                         if (at.TryGetValue((cx + dx, cy + dy), out var near))
-                            foreach (var (j, q) in near) if (Math.Abs(q.X - e.X) <= cell && Math.Abs(q.Y - e.Y) <= cell) parent[Root(i)] = Root(j);
+                            foreach (var (j, q) in near) if (Math.Sqrt((q.X - e.X) * (q.X - e.X) + (q.Y - e.Y) * (q.Y - e.Y)) <= cell) parent[Root(i)] = Root(j);
                 (at.TryGetValue((cx, cy), out var here) ? here : at[(cx, cy)] = new()).Add((i, e));
             }
         return Enumerable.Range(0, lines.Count).GroupBy(Root).Select(g => g.Select(i => lines[i]).ToList()).OrderByDescending(g => g.Count).ToList();
@@ -838,13 +842,48 @@ internal static class EpaDockLink
                 double h = Math.Max(Math.Max((y1 - y0) * 1.3, (x1 - x0) * 1.3 / Math.Max(ratio, 1e-9)), 30);      // 덩어리 전체 + 둘레 · 적어도 30 m
                 v.Height = h; v.Width = h * ratio;
                 doc.Editor.SetCurrentView(v);
-                _cutShow = g;
+                _cutShow = g.Select(l => (l, (short)6)).ToList(); _cutAll = false;
                 DrawMarks(doc);
             }
             EpaDock.Status($"안 이어진 덩어리 {((k % groups.Count) + groups.Count) % groups.Count + 1}/{groups.Count} — 관 {g.Count:N0}개(자홍 선)");
             return (groups.Count, g.Count);
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 안 이어진 덩어리 보기 — " + ex.Message); return (0, 0); }
+    }
+
+    /// <summary>★[JACK 1207 «배수지로부터 어디에도 연결되어 있지 않은 덩어리 그룹을 그룹별로 색상으로 — 사용자는 그 색상 경계를 확대해서 확인»]
+    /// 안 이어진 덩어리를 모두 덩어리마다 다른 색 굵은 선으로(켜고 끄기). 켤 때 덩어리 전체가 화면에 들어오게. 색이 바뀌는 자리 = 끊긴 자리. 반환 = 덩어리 수(끄면 0).</summary>
+    internal static int ToggleCutColors()
+    {
+        var doc = Doc;
+        if (doc == null || PipeLog.Headless || !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, doc)) return 0;
+        try
+        {
+            if (CutColorsOn) { _cutShow = null; _cutAll = false; using (doc.LockDocument()) DrawMarks(doc); EpaDock.Status("덩어리 색 끔"); return 0; }
+            var groups = CutGroups();
+            if (groups.Count == 0) { EpaDock.Status("안 이어진 관 없음"); return 0; }
+            if (Convert.ToInt32(AcadApp.GetSystemVariable("TILEMODE"), CultureInfo.InvariantCulture) != 1) { EpaDock.Status("덩어리 색 보기 — 모형 탭에서"); return 0; }
+            var show = new List<(List<P2>, short)>();
+            for (int k = 0; k < groups.Count; k++) foreach (var l in groups[k]) show.Add((l, GroupColors[k % GroupColors.Length]));
+            double x0 = show.Min(t => t.Item1.Min(q => q.X)), x1 = show.Max(t => t.Item1.Max(q => q.X)), y0 = show.Min(t => t.Item1.Min(q => q.Y)), y1 = show.Max(t => t.Item1.Max(q => q.Y));
+            using (doc.LockDocument())
+            {
+                using var v = doc.Editor.GetCurrentView();
+                var toDcs = (Matrix3d.Rotation(-v.ViewTwist, v.ViewDirection, v.Target) * Matrix3d.Displacement(v.Target - Point3d.Origin) * Matrix3d.PlaneToWorld(v.ViewDirection)).Inverse();
+                var c = new Point3d((x0 + x1) / 2, (y0 + y1) / 2, 0).TransformBy(toDcs);
+                v.CenterPoint = new Point2d(c.X, c.Y);
+                double ratio = v.Width / Math.Max(v.Height, 1e-9);
+                double h = Math.Max(Math.Max((y1 - y0) * 1.2, (x1 - x0) * 1.2 / Math.Max(ratio, 1e-9)), 30);
+                v.Height = h; v.Width = h * ratio;
+                doc.Editor.SetCurrentView(v);
+                _cutShow = show; _cutAll = true;
+                DrawMarks(doc);
+            }
+            EpaDock.Status($"안 이어진 덩어리 {groups.Count:N0}개 — 덩어리마다 다른 색(색이 바뀌는 자리 = 끊긴 자리 · 확대하면 선 굵기는 명령 뒤에 맞춰짐)");
+            PipeLog.Line($"[EPANET 도킹] 덩어리 색 — {groups.Count}개 · 관 {show.Count}개 · 큰 것 {string.Join(" · ", groups.Take(8).Select(g => g.Count))}");
+            return groups.Count;
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 덩어리 색 — " + ex.Message); return 0; }
     }
 
     /// <summary>설명 창의 [보기 ▶] — 그 자리를 화면 가운데로(화면 높이 30 m 보다 넓으면 그만큼 확대) · 표시를 새 크기로 다시 그림.</summary>
