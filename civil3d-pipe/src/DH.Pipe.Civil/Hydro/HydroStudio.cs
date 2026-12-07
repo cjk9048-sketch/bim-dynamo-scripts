@@ -51,6 +51,7 @@ internal sealed class HydroStudio : Window
     private const double Cmd = 86.4;
     // ★[JACK 1203] ③ 토피고 반영 · ④ 사용량 설정(수요점 번호 마커) / 자료조인(엑셀 시트 · 조인 요약)
     private const string DemLayer = "수요점", DemDwgLayer = "DH-수요점";
+    private readonly TextBlock _glState = new();      // ③ GL 적용 상태(적용됨 · 일부 없음 · 미적용)
     private readonly CheckBox _cover = Chk("토피고 반영", "켜면 절점 표고 = 지반고 − 토피 · 끄면 절점 표고 = 지반고");
     private readonly DbfGrid _dem = new();
     private string _demPick = "", _usageFile = "";
@@ -584,10 +585,22 @@ internal sealed class HydroStudio : Window
                     Text = glSurfs.Count > 0 ? "가져온 원지반 있음 — " + string.Join(" · ", glSurfs.Select(q => "«" + q.Name + "»")) : "원지반 없음 → [GL 가져오기]",
                     Foreground = glSurfs.Count > 0 ? PipeUi.Accent : PipeUi.Warn, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 8),
                 });
-                _depth.IsEnabled = _cover.IsChecked == true;
-                _cover.VerticalAlignment = VerticalAlignment.Center; _cover.Margin = new Thickness(0, 0, 8, 6);
-                p.Children.Add(Row(_cover, _depth, PipeUi.Lab("m")));
-                p.Children.Add(Row(B("좌표계…", "좌표계 — ① 도면 좌표계(기준) ② 불러온 자료의 좌표계. 절점 GL 이 엉뚱하게 높거나 낮으면 여기서", () =>
+                // ★[JACK 1207(스샷) «좌표계는 지금 무슨 좌표계인지 표현하고 바꿀 수 있는 버튼 · 토피고 반영과 GL 가져오기를 그룹박스로 · GL 가져오기는 GL 적용된 상태인지 상태 창을 같이»]
+                Border GlBox(string title, params UIElement[] kids)
+                {
+                    var sp = new StackPanel();
+                    sp.Children.Add(new TextBlock { Text = title, Foreground = PipeUi.Sub, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 7) });
+                    foreach (var k in kids) sp.Children.Add(k);
+                    return new Border { Child = sp, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 8, 10, 6), Margin = new Thickness(0, 0, 0, 8) };
+                }
+                int deNow = HydroOps.DrawingEpsg(_doc.Database);
+                int dataNow = HydroOps.EpsgFor(_doc.Database, _p, out _);
+                var csText = new TextBlock
+                {
+                    Text = "도면  " + (deNow != 0 ? HydroOps.EpsgName(deNow) : "지정 안 됨") + "\n자료  " +HydroOps.EpsgName(dataNow) + (_p.Epsg > 0 ? "" : "  (도면을 따름)"),
+                    Foreground = deNow != 0 ? PipeUi.Ink : PipeUi.Warn, FontSize = 12, Margin = new Thickness(0, 0, 12, 6), VerticalAlignment = VerticalAlignment.Center,
+                };
+                p.Children.Add(GlBox("좌표계", Row(csText, B("바꾸기", "좌표계 — ① 도면 좌표계(기준) ② 불러온 자료의 좌표계. 절점 GL 이 엉뚱하게 높거나 낮으면 여기서", () =>
                 {
                     var r = EpaGlWindow.ShowIt(_doc.Database, _p, new List<(P2, double)>(), _p.Pipes.Count > 0);
                     if (r == null) return;
@@ -601,8 +614,13 @@ internal sealed class HydroStudio : Window
                     else HydroOps.SetEpsg(_doc.Database, _p, r.DataEpsg);
                     HydroOps.ClearField(_doc.Database);
                     Rebuild(fit: true); Build(); Go(2);
-                })));
-                p.Children.Add(Row(B("GL 가져오기", "절점 자리의 지반고를 가져옴 — 원지반이 있는 자리는 원지반 · 없는 자리는 서버 등고선(받아 둔 것은 버리고 다시)", () => { HydroOps.ClearField(_doc.Database); Build(); Go(2); }, glSurfs.Count == 0)));
+                }))));
+                _depth.IsEnabled = _cover.IsChecked == true;
+                _cover.VerticalAlignment = VerticalAlignment.Center; _cover.Margin = new Thickness(0, 0, 8, 6);
+                _glState.Margin = new Thickness(12, 0, 0, 6); _glState.VerticalAlignment = VerticalAlignment.Center; _glState.FontSize = 12;
+                p.Children.Add(GlBox("지반고",
+                    Row(_cover, _depth, PipeUi.Lab("m")),
+                    Row(B("GL 가져오기", "절점 자리의 지반고를 가져옴 — 원지반이 있는 자리는 원지반 · 없는 자리는 서버 등고선(받아 둔 것은 버리고 다시)", () => { HydroOps.ClearField(_doc.Database); Build(); Go(2); }, glSurfs.Count == 0), _glState)));
                 if (_built == null && glSurfs.Count > 0 && _raw.Pipes.Count > 0) Build();
                 ShowGl();
                 break;
@@ -1171,6 +1189,9 @@ internal sealed class HydroStudio : Window
 
     // ───────────────────────────────────────────────────────── ③ 반영된 지반고 · ④ 사용량
     /// <summary>③ 목록 — 절점마다 어떤 지반고가 반영됐는지(원지반 · 서버 등고선 · 없음). 보기만.</summary>
+    /// <summary>★[JACK 1207 «뷰 탭의 줌인도 좀 더 많이»] 지반고 목록의 줄을 눌렀을 때 뷰에 보이는 폭(m) — 전 120.</summary>
+    private const double GlSpan = 25;
+
     private void ShowGl()
     {
         var rows = new List<(string[], P2, bool)>();
@@ -1192,8 +1213,11 @@ internal sealed class HydroStudio : Window
             }
             tr.Commit();
         }
+        if (_built == null) { _glState.Text = "미적용 → [GL 가져오기]"; _glState.Foreground = PipeUi.Warn; }
+        else if (nNone > 0) { _glState.Text = $"일부 적용 — 절점 {rows.Count:N0}개 가운데 {nNone:N0}개 지반고 없음"; _glState.Foreground = PipeUi.Warn; }
+        else { _glState.Text = $"적용됨 — 절점 {rows.Count:N0}개"; _glState.Foreground = PipeUi.Accent; }
         ListRows(_built == null ? "반영된 지반고 — [GL 가져오기]를 누르면 나옴" : $"반영된 지반고 — 원지반 {nSurf:N0} · 서버 등고선 {nServer:N0}" + (nNone > 0 ? $" · 없음 {nNone:N0}" : "") + (_p.UseCover ? $" · 토피 {_p.Depth:0.##} m 반영" : ""),
-            new[] { "절점", "반영된 지반고", "지반고 m", "절점 표고 m" }, new[] { 70.0, 170, 90, 100 }, rows.OrderByDescending(r => r.Item3), rows.Count);
+            new[] { "절점", "반영된 지반고", "지반고 m", "절점 표고 m" }, new[] { 70.0, 170, 90, 100 }, rows.OrderByDescending(r => r.Item3), rows.Count, span: GlSpan);
     }
 
     /// <summary>④(홈) 목록 — 부른 사용량 엑셀의 시트 그대로.</summary>

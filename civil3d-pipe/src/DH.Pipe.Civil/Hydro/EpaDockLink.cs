@@ -300,10 +300,19 @@ internal static class EpaDockLink
         //   알리기만 하는 일이라 실패해도 보내기는 계속(검토 1205) · 목록은 INP 를 다 쓴 뒤에 바꾼다(아래 Use 뒤 — 중간에 실패하면 옛 것 그대로)
         // 세다가 실패하면 앞 목록 그대로(빈 목록이면 표시가 다 사라진다 — 검토 1205)
         List<P2> wLoose = WarnLoose, wTouch = WarnTouch, wCut = WarnCut;
+        var wCutLines = WarnCutLines;
         try
         {
             (_, wLoose, wTouch) = NetRepair.Warnings(s.Raw, s.P.Options, cross: false);
-            wCut = here ? CutOff(s) : s.Built!.Cut.Where(i => i >= 0 && i < s.Raw.Pipes.Count && s.Raw.Pipes[i].Pts.Count >= 2).Select(i => NetRepair.PointAt(s.Raw.Pipes[i], 0.5)).ToList();
+            var lines = new List<List<P2>>();
+            if (here) wCut = CutOff(s, lines);
+            else
+            {
+                var idx = s.Built!.Cut.Where(i => i >= 0 && i < s.Raw.Pipes.Count && s.Raw.Pipes[i].Pts.Count >= 2).ToList();
+                wCut = idx.Select(i => NetRepair.PointAt(s.Raw.Pipes[i], 0.5)).ToList();
+                lines = idx.Select(i => s.Raw.Pipes[i].Pts.ToList()).ToList();
+            }
+            wCutLines = lines;
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 확인할 곳 세기 못 함 — " + ex.Message); }
         long tWarn = sw.ElapsedMilliseconds; sw.Restart();
@@ -419,6 +428,7 @@ internal static class EpaDockLink
         if (ReferenceEquals(Doc, doc)) OdSnap();      // ★[검토 1205 F1] 이 관 자료 지문에서 적은 OD — 되돌리기로 이 지문에 돌아오면 기준으로
         // ★[JACK 1205 «공급점과 안 이어진 관의 수는 어디서 보지?»] 공급 점이 하나도 없으면 «안 이어진 관»을 셀 수 없다(엔진은 공급 점이 있을 때만 셈) → 그것부터 알린다
         WarnCutSent = here;
+        WarnCutLines = wCutLines;
         SetWarn(wLoose, wTouch, wCut, s.Raw.Sources.Count == 0 && net.Pipes.Count > 0, s.P.Options);
         if (!PipeLog.Headless) { DrawMarks(doc); if (ReferenceEquals(Doc, doc) || Doc == null) EpaDock.ShowJoin(); }      // 연동 중이면 확인할 곳에 화면 표시(도면에 저장 안 함) · 자동 분할 단추
         var issues = net.Validate();
@@ -501,7 +511,7 @@ internal static class EpaDockLink
     }
 
     /// <summary>연동 중(끊긴 관도 보냄) — 공급 점(배수지 · 탱크)에서 이어 가 닿지 않는 관의 가운데 자리(NetRepair.Build 의 끊긴 관 셈과 같은 규칙 · 공급 점이 없으면 안 셈).</summary>
-    private static List<P2> CutOff(EpaMode.State s)
+    private static List<P2> CutOff(EpaMode.State s, List<List<P2>> lines)
     {
         var net = s.Built!.Net;
         var adj = new Dictionary<string, List<string>>();
@@ -518,7 +528,7 @@ internal static class EpaDockLink
         for (int k = 0; k < net.Pipes.Count && k < s.Built.PipeOf.Count; k++)
         {
             int ri = s.Built.PipeOf[k];
-            if (!seen.Contains(net.Pipes[k].From) && ri >= 0 && ri < s.Raw.Pipes.Count && s.Raw.Pipes[ri].Pts.Count >= 2) res.Add(NetRepair.PointAt(s.Raw.Pipes[ri], 0.5));
+            if (!seen.Contains(net.Pipes[k].From) && ri >= 0 && ri < s.Raw.Pipes.Count && s.Raw.Pipes[ri].Pts.Count >= 2) { res.Add(NetRepair.PointAt(s.Raw.Pipes[ri], 0.5)); lines.Add(s.Raw.Pipes[ri].Pts.ToList()); }
         }
         return res;
     }
@@ -555,7 +565,7 @@ internal static class EpaDockLink
     {
         bool same = noSrc == WarnNoSource && loose.SequenceEqual(WarnLoose) && touch.SequenceEqual(WarnTouch) && cut.SequenceEqual(WarnCut) && o.Tol == WarnTol && o.Gap == WarnGap;
         WarnNoSource = noSrc; WarnLoose = loose; WarnTouch = touch; WarnCut = cut; WarnTol = o.Tol; WarnGap = o.Gap;
-        if (!same) WarnVer++;
+        if (!same) { WarnVer++; _cutShow = null; }
     }
 
     /// <summary>마지막 보내기에서 도면 다시 읽기가 알린 것(없으면 "") — 상태 띠에도.</summary>
@@ -743,7 +753,7 @@ internal static class EpaDockLink
     {
         ClearMarks();
         if (!Linked || PipeLog.Headless || !ReferenceEquals(Doc, doc) || !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, doc)) return;
-        if (WarnLoose.Count + WarnTouch.Count == 0) { _marksSaid = 0; return; }
+        if (WarnLoose.Count + WarnTouch.Count == 0 && _cutShow == null) { _marksSaid = 0; return; }
         try
         {
             double view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE"), CultureInfo.InvariantCulture);
@@ -753,6 +763,15 @@ internal static class EpaDockLink
             void Add(Entity e) { _marks.Add(e); tm.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectTopmost, 128, new IntegerCollection()); }
             foreach (var q in WarnLoose.Take(MaxMarks)) Add(new Circle(new Point3d(q.X, q.Y, 0), Vector3d.ZAxis, r) { ColorIndex = 1 });      // 빨간 원 = 안 닿은 끝
             foreach (var q in WarnTouch.Take(MaxMarks)) Add(new Circle(new Point3d(q.X, q.Y, 0), Vector3d.ZAxis, r * 0.7) { ColorIndex = 4 });      // 하늘색 원 = 닿았지만 안 이음(자동 분할 꺼짐)
+            // ★[JACK 1207 «공급점과 안 이어진 관은 누르면 그 안 이어진 덩어리 전체가 가시적이게»] [보기 ▶]로 고른 덩어리 — 굵은 자홍 선(굵기 = 화면 높이에 맞춤)
+            if (_cutShow != null)
+                foreach (var ln in _cutShow.Take(MaxMarks * 4))
+                {
+                    var pl = new Polyline(ln.Count) { ColorIndex = 6, ConstantWidth = Math.Max(view, 1) * 0.004 };
+                    for (int k = 0; k < ln.Count; k++) pl.AddVertexAt(k, new Point2d(ln[k].X, ln[k].Y), 0, 0, 0);
+                    pl.ConstantWidth = Math.Max(view, 1) * 0.004;
+                    Add(pl);
+                }
             doc.Editor.UpdateScreen();
             // 그린 수가 바뀔 때만 기록(사라졌다는 말이 또 나오면 그때 그린 수를 기록으로 본다)
             if (_marks.Count != _marksSaid) { _marksSaid = _marks.Count; PipeLog.Line($"[EPANET 도킹] 확인할 곳 표시 {_marks.Count}개(안 닿은 끝 {WarnLoose.Count} · 안 이은 끝 {WarnTouch.Count})"); }
@@ -769,6 +788,63 @@ internal static class EpaDockLink
         EraseNow(_marks);
         _marksDoc = null;
         try { d?.Editor.UpdateScreen(); } catch { }      // 명령 밖([연동 끊기] · 알림이 0 이 됨)에서도 지운 표시가 바로 사라지게(검토 1205)
+    }
+
+    /// <summary>공급 점과 안 이어진 관의 모양(<see cref="WarnCut"/> 와 같은 차례).</summary>
+    internal static List<List<P2>> WarnCutLines { get; private set; } = new();
+    /// <summary>[보기 ▶]로 고른 «안 이어진 덩어리»의 관들 — 확인할 곳이 바뀌면 지움.</summary>
+    private static List<List<P2>>? _cutShow;
+
+    /// <summary>안 이어진 관을 끝이 맞닿은 것끼리(오차범위의 2배 안) 덩어리로 묶는다 — 큰 덩어리부터.</summary>
+    internal static List<List<List<P2>>> CutGroups()
+    {
+        var lines = WarnCutLines;
+        double cell = Math.Max(WarnTol * 2, 1e-6);
+        var parent = Enumerable.Range(0, lines.Count).ToArray();
+        int Root(int x) { while (parent[x] != x) x = parent[x] = parent[parent[x]]; return x; }
+        var at = new Dictionary<(long, long), List<(int I, P2 P)>>();
+        for (int i = 0; i < lines.Count; i++)
+            foreach (var e in new[] { lines[i][0], lines[i][^1] })
+            {
+                long cx = (long)Math.Floor(e.X / cell), cy = (long)Math.Floor(e.Y / cell);
+                for (long dx = -1; dx <= 1; dx++)
+                    for (long dy = -1; dy <= 1; dy++)
+                        if (at.TryGetValue((cx + dx, cy + dy), out var near))
+                            foreach (var (j, q) in near) if (Math.Abs(q.X - e.X) <= cell && Math.Abs(q.Y - e.Y) <= cell) parent[Root(i)] = Root(j);
+                (at.TryGetValue((cx, cy), out var here) ? here : at[(cx, cy)] = new()).Add((i, e));
+            }
+        return Enumerable.Range(0, lines.Count).GroupBy(Root).Select(g => g.Select(i => lines[i]).ToList()).OrderByDescending(g => g.Count).ToList();
+    }
+
+    /// <summary>★[JACK 1207] 설명 창의 [보기 ▶](안 이어진 관) — k 번째 덩어리 전체가 화면에 들어오게 하고 굵은 자홍 선으로. 반환 = 덩어리 수 · 그 덩어리의 관 수.</summary>
+    internal static (int Groups, int Pipes) ShowCutGroup(int k)
+    {
+        var doc = Doc;
+        if (doc == null || PipeLog.Headless || !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, doc)) return (0, 0);
+        try
+        {
+            var groups = CutGroups();
+            if (groups.Count == 0) return (0, 0);
+            var g = groups[((k % groups.Count) + groups.Count) % groups.Count];
+            if (Convert.ToInt32(AcadApp.GetSystemVariable("TILEMODE"), CultureInfo.InvariantCulture) != 1) { EpaDock.Status("확인할 곳 보기 — 모형 탭에서"); return (groups.Count, g.Count); }
+            double x0 = g.Min(l => l.Min(q => q.X)), x1 = g.Max(l => l.Max(q => q.X)), y0 = g.Min(l => l.Min(q => q.Y)), y1 = g.Max(l => l.Max(q => q.Y));
+            using (doc.LockDocument())
+            {
+                using var v = doc.Editor.GetCurrentView();
+                var toDcs = (Matrix3d.Rotation(-v.ViewTwist, v.ViewDirection, v.Target) * Matrix3d.Displacement(v.Target - Point3d.Origin) * Matrix3d.PlaneToWorld(v.ViewDirection)).Inverse();
+                var c = new Point3d((x0 + x1) / 2, (y0 + y1) / 2, 0).TransformBy(toDcs);
+                v.CenterPoint = new Point2d(c.X, c.Y);
+                double ratio = v.Width / Math.Max(v.Height, 1e-9);
+                double h = Math.Max(Math.Max((y1 - y0) * 1.3, (x1 - x0) * 1.3 / Math.Max(ratio, 1e-9)), 30);      // 덩어리 전체 + 둘레 · 적어도 30 m
+                v.Height = h; v.Width = h * ratio;
+                doc.Editor.SetCurrentView(v);
+                _cutShow = g;
+                DrawMarks(doc);
+            }
+            EpaDock.Status($"안 이어진 덩어리 {((k % groups.Count) + groups.Count) % groups.Count + 1}/{groups.Count} — 관 {g.Count:N0}개(자홍 선)");
+            return (groups.Count, g.Count);
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 안 이어진 덩어리 보기 — " + ex.Message); return (0, 0); }
     }
 
     /// <summary>설명 창의 [보기 ▶] — 그 자리를 화면 가운데로(화면 높이 30 m 보다 넓으면 그만큼 확대) · 표시를 새 크기로 다시 그림.</summary>

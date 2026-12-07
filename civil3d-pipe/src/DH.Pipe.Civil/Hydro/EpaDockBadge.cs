@@ -220,7 +220,14 @@ internal static class EpaDockBadge
         if (c.NoSrc) host.Children.Add(CheckRow("공급 점(배수지 · 물탱크)이 없음 — EPANET 해석(Run)이 안 되고, 공급 점과 안 이어진 관도 셀 수 없음 · 공급 점은 [신설관 수리검토 작성기]의 [공급 점 찍기]로", true, null));
         Add(c.Loose, $"안 닿은 끝 {c.Loose.Count:N0}곳 — 관 곁({Len(c.Gap)} 안)인데 안 닿은 막힌 끝 · 스냅이 안 걸린 것 같음(빨간 원) · 이을 곳이면 끝을 스냅으로 관 위에");
         Add(c.Touch, $"닿았지만 안 이은 끝 {c.Touch.Count:N0}곳 — 관 가운데에 닿았는데 자동 분할이 꺼져 안 나뉨(하늘색 원) · 이을 곳이면 도킹 위 [자동 분할] 을 켜거나 그 자리에서 관을 끊기");
-        Add(c.Cut, $"공급 점과 안 이어진 관 {c.Cut.Count:N0}개 — 배수지 · 탱크에 안 닿음(연동 중엔 EPANET 에도 가고 해석하면 끊긴 곳에서 오류 — EPANET 과 같음)");
+        if (c.Cut.Count > 0)
+        {
+            // ★[JACK 1207 «누르면 그 안 이어진 덩어리 전체가 가시적이게»] 누를 때마다 다음 덩어리(큰 것부터) — 덩어리 전체가 화면에 들어오고 굵은 자홍 선
+            int kc = 0;
+            var goCut = new Button { Content = "보기 ▶", ToolTip = "누를 때마다 다음 덩어리로(큰 것부터) — 덩어리 전체가 화면에 들어오고 굵은 자홍 선으로 보임" };
+            goCut.Click += (_, _) => { EpaDockLink.ShowCutGroup(kc); kc++; };
+            host.Children.Add(CheckRow($"공급 점과 안 이어진 관 {c.Cut.Count:N0}개 — 배수지 · 탱크에 안 닿음(연동 중엔 EPANET 에도 가고 해석하면 끊긴 곳에서 오류 — EPANET 과 같음)", true, goCut));
+        }
         if (snap == 0 && !c.NoSrc && c.Loose.Count + c.Touch.Count + c.Cut.Count == 0)
             host.Children.Add(new TextBlock { Text = "확인할 곳 없음", Foreground = PipeUi.Sub, FontSize = 12 });
     }
