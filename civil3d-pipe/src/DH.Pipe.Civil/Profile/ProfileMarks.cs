@@ -528,7 +528,7 @@ internal static class ProfileMarks
             var lay = DH.Pipe.Core.Profile.LabelStack.Layout(stems.Select(q => new DH.Pipe.Core.Profile.LabelStack.Stem(q.X / f, q.Y / f, q.Marks.Count, q.Sta.Length, q.Marks.Any(m => m.Pieces.Length > 1))).ToList());
             var textLo = lay.Select(q => q.TextLo * f).ToArray();
             var textHi = lay.Select(q => q.TextHi * f).ToArray();
-            var skipSta = lay.Select(q => q.SkipSta).ToArray();
+            var textX = lay.Select(q => q.TextX * f).ToArray();      // 측점 글의 가로 자리(겹치면 왼쪽으로 밀린 자리 — JACK 1207)
             var lows = lay.Select(q => q.Low * f).ToArray();         // 그 지시선의 가장 낮은 선반 높이
             var left = lay.Select(q => q.Left).ToArray();            // 선반을 왼쪽으로 뻗는가
             // 선반의 글 띠(선반 ± 글 높이)를 모아 둔다 — 다른 지시선이 그 띠를 지나가야 하면 그 구간은 선을 긋지 않는다
@@ -564,7 +564,7 @@ internal static class ProfileMarks
                 var (x, y, _, grp, staText) = stems[k];
                 double stemTop = lows[k] + Step * (grp.Count - 1) * f;
                 StemLine(k, x, y, stemTop);
-                if (!skipSta[k]) Text(new Point3d(x - 2.0 * f, textLo[k], 0), staText, Math.PI / 2, TextHorizontalMode.TextLeft);
+                Text(new Point3d(textX[k], textLo[k], 0), staText, Math.PI / 2, TextHorizontalMode.TextLeft);
                 double ax = left[k] ? -c30 : c30, ay = s30;            // 선반이 뻗는 방향
                 double ux = left[k] ? s30 : -s30, uy = c30;            // 선반의 위쪽
                 double rot = left[k] ? -Math.PI / 6 : Math.PI / 6;
@@ -723,6 +723,16 @@ internal static class ProfileMarks
                         int drop = worst == cols.Count - 1 ? worst - 1 : worst;
                         if (Reg(cols[drop]) && drop - 1 >= 1 && !Reg(cols[drop - 1])) drop--;      // 간격 측점은 남기고 그 앞의 것을 뺀다
                         cols.RemoveAt(drop);
+                    }
+                    // ★[JACK 1207 스샷 «측점은 그렇다 쳐도, 아예 측점선이 밴드까지 안 생겨서 해당 곡관의 위치를 알 방법이 없어»]
+                    //   가까워서 칸(값 글)을 뺀 자리라도 곡관 · 밸브 자리면 세로줄 · 눈금은 내린다(글만 생략 — 위 곡관 라벨의 지시선과 한 줄로 이어진다)
+                    foreach (double sv in want)
+                    {
+                        if (cols.Contains(sv)) continue;
+                        if (!marks.Any(m => Math.Abs(m.Sta - sv) < 1e-6) && !route.Appts.Any(ap => Math.Abs(ap.Sta - sv) < 1e-6)) continue;
+                        double lx = X(sv);
+                        Put(new Line(new Point3d(lx, YofE(Math.Clamp(b.Ground.At(sv), e0, e1)), 0), new Point3d(lx, top, 0)), lineLay);
+                        for (int r = 1; r <= rows.Length; r++) Put(new Line(new Point3d(lx, top - r * cell - (r == rows.Length ? 0 : 1.0) * f, 0), new Point3d(lx, top - r * cell + 1.0 * f, 0)), lineLay);
                     }
                     var tx = cols.Select(X).ToArray();
                     for (int q = 0; q < tx.Length; q++) tx[q] = Math.Max(tx[q], q == 0 ? xL + EdgeMm * f : tx[q - 1] + GapMm * f);
