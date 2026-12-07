@@ -972,7 +972,7 @@ internal sealed class HydroStudio : Window
             var row = new Border { Child = Line(cells, bad ? PipeUi.Warn : PipeUi.Ink, false), Padding = new Thickness(0, 5, 0, 5), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(0, 0, 0, 0.5), Cursor = Cursors.Hand, Background = Brushes.Transparent };
             row.MouseEnter += (_, _) => row.Background = PipeUi.Tint;
             row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
-            row.MouseLeftButtonUp += (_, _) => { if (span > 0) _view.Focus(at, span); };
+            row.MouseLeftButtonUp += (_, _) => { if (span > 0) { _view.Focus(at, span); ModelZoom(at, span); } };
             if (tail?.Invoke(shown - 1) is UIElement extra && row.Child is Grid rg) { Grid.SetColumn(extra, widths.Length - 1); rg.Children.Add(extra); }
             _rows.Children.Add(row);
         }
@@ -1083,6 +1083,17 @@ internal sealed class HydroStudio : Window
             }
         }
         Rebuild();
+    }
+
+    /// <summary>★[JACK 1207 «목록에서 클릭하면 모형 탭에서 그 위치로 줌인되게»] 목록의 줄을 누르면 도면 화면도 그 자리로(반경 = 뷰 폭의 2배 · 적어도 10 m — 둘레가 보이게).</summary>
+    private void ModelZoom(P2 at, double span)
+    {
+        try
+        {
+            using (_doc.LockDocument()) HydroOps.ZoomTo(_doc, at.X, at.Y, Math.Max(span * 2, 10));
+            try { _doc.Editor.UpdateScreen(); } catch { }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 도면 확대 — " + ex.Message); }
     }
 
     private const string DbfOrderKey = "HydroDbfColumnOrder";

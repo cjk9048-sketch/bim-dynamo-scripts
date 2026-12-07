@@ -401,6 +401,22 @@ public static class NetRepair
         return (comp, sizes);
     }
 
+    /// <summary>★[JACK 1207(스샷) «상월돼서 조금 나간 건데 이게 오류로 잡히고 … 더 이상하게 수정해»] 관 a 가 관 b 를 그 끝 곁에서 이미 넘어갔는가(가운데끼리 엇갈림).
+    /// 넘어간 관의 끝이 그 관 곁에 있는 것은 «벌어진 끝»이 아니다 — 넘어가서 조금 더 나간 것(붙이면 넘어간 선이 그 관으로 되돌아와 꺾인다).
+    /// 곁 = 끝에서 보정범위의 5배 안(먼 데서 한 번 엇갈린 긴 관의 진짜 벌어진 끝은 그대로 잡게).</summary>
+    static bool PassedOver(RawPipe a, RawPipe b, P2 end, RepairOptions o)
+    {
+        foreach (var x in Crossings(a, b, o.Tol)) if (RawPipe.Dist(x, end) <= o.Gap * 5) return true;
+        // ★[JACK 1207(스샷) «이런 건 보정 누르면 그냥 관이 사라져»] 짧은 분기관(급수관 토막)의 막힌 끝이 «자기가 붙어 있는 그 관» 곁 — 벌어진 것이 아니다
+        //   (붙이면 양 끝이 같은 관 위에 놓여 그 관에 포개진다). 짧다 = 보정범위의 5배까지 · 붙어 있다 = 반대쪽 끝이 그 관 위(오차범위 안).
+        if (a.Pts.Count >= 2 && a.Length <= o.Gap * 5)
+        {
+            P2 other = RawPipe.Dist(a.Pts[0], end) <= RawPipe.Dist(a.Pts[^1], end) ? a.Pts[^1] : a.Pts[0];
+            if (Project(b, other).D <= o.Tol) return true;
+        }
+        return false;
+    }
+
     // ───────────────────────────────────────── 검사
     public static List<NetIssue> Check(RawNet net, RepairOptions o)
     {
@@ -439,7 +455,7 @@ public static class NetRepair
                     var pr = Project(pipes[j], e);
                     bool atEnd = RawPipe.Dist(pr.Q, pipes[j].Pts[0]) <= o.Tol || RawPipe.Dist(pr.Q, pipes[j].Pts[^1]) <= o.Tol;
                     if (pr.D <= o.Tol) { if (!atEnd) res.Add(new(NetCheck.Unsplit, j, pr.Q, $"{i + 1}번 관의 끝이 닿는데 안 나뉨", true)); }
-                    else if (pr.D <= o.Gap && degree[node] == 1 && pr.D < bestGap) { bestGap = pr.D; gapPipe = j; gapAt = pr.Q; }
+                    else if (pr.D <= o.Gap && degree[node] == 1 && pr.D < bestGap && !PassedOver(pipes[i], pipes[j], e, o)) { bestGap = pr.D; gapPipe = j; gapAt = pr.Q; }
                 }
                 // 벌어진 끝: 어디에도 안 붙은 끝(막힌 끝)이 다른 관 곁에 있을 때만
                 if (gapPipe >= 0) res.Add(new(NetCheck.Gap, i, e, $"끝이 {gapPipe + 1}번 관과 {bestGap:0.00} m 떨어짐", true));
@@ -675,6 +691,7 @@ public static class NetRepair
                     if (j == iss.Pipe || net.Pipes[j].Pts.Count < 2) continue;
                     var pr = Project(net.Pipes[j], e);
                     if (pr.D >= best || pr.D > o.Gap) continue;
+                    if (PassedOver(p, net.Pipes[j], e, o)) continue;
                     best = pr.D; to = pr.Q;
                     // 끝점 곁이면 그 끝점으로(작은 토막이 생기지 않게)
                     foreach (var q in new[] { net.Pipes[j].Pts[0], net.Pipes[j].Pts[^1] }) if (RawPipe.Dist(q, pr.Q) <= o.Gap * 0.5 && RawPipe.Dist(q, e) <= o.Gap) to = q;

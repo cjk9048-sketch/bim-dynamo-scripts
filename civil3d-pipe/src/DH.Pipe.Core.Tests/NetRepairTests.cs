@@ -450,4 +450,22 @@ public class NetRepairTests
         var bs = NetRepair.Build(NetRepair.Join(s, Array.Empty<RawPipe>(), new RepairOptions()), new RepairOptions(), null, 1.5);
         Assert.Contains(bs.Notes, n => n.Contains("한 절점인 관 1개"));
     }
+    /// <summary>JACK 1207(스샷) — 다른 관을 넘어가서(상월) 조금 더 나간 끝 · 본관에 붙은 짧은 분기관의 막힌 끝은 «벌어진 끝»이 아니다. 진짜 벌어진 끝은 그대로 잡는다.</summary>
+    [Fact]
+    public void 넘어간_끝과_짧은_분기관_끝은_벌어진_끝이_아니다()
+    {
+        var net = new RawNet();
+        net.Pipes.Add(P(100, (0, -10), (0, 10)));                               // 0 본관
+        net.Pipes.Add(P(100, (2, -10), (2, 10)));                               // 1 곁의 다른 관
+        net.Pipes.Add(P(50, (0, 0), (1.5, 0.6), (2.5, 0.6), (2.6, 0)));         // 2 본관에서 나와 1번을 넘어가 0.6 m 곁에서 끝남
+        net.Pipes.Add(P(25, (0, 5), (0.7, 5.5)));                               // 3 본관에 붙은 짧은 분기관(막힌 끝이 본관에서 0.7 m)
+        net.Pipes.Add(P(100, (2.5, -5), (8, -5)));                              // 4 1번 관에서 0.5 m 벌어진 진짜 끝
+        var o = new RepairOptions();
+        var gaps = NetRepair.Check(net, o).Where(i => i.Kind == NetCheck.Gap).Select(i => i.Pipe).ToList();
+        Assert.Equal(new[] { 4 }, gaps);
+        NetRepair.Fix(net, o, new[] { NetCheck.Gap });
+        Assert.Equal(2.6, net.Pipes[2].Pts[^1].X, 6);                           // 넘어간 끝은 그대로
+        Assert.Equal(0.7, net.Pipes[3].Pts[^1].X, 6);                           // 분기관 끝도 그대로(본관에 포개지지 않음)
+        Assert.Equal(2.0, net.Pipes[4].Pts[0].X, 6);                            // 진짜 벌어진 끝만 붙음
+    }
 }
