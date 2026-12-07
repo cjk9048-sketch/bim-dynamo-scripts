@@ -59,6 +59,8 @@ public sealed partial class PipeCommands
     {
         if (!EpaDockLink.Linked || !ReferenceEquals(EpaDockLink.Doc, doc)) return;
         if (EpaDockLink.SendMustWait(doc)) return;      // ★[검토 1206 칸 재검토] EPANET 에서 고친 것을 먼저 받는다(도면 바뀜은 남아 받은 뒤 한가할 때 다시)
+        // ★[JACK 1207 «관로 끝이 선택될 때가 있어서 드래그하면 노드가 또 생겨»] 절점에 붙은 관 끝을 그립으로 끈 것 = 그 절점을 끈 것(붙은 관이 함께 따라감 · 새 절점 안 생김)
+        if (EpaDockLink.EndDragsTaken(doc) > 0) { NodeMoveBody(doc); return; }
         int added = EpaDockLink.TakeNewLines(doc);
         string path = EpaDockLink.Prepare(doc, out string summary, live: true);      // 연동이 저절로 보내는 파일은 한 이름으로 갈아 씀(폴더에 안 쌓이게)
         Say($"EPANET 연동 — 도면 바뀜 적용{(added > 0 ? $" · 새 관 {added}개" : "")} · {summary}");
@@ -162,11 +164,15 @@ public sealed partial class PipeCommands
     /// 못 옮기는 선(잠긴 레이어 …)이면 받기가 알리고 기호는 절점 자리로 돌아간다. 옮긴 한 번 = 이 명령 하나 = U 한 번(기호를 끈 것은 그 앞 U).
     /// </summary>
     [CommandMethod("DH_PIPE", "DHEPADOCKNODEMOVE", CommandFlags.Modal | CommandFlags.NoHistory)]
-    public void EpaDockNodeMove() => Run("절점 옮기기", doc =>
+    public void EpaDockNodeMove() => Run("절점 옮기기", NodeMoveBody);
+
+    /// <summary>절점 옮기기의 몸 — 관 끝 그립을 끈 것(DHEPADOCKSYNC 가 절점 끌기로 바꾼 뒤)도 이 길로.</summary>
+    private void NodeMoveBody(Autodesk.AutoCAD.ApplicationServices.Document doc)
     {
         if (!EpaDockLink.Linked || !ReferenceEquals(EpaDockLink.Doc, doc) || EpaDockLink.Cur == null) { EpaDockLink.DotMovedTaken(); return; }
         if (EpaDockLink.SendMustWait(doc)) { EpaDockLink.DotMovedLater(); return; }      // EPANET 에서 고친 것을 먼저 받는다(끈 기호는 그 자리에 둠 — 받은 뒤 넣음)
         var db = doc.Database;
+        EpaDockLink.EndDragsTaken(doc);      // ★[검토 1207 보통 2] 이 명령이 SYNC 보다 먼저 돌 때도 그립으로 끈 관 끝을 절점 끌기로(아래 보내기가 새 절점을 만들지 않게)
         // ★[검토 1207 H1 · M2] 사람이 옮긴 기호만(손잡이) — 받기를 기다리는 사이의 맞추기는 그 기호를 안 되돌렸고, 지난 일로 어긋난 다른 기호는 안 넣음
         var touched = EpaDockLink.DotHandles();
         var moved = EpaNodeDots.Moved(db, 0.011, touched);
@@ -190,7 +196,7 @@ public sealed partial class PipeCommands
         Say(say);
         PipeLog.Line("[EPANET 도킹] " + say);
         if (!PipeLog.Headless) EpaDock.Status(say);
-    });
+    }
 
     /// <summary>도면에 그린 수리검토 결과(색 · 글)를 지운다.</summary>
     [CommandMethod("DH_PIPE", "DHEPADOCKCLEAR", CommandFlags.Modal)]

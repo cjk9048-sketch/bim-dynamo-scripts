@@ -202,6 +202,98 @@ internal static class EpaNodeDots
     }
 
     /// <summary>
+    /// ★[JACK 1207 «노드가 찍히는 게 아니라 관로 끝이 선택될 때가 있어서 드래그하면 노드가 또 생겨»] 절점에 붙은 관 끝의 그립을 끈 것 = 그 절점을 끈 것으로 바꾼다:
+    /// 끈 관 끝은 절점 자리로 되돌리고 그 절점의 기호를 놓은 자리로 옮겨 «사람이 옮긴 기호»로 적는다 → 절점 옮기기(DHEPADOCKNODEMOVE 의 길)가 붙은 관 끝을 모두 데려간다.
+    /// 안 바꾸는 것(평소대로 보냄): 양 끝이 다 바뀜(통째 옮김) · 놓은 자리가 다른 절점이나 다른 관 위(= 다른 곳에 다시 이음) · 잠긴 레이어 · 기호가 없는 절점 · 선 · 폴리선이 아닌 것.
+    /// 돌려줌 = 바꾼 수.
+    /// </summary>
+    internal static int EndDragsToDots(Database db, IReadOnlyCollection<string> handles, IEnumerable<string> allLines)
+    {
+        var cur = EpaDockLink.Cur;
+        if (cur == null || handles.Count == 0) return 0;
+        const double tol = 0.011;
+        static bool Near(double x, double y, double[] p) => Math.Abs(x - p[0]) <= tol && Math.Abs(y - p[1]) <= tol;
+        int n = 0;
+        bool was = EpaDockLink.Cutting;
+        EpaDockLink.Cutting = true;
+        try
+        {
+            using var tr = db.TransactionManager.StartTransaction();
+            Curve? Open(string h)
+            {
+                try { return db.TryGetObjectId(new Handle(Convert.ToInt64(h, 16)), out var oid) && !oid.IsErased ? tr.GetObject(oid, OpenMode.ForRead) as Curve : null; }
+                catch { return null; }
+            }
+            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+            var dots = new Dictionary<string, BlockReference>(StringComparer.Ordinal);
+            foreach (ObjectId id in ms)
+            {
+                if (id.ObjectClass != Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference))) continue;
+                if (tr.GetObject(id, OpenMode.ForRead) is not BlockReference br || !IsOurs(br.Name)) continue;
+                string tag = TagOf(br);
+                if (tag.Length > 0 && !dots.ContainsKey(tag)) dots[tag] = br;
+            }
+            List<Curve>? others = null;
+            var done = new List<string>();
+            foreach (string h in handles)
+            {
+                // 이 선의 옛 양 끝 = 이 선에서 나온 관(링크)들의 끝 가운데 한 번만 나온 자리
+                var ends = new List<double[]>();
+                foreach (var l in cur.Links)
+                {
+                    if (!string.Equals(l.Handle, h, StringComparison.OrdinalIgnoreCase) || l.Pts.Count < 2) continue;
+                    foreach (var p in new[] { l.Pts[0], l.Pts[^1] })
+                    {
+                        int k = ends.FindIndex(q => Near(p[0], p[1], q));
+                        if (k >= 0) ends.RemoveAt(k); else ends.Add(p);
+                    }
+                }
+                if (ends.Count != 2) continue;
+                var cv = Open(h);
+                if (cv == null || cv.Closed || cv is not (Line or AcPolyline) || Locked(tr, cv)) continue;
+                Point3d s = cv.StartPoint, e = cv.EndPoint;
+                bool s0 = Near(s.X, s.Y, ends[0]), s1 = Near(s.X, s.Y, ends[1]), e0 = Near(e.X, e.Y, ends[0]), e1 = Near(e.X, e.Y, ends[1]);
+                bool atStart; double[] old;
+                if (s0 && !e0 && !e1) { atStart = false; old = ends[1]; }
+                else if (s1 && !e0 && !e1) { atStart = false; old = ends[0]; }
+                else if (e0 && !s0 && !s1) { atStart = true; old = ends[1]; }
+                else if (e1 && !s0 && !s1) { atStart = true; old = ends[0]; }
+                else continue;
+                Point3d now = atStart ? s : e;
+                var node = cur.Nodes.FirstOrDefault(q => Near(q.X, q.Y, old));
+                if (node == null || !dots.TryGetValue(node.Id, out var dot) || Locked(tr, dot)) continue;
+                if (cur.Nodes.Any(q => q.Id != node.Id && Math.Abs(q.X - now.X) <= tol && Math.Abs(q.Y - now.Y) <= tol)) continue;      // 다른 절점에 다시 이음
+                others ??= allLines.Select(Open).Where(c => c != null).Select(c => c!).ToList();
+                // ★[검토 1207 보통 1] 같은 절점에 붙은 관은 «다른 관»이 아님(이웃 관 쪽으로 끈 것 · 겹친 그립을 함께 끈 것도 절점 끌기)
+                var same = new HashSet<string>(cur.Links.Where(l => l.Pts.Count >= 2 && (Near(l.Pts[0][0], l.Pts[0][1], old) || Near(l.Pts[^1][0], l.Pts[^1][1], old))).Select(l => l.Handle), StringComparer.OrdinalIgnoreCase);
+                bool onLine = false;
+                foreach (var oc in others)
+                {
+                    if (oc.Handle == cv.Handle || same.Contains(oc.Handle.ToString())) continue;
+                    try
+                    {
+                        var cp = oc.GetClosestPointTo(new Point3d(now.X, now.Y, oc.StartPoint.Z), false);
+                        if (Math.Abs(cp.X - now.X) <= tol && Math.Abs(cp.Y - now.Y) <= tol) { onLine = true; break; }
+                    }
+                    catch { }
+                }
+                if (onLine) continue;      // 다른 관 위에 놓음 = 그 관에 다시 이음
+                if (cv is Line ln) { ln.UpgradeOpen(); if (atStart) ln.StartPoint = new Point3d(old[0], old[1], s.Z); else ln.EndPoint = new Point3d(old[0], old[1], e.Z); }
+                else if (cv is AcPolyline pl && CivilUtil.ToOcs(pl, new P2(old[0], old[1])) is Point2d tv) { pl.UpgradeOpen(); pl.SetPointAt(atStart ? 0 : pl.NumberOfVertices - 1, tv); }
+                else continue;
+                dot.UpgradeOpen();
+                dot.Position = new Point3d(now.X, now.Y, 0);
+                done.Add(dot.Handle.ToString());
+                n++;
+            }
+            tr.Commit();
+            foreach (string dh in done) EpaDockLink.DotTouched(dh);      // 넣은 뒤에만(예외로 버려지면 헛알림 없게 — 검토 1207)
+        }
+        finally { EpaDockLink.Cutting = was; }
+        return n;
+    }
+
+    /// <summary>
     /// 보낸 INP 글에서 그 절점들의 좌표([COORDINATES])만 바꾼 글 — «EPANET 이 그 절점을 옮겨 내보낸 관망»과 같은 꼴(표식 · 나머지 구역 그대로).
     /// 좌표는 소수 셋째 자리(mm)까지. 못 찾은 절점은 notFound 에.
     /// </summary>

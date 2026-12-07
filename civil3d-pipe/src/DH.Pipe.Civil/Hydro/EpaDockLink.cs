@@ -882,6 +882,7 @@ internal static class EpaDockLink
         }
         if (expired > 0) PipeLog.Line($"[EPANET 도킹] 연동 — 관망 레이어가 아닌 새 선 {expired}개는 {WaitFor.TotalMinutes:0.#}분 동안 관망에 안 닿아 더 안 봄(버림)");
         _dirty = false;
+        lock (_endTouched) _endTouched.Clear();      // ★[검토 1207 보통 2] 보냈으면 그립으로 끈 관 모음도 끝(다음 보내기가 옛 손잡이로 TRIM 등을 절점 옮기기로 바꾸지 않게)
         _holdN = -1;      // ★[검토 1206 N2] 보냈으면 SYNC 막음도 끝
         if (!PipeLog.Headless) Hook();
     }
@@ -959,7 +960,7 @@ internal static class EpaDockLink
         lock (_maybeIds) { _maybeIds.Clear(); _maybeWait.Clear(); _waitAge.Clear(); }
         lock (_touchIds) _touchIds.Clear();
         _touchSaid.Clear(); _dataGrid = default;
-        _cmdDepth = 0; _cmdOn = false; _cmdEdited.Clear(); lock (_cmdNew) _cmdNew.Clear(); lock (_heirs) _heirs.Clear();
+        _cmdDepth = 0; _cmdOn = false; _cmdGrip = false; lock (_endTouched) _endTouched.Clear(); _cmdEdited.Clear(); lock (_cmdNew) _cmdNew.Clear(); lock (_heirs) _heirs.Clear();
     }
     private static Database? _watchDb;
     private static bool _dirty, _syncAsked;
@@ -1086,9 +1087,29 @@ internal static class EpaDockLink
             if (!_srcHandles.Contains(h)) return;
             if (_inUndo) { _undoTouched.Add(h); return; }      // ★[검토 1205 N1] 되돌리기 안 — 끝에서 모양을 견줌(OD 만 되돌아간 것은 안 보냄)
             if (_cmdOn && o is Entity me) _cmdEdited[h] = me.Layer;      // ★[검토 1206 2차 N1] 이 명령이 지켜보던 선을 고침(BREAK · TRIM · JOIN 의 남는 선 …)
+            if (_cmdGrip) EndTouched(h);      // ★[JACK 1207] 그립으로 끈 관 — 보내기 전에 «절점에 붙은 끝을 끈 것»인지 봄(EndDragsTaken)
             _dirty = true; _dirtyAt = DateTime.UtcNow;
         }
         catch { }
+    }
+
+    /// <summary>★[JACK 1207 «관로 끝이 선택될 때가 있어서 드래그하면 노드가 또 생겨»] 그립 · STRETCH 로 고친 관(손잡이) — 다음 보내기 앞에서 절점 끌기로 바꿀지 봄. TRIM · BREAK 같은 다른 명령은 안 봄(끝을 줄이는 것은 절점 옮기기가 아님).</summary>
+    private static readonly HashSet<string> _endTouched = new(StringComparer.OrdinalIgnoreCase);
+    private static bool _cmdGrip;
+    internal static void EndTouched(string handle) { lock (_endTouched) _endTouched.Add(handle); }
+    /// <summary>그립으로 끈 관 끝을 절점 끌기로 바꿈(EpaNodeDots.EndDragsToDots) — 돌려줌 = 바꾼 수(0 넘으면 부른 쪽이 절점 옮기기의 길로).</summary>
+    internal static int EndDragsTaken(Document doc)
+    {
+        List<string> hs;
+        lock (_endTouched) { hs = _endTouched.ToList(); _endTouched.Clear(); }
+        if (hs.Count == 0 || Cur == null) return 0;
+        try
+        {
+            int n = EpaNodeDots.EndDragsToDots(doc.Database, hs, _srcHandles.ToList());
+            if (n > 0) PipeLog.Line($"[EPANET 도킹] 관 끝 그립 끌기 {n}곳 → 절점 옮기기로 바꿈(끈 선 {hs.Count}개)");
+            return n;
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 관 끝 끌기 → 절점 옮기기 실패(평소대로 보냄): " + ex.Message); return 0; }
     }
 
     /// <summary>사람이 절점 기호를 옮김(아직 안 넣음) — 한가할 때 DHEPADOCKNODEMOVE.</summary>
@@ -1229,7 +1250,9 @@ internal static class EpaDockLink
     {
         if (!Linked || !ReferenceEquals(d, Doc)) return;
         if (_cmdDepth++ > 0) return;
-        _cmdOn = !IsUndo(cmd) && !cmd.TrimStart('_', '.', '+', '-', '\'').StartsWith("DH", StringComparison.OrdinalIgnoreCase);
+        string bare = cmd.TrimStart('_', '.', '+', '-', '\'').ToUpperInvariant();
+        _cmdGrip = bare == "GRIP_STRETCH" || bare == "STRETCH";
+        _cmdOn =!IsUndo(cmd) && !cmd.TrimStart('_', '.', '+', '-', '\'').StartsWith("DH", StringComparison.OrdinalIgnoreCase);
         _cmdEdited.Clear();
         lock (_cmdNew) _cmdNew.Clear();
     }
@@ -1241,7 +1264,9 @@ internal static class EpaDockLink
     internal static void CmdEnd(Document d, string cmd)
     {
         if (!ReferenceEquals(d, Doc) || _cmdDepth == 0) return;
-        if (--_cmdDepth > 0 || !_cmdOn) return;
+        if (--_cmdDepth > 0) return;
+        _cmdGrip = false;
+        if (!_cmdOn) return;
         _cmdOn = false;
         List<ObjectId> fresh;
         lock (_cmdNew) { fresh = _cmdNew.Distinct().ToList(); _cmdNew.Clear(); }

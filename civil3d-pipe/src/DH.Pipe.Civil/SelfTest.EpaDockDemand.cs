@@ -205,6 +205,26 @@ public sealed partial class SelfTest
                     && Near(demC2, demC, 1e-6) && demC > 0 && dots1 == EpaDockLink.Cur!.Nodes.Count,
                     $"기호 {dots0}(절점 {nodes0}) → {dots1} · 관 끝 ({endX:0.###}, {endY:0.###}) · 절점 {nodeC.Id} ({nodeC2?.X:0.###}, {nodeC2?.Y:0.###}) · 수요 {demC:0.###} → {demC2:0.###} · «{moveSay}»");
 
+                // ⑩-2 ★[JACK 1207 «노드가 찍히는 게 아니라 관로 끝이 선택될 때가 있어서 드래그하면 노드가 또 생겨»] 절점에 붙은 관 끝의 그립을 끎(끝 꼭짓점만 옮김) →
+                //    저절로 보내기(DHEPADOCKSYNC)가 절점 옮기기로 바꿈: 절점 수 그대로(새 절점 안 생김) · 그 절점이 놓은 자리로 · 넣은 수요 그대로
+                int nodesG0 = EpaDockLink.Cur!.Nodes.Count;
+                using (var trg = db.TransactionManager.StartTransaction())
+                {
+                    var pg = (Autodesk.AutoCAD.DatabaseServices.Polyline)trg.GetObject(cId, OpenMode.ForWrite);
+                    int gi = pg.GetPoint2dAt(0).GetDistanceTo(new Autodesk.AutoCAD.Geometry.Point2d(70300, 70000)) < 1 ? pg.NumberOfVertices - 1 : 0;
+                    pg.SetPointAt(gi, new Autodesk.AutoCAD.Geometry.Point2d(70380, 70340));
+                    trg.Commit();
+                }
+                EpaDockLink.EndTouched(cId.Handle.ToString());
+                Go(() => cmd.EpaDockSync());
+                string gripSay = last();
+                var nodeC3 = EpaDockLink.Cur!.Nodes.FirstOrDefault(q => q.Id == nodeC.Id);
+                double demC3 = At(Net(), 70380, 70340);
+                Check("㊿ ⑩-2 관 끝 그립 끌기 = 절점 끌기 — 절점 수 그대로(새 절점 안 생김) · 그 절점이 놓은 자리로 · 넣은 수요 그대로 · 기호 수 = 절점 수",
+                    EpaDockLink.Cur!.Nodes.Count == nodesG0 && nodeC3 != null && Near(nodeC3.X, 70380, 0.01) && Near(nodeC3.Y, 70340, 0.01) && Near(demC3, demC, 1e-6)
+                    && EpaNodeDots.Count(db) == nodesG0,
+                    $"절점 {nodesG0} → {EpaDockLink.Cur!.Nodes.Count} · {nodeC.Id} ({nodeC3?.X:0.###}, {nodeC3?.Y:0.###}) · 수요 {demC:0.###} → {demC3:0.###} · 기호 {EpaNodeDots.Count(db)} · «{gripSay}»");
+
                 // ⑪ ★[JACK 1207 «펌프나 밸브는 방향도 중요하기 때문에 EPANET 과 1:1 로 동기화»] 캐드에서 펌프 방향 뒤집기 = 보낸 INP 의 양 끝이 맞바뀌고 기호가 180° ·
                 //    EPANET 에서 뒤집은 것(양 끝을 맞바꾼 관망을 받음) = 캐드도 그 방향으로(다시 보낸 INP 가 EPANET 과 같음)
                 (string N1, string N2) EndsOf(string linkId)
