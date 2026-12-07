@@ -134,6 +134,7 @@ public sealed class ImportGisCommand
         using var dlAll = SafeLock(doc);
         try
         {
+            if (!WideOk(ed, x0, y0, x1, y1, ring)) return false;
             ed.WriteMessage("\n[등고선] 사내 DB에서 받는 중…");
             List<GisDb.ContourLine> lines;
             bool cut; string diag;
@@ -1062,6 +1063,42 @@ public sealed class ImportGisCommand
         if (x1 - x0 >= 1.0 && y1 - y0 >= 1.0) return true;
         Refuse(ed, label, $"지정한 범위가 너무 작습니다(가로 {x1 - x0:F1}m × 세로 {y1 - y0:F1}m).\n\n" +
                           "모서리 두 곳을 서로 떨어뜨려 다시 골라 주세요.");
+        return false;
+    }
+
+    /// <summary>★[JACK 1207 «너무 넓다고 경고 주는 기능»] 이 넓이부터 묻는다(㎢) — 10 km 네모. 실측은 1 km 네모 약 1,100점 하나뿐이라 어림값.</summary>
+    internal const double WideWarnKm2 = 100.0;
+    /// <summary>등고선 점 어림(1 ㎢당) — 0731 실측 «1 km 네모 40가닥 · 1,100점». 산지는 더 많다.</summary>
+    internal const double PtsPerKm2 = 1100.0;
+
+    /// <summary>넓다고 물었는데 «아니오» — 부른 쪽이 지도 창을 닫지 않게(보고 나서 false로).</summary>
+    internal static bool WideRefused;
+
+    /// <summary>범위 넓이(㎢) — 다각형이면 다각형 넓이, 아니면 네모.</summary>
+    internal static double AreaKm2(double x0, double y0, double x1, double y1, List<(double X, double Y)>? ring)
+    {
+        if (ring == null || ring.Count < 3) return Math.Abs((x1 - x0) * (y1 - y0)) / 1e6;
+        double s = 0;
+        for (int i = 0; i < ring.Count; i++) { var a = ring[i]; var b = ring[(i + 1) % ring.Count]; s += a.X * b.Y - b.X * a.Y; }
+        return Math.Abs(s) / 2e6;
+    }
+
+    /// <summary>넓은 범위면 받기 전에 묻는다 — 지도 · 도면 · 명령창 어느 길이든 여기 하나를 지난다. 기본 = 아니오. 화면 없는 시험은 묻지 않음.</summary>
+    static bool WideOk(Editor ed, double x0, double y0, double x1, double y1, List<(double X, double Y)>? ring)
+    {
+        WideRefused = false;
+        double km2 = AreaKm2(x0, y0, x1, y1, ring);
+        if (km2 < WideWarnKm2) return true;
+        string est = $"{km2:N0} ㎢ · 등고선 점 약 {km2 * PtsPerKm2 / 10000:N0}만 개(어림)";
+        ed.WriteMessage($"\n[등고선] ⚠ 범위 넓음 — {est}");
+        if (SelfCheckLog.Headless) return true;
+        var ans = System.Windows.MessageBox.Show(
+            $"범위 넓음 → 매우 느릴 수 있음\n\n{est}\n\n계속 가져오기?\n(아니오 → 범위를 줄이거나 [도면 노선]으로 관로 둘레만)",
+            "서버 지표면", System.Windows.MessageBoxButton.YesNo, System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.No);
+        if (ans == System.Windows.MessageBoxResult.Yes) return true;
+        ed.WriteMessage("\n[등고선] 취소 — 범위 넓음");
+        WideRefused = true;
+        try { MapPalette.Tell("범위 넓음 → 줄여서 다시"); } catch { }
         return false;
     }
 

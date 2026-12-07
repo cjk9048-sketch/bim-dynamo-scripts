@@ -994,6 +994,10 @@ internal sealed class HydroStudio : Window
         // ★[JACK 1207 «열 추가 · 열 삭제는 별도의 칸과 버튼을 두지 말고 엑셀처럼 마우스 오른쪽 버튼으로»] 열 넣기 · 지우기 · 필터 · 정렬 · 찾기는 표 안(DbfGrid)에서
         _routes.Margin = new Thickness(0, 0, 0, 6); _routes.VerticalAlignment = VerticalAlignment.Center;
         bar.Children.Add(_routes);
+        // ★[JACK 1207 «저장 버튼도 만들어 줘 — 속성만 편집하고 저장할 수 있도록» → DBF 파일로 내보내기]
+        var save = PipeUi.Btn("DBF로 저장", "지금 표(모든 줄 · 보이는 열 차례)를 .dbf 파일로 — 원본 파일은 안 건드림", () => Safe(SaveDbfFile));
+        save.Margin = new Thickness(14, 0, 0, 6);
+        bar.Children.Add(save);
         // 설명 한 줄: 줄 색의 뜻
         var note = new StackPanel { Orientation = Orientation.Horizontal };
         void Sw(Brush b, string t)
@@ -1082,6 +1086,33 @@ internal sealed class HydroStudio : Window
     }
 
     private const string DbfOrderKey = "HydroDbfColumnOrder";
+
+    /// <summary>표를 .dbf 파일로 — 필터와 상관없이 모든 줄 · 열은 지금 차례. 이름을 물어 새 파일로(같은 이름이면 윈도 창이 덮어쓸지 물음).</summary>
+    private void SaveDbfFile()
+    {
+        if (_dbf.Table.Rows.Count == 0) { Say("저장할 줄 없음", true); return; }
+        string dwg = _doc.Name ?? "";
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "DBF로 저장", Filter = "dBASE 파일 (*.dbf)|*.dbf", DefaultExt = ".dbf", AddExtension = true, OverwritePrompt = true,
+            FileName = (System.IO.Path.GetFileNameWithoutExtension(dwg) is { Length: > 0 } n ? n : "관망") + "_속성.dbf",
+        };
+        try { string dir = System.IO.Path.GetDirectoryName(dwg) ?? ""; if (dir.Length > 0 && System.IO.Directory.Exists(dir)) dlg.InitialDirectory = dir; } catch { }
+        if (dlg.ShowDialog(this) != true) return;
+        var heads = _dbf.Heads.ToList();
+        var rows = new List<IReadOnlyList<string>>();
+        foreach (System.Data.DataRow dr in _dbf.Table.Rows)
+        {
+            var cells = new string[heads.Count];
+            for (int c = 0; c < heads.Count; c++) cells[c] = dr[c] as string ?? "";
+            rows.Add(cells);
+        }
+        var fields = DH.Pipe.Core.Export.DbfWriter.Write(dlg.FileName, heads, rows);
+        int cut = 0;
+        for (int c = 0; c < heads.Count; c++) if (fields[c].Name != heads[c].Trim().Replace(' ', '_')) cut++;
+        Say($"DBF 저장 — {rows.Count:N0}줄 · {heads.Count}열" + (cut > 0 ? $" · 열 이름 {cut}개 줄임(한글 5자까지)" : "") + $" · {System.IO.Path.GetFileName(dlg.FileName)}");
+        PipeLog.Line($"[DBF 속성편집기] 저장 — {dlg.FileName} · {rows.Count}줄 · {heads.Count}열 · 이름 줄임 {cut}");
+    }
 
     /// <summary>열 넣기(표의 오른쪽 단추 메뉴) — at = 고칠 수 있는 열들 가운데 몇 번째 앞.</summary>
     private void InsertDbfColumn(string name, int at)

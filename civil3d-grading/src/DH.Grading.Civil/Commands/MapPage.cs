@@ -360,6 +360,8 @@ internal static class MapPage
     [lblW,lblH,lblA].forEach(function(m){ if(m) map.removeLayer(m); });
     lblW=lblH=lblA=null;
   }
+  // ★[JACK 1207 «너무 넓다고 경고»] 100 ㎢(10 km 네모)부터 — 받기 전에 Civil 이 한 번 더 묻는다
+  function wide(a){ return a>=100e6 ? ' · ⚠ 넓음('+Math.round(a/1e6).toLocaleString()+' ㎢) → 느림' : ''; }
   function fmtArea(a){ return a>=10000 ? (a/10000).toFixed(2)+' ha' : Math.round(a).toLocaleString()+' ㎡'; }
   function drawLive(b){
     var nw=b.getNorthWest(), ne=b.getNorthEast(), se=b.getSouthEast();
@@ -431,7 +433,7 @@ internal static class MapPage
     if(prub){ map.removeLayer(prub); prub=null; }
     if(pline){ map.removeLayer(pline); pline=null; }
     ppoly=L.polygon(poly,{color:'#ffb020',weight:2,fillOpacity:0.08,interactive:false}).addTo(map);
-    info.textContent='꼭짓점 '+poly.length+' · '+fmtArea(polyArea(poly));
+    info.textContent='꼭짓점 '+poly.length+' · '+fmtArea(polyArea(poly))+wide(polyArea(poly));
     send.disabled=picking;
   }
   function polyClick(e){
@@ -483,7 +485,7 @@ internal static class MapPage
     var w=(b.getEast()-b.getWest())*mLon, h=(b.getNorth()-b.getSouth())*mLat;
     p1=null;
     if(w<1||h<1){ info.textContent='범위 너무 작음'; send.disabled=true; return; }
-    info.textContent='약 '+Math.round(w)+'m × '+Math.round(h)+'m';
+    info.textContent='약 '+Math.round(w)+'m × '+Math.round(h)+'m'+wide(w*h);
     send.disabled=picking;
     // ★[검토 0902] 여기서 손바닥으로 바꾸면 안 된다 — 바로 위에서 p1=null 로 되돌려
     //   <b>다음 클릭이 곷바로 새 찍기</b>다. 커서만 ‘끌기’라고 말하면 거짓이 된다.
@@ -570,7 +572,7 @@ internal static class MapPage
           var s=drawLive(b);
           box={minLon:a[0],minLat:a[1],maxLon:a[2],maxLat:a[3]};
           send.disabled=false;
-          info.textContent='관망 범위 약 '+Math.round(s.w)+'m × '+Math.round(s.h)+'m · 고치려면 지도에서 다시 찍기';
+          info.textContent='관망 범위 약 '+Math.round(s.w)+'m × '+Math.round(s.h)+'m'+wide(s.w*s.h)+' · 고치려면 지도에서 다시 찍기';
         },300);
         return;
       }

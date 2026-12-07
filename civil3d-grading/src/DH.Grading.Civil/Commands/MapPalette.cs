@@ -246,11 +246,14 @@ public static class MapPalette
             //   <b>같은 범위</b>로 이어서 받는다 — 따로 두 번 고르게 하지 않는다.
             //   ★[v109.1 · 검토 H1] 지적은 이제 VWorld(사내 DB와 따로) — 지표면이 실패해도 받는다.
             //   완료 창은 안 띄운다(지표면 쪽이 성공 · 실패 창을 이미 띄움 · 설치 전 검토 낮음 — 둘 연달아) — 결과는 명령창 · 실패는 그대로 창.
-            if (p.Cad)
+            if (p.Cad && !ImportGisCommand.WideRefused)
                 ImportGisCommand.ImportParcelBox(doc, p.Epsg, p.CsNote, p.X0, p.Y0, p.X1, p.Y1, alone: false);
         }
         finally
         {
+            // ★[JACK 1207 «너무 넓다고 경고»] 넓다고 물었을 때 «아니오»면 지도 창을 그대로 둔다 — 범위를 줄여 다시 고르게
+            if (ImportGisCommand.WideRefused) ImportGisCommand.WideRefused = false;
+            else {
             Close();                          // 다 됐으면 도킹바를 닫는다(JACK 지시)
             // ★[JACK 0901 "도킹바 닫히면 가져온 지표면으로 자동 화면 전환해 줘"]
             //   빈 도면은 화면이 원점(0,0) 근처인데 현장은 20만 미터 밖이다 —
@@ -258,6 +261,7 @@ public static class MapPalette
             ZoomTo(doc, p.X0, p.Y0, p.X1, p.Y1);
             // ★[JACK 1122 «서버에서 가져오기 끝나고 지도 창 닫히면 원지반 가져오기 창은 다시 열리게 — 도로 다듬기 이어서»]
             if (!SelfCheckLog.Headless) try { DH.Grading.Civil.GroundPalette.Show(); } catch { }
+            }
         }
     }
 }
@@ -333,11 +337,12 @@ public static class MapPickArea
         try
         {
             ok = ImportGisCommand.ImportContourPoly(doc, epsg, csNote, ring, what);
-            if (cad) ImportGisCommand.ImportParcelBox(doc, epsg, csNote, bb.X0, bb.Y0, bb.X1, bb.Y1, alone: false);
+            if (cad && !ImportGisCommand.WideRefused) ImportGisCommand.ImportParcelBox(doc, epsg, csNote, bb.X0, bb.Y0, bb.X1, bb.Y1, alone: false);
         }
         finally
         {
-            if (pk != null)
+            bool wideNo = ImportGisCommand.WideRefused; ImportGisCommand.WideRefused = false;
+            if (pk != null && !wideNo)
             {
                 MapPalette.Close();
                 if (!SelfCheckLog.Headless) try { DH.Grading.Civil.GroundPalette.Show(); } catch { }

@@ -86,7 +86,8 @@ internal sealed class DbfGrid : Grid
         var hb = new FrameworkElementFactory(typeof(Border));
         hb.SetValue(DockPanel.DockProperty, Dock.Right); hb.SetValue(Border.BackgroundProperty, Brushes.Transparent); hb.SetValue(FrameworkElement.MarginProperty, new Thickness(6, 0, 0, 0));
         hb.SetValue(Border.PaddingProperty, new Thickness(3, 0, 3, 0)); hb.SetValue(FrameworkElement.CursorProperty, Cursors.Hand); hb.SetValue(FrameworkElement.ToolTipProperty, "필터 · 정렬"); hb.SetValue(FrameworkElement.TagProperty, "flt");
-        hb.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(FilterClick));
+        hb.AddHandler(MouseLeftButtonDownEvent, new MouseButtonEventHandler(FilterDown));
+        hb.AddHandler(MouseLeftButtonUpEvent, new MouseButtonEventHandler(FilterClick));
         hb.AddHandler(LoadedEvent, new RoutedEventHandler((s, _) => MarkOne(s as Border)));
         var ha = new FrameworkElementFactory(typeof(TextBlock));
         ha.SetValue(TextBlock.TextProperty, "▾"); ha.SetValue(TextBlock.FontSizeProperty, 11.0); ha.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
@@ -462,12 +463,15 @@ internal sealed class DbfGrid : Grid
     }
 
     // ───────────────────────────────────────────────────────── 필터 창(열 제목의 ▾ — 엑셀처럼: 정렬 · 값 찾기 · 값마다 켜고 끄기)
+    private void FilterDown(object sender, MouseButtonEventArgs e) { e.Handled = true; }   // 열 끌기 · 정렬이 시작되지 않게
+
+    /// <summary>★[JACK 1207 «마우스를 누른 채로 있어야만 창이 떠»] 누를 때 열면 떼는 순간 닫힌다(바깥을 누르면 닫히는 창이 그 «뗌»을 바깥 누름으로 봄) → 뗀 뒤에 연다.</summary>
     private void FilterClick(object sender, MouseButtonEventArgs e)
     {
-        e.Handled = true;      // 열 끌기가 시작되지 않게
+        e.Handled = true;
         var h = Up<System.Windows.Controls.Primitives.DataGridColumnHeader>(sender as DependencyObject);
         if (h?.Column?.Header is not string name) return;
-        OpenFilter(h, name);
+        Dispatcher.BeginInvoke(new Action(() => OpenFilter(h, name)), System.Windows.Threading.DispatcherPriority.Input);
     }
 
     private void OpenFilter(UIElement target, string name)
