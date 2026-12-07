@@ -688,7 +688,7 @@ internal sealed class HydroStudio : Window
             else lines.Add((p.Pts, p.DiaMm < 1 ? Color.FromRgb(0xFF, 0x4A, 0x40) : PipeAttr.RgbOf(p.DiaMm), p.DiaMm < 1 ? 3.0 : 1.5));
         }
         if (_raw.Meters.Count <= 8000) foreach (var m in _raw.Meters) dots.Add((m.At, m.NoUsage ? Color.FromRgb(0xFF, 0x6A, 0x5E) : Color.FromRgb(0x9A, 0xA6, 0xAE), 1.2));
-        if (_step == 1) foreach (var iss in _issues.Take(4000)) dots.Add((iss.At, iss.Fixable ? Color.FromRgb(0xFF, 0xD8, 0x4A) : Color.FromRgb(0xE0, 0x6A, 0xFF), 3));
+        if (_step == 1) foreach (var iss in _issues.Take(4000)) dots.Add((iss.At, iss.Fixable ? Color.FromRgb(0xFF, 0xD8, 0x4A) : Color.FromRgb(0xE0, 0x6A, 0xFF), -4));
         _view.Reservoirs = _raw.Sources.Select(s2 => s2.At).ToList();      // ★[JACK 1204 «파란 점이 아니라 EPANET 의 레저버 마크로»]
         var labels = new List<(P2, string)>();
         foreach (var m in _raw.Meters) if (m.Layer == DemLayer) { dots.Add((m.At, Color.FromRgb(0x27, 0xC8, 0xE6), 4.5)); labels.Add((m.At, m.Key + "  " + (m.Demand * Cmd).ToString("0.##", CultureInfo.InvariantCulture) + " ㎥/d")); }

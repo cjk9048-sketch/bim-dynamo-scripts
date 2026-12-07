@@ -311,6 +311,26 @@ internal static class PipeUi
         </ControlTemplate>
       </Setter.Value>
     </Setter>
+    <!-- ★[JACK 1207 «가로 스크롤바가 이상해 — 다 그래»] 가로는 폭 9 · 세로 방향 그대로 쓰여 가운데 가는 막대만 보였다 → 가로 전용(높이 9 · 왼쪽 → 오른쪽) -->
+    <Style.Triggers>
+      <Trigger Property="Orientation" Value="Horizontal">
+        <Setter Property="Width" Value="Auto"/>
+        <Setter Property="Height" Value="9"/>
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="ScrollBar">
+              <Track x:Name="PART_Track" IsDirectionReversed="False">
+                <Track.Thumb>
+                  <Thumb>
+                    <Thumb.Template><ControlTemplate TargetType="Thumb"><Border Background="#4A4F56" CornerRadius="4" Margin="0,2"/></ControlTemplate></Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Trigger>
+    </Style.Triggers>
   </Style>
 </ResourceDictionary>
 """;

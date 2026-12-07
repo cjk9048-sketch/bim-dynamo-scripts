@@ -70,7 +70,7 @@ internal sealed class HydroNetView : FrameworkElement
         MouseWheel += (_, e) =>
         {
             var m = e.GetPosition(this);
-            double f = e.Delta > 0 ? 1.25 : 0.8, nz = Math.Clamp(_zoom * f, 0.5, 400);
+            double f = e.Delta > 0 ? 1.25 : 0.8, nz = Math.Clamp(_zoom * f, 0.5, 200000);      // ★[JACK 1207 «확대가 되다 말아서 끝이 닿는데 안 나뉨 이런 걸 확인이 안 돼»] 400배 → 20만 배(목록 줄을 눌렀을 때의 한계와 같게)
             f = nz / _zoom;
             // 커서 자리가 그대로 있게
             double cx = ActualWidth / 2, cy = ActualHeight / 2;
@@ -169,7 +169,12 @@ internal sealed class HydroNetView : FrameworkElement
             dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromRgb(0x27, 0xC8, 0xE6)), 3.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, geo);
         }
         double dotK = Math.Clamp(Math.Sqrt(_zoom), 1, 3);
-        foreach (var d in Dots) dc.DrawEllipse(new SolidColorBrush(d.C), null, T(d.At), d.R * dotK, d.R * dotK);
+        foreach (var d in Dots)
+        {
+            // ★[JACK 1207 «노란 점이 너무 커서 도면 오류가 잘 안 보여»] R < 0 = 속 빈 고리(크기 고정) — 밑의 선 끝이 보이게
+            if (d.R < 0) dc.DrawEllipse(null, new Pen(new SolidColorBrush(d.C), 1.3), T(d.At), -d.R, -d.R);
+            else dc.DrawEllipse(new SolidColorBrush(d.C), null, T(d.At), d.R * dotK, d.R * dotK);
+        }
         if (Reservoirs.Count > 0)
         {
             // ★[JACK 1204 «탱크 모양으로 찍혔어 — 레저버로»] EPANET 의 Reservoir 기호 = 위가 트인 네모 통(ㄷ 을 세운 꼴)에 물이 찬 모양.

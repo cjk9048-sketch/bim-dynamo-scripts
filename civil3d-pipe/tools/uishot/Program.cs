@@ -418,6 +418,7 @@ internal static class Program
         var host = new System.Windows.Controls.Border { Background = wall, Padding = new Thickness(12), Child = grid };
         host.Resources.MergedDictionaries.Add(skin);
         Shot(host, 760, 420, Path.Combine(outDir, "dbf_grid.png"));
+        Shot(host, 300, 260, Path.Combine(outDir, "dbf_narrow.png"));      // 좁게 — 가로 스크롤바 모양
         var panel = (FrameworkElement)gt.GetMethod("BuildFilterPanel", flags)!.Invoke(grid, new object[] { "관재질" })!;
         var ph = new System.Windows.Controls.Border { Background = card, Padding = new Thickness(10), Child = panel };
         ph.Resources.MergedDictionaries.Add(skin);
