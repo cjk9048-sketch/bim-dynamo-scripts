@@ -138,6 +138,24 @@ public sealed partial class PipeCommands
         if (!PipeLog.Headless) EpaDock.Status(note + (any && EpaDockLink.LastCutNote.Length > 0 ? " · " + EpaDockLink.LastCutNote : ""));
     });
 
+    /// <summary>
+    /// ★[JACK 1207 «연동모드 끄면 캐드에서는 관망해석과 관련된 객체는 다 없애는 기능을 추가해»] 연동을 끄면 칸이 부른다 — 도면의 관망해석 객체를 모두 걷음:
+    /// 결과 색 · 글 · 범례 · 고른 것 강조 · 펌프 · 밸브 기호 블록. 관(설계 평면선) · 관 자료(펌프 · 밸브 · 수요 · 넣은 값)는 그대로 — 다시 연동하면 기호는 새로 그려짐. U 한 번에 되돌아감.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPADOCKCLEAN", CommandFlags.Modal | CommandFlags.NoHistory)]
+    public void EpaDockClean() => Run("관망해석 객체 걷기", doc =>
+    {
+        if (EpaDockLink.Linked && ReferenceEquals(EpaDockLink.Doc, doc)) { Say("연동 중 — 걷지 않음(연동을 끈 뒤에)"); return; }
+        var db = doc.Database;
+        int res = EpaDockLink.ClearResults(db) + EpaDockTools.ClearLegend(db);
+        EpaDockLink.ClearHighlight();
+        int sym = PumpBlocks.Hide(db, HydroOps.Load(db, saveSynced: false));
+        string note = res + sym > 0 ? $"연동 끔 — 도면의 관망해석 객체를 걷음(결과 · 범례 {res:N0}개 · 펌프 · 밸브 기호 {sym:N0}개) · 관 · 넣은 값은 그대로 · 다시 연동하면 기호는 새로" : "연동 끔";
+        Say(note);
+        PipeLog.Line("[EPANET 도킹] " + note);
+        if (!PipeLog.Headless) { EpaDock.Status(note); if (res + sym > 0) try { doc.Editor.Regen(); } catch { } }
+    });
+
     /// <summary>도면에 그린 수리검토 결과(색 · 글)를 지운다.</summary>
     [CommandMethod("DH_PIPE", "DHEPADOCKCLEAR", CommandFlags.Modal)]
     public void EpaDockClear() => Run("수리검토 결과 지우기", doc =>

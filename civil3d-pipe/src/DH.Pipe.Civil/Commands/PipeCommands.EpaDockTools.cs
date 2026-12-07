@@ -164,6 +164,31 @@ public sealed partial class PipeCommands
         if (!PipeLog.Headless) try { doc.Editor.Regen(); } catch { }
     }
 
+    /// <summary>
+    /// ★[JACK 1207 «EPANET의 브라우저창의 노드와 링크를 구현해놔 … 해당하는 걸로 맞추면 똑같이 뜨게»] [보기 항목] — 절점(node) · 관(link)의 보기 항목을 이 도면에 저장하고
+    /// 결과가 있으면 그 항목의 값으로 다시 색칠한다(범례 구간 = EPANET 처음 값 · 범례를 넣어 뒀으면 함께). 항목 이름은 EPANET 그대로(Pressure · Velocity …).
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPADOCKVIEW", CommandFlags.Modal)]
+    public void EpaDockView() => DockRun("보기 항목", doc =>
+    {
+        DockNoMode(doc);
+        var db = doc.Database;
+        var p = HydroOps.Load(db, saveSynced: false);
+        var (n0, l0) = EpaDockTools.ViewsOf(p);
+        string Pick(string? want, string[] list, string now, string what)
+        {
+            if (want == null) return now;
+            string? hit = list.FirstOrDefault(v => string.Equals(v, want, StringComparison.OrdinalIgnoreCase));
+            return hit ?? throw new InvalidOperationException($"{what} 보기 항목 «{want}» 없음 — " + string.Join(" · ", list));
+        }
+        string n = Pick(Arg("node"), EpaDockTools.NodeViews, n0, "절점"), l = Pick(Arg("link"), EpaDockTools.LinkViews, l0, "관");
+        p.NodeView = n; p.LinkView = l;
+        HydroOps.Save(db, p);
+        EpaDockTools.ViewsSaved(db, n, l);
+        if (EpaDockTools.Result(doc) is { } run) { DockDraw(doc, run, EpaDockTools.Shown, fromEpa: false); EpaDockTools.Tell($"보기 — 절점 {n} · 관 {l} · {EpaDockTools.Last}"); }
+        else EpaDockTools.Tell($"보기 — 절점 {n} · 관 {l}(결과를 받으면 이 항목으로 색칠)");
+    });
+
     /// <summary>[범례 넣기 · 빼기] — 있으면 뺀다(on=1 이면 다시 그림). 넣을 때는 자리(범례의 왼쪽 위)를 찍는다 · 인자 x · y.</summary>
     [CommandMethod("DH_PIPE", "DHEPADOCKLEGEND", CommandFlags.Modal)]
     public void EpaDockLegend() => DockRun("범례", doc =>

@@ -26,6 +26,10 @@ internal sealed class EpaDockCards : ScrollViewer
     private readonly List<Button> _primary = new();
     private readonly TextBlock _linkInfo = Info(), _resultInfo = Info(), _overNote = Info(), _issueNote = Info();
     private readonly ComboBox _time = new() { MinWidth = 150, Height = 26, Margin = new Thickness(0, 0, 4, 6) };
+    private readonly ComboBox _nview = new() { MinWidth = 118, Height = 26, Margin = new Thickness(0, 0, 10, 6), ToolTip = "절점(Nodes)의 보기 항목 — EPANET Browser 의 Map 쪽 Nodes 와 같은 이름 (DHEPADOCKVIEW)" };
+    private readonly ComboBox _lview = new() { MinWidth = 118, Height = 26, Margin = new Thickness(0, 0, 0, 6), ToolTip = "관(Links)의 보기 항목 — EPANET Browser 의 Map 쪽 Links 와 같은 이름 (DHEPADOCKVIEW)" };
+    private int _viewVer = -1;
+    private Autodesk.AutoCAD.DatabaseServices.Database? _viewDb;
     private readonly Button _prev = Small("◀", "앞 보고 시각 (DHEPADOCKDRAW)"), _next = Small("▶", "다음 보고 시각 (DHEPADOCKDRAW)");
     private readonly TextBox _minP = Num("최소 압력(m)"), _maxP = Num("최대 압력(m)"), _maxV = Num("최대 유속(m/s)");
     private readonly TextBox _findBox = new() { Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 6), ToolTip = "EPANET 의 이름(ID) — Enter 또는 아래 [이름으로 찾기] · 비우고 누르면 명령 줄에서 물음 (DHEPADOCKFIND)" };
@@ -57,12 +61,21 @@ internal sealed class EpaDockCards : ScrollViewer
         _timeSend.Tick += (_, _) => { _timeSend.Stop(); Press("time"); };
         _prev.Click += (_, _) => Step(-1);
         _next.Click += (_, _) => Step(+1);
+        // ★[JACK 1207 «EPANET의 브라우저창의 노드와 링크를 구현해놔»] 보기 항목 — 고르면 도면의 결과가 그 값으로 다섯 색
+        var viewRow = new WrapPanel();
+        foreach (string v in EpaDockPlan.NodeViews) _nview.Items.Add(v);
+        foreach (string v in EpaDockPlan.LinkViews) _lview.Items.Add(v);
+        viewRow.Children.Add(Lab("절점")); viewRow.Children.Add(_nview);
+        viewRow.Children.Add(Lab("관")); viewRow.Children.Add(_lview);
+        _nview.SelectionChanged += (_, _) => { if (!_quiet) Press("view"); };
+        _lview.SelectionChanged += (_, _) => { if (!_quiet) Press("view"); };
         var critRow = new WrapPanel();
         critRow.Children.Add(Lab("최소 압력")); critRow.Children.Add(_minP);
         critRow.Children.Add(Lab("최대 압력")); critRow.Children.Add(_maxP);
         critRow.Children.Add(Lab("최대 유속")); critRow.Children.Add(_maxV);      // 단위는 제목 «기준(m · m/s)»과 칸의 풍선 도움말 — 380 폭에서 칸 하나만 다음 줄로 밀리지 않게
         stack.Children.Add(Card(EpaDockPlan.CardResult, Stack(_resultInfo),
             Make("run"), Make("draw"), Make("clear"), Make("legend"),
+            Group(Head("보기 항목(EPANET 의 Nodes · Links) — 값으로 다섯 색"), viewRow),
             Group(Head("시간 고르기(연장 시간 해석)"), timeRow),
             Group(Head("기준(m · m/s) · 넘는 곳 목록"), critRow), Make("crit"), Group(_overNote, List(_over)),
             Make("xlsx")));
@@ -81,7 +94,7 @@ internal sealed class EpaDockCards : ScrollViewer
             Make("gl"), Make("check"), Group(_issueNote, List(_issues)), Make("sat"), Make("inp"), Make("load")));
 
         // ★[1207] 단추 목록(EpaDockPlan.Items)에 있는데 카드에 안 놓은 단추 — 기록(0.71.1 에서 지우기 둘 · INP 불러오기가 메뉴에만 있었음 · 시간 고르기는 고르기 칸)
-        foreach (var it in EpaDockPlan.Items) if (it.Key != "time" && !_btn.ContainsKey(it.Key)) PipeLog.Line("[EPANET 도킹] 카드에 없는 단추 — " + it.Key);
+        foreach (var it in EpaDockPlan.Items) if (it.Key != "time" && it.Key != "view" && !_btn.ContainsKey(it.Key)) PipeLog.Line("[EPANET 도킹] 카드에 없는 단추 — " + it.Key);
         Content = stack;
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
@@ -130,6 +143,10 @@ internal sealed class EpaDockCards : ScrollViewer
             case "find":
                 if (_findBox.Text.Trim() is { Length: > 0 } id) args["id"] = id;
                 break;
+            case "view":
+                if (_nview.SelectedItem is string nv) args["node"] = nv;
+                if (_lview.SelectedItem is string lv) args["link"] = lv;
+                break;
         }
         if (extra != null) foreach (var (k, v) in extra) args[k] = v;
         Send(it.Command, args);
@@ -158,6 +175,7 @@ internal sealed class EpaDockCards : ScrollViewer
         var doc = AcadApp.DocumentManager.MdiActiveDocument;
         RefreshResult(s, doc);
         RefreshCrit(doc);
+        RefreshView(s, doc);
         RefreshLists(doc);
     }
 
@@ -201,6 +219,20 @@ internal sealed class EpaDockCards : ScrollViewer
             _quiet = false;
             _timeShown = EpaDockTools.Shown;
         }
+    }
+
+    private void RefreshView(EpaDockPlan.State s, Autodesk.AutoCAD.ApplicationServices.Document? doc)
+    {
+        string? why = EpaDockPlan.Why("view", s);
+        bool on = why == null && doc != null;
+        if (_nview.IsEnabled != on) { _nview.IsEnabled = on; _lview.IsEnabled = on; }
+        if (doc == null || _nview.IsDropDownOpen || _lview.IsDropDownOpen) return;
+        if (EpaDockTools.SameDb(_viewDb, doc.Database) && _viewVer == EpaDockTools.ViewVer) return;
+        var (n, l) = EpaDockTools.ViewsOf(doc.Database);
+        _quiet = true;
+        _nview.SelectedItem = n; _lview.SelectedItem = l;
+        _quiet = false;
+        _viewDb = doc.Database; _viewVer = EpaDockTools.ViewVer;
     }
 
     private void RefreshCrit(Autodesk.AutoCAD.ApplicationServices.Document? doc)
@@ -312,6 +344,16 @@ internal sealed class EpaDockCards : ScrollViewer
                 mi.Items.Add(new Separator());
                 foreach (var sp in EpaDockTools.Issues.Take(40)) { var spot = sp; Sub(mi, sp.Text, () => Send("DHEPADOCKFIND", SpotArgs(spot))); }
             }
+            else if (key == "view" && why == null && doc != null)
+            {
+                var (nNow, lNow) = EpaDockTools.ViewsOf(doc.Database);
+                var nm = new MenuItem { Header = new TextBlock { Text = "절점(Nodes)" } };
+                foreach (string v in EpaDockTools.NodeViews) { string vv = v; Sub(nm, v, () => Send("DHEPADOCKVIEW", new() { ["node"] = vv }), v == nNow); }
+                var lm = new MenuItem { Header = new TextBlock { Text = "관(Links)" } };
+                foreach (string v in EpaDockTools.LinkViews) { string vv = v; Sub(lm, v, () => Send("DHEPADOCKVIEW", new() { ["link"] = vv }), v == lNow); }
+                mi.Items.Add(nm); mi.Items.Add(lm);
+            }
+            else if (key == "view") { }
             else if (key == "time") { }      // 결과 없음 · 정상 상태 — 흐린 줄만
             else mi.Click += (_, _) => { if (it.Command.Length == 0) _inline(key); else Send(it.Command, EpaDockPlan.ArgsOf(it.Args)); };      // 메뉴는 (가려진) 카드 칸의 값을 안 읽음 — 찾기 = 명령 줄에서 물음(검토 1206)
             m.Items.Add(mi);

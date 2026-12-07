@@ -146,11 +146,31 @@ public sealed partial class SelfTest
                 Check("㊿ ⑧ 연동 중 수요 배분 20 L/s = 곧바로 보낸 INP 의 접합점 수요 합 20 · 알림에 «EPANET 에 바로 적용»",
                     Near(sent.Junctions.Values.Sum(j => j.Demand) / HydroOptions.PerLps(sent.Units), 20, 1e-4) && last().Contains("EPANET 에 바로 적용"),
                     $"보낸 INP 수요 합 {sent.Junctions.Values.Sum(j => j.Demand) / HydroOptions.PerLps(sent.Units):0.####} L/s({sent.Units}) · 표식 {tok0} → {EpaDockLink.Cur!.Token} · {last()}");
+
+                // ⑨ ★[JACK 1207 «연동모드 끄면 캐드에서는 관망해석과 관련된 객체는 다 없애는 기능»] 펌프를 넣고(기호 1) 연동을 끈 뒤 걷기 = 기호 0 · 펌프는 관 자료에 그대로(블록 손잡이만 비움) ·
+                //    연동 중에는 안 걷음 · 다시 연동하면 기호를 새로 그림(펌프를 지우지 않음)
+                int sym0 = SymHandles(db).Count;
+                Go(() => cmd.EpaDockPut(), A(("kind", "PUMP"), ("x", "70500"), ("y", "70000.2")));
+                int sym1 = SymHandles(db).Count;
+                Go(() => cmd.EpaDockClean());
+                int symLinked = SymHandles(db).Count;
+                EpaDockLink.SetLinked(false);
+                Go(() => cmd.EpaDockClean());
+                var pc = HydroOps.Load(db, saveSynced: false);
+                int sym2 = SymHandles(db).Count, pumps2 = pc.Pipes.Count(q => q.Kind == "Pump");
+                bool keyGone = pc.Pipes.Where(q => q.Kind == "Pump").All(q => !q.Props.ContainsKey(PumpBlocks.Key));
+                string cleanSay = EpaDockTools.Last.Length > 0 ? EpaDockTools.Last : "";
+                EpaDockLink.SetLinked(true);
+                EpaDockLink.Prepare(doc, out _, live: true);
+                int sym3 = SymHandles(db).Count, pumps3 = HydroOps.Load(db, saveSynced: false).Pipes.Count(q => q.Kind == "Pump");
+                Check("㊿ ⑨ 연동을 끄면 관망해석 객체 걷기(DHEPADOCKCLEAN) — 연동 중엔 안 걷음 · 끈 뒤 기호 0 · 펌프는 관 자료에 그대로 · 다시 연동 = 기호 새로(펌프 안 지움)",
+                    sym1 == sym0 + 1 && symLinked == sym1 && sym2 == 0 && pumps2 == 1 && keyGone && sym3 == 1 && pumps3 == 1 && CivilUtil.GroupCount(db, EpaDockLink.Group) == 0,
+                    $"기호 {sym0} → 넣은 뒤 {sym1} → 연동 중 걷기 {symLinked} → 끈 뒤 {sym2} → 다시 연동 {sym3} · 펌프 {pumps2}/{pumps3} · 손잡이 비움 {keyGone}");
             }
             finally
             {
                 EpaDockLink.SetLinked(false);
-                try { EpaDockLink.ClearResults(db); EpaDockTools.ClearLegend(db); } catch { }
+                try { EpaDockLink.ClearResults(db); EpaDockTools.ClearLegend(db); PumpBlocks.Hide(db, HydroOps.Load(db, saveSynced: false)); } catch { }
                 using (var tr = db.TransactionManager.StartTransaction())
                 {
                     foreach (var id in junk)

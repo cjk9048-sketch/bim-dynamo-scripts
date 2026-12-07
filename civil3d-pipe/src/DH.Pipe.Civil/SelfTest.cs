@@ -1802,7 +1802,7 @@ public sealed partial class SelfTest
             var p2 = HydroOps.Load(db);
             bool edited = p2.Edits.Pipes.TryGetValue(target.Id, out var pe) && pe.DiaMm == 250 && pe.At.Length > 0;
             int drawn = CivilUtil.GroupCount(db, EpaDockLink.Group);
-            Check("㉙ 결과 받기 — EPANET 에서 바꾼 관경은 자료로 · 수압 · 유속 · 판정은 도면에", res0.Ok && r.Changed == 1 && edited && drawn >= 8 && r.Added == 0 && r.Removed == 0,
+            Check("㉙ 결과 받기 — EPANET 에서 바꾼 관경은 자료로 · 수압 · 유속 · 판정은 도면에", res0.Ok && r.Changed == 1 && edited && drawn >= 4 && r.Added == 0 && r.Removed == 0,
                 $"해석 {res0.Ok} {res0.Error} · 받은 값 {r.Changed} · 관경 {(pe?.DiaMm?.ToString() ?? "없음")} · 그린 객체 {drawn} · {r.Note}");
             var r2 = EpaDockLink.Apply(doc, back, Path.Combine(runDir, "net.out"));
             Check("㉙ 같은 해석을 다시 받으면 고친 값 0 · 그림은 지우고 다시(개수 같음)", r2.Changed == 0 && CivilUtil.GroupCount(db, EpaDockLink.Group) == drawn, $"받은 값 {r2.Changed} · 그린 객체 {CivilUtil.GroupCount(db, EpaDockLink.Group)}");

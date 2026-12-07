@@ -433,6 +433,7 @@ internal static class EpaDockLink
             + (LastSymNote.Length > 0 ? " · " + LastSymNote : "");
         // ★[1204 «단계마다 로그»] 어디가 느린지 실사용 기록으로 보게 걸린 시간을 남긴다
         PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary} · 걸린 시간: 자료 읽기 {tLoad} ms · 관망 만들기 {tBuild} ms · 알림 세기 {tWarn} ms · 저장 {tSave} ms · INP · 짝 표 {sw.ElapsedMilliseconds} ms");
+        if (ShapeTouched) { ShapeTouched = false; RasterBelow(doc); }      // ★[JACK 1207] 자른 선 · 새 기호가 위성지도에 가리지 않게
         return path;
     }
 
@@ -3489,6 +3490,37 @@ internal static class EpaDockLink
         return res;
     }
 
+    /// <summary>우리가 도면의 선 · 기호를 고침(자르기 · 기호 만들기) — 다음 보내기 끝에서 그림(위성지도)을 맨 아래로 내리고 화면을 다시 그린다(RasterBelow).</summary>
+    internal static bool ShapeTouched { get; set; }
+
+    /// <summary>
+    /// ★[JACK 1207 «관위에 절점넣기하니깐 관로가 지워진것처럼 보여 … 위성지도 뒤로 들어갈 것 같아»] 기록으로는 관이 안 지워졌다(자른 뒤 관 수 · 길이 합이 맞음) — 화면만:
+    /// 자른 선(제자리에서 고친 앞 조각 · 새로 넣은 뒤 조각)이 그림 위에 다시 안 그려진 것으로 보인다(화면에서 재지는 못함 — 아래 기록으로 확인).
+    /// 모형 공간의 그림(RasterImage — 가리개 Wipeout 은 빼고)을 그리기 차례 맨 아래로 내리고 화면을 다시 그린다(REGEN). 그림이 없으면 아무것도 안 함. 화면 없는 실행은 안 함.
+    /// </summary>
+    internal static void RasterBelow(Document doc)
+    {
+        if (PipeLog.Headless) return;
+        try
+        {
+            var db = doc.Database;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var img = Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(RasterImage));
+            var ids = new ObjectIdCollection();
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                foreach (ObjectId id in ms) if (id.ObjectClass == img) ids.Add(id);
+                if (ids.Count > 0) ((DrawOrderTable)tr.GetObject(ms.DrawOrderTableId, OpenMode.ForWrite)).MoveToBottom(ids);
+                tr.Commit();
+            }
+            if (ids.Count == 0) return;
+            doc.Editor.Regen();
+            PipeLog.Line($"[EPANET 도킹] 선 · 기호를 고친 뒤 그림 {ids.Count}장을 맨 아래로 · 화면 다시 그리기(REGEN) {sw.ElapsedMilliseconds} ms");
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 그림을 맨 아래로 못 함 — " + ex.Message); }
+    }
+
     /// <summary>
     /// 선 cv 를 선 위의 점(at 에 가장 가까운 점)에서 자른다 — cv = [시작 .. P](제자리) · 돌려줌 = [P .. 끝](모형 공간에 넣은 새 선). 열린 트랜잭션 안.
     /// P 가 선에서 tol 밖이거나 선 끝 곁(tol)이거나 조각이 둘이 아니면 null(선은 안 건드림). frac = 앞 조각 길이 / 자르기 전 선 길이.
@@ -3530,6 +3562,7 @@ internal static class EpaDockLink
         frac = d / total;
         back.SetPropertiesFrom(cv);
         ms.AppendEntity(back); tr.AddNewlyCreatedDBObject(back, true);
+        ShapeTouched = true;
         try { using var xd = cv.XData; if (xd != null) back.XData = xd; } catch { }
         if (attr != null && attr.Len > 0)
         {
@@ -4301,7 +4334,16 @@ internal static class EpaDockLink
             if (tag.Length > 0) using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, XApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, tag))) e.XData = rb;
             count++;
         }
-        short ColorOf(string tag) => bad.Contains(tag) ? (short)1 : ok.Contains(tag) ? (short)3 : (short)8;
+        // ★[JACK 1207 «결과색 글그리기는 EPANET처럼 — 브라우저 창의 노드와 링크 … 해당하는 걸로 맞추면 똑같이 뜨게»]
+        //   색 = 고른 보기 항목(Nodes · Links)의 값을 범례 구간 넷으로 나눈 다섯 색(파랑 · 청록 · 초록 · 노랑 · 빨강 — EPANET 지도와 같음) · 값이 없으면 회색.
+        //   글은 처음 값 = 없음(EPANET 의 Map Options › Notation 처럼 «값 표시»를 켰을 때만) · 선은 가늘게. 판정(기준 넘는 곳)은 칸의 목록에.
+        var proj = HydroOps.Peek(db);
+        var (nView, lView) = EpaDockTools.ViewsOf(proj);
+        double[] nBr = proj.LegendOf(true, nView), lBr = proj.LegendOf(false, lView);
+        bool nText = proj.Map.NodeValues, lText = proj.Map.LinkValues;
+        short Ramp(double v, double[] br) { int k = 0; while (k < br.Length && v >= br[k]) k++; return new short[] { 5, 4, 3, 2, 1 }[Math.Min(k, 4)]; }
+        double? NodeVal(string id) => EpaDockTools.NodeValue(net, res, id, nView);
+        double? LinkVal(string id) => EpaDockTools.LinkValue(net, res, id, lView);
         void Text(P2 at, double ang, string s, short color, string tag)
         {
             // 거꾸로 읽히지 않게(90° ~ 270° 는 뒤집음)
@@ -4317,29 +4359,39 @@ internal static class EpaDockLink
         {
             if (l.Pts.Count < 2) continue;
             string tag = "L:" + l.Id;
-            short c = ColorOf(tag);
+            double? lv = LinkVal(l.Id);
+            short c = lv is double lvv ? Ramp(lvv, lBr) : (short)8;
             var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
             for (int k = 0; k < l.Pts.Count; k++) pl.AddVertexAt(k, new Point2d(l.Pts[k][0], l.Pts[k][1]), 0, 0, 0);
-            pl.ConstantWidth = h * 0.3;
+            pl.ConstantWidth = h * 0.15;
             Put(pl, lp, c, tag);
-            if (!res.Pipes.TryGetValue(l.Id, out var o) || (big && !bad.Contains(tag))) continue;
+            if (!lText || lv == null || (big && !bad.Contains(tag))) continue;
             // 글 자리 = 가장 긴 토막의 가운데
             int best = 0; double bl = -1;
             for (int k = 0; k + 1 < l.Pts.Count; k++) { double d = Dist(Pt(l.Pts[k]), Pt(l.Pts[k + 1])); if (d > bl) { bl = d; best = k; } }
             var a0 = Pt(l.Pts[best]); var a1 = Pt(l.Pts[best + 1]);
             var mid = new P2((a0.X + a1.X) / 2, (a0.Y + a1.Y) / 2);
             double ang = Math.Atan2(a1.Y - a0.Y, a1.X - a0.X);
-            string dia = net.Pipes.TryGetValue(l.Id, out var ip) ? $"D{ip.Dia:0} · " : "";
-            Text(mid, ang, $"{dia}{Math.Abs(o.Flow).ToString("#,0.##", CultureInfo.InvariantCulture)} {units} · {Math.Abs(o.Velocity):0.00} m/s", c, tag);
+            Text(mid, ang, lv.Value.ToString("#,0.##", CultureInfo.InvariantCulture), c, tag);
         }
         foreach (var n in Cur.Nodes)
         {
             string tag = "N:" + n.Id;
             bool src = n.Kind != "Junction";
-            short c = src ? (short)5 : ColorOf(tag);
-            Put(new Circle(new Point3d(n.X, n.Y, 0), Vector3d.ZAxis, h * (src ? 0.9 : 0.55)), ln, c, tag);
-            if (res.Nodes.TryGetValue(n.Id, out var o) && (!big || src || bad.Contains(tag)))
-                Text(new P2(n.X + h * 1.2, n.Y - h * 1.6), 0, src ? $"{n.Id} H={o.Head:0.0} m" : $"{o.Pressure:0.0} m", c, tag);
+            double? nv = NodeVal(n.Id);
+            short c = nv is double nvv ? Ramp(nvv, nBr) : (short)8;
+            if (src) Put(new Circle(new Point3d(n.X, n.Y, 0), Vector3d.ZAxis, h * 0.9), ln, c, tag);      // 배수지 · 탱크 = 큰 동그라미
+            else
+            {
+                // 접합점 = 채운 점(EPANET 지도의 절점처럼) — 반지름 r 인 원을 굵기 r 의 닫힌 호 둘로
+                double r = h * 0.3;
+                var dot = new Autodesk.AutoCAD.DatabaseServices.Polyline { Closed = true };
+                dot.AddVertexAt(0, new Point2d(n.X - r / 2, n.Y), 1, r, r);
+                dot.AddVertexAt(1, new Point2d(n.X + r / 2, n.Y), 1, r, r);
+                Put(dot, ln, c, tag);
+            }
+            if (nText && nv != null && (!big || src || bad.Contains(tag)))
+                Text(new P2(n.X + h * 1.2, n.Y - h * 1.6), 0, nv.Value.ToString("#,0.##", CultureInfo.InvariantCulture), c, tag);
         }
         if (ids.Count > 0) CivilUtil.MakeGroup(db, tr, Group, ids, "DH 관로 — EPANET 도킹 결과");
         tr.Commit();

@@ -17,7 +17,7 @@ public static class EpaDockPlan
 
     public static readonly Item[] Items =
     {
-        new("link", CardLink, "EPANET 연동하기", "", "epanet", "켜면 모형 탭에서 관로를 그리거나 · 고치거나 · 지울 때마다 EPANET 에 골격만 바로 보냄(해석은 [해석 돌리기]) · 끄면 [다시 보내기] 때만", Quick: true, Primary: true),
+        new("link", CardLink, "EPANET 연동하기", "", "epanet", "켜면 모형 탭에서 관로를 그리거나 · 고치거나 · 지울 때마다 EPANET 에 골격만 바로 보냄(해석은 [해석 돌리기]) · 끄면 [다시 보내기] 때만 — 끌 때 도면의 관망해석 객체(결과 색 · 글 · 범례 · 펌프 · 밸브 기호)를 걷음(관 · 넣은 값은 그대로)", Quick: true, Primary: true),
         new("send", CardLink, "다시 보내기", "DHEPADOCK", "refresh", "도면의 지금 관망으로 INP 를 다시 만들어 EPANET 으로 엶 — EPANET 이 다른 도면과 이어져 있었으면 이 도면으로 옮김", Quick: true),
         new("front", CardLink, "EPANET 앞으로", "", "toplan", "따로 떠 있는 EPANET 을 앞으로(최소화돼 있으면 되살려서 · 화면 밖이면 끌어와서)"),
         new("dock", CardLink, "창 분리", "", "panel", "창 분리 = EPANET 을 캐드와 따로인 보통 창으로(옮기기 · 크기 · 다른 모니터 자유) · 여기에 붙이기 = 이 칸에 겹쳐 따라감 · 연동은 어느 쪽이든 그대로"),
@@ -30,9 +30,10 @@ public static class EpaDockPlan
         new("pattern", CardDemand, "패턴 만들기", "DHEPADOCKPATTERN", "info", "유량계 기록(CSV: 시각, 유량)으로 공급 · 사용 · 누수 패턴(24시간 곱수)을 만들어 이 도면의 패턴에 더함 — 야간최소유량(MNF) − 야간사용량 = 야간누수 · 평일 / 주말 · EPANET 의 Patterns 에서 고름"),
 
         new("run", CardResult, "해석 돌리기", "DHEPADOCKRUN", "check", "캐드에서 EPANET 해석(Run)을 돌려 결과를 받아 도면에 색 · 글 — EPANET 이 꺼져 있으면 열어서 · EPANET 이 없으면 같은 엔진(EPANET 2.2 툴킷)으로 바로", Quick: true, Primary: true),
-        new("draw", CardResult, "결과 색 · 글 그리기", "DHEPADOCKDRAW", "info", "받은 결과를 도면에 다시 그림(판정 색 + 관경 · 유량 · 유속 · 수압 글) — 시간을 고르면 그 시각으로"),
+        new("draw", CardResult, "결과 색 그리기", "DHEPADOCKDRAW", "info", "받은 결과를 도면에 다시 그림 — 고른 보기 항목(절점 · 관)의 값으로 다섯 색(EPANET 지도처럼 · 글 없음) · 시간을 고르면 그 시각으로"),
         new("clear", CardResult, "결과 지우기", "DHEPADOCKCLEAR", "del", "도면에 그린 수리검토 결과(색 · 글 · 범례)를 지움"),
         new("legend", CardResult, "범례 넣기", "DHEPADOCKLEGEND", "info", "판정 색 · 기준 · 시각 · 단위를 적은 범례를 도면에(자리 찍기) · 있으면 뺌"),
+        new("view", CardResult, "보기 항목(절점 · 관)", "DHEPADOCKVIEW", "info", "EPANET Browser 의 Map 쪽처럼 절점(Nodes) · 관(Links)의 보기 항목을 고르면 도면의 결과가 그 값으로 다섯 색(파랑 → 빨강 · 범례 구간) — EPANET 에서 같은 항목을 고르면 같은 그림"),
         new("time", CardResult, "시간 고르기", "DHEPADOCKDRAW", "info", "연장 시간 해석(보고 시각 여럿)에서 그릴 시각 — «가장 나쁜 값» = 시각마다 가장 나쁜 압력 · 유속으로 판정"),
         new("crit", CardResult, "기준 적용 · 넘는 곳 목록", "DHEPADOCKCRIT", "crit", "위 기준값(압력 · 유속)을 이 도면에 저장하고 결과를 다시 판정 — 압력 부족 · 유속 초과인 곳 목록(누르면 도면 확대 + EPANET 에서 고름)"),
         new("xlsx", CardResult, "수리계산서 엑셀", "DHEPADOCKXLSX", "xlsx", "받은 결과로 수리계산서 엑셀(.xlsx) — 요약 · 절점 · 관 · 펌프 · 밸브 시트(지금 그린 시각)"),
@@ -56,6 +57,10 @@ public static class EpaDockPlan
         // ★[JACK 1206 «도킹팝업에 inp파일부르기기능넣어줘 inp부르면 관망도로 들어오게» · 관망이 있으면 «더하기»]
         new("load", CardData, "INP 불러오기", "DHEPADOCKLOAD", "inp", "EPANET 파일(.inp · .net)을 골라 이 도면의 관망에 더함(지금 관망은 그대로) — 관 = 파일 이름 레이어의 폴리선 · 펌프 · 밸브 = 기호 블록 · 빈 관망이면 파일의 옵션 · 이름이 겹치면 새 이름 · 같은 자리 절점은 이음 · 연동 중이면 곧바로 EPANET 에 · 아니면 보내고 EPANET 을 엶 — U 한 번에 함께 되돌아감"),
     };
+
+    /// <summary>★[JACK 1207] 보기 항목 — EPANET Browser 의 Map 쪽 Nodes · Links 와 같은 이름(우리 자료에 값이 있는 것만).</summary>
+    public static readonly string[] NodeViews = { "No View", "Elevation", "Base Demand", "Demand", "Head", "Pressure", "Quality" };
+    public static readonly string[] LinkViews = { "No View", "Length", "Diameter", "Roughness", "Flow", "Velocity", "Unit Headloss", "Friction Factor", "Reaction Rate", "Quality" };
 
     public static Item Get(string key) => Items.First(i => i.Key == key);
 
@@ -91,6 +96,7 @@ public static class EpaDockPlan
             "front" => !s.Alive ? "EPANET 이 꺼져 있음 → [다시 보내기]로 열기" : !s.Free ? "도킹 중 — EPANET 은 이 칸에 붙어 있음" : null,
             "close" => !s.Running ? "EPANET 이 꺼져 있음" : null,
             "draw" or "xlsx" => Result(),
+            "view" => s.Other ? other : null,
             "legend" => s.Legend ? null : Result(),
             "time" => Result() ?? (s.Periods <= 1 ? "고를 시각 없음(보고 시각 1개 — 정상 상태 · 시간 통계)" : null),
             "junc" or "pump" or "valve" or "res" or "tank" => Shape(),

@@ -114,13 +114,63 @@ internal static class PumpBlocks
         var lay = CivilUtil.EnsureLayer(db, tr, Layer, 7);
         EnsureApp(db, tr);
         var (at, ang) = EpaMode.MidOf(q.Pts);
-        var br = new BlockReference(new Point3d(at.X, at.Y, 0), def) { Rotation = ang, ScaleFactors = new Scale3d(scale), LayerId = lay, ColorIndex = 256 };
+        var br = new BlockReference(new Point3d(at.X, at.Y, 0), def) { Rotation = ang, ScaleFactors = Upright(new Scale3d(scale), ang, q.Kind), LayerId = lay, ColorIndex = 256 };
+        EpaDockLink.ShapeTouched = true;
         ms.AppendEntity(br);
         tr.AddNewlyCreatedDBObject(br, true);
         using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, App), new TypedValue((int)DxfCode.ExtendedDataAsciiString, q.Uid))) br.XData = rb;
         string h = br.Handle.ToString();
         q.Props = new Dictionary<string, string>(q.Props) { [Key] = h };
         return h;
+    }
+
+    /// <summary>
+    /// ★[JACK 1207 «펌프 이미지가 뒤집어졌어»] 펌프 기호는 늘 바로 서게 — 관이 왼쪽으로 가면(방향의 x 성분이 음수) 180° 돌아 토출구가 아래로 가므로
+    /// 세로(Y) 배율의 부호를 뒤집어 토출구를 위에 둔다(흐름 쪽을 가리키는 것은 그대로 · EPANET 화면의 펌프 그림과 같은 규칙). 밸브는 위아래가 같아 그대로. 크기(절댓값)는 안 건드림.
+    /// </summary>
+    internal static Scale3d Upright(Scale3d s, double ang, string kind)
+    {
+        double y = Math.Abs(s.Y) * (kind == "Pump" && Math.Cos(ang) < -1e-9 ? -1 : 1);
+        return new Scale3d(s.X, y, s.Z);
+    }
+
+    /// <summary>
+    /// ★[JACK 1207 «연동모드 끄면 캐드에서는 관망해석과 관련된 객체는 다 없애는 기능»] 모형 공간의 펌프 · 밸브 기호 블록을 모두 걷는다(잠긴 레이어의 것은 둠) —
+    /// 펌프 · 밸브 자체(관 자료)는 그대로. 관 자료의 블록 손잡이(SRC:blk)를 비워, 다시 연동할 때 «사람이 기호를 지움 = 펌프 지움»으로 읽지 않고 기호를 새로 그리게 한다.
+    /// 관 자료를 바꿨으면 같은 트랜잭션에서 저장. 돌려줌 = 걷은 기호 수.
+    /// </summary>
+    internal static int Hide(Database db, HydroProject p)
+    {
+        int n = 0;
+        bool wasCutting = EpaDockLink.Cutting;
+        EpaDockLink.Cutting = true;
+        try
+        {
+            using var tr = db.TransactionManager.StartTransaction();
+            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+            var gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (ObjectId id in ms)
+            {
+                if (tr.GetObject(id, OpenMode.ForRead) is not BlockReference br || (br.Name != PumpName && br.Name != ValveName) || Locked(tr, br)) continue;
+                gone.Add(br.Handle.ToString());
+                br.UpgradeOpen();
+                br.Erase();
+                n++;
+            }
+            bool touched = false;
+            foreach (var q in p.Pipes)
+            {
+                if (q.Kind.Length == 0 || !q.Props.TryGetValue(Key, out string? h) || !gone.Contains(h)) continue;
+                var props = new Dictionary<string, string>(q.Props);
+                props.Remove(Key);
+                q.Props = props;
+                touched = true;
+            }
+            if (touched) HydroOps.Save(db, p);
+            tr.Commit();
+        }
+        finally { EpaDockLink.Cutting = wasCutting; }
+        return n;
     }
 
     /// <summary>블록 손잡이 → 그 블록(지워졌거나 없으면 null).</summary>
@@ -223,11 +273,14 @@ internal static class PumpBlocks
                 var (at, ang) = EpaMode.MidOf(q.Pts);
                 bool posOff = Math.Abs(br.Position.X - at.X) > 1e-6 || Math.Abs(br.Position.Y - at.Y) > 1e-6 || Math.Abs(br.Position.Z) > 1e-6;
                 double dA = Math.IEEERemainder(br.Rotation - ang, 2 * Math.PI);
-                if ((posOff || Math.Abs(dA) > 1e-9) && !Locked(tr, br))
+                var up = Upright(br.ScaleFactors, ang, q.Kind);
+                bool flipOff = Math.Sign(up.Y) != Math.Sign(br.ScaleFactors.Y);      // ★[JACK 1207] 옛 판이 뒤집어 그린 펌프도 다음 보내기에서 바로 섬
+                if ((posOff || Math.Abs(dA) > 1e-9 || flipOff) && !Locked(tr, br))
                 {
                     br.UpgradeOpen();
                     br.Position = new Point3d(at.X, at.Y, 0);
                     br.Rotation = ang;
+                    if (flipOff) { br.ScaleFactors = up; EpaDockLink.ShapeTouched = true; }
                     moved++;
                 }
             }

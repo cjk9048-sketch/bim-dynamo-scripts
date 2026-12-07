@@ -430,6 +430,79 @@ internal static class EpaDockTools
         return c;
     }
 
+    // ───────────────────────────────────────────────────────── 보기 항목(EPANET Browser 의 Map 쪽 — Nodes · Links)
+    /// <summary>★[JACK 1207 «EPANET의 브라우저창의 노드와 링크를 구현해놔»] 절점 · 관의 보기 항목 — 이름은 EPANET 그대로(우리 자료에 값이 있는 것만).</summary>
+    internal static string[] NodeViews => EpaDockPlan.NodeViews;
+    internal static string[] LinkViews => EpaDockPlan.LinkViews;
+    private static (Database? Db, string Node, string Link) _views;
+    internal static int ViewVer { get; private set; }
+
+    /// <summary>이 관 자료의 보기 항목 — 둘 다 «No View»(한 번도 안 고름)면 처음 값 Pressure · Velocity(결과를 받았는데 아무 색도 없지 않게).</summary>
+    internal static (string Node, string Link) ViewsOf(HydroProject p)
+    {
+        string n = Array.IndexOf(NodeViews, p.NodeView) >= 0 ? p.NodeView : "No View", l = Array.IndexOf(LinkViews, p.LinkView) >= 0 ? p.LinkView : "No View";
+        return n == "No View" && l == "No View" ? ("Pressure", "Velocity") : (n, l);
+    }
+
+    /// <summary>칸의 고르기 칸에 보일 보기 항목 — 도면마다 한 번 읽어 둠(명령이 바꾸면 ViewsSaved).</summary>
+    internal static (string Node, string Link) ViewsOf(Database db)
+    {
+        if (SameDb(_views.Db, db)) return (_views.Node, _views.Link);
+        var v = ("Pressure", "Velocity");
+        try { v = ViewsOf(HydroOps.Peek(db)); } catch { }
+        _views = (db, v.Item1, v.Item2);
+        return v;
+    }
+
+    internal static void ViewsSaved(Database db, string node, string link) { _views = (db, node, link); ViewVer++; }
+
+    /// <summary>절점의 보기 값 — Elevation · Base Demand = 보낸 관망(INP · 흐름 단위) · 나머지 = 해석 결과. 없으면 null(회색).</summary>
+    internal static double? NodeValue(EpaDockInp.Data net, HydroResult res, string id, string view)
+    {
+        res.Nodes.TryGetValue(id, out var o);
+        return view switch
+        {
+            "Elevation" => net.Junctions.TryGetValue(id, out var j) ? j.Elev : null,
+            "Base Demand" => net.Junctions.TryGetValue(id, out var j2) ? j2.Demand : null,
+            "Demand" => o?.Demand,
+            "Head" => o?.Head,
+            "Pressure" => o?.Pressure,
+            "Quality" => o?.Quality,
+            _ => null,
+        };
+    }
+
+    /// <summary>관의 보기 값 — Length · Diameter · Roughness = 보낸 관망 · 나머지 = 해석 결과(유량 · 유속은 크기 · Unit Headloss = m/km).</summary>
+    internal static double? LinkValue(EpaDockInp.Data net, HydroResult res, string id, string view)
+    {
+        res.Pipes.TryGetValue(id, out var o);
+        net.Pipes.TryGetValue(id, out var ip);
+        return view switch
+        {
+            "Length" => ip?.Length,
+            "Diameter" => ip?.Dia,
+            "Roughness" => ip?.Rough,
+            "Flow" => o == null ? null : Math.Abs(o.Flow),
+            "Velocity" => o == null ? null : Math.Abs(o.Velocity),
+            "Unit Headloss" => o == null || ip == null ? null : ip.Length > 0 ? Math.Abs(o.Headloss) / ip.Length * 1000 : 0,
+            "Friction Factor" => o?.Friction,
+            "Reaction Rate" => o?.Reaction,
+            "Quality" => o?.Quality,
+            _ => null,
+        };
+    }
+
+    /// <summary>보기 항목의 단위 글(범례) — units = 관망의 흐름 단위.</summary>
+    internal static string UnitOf(bool node, string view, string units) => view switch
+    {
+        "Elevation" or "Head" or "Pressure" or "Length" => "m",
+        "Base Demand" or "Demand" or "Flow" => units,
+        "Diameter" => "mm",
+        "Velocity" => "m/s",
+        "Unit Headloss" => "m/km",
+        _ => "",
+    };
+
     // ───────────────────────────────────────────────────────── 범례
     internal const string LegendGroup = "DHP_EPADOCK_LEGEND";
     private static Database? _legendDb;
@@ -495,11 +568,24 @@ internal static class EpaDockTools
     {
         var db = doc.Database;
         double h = TextH();
-        var rows = new List<(short Color, int Mark, string Text)>      // Mark: 0 = 없음 · 1 = 굵은 선 · 2 = 동그라미
+        // ★[JACK 1207 «EPANET처럼»] 범례 = 고른 보기 항목마다 다섯 색과 구간(EPANET 의 Node · Link Legend) · 시각 · 기준
+        var rows = new List<(short Color, int Mark, string Text)>();      // Mark: 0 = 없음 · 1 = 굵은 선 · 2 = 동그라미
+        var proj = HydroOps.Peek(db);
+        var (nView, lView) = ViewsOf(proj);
+        short[] ramp = { 5, 4, 3, 2, 1 };
+        foreach (var (node, view) in new[] { (true, nView), (false, lView) })
         {
-            (3, 1, "적합"), (1, 1, "부적합(기준 넘음)"), (8, 1, "결과 없음"), (5, 2, "배수지 · 탱크"),
-            (7, 0, "기준: " + CritText(j.Criteria)), (7, 0, j.Time), (7, 0, $"글: 관 = 관경 · 유량({j.Net.Units}) · 유속 / 절점 = 수압(m)"),
-        };
+            if (view == "No View") continue;
+            var br = proj.LegendOf(node, view);
+            string u = UnitOf(node, view, j.Net.Units);
+            string F(double x) => x.ToString("#,0.###", CultureInfo.InvariantCulture);
+            rows.Add((7, 0, (node ? "절점(Nodes) — " : "관(Links) — ") + view + (u.Length > 0 ? " (" + u + ")" : "")));
+            for (int k = 0; k < 5; k++)
+                rows.Add((ramp[k], node ? 2 : 1, k == 0 ? "< " + F(br[0]) : k == 4 ? "≥ " + F(br[3]) : F(br[k - 1]) + " ~ " + F(br[k])));
+        }
+        rows.Add((8, 1, "값 없음"));
+        rows.Add((7, 0, j.Time));
+        rows.Add((7, 0, "기준: " + CritText(j.Criteria) + " — 넘는 곳은 칸의 목록"));
         int n = 0;
         using var tr = db.TransactionManager.StartTransaction();
         CivilUtil.EraseGroup(db, tr, LegendGroup);
@@ -522,7 +608,13 @@ internal static class EpaDockTools
                 pl.AddVertexAt(0, new Point2d(tx, y + h * 0.5), 0, 0, 0); pl.AddVertexAt(1, new Point2d(tx + h * 3, y + h * 0.5), 0, 0, 0);
                 Put(pl, c); tx += h * 3.8;
             }
-            else if (mark == 2) { Put(new Circle(new Point3d(tx + h * 1.5, y + h * 0.5, 0), Vector3d.ZAxis, h * 0.9), c); tx += h * 3.8; }
+            else if (mark == 2)
+            {
+                double r = h * 0.5;
+                var dot = new Autodesk.AutoCAD.DatabaseServices.Polyline { Closed = true };
+                dot.AddVertexAt(0, new Point2d(tx + h * 1.5 - r / 2, y + h * 0.5), 1, r, r); dot.AddVertexAt(1, new Point2d(tx + h * 1.5 + r / 2, y + h * 0.5), 1, r, r);
+                Put(dot, c); tx += h * 3.8;
+            }
             Text(tx, y, s, h);
             width = Math.Max(width, (tx - at.X) + s.Length * h * 0.95 + h);
         }

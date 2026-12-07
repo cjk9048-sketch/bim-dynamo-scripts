@@ -43,7 +43,7 @@ public sealed partial class SelfTest
                 int drawn = CivilUtil.GroupCount(db, EpaDockLink.Group);
                 var (periods, _, step) = run != null ? EpaDockTools.Times(run.Out) : (0, 0, 0);
                 Check("㊻ [해석 돌리기] DHEPADOCKRUN — EPANET 없이 같은 엔진(2.2)으로 보낸 관망을 풀어 바로 도면에(표식 맞음 · 보고 3시각)",
-                    cur != null && run != null && run.Token == cur.Token && drawn >= 8 && periods == 3 && step == 3600 && last().Contains("해석"),
+                    cur != null && run != null && run.Token == cur.Token && drawn >= 6 && periods == 3 && step == 3600 && last().Contains("해석"),
                     $"보낸 관 {cur?.Links.Count} · 결과 {(run != null ? Path.GetFileName(run.Out) : "없음")} · 그린 객체 {drawn} · 시각 {periods} · 간격 {step} · «{last()}»");
 
                 // ② [기준 적용 · 넘는 곳 목록]
@@ -61,11 +61,48 @@ public sealed partial class SelfTest
 
                 // ③ [시간 고르기] · [결과 그리기]
                 Go(cmd.EpaDockDraw, A(("period", "1")));
-                bool t1 = EpaDockTools.Shown == 1 && last().Contains("1:00") && CivilUtil.GroupCount(db, EpaDockLink.Group) >= 8;
+                bool t1 = EpaDockTools.Shown == 1 && last().Contains("1:00") && CivilUtil.GroupCount(db, EpaDockLink.Group) >= 6;
                 string say1 = last();
                 Go(cmd.EpaDockDraw, A(("period", "-1")));
                 Check("㊻ [시간 고르기 · 결과 그리기] DHEPADOCKDRAW — 1:00 으로 다시 판정 · 그림 · -1 = 가장 나쁜 값",
                     t1 && EpaDockTools.Shown == -1 && last().Contains("가장 나쁜 값"), $"«{say1}» · «{last()}»");
+
+                // ③-1 ★[JACK 1207 «결과색 글그리기는 EPANET처럼 … 브라우저창의 노드와 링크»] 보기 항목 — 처음 값 Pressure · Velocity · 글 없음 ·
+                //    고르면 그 값의 범례 구간 색(관경 150 미만 = 파랑 5 · 150 ~ 300 = 청록 4 …) · 없는 항목은 거절 · 범례 = 항목마다 다섯 색
+                (int Texts, List<short> LinkColors, List<short> NodeColors) Drawn()
+                {
+                    int texts = 0; var lc = new List<short>(); var nc = new List<short>();
+                    using var trv = db.TransactionManager.StartOpenCloseTransaction();
+                    var gd = (DBDictionary)trv.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+                    if (!gd.Contains(EpaDockLink.Group)) return (0, lc, nc);
+                    foreach (ObjectId gid in ((Group)trv.GetObject(gd.GetAt(EpaDockLink.Group), OpenMode.ForRead)).GetAllEntityIds())
+                    {
+                        if (gid.IsErased || trv.GetObject(gid, OpenMode.ForRead) is not Entity ge) continue;
+                        if (ge is DBText) texts++;
+                        else if (ge.Layer == EpaDockLink.LPipe) lc.Add((short)ge.ColorIndex);
+                        else if (ge.Layer == EpaDockLink.LNode) nc.Add((short)ge.ColorIndex);
+                    }
+                    return (texts, lc, nc);
+                }
+                var v0 = EpaDockTools.ViewsOf(HydroOps.Load(db, saveSynced: false));
+                var d0 = Drawn();
+                Go(cmd.EpaDockView, A(("link", "Diameter"), ("node", "No View")));
+                var d1 = Drawn();
+                var pvw = HydroOps.Load(db, saveSynced: false);
+                var sentNet = EpaDockInp.Read(File.ReadAllText(EpaDockLink.Cur!.Inp, HydroRunner.InpEncoding()));
+                var wantLink = sentNet.Pipes.Values.Select(ip => ip.Dia < 150 ? (short)5 : ip.Dia < 300 ? (short)4 : ip.Dia < 600 ? (short)3 : ip.Dia < 900 ? (short)2 : (short)1).OrderBy(x => x).ToList();
+                string sayV = last();
+                Go(cmd.EpaDockView, A(("link", "없는항목")));
+                string noV = last();
+                Go(cmd.EpaDockLegend, A(("on", "1"), ("x", "0"), ("y", "0")));
+                int legN = CivilUtil.GroupCount(db, EpaDockTools.LegendGroup);
+                Go(cmd.EpaDockLegend);
+                Check("㊻ [보기 항목] DHEPADOCKVIEW — 처음 값 Pressure · Velocity · 글 없음 · 관 = Diameter 로 바꾸면 범례 구간 색(150 · 300 · 600 · 900) · 절점 No View = 회색 · 없는 항목 거절 · 범례(관 항목 6줄 + 값 없음 · 시각 · 기준)",
+                    v0 == ("Pressure", "Velocity") && d0.Texts == 0 && d0.LinkColors.Count > 0 && d1.Texts == 0
+                    && d1.LinkColors.OrderBy(x => x).SequenceEqual(wantLink) && d1.NodeColors.Count > 0 && d1.NodeColors.All(c => c == 8)
+                    && pvw.LinkView == "Diameter" && pvw.NodeView == "No View" && sayV.StartsWith("보기 — 절점 No View · 관 Diameter") && noV.StartsWith("못 함") && noV.Contains("없는항목") && legN >= 10,
+                    $"처음 {v0} · 글 {d0.Texts}/{d1.Texts} · 관 색 {string.Join(",", d1.LinkColors.OrderBy(x => x))}(기대 {string.Join(",", wantLink)}) · 절점 색 {string.Join(",", d1.NodeColors.Distinct())} · «{sayV}» · «{noV}» · 범례 객체 {legN}");
+                Go(cmd.EpaDockView, A(("link", "Velocity"), ("node", "Pressure")));
 
                 // ③-2 [시각 맞추기] «TIME k» — 통로 흉내(보낸 글을 모음 · busy 번 바쁨) · CAPS 흉내 · EPANET 에서 온 시각 받기(도킹 창의 TIME 받기와 같은 길)
                 var sent = new List<string>();

@@ -245,6 +245,7 @@ internal static class EpaDock
                 case "link":
                     EpaDockLink.SetLinked(!EpaDockLink.Linked);
                     ShowLink();
+                    if (!EpaDockLink.Linked) EpaDockCards.Send("DHEPADOCKCLEAN");      // ★[JACK 1207] 끄면 도면의 관망해석 객체(결과 · 범례 · 기호)를 걷음
                     Say(EpaDockLink.Linked ? "연동 중 — 모형 탭의 관로 바뀜 = EPANET 골격에 바로 적용 · 해석은 [해석 돌리기] 또는 EPANET 의 Run" : "연동 끊음 — [다시 보내기] 때만 적용");
                     break;
                 case "front": Front(); break;

@@ -102,6 +102,13 @@ public sealed partial class SelfTest
                     blk0 == 0 && putOk && inpClean,
                     $"처음 기호 {blk0} · 기호 {bl.Count} · 펌프 {pb.Name}@({pb.At.X:0.###},{pb.At.Y:0.###}) {pb.Rot:0.###} · 밸브 {vb.Name} {vb.Rot:0.###} · 크기 {pb.Scale:0.###} · INP 깨끗 {inpClean} · «{putP}» · «{putV}»");
 
+                // ①-2 ★[JACK 1207 «펌프 이미지가 뒤집어졌어»] 펌프 기호는 늘 바로 — 왼쪽으로 가는 관(180°)이면 세로 배율을 뒤집어 토출구가 위(크기는 그대로) · 밸브는 그대로
+                var upL = PumpBlocks.Upright(new Scale3d(2), Math.PI, "Pump");
+                var upR = PumpBlocks.Upright(new Scale3d(2, -2, 2), 0.3, "Pump");
+                var upV = PumpBlocks.Upright(new Scale3d(2), Math.PI, "Valve");
+                Check("㊼ ①-2 펌프 기호 바로 서기 — 왼쪽으로 가는 관 = 세로 배율 −(토출구 위) · 오른쪽 = + (뒤집혀 있던 것도 되돌림) · 밸브는 그대로(JACK 1207)",
+                    upL.X == 2 && upL.Y == -2 && upR.Y == 2 && upV.Y == 2, $"왼쪽 {upL.Y} · 오른쪽 {upR.Y} · 밸브 {upV.Y}");
+
                 // ② 선 고침(펌프가 앞 선 끝을 따라감) → 기호도 따라감(자리 · 방향)
                 var cs = LayerCurves(db, lay);
                 string hA2 = cs.FirstOrDefault(c => Near2(c.A, 50050, 50000)).H ?? "";
