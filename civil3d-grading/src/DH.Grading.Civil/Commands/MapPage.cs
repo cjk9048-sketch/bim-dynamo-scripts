@@ -71,7 +71,11 @@ internal static class MapPage
   /* ★[JACK 1207 «도면에서 수행하는 거 한 박스 · 팝업창에서 수행하는 거 한 박스 · 지적 · 항공 · 일반지도 등 기타도 한 박스 — 알아보기 편하게»] */
   #bar .grp{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #3a4258;border-radius:8px;padding:6px 10px;background:#232a39}
   #bar .grp .cap{color:#8ab4ff;font-weight:bold;font-size:12.5px;padding-right:8px;border-right:1px solid #3a4258;white-space:nowrap}
+  /* ★[JACK 1207 «지도 보기 · 지적 관련된 것들은 지도 뷰 안에 하단 좌측에»] 지도 칸 = 지도 + 그 위 왼쪽 아래의 보기 띠 */
+  #mapwrap{flex:1 1 auto;min-height:0;position:relative;display:flex}
   #map{flex:1 1 auto;min-height:0;background:#111}
+  #mapopt{position:absolute;left:10px;bottom:22px;z-index:1000;display:flex;gap:12px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 20px);
+          background:rgba(31,36,48,.88);color:#eaeef7;border:1px solid #4a5268;border-radius:8px;padding:6px 12px;font-size:13.5px}
   /* ★★★[JACK 0902 — 점 찍을려고 하는데 마우스가 손바닥 모양이라 좀 매칭이 안 되는데.
      보통 손바닥 모양 마우스는 이동할때쟐나]
      Leaflet 기본 커서는 <b>손바닥(grab)</b>이다 — 그건 <b>지도를 끔다</b>는 뜻이라
@@ -99,41 +103,40 @@ internal static class MapPage
   <div id='slist' style='display:none;position:absolute;left:0;right:0;top:100%;z-index:1000;background:#2b3242;border:1px solid #4a5268;border-radius:6px;max-height:220px;overflow:auto'></div>
  </div>
  <div class='row'>
-  <div class='grp' title='이 지도에서 범위를 찍음'>
-   <span class='cap'>지도에서 범위 찍기</span>
+  <div class='grp' title='이 지도에서 범위를 찍어 가져옴'>
+   <span class='cap'>지도에서 선택하기</span>
    <label><input type='radio' name='mode' value='box' checked> 네모</label>
    <label id='mpoly' style='display:none'><input type='radio' name='mode' value='poly'> 다각형</label>
    <span id='hint'><b>모서리 2곳</b> 클릭</span>
    <button id='clr'>다시 찍기</button>
+   <span id='info'>범위 없음</span>
+   <button class='go' id='send' disabled>이 범위 가져오기</button>
+   <button id='cancel'>그만두기</button>
   </div>
-  <div class='grp' id='gdwg' style='display:none' title='도면(캐드 화면)에서 범위를 정함 — 누르면 도면에서 찍거나 고름'>
-   <span class='cap'>도면에서 범위 고르기</span>
+ </div>
+ <div class='row' id='gdwgrow' style='display:none'>
+  <div class='grp' id='gdwg' title='도면(캐드 화면)에서 범위를 정함 — 누르면 도면에서 찍거나 고르고 바로 가져옴'>
+   <span class='cap'>도면에서 선택하기</span>
    <button id='bx' title='도면에서 두 모서리를 찍어 네모 범위'>도면 범위 그리기</button>
    <button id='rt' title='도면의 노선(폴리선 · 선 · 호 · 선형) + 폭 → 띠'>도면 노선</button>
    <button id='cl' title='도면의 닫힌 폴리선'>도면 닫힌 선</button>
   </div>
  </div>
- <div class='row'>
-  <div class='grp'>
-   <span class='cap'>지도 보기 · 지적</span>
-   <label><input type='radio' name='bm' value='Satellite' checked> 항공사진</label>
-   <label><input type='radio' name='bm' value='Base'> 일반지도</label>
-   <label><input type='checkbox' id='lbl' checked> 지명·도로</label>
-   <label title='지도에만 표시 · 도면에는 안 들어옴'><input type='checkbox' id='cadview'> 지적 보기</label>
-   <span id='cadmsg' style='color:#ffb020;display:none'>확대시 표시</span>
-   <label title='같은 범위의 지적도를 도면으로 가져옴'><input type='checkbox' id='cad'> 지적도 가져오기</label>
-  </div>
- </div>
- <div class='row'>
-  <span id='info'>범위 없음</span>
-  <button class='go' id='send' disabled>이 범위 가져오기</button>
-  <button id='cancel'>그만두기</button>
+</div>
+<div id='mapwrap'>
+ <div id='map'></div>
+ <div id='mapopt'>
+  <label><input type='radio' name='bm' value='Satellite' checked> 항공사진</label>
+  <label><input type='radio' name='bm' value='Base'> 일반지도</label>
+  <label><input type='checkbox' id='lbl' checked> 지명·도로</label>
+  <label title='지도에만 표시 · 도면에는 안 들어옴'><input type='checkbox' id='cadview'> 지적 보기</label>
+  <span id='cadmsg' style='color:#ffb020;display:none'>확대시 표시</span>
+  <label title='같은 범위의 지적도를 도면으로 가져옴'><input type='checkbox' id='cad'> 지적도 가져오기</label>
  </div>
 </div>
-<div id='map'></div>
 <div id='noweb'>
   <b>지도 로드 실패</b><br>인터넷 · 사내 방화벽 확인<br><br>
-  [그만두기]로 닫으세요.
+  창을 닫으세요.
 </div>
 <script src='https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
         integrity='sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=' crossorigin='anonymous'></script>
@@ -244,7 +247,7 @@ internal static class MapPage
   }
 
   function dead(msg){
-    document.getElementById('map').style.display='none';
+    document.getElementById('map').style.display='none'; document.getElementById('mapwrap').style.display='none';
     document.getElementById('noweb').style.display='block';
     send.disabled=true;
     if(msg) info.textContent=msg;
@@ -521,7 +524,8 @@ internal static class MapPage
   }
   if(EMBED){
     document.getElementById('mpoly').style.display='inline';
-    document.getElementById('gdwg').style.display='flex';
+    document.getElementById('gdwgrow').style.display='flex';
+    document.getElementById('cancel').style.display='none';      // ★[JACK 1207 «그만두기랑 닫기랑 겹치니깐 그만두기는 없애»] 도킹 창에는 아래에 [닫기]가 있다
     ['bx','rt','cl'].forEach(function(id){
       var b=document.getElementById(id);
       b.addEventListener('click',function(){
