@@ -5,7 +5,8 @@ from hwpkit import Hwp
 
 from workdir import SC
 DEST, PAGES = sys.argv[1], sys.argv[2]
-C = json.load(open(SC + r'\out\content2.json', encoding='utf-8'))
+CJ = sys.argv[3] if len(sys.argv) > 3 else 'content2.json'   # content3.json = 보강판
+C = json.load(open(SC + '\\out\\' + CJ, encoding='utf-8'))
 H1 = '1) 1단계, 2단계 복선화 관로의 1열씩'
 H2 = '2) 1단계, 2단계 복선화 관로 동시'
 MM2 = 2 * 283.465
@@ -217,6 +218,35 @@ def block_after(spec, res):
     line(res, 'bullet')
 
 
+# (보강판) Ⅲ 3) 검토결과 종합 — 문서 끝, 새 쪽
+if 'sum_table' in C:
+    w.run('MoveDocEnd')
+    w.para()
+    h.Run('BreakPage')
+    line(C['sum_head'], 'bullet', keep=1)
+    w.para()
+    line(C['sum_t1'], 'bullet', keep=1)
+    w.para()
+    table_para()
+    make_table(C['sum_table'], pt=9)
+    w.para()
+    line(C['sum_note'], 'note')
+    w.para()
+    line('', 'bullet')
+    w.para()
+    line(C['sum_t2'], 'bullet', keep=1)
+    w.para()
+    table_para()
+    make_table(C['vel_table'], pt=9)
+    w.para()
+    line(C['vel_note'], 'note')
+    w.para()
+    line('', 'bullet')
+    for s in C['sum_lines']:
+        w.para()
+        line(s, 'note' if s.startswith('※') else 'bullet')
+    print('3) 뒤 빈 문단 지움', del_empty_after())
+
 # Ⅲ 2) 동시 사고
 num_line(H2, '②', C['cases2'][1])
 block_after(C['table2'], C['res2'])
@@ -312,6 +342,23 @@ if w.find('차단 할 경우', from_top=True):
     w.run('Delete')
     w.text('차단할 경우')
 
+if 'sum_table' in C:   # 장마다 쪽 번호를 1로 되돌리는 «새 번호로 시작»(nwno) 중 첫 번째만 남김 → 1~끝 이어짐
+    _c, _nw = h.HeadCtrl, []
+    while _c:
+        if _c.CtrlID == 'nwno':
+            _nw.append(_c)
+        _c = _c.Next
+    for _c in _nw[1:]:
+        h.DeleteCtrl(_c)
+    print('새 번호 개체 지움', len(_nw[1:]), '/', len(_nw))
+if 'sum_table' in C:   # 문서 맨 끝 빈 문단(빈 쪽 원인) 지우기
+    for _ in range(3):
+        w.run('MoveDocEnd')
+        a = h.GetPos()
+        w.run('MoveParaBegin')
+        if h.GetPos() != a or not h.Run('DeleteBack'):
+            break
+        print('끝 빈 문단 지움', a)
 print('쪽 수', h.PageCount)
 w.run('MoveDocBegin')
 h.SaveAs(DEST, 'HWP', '')

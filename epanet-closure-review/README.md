@@ -22,9 +22,9 @@
 1. `run_scen.py` · `run_scen_c.py` — 경우별 inp 만들기 + runepanet 실행(32비트라 하나씩 차례대로)
 2. `build_results.py` — .out 읽어 `out\results.json` (`epaout.py` 가 .out 해석)
 3. `trace_zone.py` · `terminals.py` · `topo.py` · `route.py` — 공급구역 · 최종 절점 · 관로 경로
-4. `fig_map.py` · `fig_schem.py` — 검토 구간 지도 · 모식도 그림
-5. `content.py`(상세) · `content2.py`(간략 보고서형) — 문장 · 표 내용 json
-6. `fill2_hwp.py 출력.hwp 쪽그림폴더` — 간략 보고서형으로 초안 사본 채우기(현행) · `fill_hwp.py` 는 상세판
+4. `fig_map.py` · `fig_schem.py` — 검토 구간 지도(아래는 수리해석 결과 확대도: 관경 · 연장 · 유량 · 유속 · 흐름 방향 · 절점 · 분기/합류점 수두 · 수압 · 손실수두 · 차단 위치) · 모식도 그림
+5. `content.py`(상세) · `content2.py`(간략 보고서형) · `content3.py`(보강판 = 간략 + 3) 검토결과 종합 · 유속/손실수두 표) — 문장 · 표 내용 json
+6. `fill2_hwp.py 출력.hwp 쪽그림폴더 [content3.json]` — 간략 보고서형(4쪽) 또는 보강판(5쪽)으로 초안 사본 채우기 · `fill_hwp.py` 는 상세판
 7. `make_xlsx.py 출력.xlsx` — 결과 엑셀
 8. 대조: `xcheck.py` · `xcheck_c.py` · `check_*.py` (02 엑셀 결과와 비교), `hwp_render.py` (쪽 그림)
 

@@ -9,6 +9,10 @@ plt.rcParams['axes.unicode_minus'] = False
 from workdir import SC
 R = json.load(open(SC + r'\out\results.json', encoding='utf-8'))
 q = {l['id']: l['vals']['base']['q'] for l in R['lines']}
+from inpnet import parse
+_links = parse(SC + '/run/base.inp')[1]
+PATHS = json.load(open(SC + r'\out\paths.json', encoding='utf-8'))
+LEN = {ids[0]: sum(float(_links[i]['length']) for i in ids) / 1000 for ids in PATHS.values()}  # 경로 관로 길이 합(km)
 
 fig = plt.figure(figsize=(17.0 / 2.54, 7.4 / 2.54), dpi=300)
 ax = fig.add_axes([0, 0, 1, 1])
@@ -52,8 +56,8 @@ def cross(x, y, c='k'):
     ax.plot([x - 1.4, x + 1.4], [y + 1.6, y - 1.6], color=c, lw=1.3)
 
 
-for (y, lab, lid, d, ln, no) in [(61, '1단계 1열', 's1s-2062', 'D2200', 2.76, '③'), (49, '1단계 2열', 's1s-2875', 'D2200', 2.76, '④'),
-                                  (25, '2단계 1열', 's2s-2055', 'D2400', 2.81, '①'), (13, '2단계 2열', 's2s-2056', 'D2400', 2.81, '②')]:
+for (y, lab, lid, d, ln, no) in [(61, '1단계 1열', 's1s-2062', 'D2200', LEN['s1s-2062'], '③'), (49, '1단계 2열', 's1s-2875', 'D2200', LEN['s1s-2875'], '④'),
+                                  (25, '2단계 1열', 's2s-2055', 'D2400', LEN['s2s-2055'], '①'), (13, '2단계 2열', 's2s-2056', 'D2400', LEN['s2s-2056'], '②')]:
     hub = 55 if y > 37 else 19
     line([46, 50, 50], [hub, hub, y], lw=1.4)
     line([50, 94], [y, y], c=RED, lw=2.4)
