@@ -436,6 +436,7 @@ public sealed partial class PipeCommands
             var peo = new PromptEntityOptions("\n[관 방향 뒤집기] 관(설계 평면선) 또는 도면의 결과 그림을 고르세요: ");
             peo.SetRejectMessage("\n선 · 폴리선만");
             peo.AddAllowedClass(typeof(Curve), false);
+            peo.AddAllowedClass(typeof(BlockReference), false);      // ★[JACK 1207] 펌프 · 밸브 기호도
             var r = doc.Editor.GetEntity(peo);
             if (r.Status != PromptStatus.OK) return;
             using var tr = db.TransactionManager.StartOpenCloseTransaction();
@@ -444,6 +445,15 @@ public sealed partial class PipeCommands
                 if (xd != null)
                     foreach (TypedValue tv in xd)
                         if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && t.StartsWith("L:", StringComparison.Ordinal)) id = t[2..];
+            // ★[JACK 1207 «펌프나 밸브는 방향도 중요»] 펌프 · 밸브 기호를 고름 → 그 펌프 · 밸브(관 자료의 블록 손잡이로 찾음)
+            if (id.Length == 0 && ent is BlockReference)
+            {
+                var p0 = HydroOps.Load(db, saveSynced: false);
+                string bh = ent.Handle.ToString();
+                var sq = p0.Pipes.FirstOrDefault(q => q.Kind.Length > 0 && q.Props.TryGetValue(PumpBlocks.Key, out string? kh) && string.Equals(kh, bh, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new InvalidOperationException("펌프 · 밸브 기호가 아님 — 관 · 결과 그림 · 펌프 · 밸브 기호를 고를 것");
+                id = p0.Names.Of("P" + sq.Uid);
+            }
             if (id.Length == 0) handle = ent.Handle.ToString();
             tr.Commit();
         }
@@ -451,9 +461,8 @@ public sealed partial class PipeCommands
         {
             if (!DockHere(doc)) throw new InvalidOperationException("보낸 관망 없음 → [다시 보내기]부터(또는 도면에서 선을 고르기)");
             var lk = EpaDockLink.Cur!.Links.FirstOrDefault(l => string.Equals(l.Id, id, StringComparison.OrdinalIgnoreCase)) ?? throw new InvalidOperationException($"관 {id} 없음 — 보낸 관망에서 못 찾음");
-            if (lk.Kind != "Pipe") throw new InvalidOperationException($"{lk.Kind} {lk.Id} — 펌프 · 밸브는 여기서 안 뒤집음(EPANET 에서 지우고 다시 넣기)");
-            if (lk.Src == HydroProject.RouteSource) throw new InvalidOperationException($"관 {lk.Id} = 신설 노선의 관 — 노선의 방향을 따름(노선을 뒤집을 것)");
-            id = lk.Id; handle = lk.Handle;
+            if (lk.Kind == "Pipe" && lk.Src == HydroProject.RouteSource) throw new InvalidOperationException($"관 {lk.Id} = 신설 노선의 관 — 노선의 방향을 따름(노선을 뒤집을 것)");
+            id = lk.Id; handle = lk.Kind == "Pipe" ? lk.Handle : "";
         }
         var p = HydroOps.Load(db, saveSynced: false);
         string done;
@@ -479,12 +488,12 @@ public sealed partial class PipeCommands
         else
         {
             var rp = p.RawOf(id) ?? throw new InvalidOperationException($"관 {id} = 신설 노선의 관 — 노선의 방향을 따름(노선을 뒤집을 것)");
-            if (rp.Kind.Length > 0) throw new InvalidOperationException($"{rp.Kind} {id} — 펌프 · 밸브는 여기서 안 뒤집음");
-            if ("P" + rp.Uid != p.Names.InnerOf(id, false)) throw new InvalidOperationException($"관 {id} = 분기 자리에서 나뉜 토막 — 토막 하나만은 못 뒤집음");
+            // ★[JACK 1207] 펌프 · 밸브 = 관 자료의 그 토막을 뒤집음(기호는 다시 보낼 때 그 방향으로 · EPANET 에도 뒤집힌 양 끝이 감)
+            if (rp.Kind.Length == 0 && "P" + rp.Uid != p.Names.InnerOf(id, false)) throw new InvalidOperationException($"관 {id} = 분기 자리에서 나뉜 토막 — 토막 하나만은 못 뒤집음");
             rp.Pts.Reverse();
             (rp.ZFrom, rp.ZTo) = (rp.ZTo, rp.ZFrom);
             HydroOps.Save(db, p);
-            done = $"관 {id} 방향 뒤집음(불러온 관 — 관 자료)";
+            done = rp.Kind.Length > 0 ? $"{(rp.Kind == "Pump" ? "펌프" : "밸브")} {id} 방향 뒤집음" : $"관 {id} 방향 뒤집음(불러온 관 — 관 자료)";
         }
         string tail = DockResend(doc);
         EpaDockTools.Tell(done + (tail.Length > 0 ? " · " + tail : ""));

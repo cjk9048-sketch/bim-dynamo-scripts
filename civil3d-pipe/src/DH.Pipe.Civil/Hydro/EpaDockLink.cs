@@ -433,6 +433,17 @@ internal static class EpaDockLink
             + (LastSymNote.Length > 0 ? " · " + LastSymNote : "");
         // ★[1204 «단계마다 로그»] 어디가 느린지 실사용 기록으로 보게 걸린 시간을 남긴다
         PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary} · 걸린 시간: 자료 읽기 {tLoad} ms · 관망 만들기 {tBuild} ms · 알림 세기 {tWarn} ms · 저장 {tSave} ms · INP · 짝 표 {sw.ElapsedMilliseconds} ms");
+        // ★[JACK 1207 «연동모드일 때는 캐드 관망도에 절점도 생성되게»] 연동 중인 이 도면 — 절점 기호를 보낸 관망대로 맞춤(임시 객체 · 연동을 끄면 걷음)
+        if (Linked && ReferenceEquals(Doc, doc))
+        {
+            try
+            {
+                var swDots = System.Diagnostics.Stopwatch.StartNew();
+                var (dm, dv, de) = EpaNodeDots.Sync(doc.Database, DotHandles());
+                if (dm + dv + de > 0 || swDots.ElapsedMilliseconds > 200) PipeLog.Line($"[EPANET 도킹] 절점 기호 — 만듦 {dm} · 자리 맞춤 {dv} · 지움 {de} · {swDots.ElapsedMilliseconds} ms");
+            }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 절점 기호 맞추기 못 함 — " + ex.Message); }
+        }
         if (ShapeTouched) { ShapeTouched = false; RasterBelow(doc); }      // ★[JACK 1207] 자른 선 · 새 기호가 위성지도에 가리지 않게
         return path;
     }
@@ -959,6 +970,7 @@ internal static class EpaDockLink
     internal static void SetLinked(bool on)
     {
         Linked = on;
+        if (!on) { lock (_dotHandles) _dotHandles.Clear(); _dotMoved = false; }      // ★[검토 1207 L3] 끌던 절점 기호 표시도 버림
         if (!on) lock (_addOns) _addOns.Clear();      // 끊으면 받아 둔 관 위 넣기(ADDON)도 버림(다시 켤 때 옛 부탁이 들어가지 않게)
         if (!on) { ClearDrawn(); _undoRescan = _inUndo = false; _dataDb = IntPtr.Zero; _undoBase = 0; }      // ★[검토 1205 낮음 L1] 연동 중 그린 선 목록도(되돌리기 뒤 다시 찾기는 연동 중에만)
         PipeLog.Line("[EPANET 도킹] 연동 " + (on ? "켬" : "끔"));
@@ -1064,7 +1076,13 @@ internal static class EpaDockLink
             if (o.IsErased) return;
             string h = o.Handle.ToString();
             // ★[JACK 1206] 펌프 · 밸브 기호 블록을 옮김 — 다음 보내기의 맞추기가 제자리로(되돌리기 안은 안 봄 — 관 자료 지문이 맡음)
-            if (isBlk) { if (_blkHandles.ContainsKey(h) && !_inUndo) { _dirty = true; _dirtyAt = DateTime.UtcNow; } return; }
+            if (isBlk)
+            {
+                // ★[JACK 1207 «절점을 끌어서 움직일 수 있게»] 절점 기호를 옮김 — 한가할 때 DHEPADOCKNODEMOVE 가 붙은 관 끝을 따라 옮김(되돌리기 안은 안 봄)
+                if (!_inUndo && EpaNodeDots.IsDot(o)) { DotTouched(h); return; }
+                if (_blkHandles.ContainsKey(h) && !_inUndo) { _dirty = true; _dirtyAt = DateTime.UtcNow; }
+                return;
+            }
             if (!_srcHandles.Contains(h)) return;
             if (_inUndo) { _undoTouched.Add(h); return; }      // ★[검토 1205 N1] 되돌리기 안 — 끝에서 모양을 견줌(OD 만 되돌아간 것은 안 보냄)
             if (_cmdOn && o is Entity me) _cmdEdited[h] = me.Layer;      // ★[검토 1206 2차 N1] 이 명령이 지켜보던 선을 고침(BREAK · TRIM · JOIN 의 남는 선 …)
@@ -1072,6 +1090,19 @@ internal static class EpaDockLink
         }
         catch { }
     }
+
+    /// <summary>사람이 절점 기호를 옮김(아직 안 넣음) — 한가할 때 DHEPADOCKNODEMOVE.</summary>
+    private static bool _dotMoved, _dotAsked;
+    private static DateTime _dotAskAt;
+    /// <summary>옮긴 절점 기호를 넣기 시작(명령이 부름) · 받는 중이라 미룸(다시 봄).</summary>
+    /// ★[검토 1207 H1 · M2] 사람이 옮긴 기호의 손잡이 — 맞추기(Sync)는 이 기호를 절점 자리로 되돌리지 않고(받기를 기다리는 사이 끈 것이 사라지지 않게)
+    /// 옮기기 명령은 이 기호만 넣는다(지난 일로 어긋나 있던 다른 기호가 함께 들어가지 않게). 연동을 끄면 비움.
+    private static readonly HashSet<string> _dotHandles = new(StringComparer.OrdinalIgnoreCase);
+    internal static void DotTouched(string handle) { lock (_dotHandles) _dotHandles.Add(handle); _dotMoved = true; _dotAsked = false; }
+    internal static HashSet<string> DotHandles() { lock (_dotHandles) return new HashSet<string>(_dotHandles, StringComparer.OrdinalIgnoreCase); }
+    /// <summary>옮긴 기호를 넣음(명령이 부름) — 넣은 손잡이를 비움.</summary>
+    internal static void DotMovedTaken(IEnumerable<string>? done = null) { lock (_dotHandles) { if (done == null) _dotHandles.Clear(); else foreach (string h in done) _dotHandles.Remove(h); _dotMoved = _dotHandles.Count > 0; } _dotAsked = false; }
+    internal static void DotMovedLater() { _dotMoved = true; _dotAsked = false; }
 
     private static void OnErased(object? sender, ObjectErasedEventArgs e)
     {
@@ -1937,7 +1968,9 @@ internal static class EpaDockLink
     /// 받아 둔 EPANET 관망(EXPORTED)을 캐드에 반영한다(DHEPADOCKPULL 명령 안 — 도면 선 · 관 자료 · 이름 책이 한 명령 = 캐드 U 한 번).
     /// resend = 모양 · 이름이 바뀜 → 부르는 쪽이 곧바로 다시 보낸다(골격만 — 짝 표 · 기준 맞춤). 돌려줌 = 알림 글 · 없으면 "".
     /// </summary>
-    internal static string Pull(Document doc, out bool resend)
+    /// <param name="own">★[검토 1207 H2 · M1] 캐드가 스스로 만든 «받을 관망»(절점 기호를 끈 것 — EPANET 이 보낸 것이 아님): EPANET 이 가진 것 · 마지막 받은 것 · 표식 기록 ·
+    /// «같으면 다시 안 읽힘» 기준을 건드리지 않고(EPANET 은 아직 옛 관망 — 다시 보낼 때 새 표식 · 거절되면 옮기기 전 자료가 기준) 같은 자리 허용차는 0.011 m 고정.</param>
+    internal static string Pull(Document doc, out bool resend, bool own = false)
     {
         resend = false;
         string? path = _pullPath;
@@ -2029,7 +2062,7 @@ internal static class EpaDockLink
             return empty;
         }
         _holdN = -1;      // ★[검토 1206 P7] 온전히 받음 — SYNC 를 막던 까닭(못 받음)이 풀림(전: 다시 안 보낸 받기면 막음이 남아 그 전 캐드 고침이 다음 고침 때까지 안 감)
-        double tol = ShapeTol(text);
+        double tol = own ? 0.011 : ShapeTol(text);
         // ★[검토 1206 N3] 다시 보내지 않고 끝난 받기 — 미룬 해석(받기 전 관망의 해석 · 거절된 RELOADRUN)은 지금 관망(= EPANET 것)으로 RUN 만
         //   (전: 표시가 남아 한참 뒤 관계없는 캐드 보내기가 RELOADRUN 이 되어 부탁하지 않은 해석 · 결과 그리기)
         //   ★[검토 1206 P8] 캐드에 아직 안 보낸 고침(Dirty · 새 선)이 있으면 RUN 을 안 보내고 표시를 남김 — 다음 SYNC 가 RELOADRUN(그 결과는 새 표식이라 버려지지 않음)
@@ -2068,9 +2101,22 @@ internal static class EpaDockLink
         // 값 받기 · 이름 바꾸기 · 이름 맞추기 · 저장 — 모양을 고쳤으면 그 트랜잭션을 붙이기 바로 전(저장이 실패하면 도면 고침도 함께 버림)
         void Finish(int found)
         {
+            // ★[JACK 1207 «펌프나 밸브는 방향도 중요하기 때문에 EPANET 과 1:1 로 동기화»] EPANET 에서 펌프 · 밸브의 방향을 뒤집음(Reverse — 양 끝이 맞바뀜) → 관 자료의 그 토막도 뒤집음
+            //   (전: 안 받아 다음 보내기가 EPANET 의 방향을 캐드 것으로 되돌림). 기호는 다시 보낼 때 그 방향으로(PumpBlocks.Sync)
+            int flips = 0;
+            if (hasMap && Cur != null && (_cadSent ?? Sent) is { } cad0)
+                foreach (var l in Cur.Links)
+                {
+                    if (l.Kind == "Pipe" || !backO.Ends.TryGetValue(l.Id, out var be) || !cad0.Ends.TryGetValue(l.Id, out var ce) || be != (ce.N2, ce.N1)) continue;
+                    if (p.RawOf(l.Id) is not { Kind.Length: > 0 } rq) continue;
+                    rq.Pts.Reverse();
+                    (rq.ZFrom, rq.ZTo) = (rq.ZTo, rq.ZFrom);
+                    flips++;
+                }
+            if (flips > 0) notes.Add($"펌프 · 밸브 방향 뒤집음 {flips}");
             (applied, lostHead, _, xt) = TakeEdits(p, backO, reshaped, srcOf);
             renamed = Rename(p, nRen, lRen, srcOf);
-            structural = found > 0 || renamed > 0;
+            structural = found > 0 || renamed > 0 || flips > 0;
             if (structural) Reconcile(db, p, back, tol);
             if (structural || applied > 0) HydroOps.Save(db, p, rethrow: true);
         }
@@ -2110,10 +2156,13 @@ internal static class EpaDockLink
         }
         // ★[검토 1206 조건 1] 옛 표식으로 받았으면 늘 다시 보낸다(거절된 보내기의 캐드 것도 함께) · 받은 것 = EPANET 이 가진 것
         resend = structural || old;
-        _epaHas = (tk, back);
-        _lastPull = (tk, back); Know(tk, back);      // ★[검토 1206 M2] 이 표식의 EXPORT 가 또 오면 이것이 기준
-        if (resend) _keepIfSame = (tk, back, tol);      // 다시 보낼 관망이 이것과 같으면 다시 안 읽힘(Prepare)
-        if (!resend) { Sent = back; OdResults(doc, back, new HydroResult()); OdSnap(); RunOnly(); }      // 모양 · 이름 그대로면 기준만 새로 · OD 의 입력 칸도
+        if (!own)
+        {
+            _epaHas = (tk, back);
+            _lastPull = (tk, back); Know(tk, back);      // ★[검토 1206 M2] 이 표식의 EXPORT 가 또 오면 이것이 기준
+            if (resend) _keepIfSame = (tk, back, tol);      // 다시 보낼 관망이 이것과 같으면 다시 안 읽힘(Prepare)
+        }
+        if (!resend && !own) { Sent = back; OdResults(doc, back, new HydroResult()); OdSnap(); RunOnly(); }      // 모양 · 이름 그대로면 기준만 새로 · OD 의 입력 칸도
         var told = TakeNotes(xt, back, was);
         if (applied == 0 && lostHead == 0 && !structural && !old && notes.Count == 0 && told.Count == 0) return runLost ?? "";
         var parts = new List<string>();
@@ -4566,6 +4615,11 @@ internal static class EpaDockLink
                 if (!_pullAsked || (DateTime.UtcNow - _pullAt).TotalSeconds > 5) { _pullAsked = true; _pullAt = DateTime.UtcNow; doc.SendStringToExecute("DHEPADOCKPULL ", true, false, false); }
             }
             // ★[JACK 1205 «EPANET 에서 펌프와 밸브는 관로상에 찍었을 때 …»] EPANET 이 부탁한 관 위 넣기(ADDON) — EPANET 에서 고친 것을 다 받은 뒤(EXPORT 중이면 기다림) · 보낸 명령이 묻히면 5초 뒤 다시
+            // ★[JACK 1207] 사람이 옮긴 절점 기호 — EPANET 고침을 다 받은 뒤에(받는 중 · 거절 중이면 기다림) · 보낸 명령이 묻히면 5초 뒤 다시
+            else if (Linked && _dotMoved && ReferenceEquals(doc, Doc))
+            {
+                if (!ExportBusy && !_refused && (!_dotAsked || (DateTime.UtcNow - _dotAskAt).TotalSeconds > 5)) { _dotAsked = true; _dotAskAt = DateTime.UtcNow; doc.SendStringToExecute("DHEPADOCKNODEMOVE ", true, false, false); }
+            }
             else if (Linked && AddOnPending)
             {
                 if (!ExportBusy && (!_addAsked || (DateTime.UtcNow - _addAt).TotalSeconds > 5)) { _addAsked = true; _addAt = DateTime.UtcNow; doc.SendStringToExecute("DHEPADOCKADDON ", true, false, false); }

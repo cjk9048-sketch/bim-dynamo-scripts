@@ -149,11 +149,47 @@ public sealed partial class PipeCommands
         var db = doc.Database;
         int res = EpaDockLink.ClearResults(db) + EpaDockTools.ClearLegend(db);
         EpaDockLink.ClearHighlight();
-        int sym = PumpBlocks.Hide(db, HydroOps.Load(db, saveSynced: false));
-        string note = res + sym > 0 ? $"연동 끔 — 도면의 관망해석 객체를 걷음(결과 · 범례 {res:N0}개 · 펌프 · 밸브 기호 {sym:N0}개) · 관 · 넣은 값은 그대로 · 다시 연동하면 기호는 새로" : "연동 끔";
+        int sym = PumpBlocks.Hide(db, HydroOps.Load(db, saveSynced: false)) + EpaNodeDots.Hide(db);
+        string note = res + sym > 0 ? $"연동 끔 — 도면의 관망해석 객체를 걷음(결과 · 범례 {res:N0}개 · 절점 · 펌프 · 밸브 기호 {sym:N0}개) · 관 · 넣은 값은 그대로 · 다시 연동하면 기호는 새로" : "연동 끔";
         Say(note);
         PipeLog.Line("[EPANET 도킹] " + note);
         if (!PipeLog.Headless) { EpaDock.Status(note); if (res + sym > 0) try { doc.Editor.Regen(); } catch { } }
+    });
+
+    /// <summary>
+    /// ★[JACK 1207 «절점을 끌어서 움직일 수 있게 예전 EPANET 구현한 거처럼»] 사람이 옮긴 절점 기호를 관망에 넣는다 — 연동이 저절로 부른다(사람이 치는 명령 아님).
+    /// «EPANET 에서 그 절점을 옮긴 것»과 같은 길: 보낸 INP 의 그 절점 좌표만 바꾼 글을 받은 것처럼(EpaDockLink.Pull) → 붙은 관 끝 · 넣은 값 · 공급 점 · 기호가 따라감 → 다시 보냄(EPANET 은 늘 다시 읽힘).
+    /// 못 옮기는 선(잠긴 레이어 …)이면 받기가 알리고 기호는 절점 자리로 돌아간다. 옮긴 한 번 = 이 명령 하나 = U 한 번(기호를 끈 것은 그 앞 U).
+    /// </summary>
+    [CommandMethod("DH_PIPE", "DHEPADOCKNODEMOVE", CommandFlags.Modal | CommandFlags.NoHistory)]
+    public void EpaDockNodeMove() => Run("절점 옮기기", doc =>
+    {
+        if (!EpaDockLink.Linked || !ReferenceEquals(EpaDockLink.Doc, doc) || EpaDockLink.Cur == null) { EpaDockLink.DotMovedTaken(); return; }
+        if (EpaDockLink.SendMustWait(doc)) { EpaDockLink.DotMovedLater(); return; }      // EPANET 에서 고친 것을 먼저 받는다(끈 기호는 그 자리에 둠 — 받은 뒤 넣음)
+        var db = doc.Database;
+        // ★[검토 1207 H1 · M2] 사람이 옮긴 기호만(손잡이) — 받기를 기다리는 사이의 맞추기는 그 기호를 안 되돌렸고, 지난 일로 어긋난 다른 기호는 안 넣음
+        var touched = EpaDockLink.DotHandles();
+        var moved = EpaNodeDots.Moved(db, 0.011, touched);
+        EpaDockLink.DotMovedTaken(touched);
+        if (moved.Count == 0) { if (touched.Count > 0) { EpaNodeDots.Sync(db); Say("절점 기호 — 옮긴 거리가 너무 짧음(1 cm 안) · 제자리로"); } return; }
+        // ★[검토 1207 M3] 다른 절점 자리에 놓으면 캐드는 두 절점을 하나로 잇는다(선 끝이 겹침) — 알림에 적음
+        var cur0 = EpaDockLink.Cur;
+        int onto = moved.Count(m => cur0.Nodes.Any(n => n.Id != m.Id && Math.Abs(n.X - m.To.X) <= 0.011 && Math.Abs(n.Y - m.To.Y) <= 0.011));
+        string sentPath = EpaDockLink.Cur.Inp;
+        var miss = new List<string>();
+        string text = EpaNodeDots.MovedInp(File.ReadAllText(sentPath, DH.Pipe.Core.Hydro.HydroRunner.InpEncoding()), moved.ToDictionary(m => m.Id, m => m.To), miss);
+        string movedPath = EpaNodeDots.WriteMoved(sentPath, text);
+        EpaDockLink.PutPull(movedPath);
+        string note = EpaDockLink.Pull(doc, out _, own: true);
+        try { File.Delete(movedPath); } catch { }
+        EpaDockLink.TakeNewLines(doc);
+        string path = EpaDockLink.Prepare(doc, out _, live: true);      // 늘 다시 보냄(절점 기호도 관망 자리로 맞춤)
+        if (!PipeLog.Headless) { if (EpaDockLink.PulledClosed) EpaDockLink.SendWhenOpen(); else EpaDock.Reload(path); }
+        string say = $"절점 {moved.Count}개 옮김({string.Join(", ", moved.Take(4).Select(m => m.Id))}{(moved.Count > 4 ? " …" : "")})"
+            + (miss.Count > 0 ? $" · 보낸 관망에 없는 절점 {miss.Count}" : "") + (onto > 0 ? $" · ⚠ 다른 절점 자리에 놓은 것 {onto}곳 — 두 절점이 하나로 이어짐(되돌리려면 U)" : "") + (note.Length > 0 ? " — " + note.Replace("EPANET 에서 고친 것 — ", "") : " — 바뀐 것 없음(기호는 절점 자리로)");
+        Say(say);
+        PipeLog.Line("[EPANET 도킹] " + say);
+        if (!PipeLog.Headless) EpaDock.Status(say);
     });
 
     /// <summary>도면에 그린 수리검토 결과(색 · 글)를 지운다.</summary>

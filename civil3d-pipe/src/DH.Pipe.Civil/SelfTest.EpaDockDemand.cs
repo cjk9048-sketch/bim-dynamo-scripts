@@ -166,11 +166,99 @@ public sealed partial class SelfTest
                 Check("㊿ ⑨ 연동을 끄면 관망해석 객체 걷기(DHEPADOCKCLEAN) — 연동 중엔 안 걷음 · 끈 뒤 기호 0 · 펌프는 관 자료에 그대로 · 다시 연동 = 기호 새로(펌프 안 지움)",
                     sym1 == sym0 + 1 && symLinked == sym1 && sym2 == 0 && pumps2 == 1 && keyGone && sym3 == 1 && pumps3 == 1 && CivilUtil.GroupCount(db, EpaDockLink.Group) == 0,
                     $"기호 {sym0} → 넣은 뒤 {sym1} → 연동 중 걷기 {symLinked} → 끈 뒤 {sym2} → 다시 연동 {sym3} · 펌프 {pumps2}/{pumps3} · 손잡이 비움 {keyGone}");
+
+                // ⑩ ★[JACK 1207 «연동모드일 때는 캐드 관망도에 절점도 생성되게 하고 절점을 끌어서 움직일 수 있게»] 절점 기호 = 보낸 관망의 절점 수 ·
+                //    기호를 옮기면(끌기 흉내) DHEPADOCKNODEMOVE = 붙은 관 끝이 따라가고 · 넣은 수요도 그 절점에 그대로 · 기호 수 그대로 · 연동을 끄고 걷으면 0
+                int dots0 = EpaNodeDots.Count(db), nodes0 = EpaDockLink.Cur!.Nodes.Count;
+                var nodeC = EpaDockLink.Cur!.Nodes.First(q => Near(q.X, 70300, 0.01) && Near(q.Y, 70300, 0.01));
+                double demC = At(Net(), 70300, 70300);
+                using (var trm = db.TransactionManager.StartTransaction())
+                {
+                    var msm = (BlockTableRecord)trm.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                    foreach (ObjectId oid in msm)
+                    {
+                        if (trm.GetObject(oid, OpenMode.ForRead) is not BlockReference br || br.Name != EpaNodeDots.JuncName) continue;
+                        using var xd = br.GetXDataForApplication(EpaDockLink.XApp);
+                        if (xd == null || !xd.AsArray().Any(tv => tv.Value as string == "N:" + nodeC.Id)) continue;
+                        br.UpgradeOpen();
+                        br.Position = new Autodesk.AutoCAD.Geometry.Point3d(70350, 70320, 0);
+                        EpaDockLink.DotTouched(br.Handle.ToString());      // 사람이 끈 것으로 표시(화면에서는 객체 바뀜 사건이 함)
+                    }
+                    trm.Commit();
+                }
+                // ★[검토 1207 H1] 넣기 전에 다른 보내기가 먼저 돌아도(받기 뒤 다시 보내기 · [다시 보내기]) 끈 기호는 그 자리에 남아 있어야 함
+                EpaDockLink.Prepare(doc, out _, live: true);
+                Go(() => cmd.EpaDockNodeMove());
+                string moveSay = last();
+                double endX, endY;
+                using (var trc = db.TransactionManager.StartOpenCloseTransaction())
+                {
+                    var cc = (Curve)trc.GetObject(cId, OpenMode.ForRead);
+                    var far = cc.StartPoint.DistanceTo(new Autodesk.AutoCAD.Geometry.Point3d(70300, 70000, 0)) < 1 ? cc.EndPoint : cc.StartPoint;
+                    endX = far.X; endY = far.Y;
+                }
+                var nodeC2 = EpaDockLink.Cur!.Nodes.FirstOrDefault(q => q.Id == nodeC.Id);
+                double demC2 = At(Net(), 70350, 70320);
+                int dots1 = EpaNodeDots.Count(db);
+                Check("㊿ ⑩ 절점 기호 — 연동 중 보낸 관망의 절점마다 하나 · 기호를 옮기면 붙은 관 끝 · 절점 · 넣은 수요가 따라감(DHEPADOCKNODEMOVE) · 기호 수 그대로",
+                    dots0 == nodes0 && dots0 >= 4 && Near(endX, 70350, 0.01) && Near(endY, 70320, 0.01) && nodeC2 != null && Near(nodeC2.X, 70350, 0.01) && Near(nodeC2.Y, 70320, 0.01)
+                    && Near(demC2, demC, 1e-6) && demC > 0 && dots1 == EpaDockLink.Cur!.Nodes.Count,
+                    $"기호 {dots0}(절점 {nodes0}) → {dots1} · 관 끝 ({endX:0.###}, {endY:0.###}) · 절점 {nodeC.Id} ({nodeC2?.X:0.###}, {nodeC2?.Y:0.###}) · 수요 {demC:0.###} → {demC2:0.###} · «{moveSay}»");
+
+                // ⑪ ★[JACK 1207 «펌프나 밸브는 방향도 중요하기 때문에 EPANET 과 1:1 로 동기화»] 캐드에서 펌프 방향 뒤집기 = 보낸 INP 의 양 끝이 맞바뀌고 기호가 180° ·
+                //    EPANET 에서 뒤집은 것(양 끝을 맞바꾼 관망을 받음) = 캐드도 그 방향으로(다시 보낸 INP 가 EPANET 과 같음)
+                (string N1, string N2) EndsOf(string linkId)
+                {
+                    var d = EpaDockInp.Read(File.ReadAllText(EpaDockLink.Cur!.Inp, HydroRunner.InpEncoding()));
+                    return d.Ends.TryGetValue(linkId, out var e) ? (e.N1, e.N2) : ("", "");
+                }
+                double SymRot()
+                {
+                    using var trs = db.TransactionManager.StartOpenCloseTransaction();
+                    var mss = (BlockTableRecord)trs.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                    foreach (ObjectId oid in mss)
+                        if (trs.GetObject(oid, OpenMode.ForRead) is BlockReference br && br.Name == PumpBlocks.PumpName) return br.Rotation;
+                    return double.NaN;
+                }
+                string pumpId = EpaDockLink.Cur!.Links.First(l => l.Kind == "Pump").Id;
+                var e0 = EndsOf(pumpId);
+                double r0 = SymRot();
+                Go(() => cmd.EpaDockReverse(), A(("id", pumpId)));
+                string revSay = last();
+                var e1 = EndsOf(pumpId);
+                double r1 = SymRot();
+                bool cadFlip = e1 == (e0.N2, e0.N1) && Math.Abs(Math.IEEERemainder(r1 - r0 - Math.PI, 2 * Math.PI)) < 1e-6 && revSay.StartsWith("펌프 " + pumpId + " 방향 뒤집음");
+                // EPANET 에서 다시 뒤집은 관망(보낸 INP 의 [PUMPS] 줄에서 양 끝만 맞바꿈)을 받음
+                var sbp = new System.Text.StringBuilder();
+                bool inPumps = false;
+                foreach (string ln in File.ReadAllText(EpaDockLink.Cur!.Inp, HydroRunner.InpEncoding()).Replace("\r", "").Split('\n'))
+                {
+                    string t = ln.Trim();
+                    if (t.StartsWith("[")) inPumps = t.Equals("[PUMPS]", StringComparison.OrdinalIgnoreCase);
+                    var cells = t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (inPumps && cells.Length >= 3 && cells[0] == pumpId) { (cells[1], cells[2]) = (cells[2], cells[1]); sbp.Append(string.Join("\t", cells)).Append("\r\n"); }
+                    else sbp.Append(ln).Append("\r\n");
+                }
+                string flipPath = Path.Combine(dir, "뒤집은_관망.inp");
+                File.WriteAllText(flipPath, sbp.ToString(), HydroRunner.InpEncoding());
+                EpaDockLink.PutPull(flipPath);
+                Go(() => cmd.EpaDockPull());
+                var e2 = EndsOf(pumpId);
+                double r2 = SymRot();
+                Check("㊿ ⑪ 펌프 방향 1:1 — 캐드 [방향 뒤집기] = 보낸 INP 의 양 끝 맞바뀜 · 기호 180° / EPANET 에서 뒤집은 관망을 받음 = 캐드도 그 방향(다시 보낸 INP · 기호)",
+                    cadFlip && e2 == e0 && Math.Abs(Math.IEEERemainder(r2 - r0, 2 * Math.PI)) < 1e-6,
+                    $"처음 {e0.N1}→{e0.N2}({r0:0.###}) · 캐드 뒤집기 {e1.N1}→{e1.N2}({r1:0.###}) «{revSay}» · EPANET 뒤집기 받음 {e2.N1}→{e2.N2}({r2:0.###}) «{last()}»");
+
+                // ⑫ 연동을 끄고 걷으면 절점 기호도 0
+                EpaDockLink.SetLinked(false);
+                Go(() => cmd.EpaDockClean());
+                Check("㊿ ⑫ 연동을 끄고 걷기 = 절점 기호 0 · 펌프 기호 0(관 · 관 자료는 그대로)", EpaNodeDots.Count(db) == 0 && SymHandles(db).Count == 0 && HydroOps.Load(db, saveSynced: false).Pipes.Count(q => q.Kind == "Pump") == 1,
+                    $"절점 기호 {EpaNodeDots.Count(db)} · 펌프 기호 {SymHandles(db).Count}");
             }
             finally
             {
                 EpaDockLink.SetLinked(false);
-                try { EpaDockLink.ClearResults(db); EpaDockTools.ClearLegend(db); PumpBlocks.Hide(db, HydroOps.Load(db, saveSynced: false)); } catch { }
+                try { EpaDockLink.ClearResults(db); EpaDockTools.ClearLegend(db); PumpBlocks.Hide(db, HydroOps.Load(db, saveSynced: false)); EpaNodeDots.Hide(db); } catch { }
                 using (var tr = db.TransactionManager.StartTransaction())
                 {
                     foreach (var id in junk)

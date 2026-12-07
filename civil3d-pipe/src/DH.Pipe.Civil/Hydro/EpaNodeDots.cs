@@ -1,0 +1,241 @@
+using System.Globalization;
+using System.IO;
+using System.Text;
+using Autodesk.AutoCAD.DatabaseServices;
+using Autodesk.AutoCAD.Geometry;
+using DH.Pipe.Core.Geom;
+using DH.Pipe.Core.Hydro;
+using AcPolyline = Autodesk.AutoCAD.DatabaseServices.Polyline;
+
+namespace DH.Pipe.Civil;
+
+/// <summary>
+/// ★[JACK 1207 «EPANET 연동모드일 때는 예전처럼 캐드 관망도에 절점도 생성되게 하고 절점을 끌어서 움직일 수 있게 예전 EPANET 구현한 거처럼» ·
+///   «작도만 캐드고 해석과 그 외의 기능은 EPANET 이» · «노선계획이 들어가고 나면 캐드에서 작업한 EPANET 관련 내용은 동수경사선 자료 외 삭제»]
+/// 연동 중 보낸 관망의 절점마다 도면에 절점 기호(블록)를 둔다 — 접합점 = 채운 점 · 배수지 · 탱크 = 네모. 임시 객체다: 연동을 끄면 걷고(Hide) 다시 켜면 새로 그린다.
+///   · 맞추기(Sync) = 보내기 끝마다: 없는 절점의 기호는 지우고 · 새 절점은 만들고 · 자리가 다르면 절점 자리로(관망이 기준).
+///   · 끌어 옮기기 = 사람이 기호를 옮기면(그립 · MOVE) 한가할 때 DHEPADOCKNODEMOVE 가 «EPANET 에서 그 절점을 옮긴 것»과 같은 길(EpaDockLink.Pull — 받기)로 넣는다:
+///     보낸 INP 의 그 절점 좌표만 바꾼 글(MovedInp)을 받은 것처럼 → 붙은 관 끝 · 넣은 값의 자리 지문 · 공급 점 · 펌프 · 밸브 기호가 함께 따라감 · 다시 보냄.
+///     못 옮기는 선(잠긴 레이어 …)이면 받기가 알리고, 다음 맞추기가 기호를 절점 자리로 되돌린다.
+///   · 기호에는 결과 그림과 같은 꼬리표(XData «N:이름»)를 단다 — 도면에서 고르면 EPANET 에서도 그 절점이 골라진다.
+/// </summary>
+internal static class EpaNodeDots
+{
+    internal const string Layer = "DHP-수리검토-절점기호", JuncName = "DH_EPA_NODE", SrcName = "DH_EPA_SOURCE";
+
+    private static bool IsOurs(string name) => name == JuncName || name == SrcName;
+
+    /// <summary>우리 절점 기호인가(연 객체).</summary>
+    internal static bool IsDot(DBObject? o)
+    {
+        try { return o is BlockReference br && IsOurs(br.Name); }
+        catch { return false; }
+    }
+
+    /// <summary>블록 정의(없으면 만듦) — 반지름 1 짜리(배율이 크기): 접합점 = 채운 점 · 배수지 · 탱크 = 네모(한 변 2).</summary>
+    private static ObjectId Def(Database db, Transaction tr, string name, ObjectId lay)
+    {
+        var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+        if (bt.Has(name)) return bt[name];
+        bt.UpgradeOpen();
+        var btr = new BlockTableRecord { Name = name, Origin = Point3d.Origin };
+        var id = bt.Add(btr);
+        tr.AddNewlyCreatedDBObject(btr, true);
+        var pl = new AcPolyline { Closed = true, LayerId = lay, ColorIndex = 256 };
+        if (name == JuncName)
+        {
+            pl.AddVertexAt(0, new Point2d(-0.5, 0), 1, 1, 1);
+            pl.AddVertexAt(1, new Point2d(0.5, 0), 1, 1, 1);
+        }
+        else
+        {
+            pl.AddVertexAt(0, new Point2d(-1, -1), 0, 0, 0); pl.AddVertexAt(1, new Point2d(1, -1), 0, 0, 0);
+            pl.AddVertexAt(2, new Point2d(1, 1), 0, 0, 0); pl.AddVertexAt(3, new Point2d(-1, 1), 0, 0, 0);
+        }
+        btr.AppendEntity(pl); tr.AddNewlyCreatedDBObject(pl, true);
+        return id;
+    }
+
+    private static string TagOf(BlockReference br)
+    {
+        using var xd = br.GetXDataForApplication(EpaDockLink.XApp);
+        if (xd == null) return "";
+        foreach (TypedValue tv in xd)
+            if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && t.StartsWith("N:", StringComparison.Ordinal)) return t[2..];
+        return "";
+    }
+
+    private static bool Locked(Transaction tr, Entity e) => tr.GetObject(e.LayerId, OpenMode.ForRead) is LayerTableRecord { IsLocked: true };
+
+    /// <summary>기호 크기의 바탕 = 결과 그림과 같은 규칙(관망 대각선의 1/300 · 0.3 ~ 6 m).</summary>
+    private static double SizeOf(IReadOnlyList<EpaDockLink.NodeMap> nodes)
+    {
+        if (nodes.Count == 0) return 1;
+        double x0 = nodes.Min(n => n.X), x1 = nodes.Max(n => n.X), y0 = nodes.Min(n => n.Y), y1 = nodes.Max(n => n.Y);
+        double diag = x1 > x0 || y1 > y0 ? Math.Sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0)) : 100;
+        return Math.Clamp(diag / 300, 0.3, 6);
+    }
+
+    /// <summary>
+    /// 맞추기 — 보낸 관망(EpaDockLink.Cur)의 절점대로. 돌려줌 = (만든 수 · 옮긴 수 · 지운 수). 잠긴 레이어의 기호는 그대로 둔다.
+    /// 열린 명령 안(보내기 끝)에서 부른다 — 우리가 고치는 것이라 지켜보기는 끈 채(Cutting).
+    /// </summary>
+    /// <param name="keep">사람이 옮겨 아직 안 넣은 기호(손잡이) — 자리를 되돌리지 않는다(검토 1207 H1).</param>
+    internal static (int Made, int Moved, int Erased) Sync(Database db, ISet<string>? keep = null)
+    {
+        var cur = EpaDockLink.Cur;
+        if (cur == null) return (0, 0, 0);
+        int made = 0, moved = 0, erased = 0;
+        bool was = EpaDockLink.Cutting;
+        EpaDockLink.Cutting = true;
+        try
+        {
+            using var tr = db.TransactionManager.StartTransaction();
+            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+            var have = new Dictionary<string, BlockReference>(StringComparer.Ordinal);
+            var extra = new List<BlockReference>();
+            foreach (ObjectId id in ms)
+            {
+                if (id.ObjectClass != Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference))) continue;
+                if (tr.GetObject(id, OpenMode.ForRead) is not BlockReference br || !IsOurs(br.Name)) continue;
+                string tag = TagOf(br);
+                if (tag.Length == 0 || have.ContainsKey(tag)) extra.Add(br); else have[tag] = br;
+            }
+            if (cur.Nodes.Count == 0 && have.Count == 0 && extra.Count == 0) return (0, 0, 0);
+            double h = SizeOf(cur.Nodes);
+            ObjectId lay = CivilUtil.EnsureLayer(db, tr, Layer, 7);
+            var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
+            if (!rat.Has(EpaDockLink.XApp)) { rat.UpgradeOpen(); var rec = new RegAppTableRecord { Name = EpaDockLink.XApp }; rat.Add(rec); tr.AddNewlyCreatedDBObject(rec, true); }
+            var live = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var n in cur.Nodes)
+            {
+                live.Add(n.Id);
+                string want = n.Kind == "Junction" ? JuncName : SrcName;
+                if (have.TryGetValue(n.Id, out var br) && br.Name != want) { extra.Add(br); have.Remove(n.Id); br = null; }
+                if (br == null)
+                {
+                    if (!ms.IsWriteEnabled) ms.UpgradeOpen();
+                    double sc = n.Kind == "Junction" ? h * 0.3 : h * 0.9;
+                    var nb = new BlockReference(new Point3d(n.X, n.Y, 0), Def(db, tr, want, lay)) { ScaleFactors = new Scale3d(sc), LayerId = lay, ColorIndex = 256 };
+                    ms.AppendEntity(nb); tr.AddNewlyCreatedDBObject(nb, true);
+                    using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, EpaDockLink.XApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, "N:" + n.Id))) nb.XData = rb;
+                    made++;
+                    continue;
+                }
+                if (keep != null && keep.Contains(br.Handle.ToString())) continue;
+                if ((Math.Abs(br.Position.X - n.X) > 1e-6 || Math.Abs(br.Position.Y - n.Y) > 1e-6 || Math.Abs(br.Position.Z) > 1e-6) && !Locked(tr, br))
+                {
+                    br.UpgradeOpen();
+                    br.Position = new Point3d(n.X, n.Y, 0);
+                    moved++;
+                }
+            }
+            foreach (var (id, br) in have) if (!live.Contains(id)) extra.Add(br);
+            foreach (var br in extra)
+            {
+                if (br.IsErased || Locked(tr, br)) continue;
+                br.UpgradeOpen(); br.Erase(); erased++;
+            }
+            tr.Commit();
+        }
+        finally { EpaDockLink.Cutting = was; }
+        if (made + erased > 0) EpaDockLink.ShapeTouched = true;
+        return (made, moved, erased);
+    }
+
+    /// <summary>절점 기호를 모두 걷는다(연동 끔 · 잠긴 레이어의 것은 둠). 돌려줌 = 걷은 수.</summary>
+    internal static int Hide(Database db)
+    {
+        int n = 0;
+        bool was = EpaDockLink.Cutting;
+        EpaDockLink.Cutting = true;
+        try
+        {
+            using var tr = db.TransactionManager.StartTransaction();
+            var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+            foreach (ObjectId id in ms)
+            {
+                if (id.ObjectClass != Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference))) continue;
+                if (tr.GetObject(id, OpenMode.ForRead) is not BlockReference br || !IsOurs(br.Name) || Locked(tr, br)) continue;
+                br.UpgradeOpen(); br.Erase(); n++;
+            }
+            tr.Commit();
+        }
+        finally { EpaDockLink.Cutting = was; }
+        return n;
+    }
+
+    /// <summary>모형 공간의 절점 기호 수(시험 · 알림).</summary>
+    internal static int Count(Database db)
+    {
+        int n = 0;
+        using var tr = db.TransactionManager.StartOpenCloseTransaction();
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+        foreach (ObjectId id in ms)
+            if (id.ObjectClass == Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference)) && tr.GetObject(id, OpenMode.ForRead) is BlockReference br && IsOurs(br.Name)) n++;
+        return n;
+    }
+
+    /// <summary>사람이 옮긴 기호 — 보낸 관망의 그 절점 자리와 tol 넘게 다른 것(이름 · 옛 자리 · 새 자리). 같은 이름의 기호가 여럿이면(복사) 첫 것만.</summary>
+    /// <param name="only">이 손잡이의 기호만(사람이 옮긴 것 — 검토 1207 M2) · null = 모두.</param>
+    internal static List<(string Id, P2 From, P2 To)> Moved(Database db, double tol, ISet<string>? only = null)
+    {
+        var res = new List<(string, P2, P2)>();
+        var cur = EpaDockLink.Cur;
+        if (cur == null) return res;
+        var at = cur.Nodes.ToDictionary(n => n.Id, n => new P2(n.X, n.Y), StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        using var tr = db.TransactionManager.StartOpenCloseTransaction();
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+        foreach (ObjectId id in ms)
+        {
+            if (id.ObjectClass != Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference))) continue;
+            if (tr.GetObject(id, OpenMode.ForRead) is not BlockReference br || !IsOurs(br.Name)) continue;
+            if (only != null && !only.Contains(br.Handle.ToString())) continue;
+            string tag = TagOf(br);
+            if (tag.Length == 0 || !at.TryGetValue(tag, out var was) || !seen.Add(tag)) continue;
+            var now = new P2(br.Position.X, br.Position.Y);
+            double d = Math.Sqrt((now.X - was.X) * (now.X - was.X) + (now.Y - was.Y) * (now.Y - was.Y));
+            if (d > tol) res.Add((tag, was, now));
+        }
+        return res;
+    }
+
+    /// <summary>
+    /// 보낸 INP 글에서 그 절점들의 좌표([COORDINATES])만 바꾼 글 — «EPANET 이 그 절점을 옮겨 내보낸 관망»과 같은 꼴(표식 · 나머지 구역 그대로).
+    /// 좌표는 소수 셋째 자리(mm)까지. 못 찾은 절점은 notFound 에.
+    /// </summary>
+    internal static string MovedInp(string sentInp, IReadOnlyDictionary<string, P2> to, List<string> notFound)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var left = new HashSet<string>(to.Keys, StringComparer.Ordinal);
+        var sb = new StringBuilder(sentInp.Length + 64);
+        bool inCoords = false;
+        foreach (string raw in sentInp.Replace("\r", "").Split('\n'))
+        {
+            string t = raw.Trim();
+            if (t.StartsWith("[", StringComparison.Ordinal)) inCoords = t.Equals("[COORDINATES]", StringComparison.OrdinalIgnoreCase);
+            else if (inCoords && t.Length > 0 && !t.StartsWith(";", StringComparison.Ordinal))
+            {
+                string id = t.Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries)[0];
+                if (to.TryGetValue(id, out var q))
+                {
+                    sb.Append(id).Append('\t').Append(q.X.ToString("0.###", inv)).Append('\t').Append(q.Y.ToString("0.###", inv)).Append("\r\n");
+                    left.Remove(id);
+                    continue;
+                }
+            }
+            sb.Append(raw).Append("\r\n");
+        }
+        notFound.AddRange(left);
+        return sb.ToString();
+    }
+
+    /// <summary>옮긴 절점을 넣을 «받을 파일»을 쓴다(보낸 INP 곁 · 한 이름) — 돌려줌 = 경로.</summary>
+    internal static string WriteMoved(string sentPath, string text)
+    {
+        string path = Path.Combine(Path.GetDirectoryName(sentPath) ?? Path.GetTempPath(), "수리검토_절점옮김.inp");
+        File.WriteAllText(path, text, HydroRunner.InpEncoding());
+        return path;
+    }
+}

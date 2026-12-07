@@ -469,8 +469,8 @@ public sealed partial class SelfTest
                 var juncAt = EpaDockLink.Cur!.Nodes.First(n => Math.Abs(n.X - 20150) < 0.01 && Math.Abs(n.Y - 20000) < 0.01);
                 Go(cmd.EpaDockPut, A(("kind", "TANK"), ("x", juncAt.X.ToString("R", System.Globalization.CultureInfo.InvariantCulture)), ("y", "20000"), ("gap", "1")));
                 var srcs = HydroOps.Load(db, saveSynced: false).Sources;
-                Check("㊻ [절점에 탱크 놓기] kind=TANK — 찍은 절점에 탱크 · 밸브는 방향 안 뒤집음(못 함)",
-                    srcs.Count == 2 && srcs.Count(s => s.Tank) == 1 && rv.StartsWith("못 함", StringComparison.Ordinal) && rv.Contains("밸브"),
+                Check("㊻ [절점에 탱크 놓기] kind=TANK — 찍은 절점에 탱크 · 밸브도 방향 뒤집음(JACK 1207 — 전: 못 함)",
+                    srcs.Count == 2 && srcs.Count(s => s.Tank) == 1 && rv.StartsWith("밸브 ", StringComparison.Ordinal) && rv.Contains("방향 뒤집음"),
                     $"공급 점 {srcs.Count}(탱크 {srcs.Count(s => s.Tank)}) · «{rv}» · «{last()}»");
 
                 // ⑧-2 ★[검토 0.71 A] EPANET 에서 고친 것을 받는 중(EXPORT 가 오는 중)이면 EPANET 에 다시 보내는 단추는 고치기 전에 거절 — 받지 않은 EPANET 고침이 덮이지 않게

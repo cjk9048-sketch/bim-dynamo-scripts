@@ -47,7 +47,7 @@ public static class EpaDockPlan
         // ★[JACK 1206 «관위에 절점넣기가있으면 절점지우기(지워지면 앞뒤관이 연결되어야됨), 밸브, 펌프 지우기도 있어야해»]
         new("dropj", CardEdit, "관 위 절점 지우기", "DHEPADOCKDROP", "del", "도면에서 두 관 사이의 절점을 찍으면 절점을 지우고 앞뒤 관을 하나로(그 자리 = 꺾인 점 · 수리 길이 = 합 · 설계 평면선도 하나로) — 끝 · 분기 · 배수지 · 탱크 · 펌프 · 밸브가 붙은 절점은 안 지움 · 수요가 있으면 물어봄 · 여러 번 찍기(Enter = 끝) — 한 번 누른 지우기는 U 한 번에 함께 되돌아감", "kind=JUNC"),
         new("drops", CardEdit, "펌프 · 밸브 지우기", "DHEPADOCKDROP", "del", "도면에서 펌프 · 밸브(기호)를 찍으면 지우고 앞뒤 관을 하나로(두 절점 자리 = 꺾인 점 · 수리 길이 = 합 · 설계 평면선도 하나로) — 끝이 분기 · 배수지 · 탱크면 펌프 · 밸브만 뺌 · 기호 블록을 캐드에서 지워도 같음 · 여러 번 찍기(Enter = 끝) — 한 번 누른 지우기는 U 한 번에 함께 되돌아감", "kind=SPECIAL"),
-        new("reverse", CardEdit, "관 방향 뒤집기", "DHEPADOCKREVERSE", "ipmove", "도면에서 관(설계 평면선)을 고르면 시점 · 종점을 바꿈(캐드 선의 방향도) — 유량 부호 · 꺾인 점 차례가 바뀜"),
+        new("reverse", CardEdit, "방향 뒤집기(관 · 펌프 · 밸브)", "DHEPADOCKREVERSE", "ipmove", "도면에서 관(설계 평면선) · 펌프 · 밸브 기호를 고르면 시점 · 종점을 바꿈(캐드 선 · 기호의 방향도) — 유량 부호 · 꺾인 점 차례 · 펌프가 미는 쪽이 바뀜 · EPANET 에서 뒤집은 펌프 · 밸브도 캐드에 그대로 옴"),
         new("find", CardEdit, "이름으로 찾기", "DHEPADOCKFIND", "coord", "EPANET 의 이름(ID)으로 도면을 그 자리로 확대하고 EPANET 에서도 고름"),
 
         new("gl", CardData, "절점 표고 다시 읽기", "DHEPADOCKGL", "ground", "절점 표고를 지표면(원지반 · 없으면 서버 등고선)에서 다시 읽어 보냄 — EPANET 에서 넣은 표고는 버림"),

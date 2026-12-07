@@ -373,7 +373,7 @@ internal sealed class EpaDockCards : ScrollViewer
     private static readonly Dictionary<string, string> PickOf = new()
     {
         ["junc"] = "관 위 찍기", ["pump"] = "관 위 찍기", ["valve"] = "관 위 찍기", ["res"] = "절점 찍기", ["tank"] = "절점 찍기",
-        ["reverse"] = "관 고르기", ["legend"] = "자리 찍기", ["dropj"] = "절점 찍기", ["drops"] = "기호 찍기",
+        ["reverse"] = "관 · 기호 고르기", ["legend"] = "자리 찍기", ["dropj"] = "절점 찍기", ["drops"] = "기호 찍기",
     };
 
     /// <summary>한 줄을 다 채우는 단추 — 왼쪽 그림 + 이름(좁으면 줄 바꿈) · 오른쪽에 «⌖ 도면에서 할 일» 또는 ›.</summary>
