@@ -19,7 +19,7 @@ internal static class XsecForestLoad
             log?.AppendLine("  횡단 벌개 좌표계: " + csNote);
             var belt = ShapefileWriter.Belt(epsg);
             if (belt == null) { why = $"좌표계 EPSG:{epsg} 못 씀"; return null; }
-            int cm = belt.Value.cm; double fn = belt.Value.fn;
+            double cm = belt.Value.cm; double fn = belt.Value.fn;
             (double X, double Y) FromDwg(double x, double y) { var ll = KoreaTm.ToLonLat(x, y, cm, fn); return KoreaTm.UtmkFromLonLat(ll.Lon, ll.Lat); }
             (double X, double Y) ToDwg(double x, double y) { var ll = KoreaTm.UtmkToLonLat(x, y); var p = KoreaTm.FromLonLat(ll.Lon, ll.Lat, cm, fn); return (p.E, p.N); }
             var keys = ForestScatter.TilesFor(ForestScatter.Region5179(minX, minY, maxX, maxY, 5, FromDwg)).ToList();

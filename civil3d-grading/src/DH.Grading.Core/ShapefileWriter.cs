@@ -81,8 +81,11 @@ public static class ShapefileWriter
     /// 5182(제주, N=550,000). 그 외 null(.prj 생략).</summary>
     /// <summary>한국 평면직각좌표계(GRS80) 원점 파라미터 — (표시명, 중앙자오선 경도°, 원점가산 N). 미지원 EPSG면 null.
     /// 모두 lat0=38°·k0=1·FE=200000·GRS80 공통, 중앙자오선(cm)과 원점가산 N(fn)만 다르다. 위성 역투영·LandXML도 이 값을 쓴다.</summary>
-    public static (string name, int cm, int fn)? Belt(int epsg) => epsg switch
+    /// <remarks>★[JACK 1207 «5179도 추가해줘»] UTM-K(EPSG 5179)만 다르다: 중앙자오선 127.5° · k0 0.9996 · FE 1,000,000 · FN 2,000,000.
+    /// 그래서 cm 은 실수(127.5). (cm, fn) = (127.5, 2,000,000)을 받은 <see cref="KoreaTm"/>의 옛 함수가 UTM-K 의 축척 · 원점가산 E 로 셈한다 — 부르는 자리는 그대로.</remarks>
+    public static (string name, double cm, int fn)? Belt(int epsg) => epsg switch
     {
+        5179 => ("Korea 2000 / Unified CS", KoreaTm.UtmkLon0, (int)KoreaTm.UtmkFN),
         5185 => ("Korea 2000 / West Belt 2010", 125, 600000),
         5186 => ("Korea 2000 / Central Belt 2010", 127, 600000),
         5187 => ("Korea 2000 / East Belt 2010", 129, 600000),
@@ -109,9 +112,8 @@ public static class ShapefileWriter
             "AUTHORITY[\"EPSG\",\"4737\"]]," +
             "PROJECTION[\"Transverse_Mercator\"]," +
             "PARAMETER[\"latitude_of_origin\",38]," +
-            $"PARAMETER[\"central_meridian\",{belt.Value.cm}]," +
-            "PARAMETER[\"scale_factor\",1]," +
-            "PARAMETER[\"false_easting\",200000]," +
+            $"PARAMETER[\"central_meridian\",{belt.Value.cm.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)}]," +
+            (epsg == 5179 ? "PARAMETER[\"scale_factor\",0.9996]," + "PARAMETER[\"false_easting\",1000000]," : "PARAMETER[\"scale_factor\",1]," + "PARAMETER[\"false_easting\",200000],") +
             $"PARAMETER[\"false_northing\",{belt.Value.fn}]," +
             "UNIT[\"metre\",1,AUTHORITY[\"EPSG\",\"9001\"]]," +
             $"AUTHORITY[\"EPSG\",\"{epsg}\"]]";

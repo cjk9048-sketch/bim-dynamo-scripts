@@ -243,6 +243,8 @@ public sealed class InfraworksCommand
             {
                 string csCode = KoreaCs.Read(db);
                 int? det = KoreaCs.ResolveEpsgFromCode(csCode);
+                // ★[검토 1207 높음] 설정의 좌표계가 «도면 좌표계 코드가 없는 원점»(구 좌표계 5180~5184)이면 도면에 남은 옛 코드보다 설정값을 쓴다(위성지도 · 서버 지표면과 같은 규칙 — BasemapCommand.ResolveCs)
+                if (KoreaCs.CodeForEpsg(GradingSettings.ExportEpsg) == null) det = null;
                 if (!files) { if (det.HasValue) epsg = det.Value; csNote = det.HasValue ? $"좌표계: 도면 '{csCode}' → EPSG:{epsg}" : $"좌표계: 도면 '{csCode}' 자동인식 밖 · 미지정 — 설정값 EPSG:{epsg}(도면은 안 바꿈)"; }
                 else if (det.HasValue) { GradingSettings.ExportEpsg = det.Value; csNote = $"좌표계: 도면 '{csCode}' 감지 → EPSG:{det.Value} 자동 적용"; }
                 else if (string.IsNullOrEmpty(csCode)) { var (ok, an) = KoreaCs.AssignIfMissing(db, GradingSettings.ExportEpsg); csNote = "좌표계: 도면 미지정 → " + an + (ok ? "" : " · 설정값으로 계속"); }
@@ -252,7 +254,7 @@ public sealed class InfraworksCommand
 
             string? wkt = ShapefileWriter.WktForEpsg(epsg);
             var belt = ShapefileWriter.Belt(epsg);
-            int beltCm = belt?.cm ?? 127; double beltFn = belt?.fn ?? 600000;
+            double beltCm = belt?.cm ?? 127; double beltFn = belt?.fn ?? 600000;
             var log = new System.Text.StringBuilder();
             var made = new System.Collections.Generic.List<string>();   // 실제로 내보낸 파일(있는 것만)
             log.AppendLine(csNote);
@@ -1036,7 +1038,7 @@ public sealed class InfraworksCommand
             int epsg = epsgDwgFallback;
             string csCode = KoreaCs.Read(db);
             int? det = KoreaCs.ResolveEpsgFromCode(csCode);
-            if (det.HasValue) epsg = det.Value;
+            if (det.HasValue && KoreaCs.CodeForEpsg(epsgDwgFallback) != null) epsg = det.Value;      // ★[검토 1207 높음] 코드가 없는 원점(구 좌표계)을 골랐으면 설정값 그대로
             var belt = ShapefileWriter.Belt(epsg);
             web.Epsg = epsg; web.BeltCm = belt?.cm ?? 127; web.BeltFn = belt?.fn ?? 600000;
             web.Dwg = System.IO.Path.GetFileName(doc.Name); web.DwgKey = doc.Name;

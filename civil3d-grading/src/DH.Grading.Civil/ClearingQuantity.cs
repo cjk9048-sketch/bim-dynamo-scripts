@@ -37,7 +37,7 @@ internal static class ClearingQuantity
             log.AppendLine("  벌개제근 좌표계: " + csNote);
             var belt = ShapefileWriter.Belt(epsg);
             if (belt == null) return ClearingResult.None($"좌표계 EPSG:{epsg} 못 씀 → 벌개제근 못 셈");
-            int cm = belt.Value.cm; double fn = belt.Value.fn;
+            double cm = belt.Value.cm; double fn = belt.Value.fn;
             (double X, double Y) FromDwg(double x, double y) { var ll = KoreaTm.ToLonLat(x, y, cm, fn); return KoreaTm.UtmkFromLonLat(ll.Lon, ll.Lat); }
             (double X, double Y) ToDwg(double x, double y) { var ll = KoreaTm.UtmkToLonLat(x, y); var p = KoreaTm.FromLonLat(ll.Lon, ll.Lat, cm, fn); return (p.E, p.N); }
             var fe = fp.EnvelopeInternal;

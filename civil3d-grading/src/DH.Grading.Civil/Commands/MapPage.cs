@@ -68,6 +68,9 @@ internal static class MapPage
        padding:9px 14px;display:flex;flex-direction:column;gap:8px;font-size:14px}
   #bar .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
   #bar b{color:#8ab4ff}
+  /* ★[JACK 1207 «도면에서 수행하는 거 한 박스 · 팝업창에서 수행하는 거 한 박스 · 지적 · 항공 · 일반지도 등 기타도 한 박스 — 알아보기 편하게»] */
+  #bar .grp{display:flex;gap:10px;align-items:center;flex-wrap:wrap;border:1px solid #3a4258;border-radius:8px;padding:6px 10px;background:#232a39}
+  #bar .grp .cap{color:#8ab4ff;font-weight:bold;font-size:12.5px;padding-right:8px;border-right:1px solid #3a4258;white-space:nowrap}
   #map{flex:1 1 auto;min-height:0;background:#111}
   /* ★★★[JACK 0902 — 점 찍을려고 하는데 마우스가 손바닥 모양이라 좀 매칭이 안 되는데.
      보통 손바닥 모양 마우스는 이동할때쟐나]
@@ -96,18 +99,30 @@ internal static class MapPage
   <div id='slist' style='display:none;position:absolute;left:0;right:0;top:100%;z-index:1000;background:#2b3242;border:1px solid #4a5268;border-radius:6px;max-height:220px;overflow:auto'></div>
  </div>
  <div class='row'>
-  <label><input type='radio' name='mode' value='box' checked> 네모</label>
-  <label id='mpoly' style='display:none'><input type='radio' name='mode' value='poly'> 다각형</label>
-  <span id='hint'><b>모서리 2곳</b> 클릭</span>
-  <button id='clr'>다시 찍기</button>
-  <button id='rt' style='display:none' title='도면의 노선(폴리선 · 선 · 호 · 선형) + 폭 → 띠'>도면 노선</button>
-  <button id='cl' style='display:none' title='도면의 닫힌 폴리선'>도면 닫힌 선</button>
-  <label title='지도에만 표시 · 도면에는 안 들어옴'><input type='checkbox' id='cadview'> 지적 보기</label>
-  <span id='cadmsg' style='color:#ffb020;display:none'>확대시 표시</span>
-  <label title='같은 범위의 지적도를 도면으로 가져옴'><input type='checkbox' id='cad'> 지적도 가져오기</label>
-  <label><input type='checkbox' id='lbl' checked> 지명·도로</label>
-  <label><input type='radio' name='bm' value='Satellite' checked> 항공사진</label>
-  <label><input type='radio' name='bm' value='Base'> 일반지도</label>
+  <div class='grp' title='이 지도에서 범위를 찍음'>
+   <span class='cap'>지도에서 범위 찍기</span>
+   <label><input type='radio' name='mode' value='box' checked> 네모</label>
+   <label id='mpoly' style='display:none'><input type='radio' name='mode' value='poly'> 다각형</label>
+   <span id='hint'><b>모서리 2곳</b> 클릭</span>
+   <button id='clr'>다시 찍기</button>
+  </div>
+  <div class='grp' id='gdwg' style='display:none' title='도면(캐드 화면)에서 범위를 정함 — 누르면 도면에서 찍거나 고름'>
+   <span class='cap'>도면에서 범위 고르기</span>
+   <button id='bx' title='도면에서 두 모서리를 찍어 네모 범위'>도면 범위 그리기</button>
+   <button id='rt' title='도면의 노선(폴리선 · 선 · 호 · 선형) + 폭 → 띠'>도면 노선</button>
+   <button id='cl' title='도면의 닫힌 폴리선'>도면 닫힌 선</button>
+  </div>
+ </div>
+ <div class='row'>
+  <div class='grp'>
+   <span class='cap'>지도 보기 · 지적</span>
+   <label><input type='radio' name='bm' value='Satellite' checked> 항공사진</label>
+   <label><input type='radio' name='bm' value='Base'> 일반지도</label>
+   <label><input type='checkbox' id='lbl' checked> 지명·도로</label>
+   <label title='지도에만 표시 · 도면에는 안 들어옴'><input type='checkbox' id='cadview'> 지적 보기</label>
+   <span id='cadmsg' style='color:#ffb020;display:none'>확대시 표시</span>
+   <label title='같은 범위의 지적도를 도면으로 가져옴'><input type='checkbox' id='cad'> 지적도 가져오기</label>
+  </div>
  </div>
  <div class='row'>
   <span id='info'>범위 없음</span>
@@ -374,7 +389,7 @@ internal static class MapPage
   var mode='box', pv=[], pline=null, prub=null, ppoly=null, poly=null, pdots=[];
   // ★[검토 10] 도면에서 고르는 동안 지도 단추 잠금 — 또 누르면 'DHCONTOURPICK '이 고르기 프롬프트 입력으로 들어감 · CAD가 'unlock:'으로 풂(취소 · 실패 · 예외 길도)
   var picking=false;
-  function pickLock(v){ picking=v; ['rt','cl'].forEach(function(id){ var b=document.getElementById(id); if(b) b.disabled=v; }); send.disabled=v||!(box||poly); }
+  function pickLock(v){ picking=v; ['bx','rt','cl'].forEach(function(id){ var b=document.getElementById(id); if(b) b.disabled=v; }); send.disabled=v||!(box||poly); }
   function polyReset(){
     [pline,prub,ppoly].forEach(function(l){ if(l) map.removeLayer(l); });
     pdots.forEach(function(d){ map.removeLayer(d); });
@@ -506,13 +521,14 @@ internal static class MapPage
   }
   if(EMBED){
     document.getElementById('mpoly').style.display='inline';
-    ['rt','cl'].forEach(function(id){
-      var b=document.getElementById(id); b.style.display='inline-block';
+    document.getElementById('gdwg').style.display='flex';
+    ['bx','rt','cl'].forEach(function(id){
+      var b=document.getElementById(id);
       b.addEventListener('click',function(){
         if(quit||picking) return;
         pickLock(true);
         info.textContent='도면에서 고르기…';
-        tell('cadpick',{how:(id==='rt'?'R':'P'),cad:document.getElementById('cad').checked},null,function(){ info.textContent='전송 실패'; pickLock(false); });
+        tell('cadpick',{how:(id==='rt'?'R':id==='bx'?'B':'P'),cad:document.getElementById('cad').checked},null,function(){ info.textContent='전송 실패'; pickLock(false); });
       });
     });
     document.getElementById('srow').style.display='flex';

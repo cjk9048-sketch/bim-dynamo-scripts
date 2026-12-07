@@ -55,7 +55,7 @@ internal sealed class RoadviewWindow : Window
     AcDoc? _doc;
     Point3d _pick;
     double _lon, _lat, _fan;
-    int _cm; double _fn;
+    double _cm, _fn;
     bool _pending;              // 페이지가 준비되면 보낼 찍은 자리
     int _seq;                   // ★[검토 보통 · 낮음] 찍기 번호 — 페이지 알림에 실려 옴 · 지금 번호만 받음(앞 찍기의 늦은 알림 버림)
     double? _camLon, _camLat, _pan, _panDrawn;
@@ -161,7 +161,7 @@ internal sealed class RoadviewWindow : Window
 
     /// <summary>찍은 자리(WCS)의 로드뷰를 띄운다 — 창이 없으면 만들고, 있으면 그 자리로 옮겨 새로 찾는다.
     /// 창은 <b>지금 마우스 자리</b> 위에 놓는다 — 찍은 직후에 부르므로 찍은 점 바로 위다(좌표를 쳐서 찍었으면 마우스 자리 위).</summary>
-    internal static void ShowAt(AcDoc doc, Point3d pickWcs, double lon, double lat, int cm, double fn, double fanSize)
+    internal static void ShowAt(AcDoc doc, Point3d pickWcs, double lon, double lat, double cm, double fn, double fanSize)
     {
         HookDocs();
         var w = _win;

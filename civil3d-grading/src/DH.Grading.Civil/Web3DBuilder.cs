@@ -8,7 +8,8 @@ namespace DH.Grading.Civil;
 internal sealed class Web3DCollect
 {
     public string Dwg = "", DwgKey = "";
-    public int Epsg, BeltCm = 127;
+    public int Epsg;
+    public double BeltCm = 127;      // (UTM-K 5179 = 127.5 — JACK 1207)
     public double BeltFn = 600000;
     /// <summary>계획면 피처(링 목록 — 첫 링 바깥 · 나머지 구멍).</summary>
     public readonly List<IReadOnlyList<IReadOnlyList<Point3>>> Plan = new();

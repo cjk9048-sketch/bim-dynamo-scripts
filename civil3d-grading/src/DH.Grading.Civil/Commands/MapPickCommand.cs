@@ -73,7 +73,7 @@ public static class MapPickCommand
         var belt = ShapefileWriter.Belt(epsg);
         if (belt == null)
         {
-            why = $"좌표계 EPSG:{epsg}를 아직 못 다룹니다(5180~5188 중에서 고르세요)";
+            why = $"좌표계 EPSG:{epsg}를 아직 못 다룹니다(5179 · 5180~5188 중에서 고르세요)";
             return PickEnd.Broken;
         }
         double cm = belt.Value.cm, fn = belt.Value.fn;
@@ -135,7 +135,7 @@ public static class MapPickCommand
 
         // ★★<b>원점이 맞는지 먼저 말한다.</b> 틀린 원점으로 옮기면 좌표는 그럴듯한데
         //   자리가 수십 km 어긋난다 — 화면만 봐서는 알 수 없는 종류다.
-        if (off > BeltTolDeg)
+        if (off > (epsg == 5179 ? 5.0 : BeltTolDeg))      // (UTM-K 5179 는 전국을 한 원점으로 — 127.5° 에서 4.4°(독도)까지가 정상 · JACK 1207)
             ed.WriteMessage($"\n  ⚠⚠고른 자리(경도 {midLon:F2}°)가 중앙자오선({cm}°)에서 {off:F1}° 떨어져 있습니다."
                           + "\n     도면·정지설정의 좌표계가 이 지역이 아닐 수 있습니다"
                           + " — 5185(서부125)·5186(중부127)·5187(동부129)·5188(동해131).");
@@ -147,7 +147,7 @@ public static class MapPickCommand
             DiagLog.Append($"\n[지도범위] EPSG:{epsg}(중앙자오선 {cm}° · 원점가산 {fn}) · 위경도 "
                          + $"{got.MinLon:F6},{got.MinLat:F6} ~ {got.MaxLon:F6},{got.MaxLat:F6}"
                          + $" → TM {x0:F2},{y0:F2} ~ {x1:F2},{y1:F2}"
-                         + (off > BeltTolDeg ? $"  ⚠중앙자오선에서 {off:F1}° 떨어짐" : ""));
+                         + (off > (epsg == 5179 ? 5.0 : BeltTolDeg) ? $"  ⚠중앙자오선에서 {off:F1}° 떨어짐" : ""));
         }
         catch { }
         return true;

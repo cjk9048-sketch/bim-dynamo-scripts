@@ -13,14 +13,14 @@ public static class LandXmlExport
 {
     /// <summary>TinSurface를 path(.xml)에 LandXML로 저장하고 InfraWorks 캐시(.aecc.pnt/.tri)를 삭제. 반환=삼각형 수.
     /// centralMeridian=좌표계 중앙자오선 경도(서부125·중부127·동부129·동해131) — CoordinateSystem desc에 반영.</summary>
-    public static int ExportSurface(TinSurface tin, string path, string surfaceName, int centralMeridian = 127)
+    public static int ExportSurface(TinSurface tin, string path, string surfaceName, double centralMeridian = 127)
     {
         var (pts, faces) = ReadMesh(tin);
         return WriteMesh(path, pts, faces, surfaceName, centralMeridian);
     }
 
     /// <summary>★[v111.8 · 계획 5장] 점 · 면 → path(.xml) + InfraWorks 캐시(.aecc.pnt/.tri) 삭제 — <see cref="ExportSurface"/>와 같은 글(메모리 합친 최종지표면도 이것으로). 반환 = 면 수.</summary>
-    public static int WriteMesh(string path, IReadOnlyList<(double x, double y, double z)> pts, IReadOnlyList<(int a, int b, int c)> faces, string surfaceName, int centralMeridian = 127)
+    public static int WriteMesh(string path, IReadOnlyList<(double x, double y, double z)> pts, IReadOnlyList<(int a, int b, int c)> faces, string surfaceName, double centralMeridian = 127)
     {
         string xml = BuildXml(pts, faces, surfaceName, centralMeridian);
         System.IO.File.WriteAllText(path, xml, new UTF8Encoding(false));
@@ -72,13 +72,16 @@ public static class LandXmlExport
 
     /// <summary>점·면 목록 → LandXML 1.2 문자열(순수 함수, 오프라인 검증 가능). 점=북(Y) 동(X) 표고(Z), 면=1-기반 점 인덱스.</summary>
     public static string BuildXml(IReadOnlyList<(double x, double y, double z)> pts,
-        IReadOnlyList<(int a, int b, int c)> faces, string surfaceName, int centralMeridian = 127)
+        IReadOnlyList<(int a, int b, int c)> faces, string surfaceName, double centralMeridian = 127)
     {
         var ci = CultureInfo.InvariantCulture;
         var sb = new StringBuilder(pts.Count * 48 + faces.Count * 32 + 512);
         sb.Append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
         sb.Append("<LandXML xmlns=\"http://www.landxml.org/schema/LandXML-1.2\" version=\"1.2\" date=\"2026-01-01\" time=\"00:00:00\">\n");
         sb.Append("  <Units><Metric linearUnit=\"meter\" areaUnit=\"squareMeter\" volumeUnit=\"cubicMeter\" temperatureUnit=\"celsius\" pressureUnit=\"milliBars\" angularUnit=\"decimal degrees\" directionUnit=\"decimal degrees\"/></Units>\n");
+        // ★[JACK 1207 «5179도 추가»] UTM-K(중앙자오선 127.5)는 «KOREA_GRS80_###TM» 꼴의 이름이 없다 → EPSG 번호로 적는다(설명 글일 뿐 · 좌표는 실좌표 그대로)
+        if (centralMeridian == DH.Grading.Core.KoreaTm.UtmkLon0) sb.Append("  <CoordinateSystem desc=\"EPSG:5179 (UTM-K)\"/>\n");
+        else
         sb.Append("  <CoordinateSystem desc=\"KOREA_GRS80_").Append(centralMeridian.ToString(ci)).Append("TM\"/>\n");   // 원점별 중앙자오선. 좌표는 실좌표 그대로.
         sb.Append("  <Surfaces>\n");
         sb.Append("    <Surface name=\"").Append(Esc(surfaceName)).Append("\">\n");

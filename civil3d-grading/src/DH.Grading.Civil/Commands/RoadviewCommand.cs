@@ -30,7 +30,7 @@ public class RoadviewCommand
             return;
         }
         ed.WriteMessage($"\n[로드뷰] {csNote} · 카카오 {KakaoKey.Source}");
-        int cm = belt.Value.cm; double fn = belt.Value.fn;
+        double cm = belt.Value.cm; double fn = belt.Value.fn;
 
         PickingDoc = doc;
         try

@@ -295,6 +295,7 @@ public static class MapPickArea
             epsg = GradingSettings.ExportEpsg; csNote = $"정지옵션 EPSG:{epsg}"; cad = false;
             if (!GisDb.CanConnect(out string why)) { ed.WriteMessage("\n[서버 지표면] 사내 DB 접속 실패 → VPN 확인 · " + why); return; }
             var ko = new PromptKeywordOptions("\n[서버 지표면] 범위") { AllowNone = false };
+            ko.Keywords.Add("B", "B", "네모(B)");
             ko.Keywords.Add("R", "R", "노선(R)");
             ko.Keywords.Add("P", "P", "닫힌선(P)");
             ko.Keywords.Default = "R";
@@ -302,16 +303,36 @@ public static class MapPickArea
             if (kr.Status != PromptStatus.OK) return;
             how = kr.StringResult;
         }
-        var made = how == "R" ? AreaPick.Route(ed, doc.Database, "서버 지표면") : AreaPick.Closed(ed, doc.Database, "서버 지표면");
-        if (made == null) { ed.WriteMessage("\n[서버 지표면] 취소"); MapPalette.Tell("취소됨"); return; }
-        if (!made.Ok) { ed.WriteMessage("\n[서버 지표면] " + made.Why); MapPalette.Tell(made.Why); return; }
-        string what = (how == "R" ? $"노선 띠 {AreaPick.LastWidth:0.#} m" : "닫힌 선") + $" · 꼭짓점 {made.Ring.Count}" + (made.Note.Length > 0 ? " · " + made.Note : "");
+        List<(double X, double Y)> ring;
+        string what;
+        if (how == "B")
+        {
+            // ★[JACK 1207 «도면에서 범위 그리기도 만들어 주고»] 도면에서 두 모서리를 찍은 네모 — 지도에서 찍는 네모와 같은 일을 도면에서
+            var p1 = ed.GetPoint("\n[서버 지표면] 범위 첫 번째 모서리 클릭 (Esc=취소): ");
+            if (p1.Status != PromptStatus.OK) { ed.WriteMessage("\n[서버 지표면] 취소"); MapPalette.Tell("취소됨"); return; }
+            var p2 = ed.GetCorner(new PromptCornerOptions("\n반대쪽 모서리 클릭: ", p1.Value));
+            if (p2.Status != PromptStatus.OK) { ed.WriteMessage("\n[서버 지표면] 취소"); MapPalette.Tell("취소됨"); return; }
+            var ucs = ed.CurrentUserCoordinateSystem;      // 찍은 점은 지금 UCS — 도면 좌표(WCS)로
+            var w1 = p1.Value.TransformBy(ucs); var w2 = p2.Value.TransformBy(ucs);
+            double bx0 = Math.Min(w1.X, w2.X), by0 = Math.Min(w1.Y, w2.Y), bx1 = Math.Max(w1.X, w2.X), by1 = Math.Max(w1.Y, w2.Y);
+            if (bx1 - bx0 < 1 || by1 - by0 < 1) { ed.WriteMessage("\n[서버 지표면] 범위가 너무 작음(1 m 미만)"); MapPalette.Tell("범위가 너무 작음"); return; }
+            ring = new List<(double X, double Y)> { (bx0, by0), (bx1, by0), (bx1, by1), (bx0, by1) };
+            what = $"도면 네모 {bx1 - bx0:0} × {by1 - by0:0} m";
+        }
+        else
+        {
+            var made = how == "R" ? AreaPick.Route(ed, doc.Database, "서버 지표면") : AreaPick.Closed(ed, doc.Database, "서버 지표면");
+            if (made == null) { ed.WriteMessage("\n[서버 지표면] 취소"); MapPalette.Tell("취소됨"); return; }
+            if (!made.Ok) { ed.WriteMessage("\n[서버 지표면] " + made.Why); MapPalette.Tell(made.Why); return; }
+            ring = made.Ring;
+            what = (how == "R" ? $"노선 띠 {AreaPick.LastWidth:0.#} m" : "닫힌 선") + $" · 꼭짓점 {made.Ring.Count}" + (made.Note.Length > 0 ? " · " + made.Note : "");
+        }
         ed.WriteMessage("\n[서버 지표면] " + what);
-        var bb = DH.Grading.Core.AreaPolygon.Bbox(made.Ring);
+        var bb = DH.Grading.Core.AreaPolygon.Bbox(ring);
         bool ok = false;
         try
         {
-            ok = ImportGisCommand.ImportContourPoly(doc, epsg, csNote, made.Ring, what);
+            ok = ImportGisCommand.ImportContourPoly(doc, epsg, csNote, ring, what);
             if (cad) ImportGisCommand.ImportParcelBox(doc, epsg, csNote, bb.X0, bb.Y0, bb.X1, bb.Y1, alone: false);
         }
         finally
@@ -832,7 +853,7 @@ internal sealed class MapPanel : UserControl
             var dk = AcadApp.DocumentManager.MdiActiveDocument;
             if (dk == null) { Reject("열려 있는 도면이 없습니다."); Unlock(); return; }
             bool cadP = System.Text.RegularExpressions.Regex.IsMatch(raw, @"""cad""\s*:\s*true");
-            string howP = raw.Contains("\"how\":\"P\"") ? "P" : "R";
+            string howP = raw.Contains("\"how\":\"P\"") ? "P" : raw.Contains("\"how\":\"B\"") ? "B" : "R";
             MapPalette.PendingPick = (dk.Name, GradingSettings.ExportEpsg, _csNote, howP, cadP);
             MapPalette.Picking = true;
             MapPalette.PickStarted = false;

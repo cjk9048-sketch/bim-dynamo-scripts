@@ -25,7 +25,13 @@ public static class KoreaTm
     private const double Ep2 = E2 / (1 - E2);       // 제2이심률²
 
     /// <summary>TM → 경도·위도(도).</summary>
-    public static (double Lon, double Lat) ToLonLat(double e, double n, double lon0Deg, double fn) => ToLonLat(e, n, lon0Deg, fn, K0, FE);
+    /// <remarks>★[JACK 1207 «5179도 추가»] (중앙자오선, 원점가산 N) = (127.5°, 2,000,000) = UTM-K(EPSG 5179) → 그 축척(0.9996) · 원점가산 E(1,000,000)로 셈한다
+    /// (한국 TM 의 다른 원점은 N 이 50 · 55 · 60만뿐이라 겹치지 않는다 · 값은 <see cref="ShapefileWriter.Belt"/>가 준다).</remarks>
+    public static (double Lon, double Lat) ToLonLat(double e, double n, double lon0Deg, double fn)
+        => IsUtmk(lon0Deg, fn) ? ToLonLat(e, n, lon0Deg, fn, UtmkK0, UtmkFE) : ToLonLat(e, n, lon0Deg, fn, K0, FE);
+
+    /// <summary>그 (중앙자오선, 원점가산 N)이 UTM-K(EPSG 5179)인가.</summary>
+    public static bool IsUtmk(double lon0Deg, double fn) => lon0Deg == UtmkLon0 && fn == UtmkFN;
 
     /// <summary>★[v115 · JACK 1105 임상도] TM → 경도·위도 — 축척 <paramref name="k0"/> · 원점가산 E <paramref name="fe"/>를 받는 겹함수(UTM-K EPSG 5179 = 127.5° · 0.9996 · 1,000,000 · 2,000,000).
     /// 옛 함수(k0 = 1 · FE = 200000)는 이것을 부른다 — 같은 셈 차례라 비트까지 같다(하네스 S235 ②).</summary>
@@ -61,7 +67,8 @@ public static class KoreaTm
     }
 
     /// <summary>★ 경도·위도(도) → TM. <b>지도에서 친 박스를 CAD 좌표로 옮기는 자</b>다.</summary>
-    public static (double E, double N) FromLonLat(double lonDeg, double latDeg, double lon0Deg, double fn) => FromLonLat(lonDeg, latDeg, lon0Deg, fn, K0, FE);
+    public static (double E, double N) FromLonLat(double lonDeg, double latDeg, double lon0Deg, double fn)
+        => IsUtmk(lon0Deg, fn) ? FromLonLat(lonDeg, latDeg, lon0Deg, fn, UtmkK0, UtmkFE) : FromLonLat(lonDeg, latDeg, lon0Deg, fn, K0, FE);
 
     /// <summary>★[v115 · JACK 1105 임상도] 경도·위도 → TM 겹함수(<see cref="ToLonLat(double, double, double, double, double, double)"/>와 짝).</summary>
     public static (double E, double N) FromLonLat(double lonDeg, double latDeg, double lon0Deg, double fn, double k0, double fe)

@@ -26,6 +26,7 @@ public static class KoreaCs
     public static int? ResolveEpsgFromCode(string code)
     {
         if (string.IsNullOrEmpty(code)) return null;
+        if (string.Equals(code.Trim(), UtmkCode, System.StringComparison.OrdinalIgnoreCase)) return 5179;      // ★[JACK 1207 «5179도 추가» · 검토] UTM-K
         var m = Regex.Match(code, @"KOREA_GRS80_(\d{3})TM", RegexOptions.IgnoreCase);
         if (!m.Success) return null;
         return m.Groups[1].Value switch
@@ -46,8 +47,12 @@ public static class KoreaCs
         5186 => "KOREA_GRS80_127TM",   // 중부
         5187 => "KOREA_GRS80_129TM",   // 동부
         5188 => "KOREA_GRS80_131TM",   // 동해
+        5179 => UtmkCode,              // UTM-K(묶음의 좌표계 사전 CSLibrary.xml 에 든 이름)
         _ => null,
     };
+
+    /// <summary>★[JACK 1207 «5179도 추가» · 검토 보통] UTM-K(EPSG 5179)의 도면 좌표계 코드 — 묶음의 사전(coordsys\CSLibrary.xml)에 든 이름 그대로.</summary>
+    internal const string UtmkCode = "korean_GRS80_UTM-K";
 
     /// <summary>[JACK 0731 — 정지옵션 연동] 도면 좌표계를 epsg에 맞게 **지정/변경**한다(MAPCSASSIGN 상당).
     /// 정지옵션에서 좌표계를 바꾸면 도면 좌표계도 따라가게 해서, 배경지도·내보내기가 항상 같은 좌표계를 쓰게 한다.
@@ -81,7 +86,7 @@ public static class KoreaCs
         if (!string.IsNullOrEmpty(cur)) return (false, $"이미 지정됨({cur})");
         var belt = ShapefileWriter.Belt(epsg);
         if (belt == null) return (false, "미지원 EPSG — 지정 생략");
-        string code = $"KOREA_GRS80_{belt.Value.cm}TM";
+        string code = CodeForEpsg(epsg) ?? $"KOREA_GRS80_{belt.Value.cm}TM";      // (5179 = UTM-K 는 이름 꼴이 다르다)
         try
         {
             AcMapCoordsysCore.SetCoordinateSystem(code, db);

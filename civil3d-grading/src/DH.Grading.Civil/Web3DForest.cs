@@ -99,7 +99,7 @@ internal static class Web3DForest
             if (c.Epsg <= 0) { log.AppendLine("  수목: 도면 좌표계 없음"); return Missing("도면 좌표계를 몰라 수목을 못 넣었습니다", false); }
             string? dwgDir = null;
             try { if (System.IO.Path.IsPathRooted(c.DwgKey) && System.IO.File.Exists(c.DwgKey)) dwgDir = System.IO.Path.GetDirectoryName(c.DwgKey); } catch { }
-            int cm = c.BeltCm; double fn = c.BeltFn;
+            double cm = c.BeltCm; double fn = c.BeltFn;
             (double X, double Y) FromDwg(double x, double y) { var ll = KoreaTm.ToLonLat(x, y, cm, fn); return KoreaTm.UtmkFromLonLat(ll.Lon, ll.Lat); }
             (double X, double Y) ToDwg(double x, double y) { var ll = KoreaTm.UtmkToLonLat(x, y); var p = KoreaTm.FromLonLat(ll.Lon, ll.Lat, cm, fn); return (p.E, p.N); }
             const double margin = 50;
