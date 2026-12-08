@@ -48,7 +48,7 @@ public sealed class DiagLeakPipe
     public double ServiceM { get; init; }
     public int Conns { get; init; }
     public int Leaks { get; init; }
-    public DiagBg Bg { get; init; }
+    public DiagBg Bg { get; set; }
     public double Burst { get; set; }
     public double Background => Bg.Total;
     public double Leak => Background + Burst;
@@ -230,7 +230,11 @@ public static class DiagLeak
             double burst = zr.NonRevenue - zr.Background;
             if (burst < 0)
             {
-                zr.Warnings.Add($"배경누수량({zr.Background.ToString("N2", Inv)})이 무수수량({zr.NonRevenue.ToString("N2", Inv)})보다 큼 — 파열누수 0(평균수압 · ICF 확인)");
+                // [끝까지 시험 1208] 배경누수를 통째로 실으면 공급이 유입을 넘는다(유입 16,198 에 20,839 가 흘렀음) → 배경누수를 무수수량까지만(관마다 같은 비율로 줄임) · 파열 0
+                double was = zr.Background, cut = was > 0 ? Math.Max(0, zr.NonRevenue) / was : 0;
+                foreach (var lp in zr.Pipes) lp.Bg = new DiagBg(lp.Bg.Main * cut, lp.Bg.Conn * cut, lp.Bg.Service * cut);
+                zr.Bg = new DiagBg(zr.Bg.Main * cut, zr.Bg.Conn * cut, zr.Bg.Service * cut);
+                zr.Warnings.Add($"배경누수량({was.ToString("N2", Inv)})이 무수수량({zr.NonRevenue.ToString("N2", Inv)})보다 큼 — 배경누수를 무수수량까지만 싣고 파열누수 0(평균수압 · ICF · 유입유량 확인)");
                 burst = 0;
             }
             zr.Burst = burst;
@@ -406,7 +410,7 @@ public static class DiagLeak
         }
         r.LeakGap = leak.Zones.Sum(z => z.Leak) - (r.BackgroundM3PerDay + r.BurstM3PerDay + r.LostM3PerDay);
         foreach (var z in r.Zones)
-            if (Math.Abs(z.Gap) > 0.01) r.Warnings.Add($"«{z.Name}» 사용 {z.ModelUseM3PerDay.ToString("N1", Inv)} + 누수 {(z.BackgroundM3PerDay + z.BurstM3PerDay).ToString("N1", Inv)} ≠ 유입 {z.InflowM3PerDay.ToString("N1", Inv)} ㎥/일(차 {z.Gap.ToString("N1", Inv)} — 모델 사용량 {z.ModelUseM3PerDay.ToString("N1", Inv)} · 요금 사용량 {z.ZoneUseM3PerDay.ToString("N1", Inv)})");
+            if (Math.Abs(z.Gap) > Math.Max(1, z.InflowM3PerDay * 0.005)) r.Warnings.Add($"«{z.Name}» 사용 {z.ModelUseM3PerDay.ToString("N1", Inv)} + 누수 {(z.BackgroundM3PerDay + z.BurstM3PerDay).ToString("N1", Inv)} ≠ 유입 {z.InflowM3PerDay.ToString("N1", Inv)} ㎥/일(차 {z.Gap.ToString("N1", Inv)} — 모델 사용량 {z.ModelUseM3PerDay.ToString("N1", Inv)} · 요금 사용량 {z.ZoneUseM3PerDay.ToString("N1", Inv)})");
         return r;
     }
 

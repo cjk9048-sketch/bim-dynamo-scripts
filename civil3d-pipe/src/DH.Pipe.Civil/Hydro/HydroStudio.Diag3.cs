@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using DH.Pipe.Core.Geom;
@@ -43,7 +44,8 @@ internal sealed partial class HydroStudio
 
     // ═══════════════════════════════════════════════════════ [수압관리] 갈래 — K-PRESSURE(설명서 77 ~ 88쪽)
     private const string ExKpText = "KpText", ExKpZone = "수압관리 구역", ExKpTaps = "수압관리 급수전", ExKpDom = "수압관리 가정", ExKpNon = "수압관리 비가정",
-        ExKpN1 = "수압관리 N1", ExKpMin = "수압관리 최소수압(m)", ExKpTarget = "수압관리 목표수압(m)";
+        ExKpN1 = "수압관리 N1", ExKpMin = "수압관리 최소수압(m)", ExKpTarget = "수압관리 목표수압(m)",
+        ExKpVar = "수압관리 변동비(원/㎥)", ExKpTariff = "수압관리 물값(원/㎥)", ExKpFixed = "수압관리 고정비(천원) ", ExKpDzA = "수압관리 표고차 평균지점(m)", ExKpDzC = "수압관리 표고차 임계지점(m)";
     private const string KpPasteTip = "엑셀에서 시간별 표를 복사해 붙여 넣음 — 24줄(0 ~ 23시) × 네 열\n"
         + "차례: 유입점 수압(m) · 평균수압지점 수압(m) · 임계지점 수압(m) · 유입유량(㎥/h)\n"
         + "맨 앞에 시간 열(0 · 0:00 · 00-01)이 있어도 됨 · 제목 줄은 건너뜀";
@@ -59,13 +61,42 @@ internal sealed partial class HydroStudio
         _kNon = Box("0", "비가정 수용가 수 — 야간 비가정 사용(× 8 L/h)에 씀"),
         _kN1 = Box("1.0", "N1(수압누수지수) — 수압이 누수에 미치는 지수 · 수압단계시험을 못 했으면 1.0"),
         _kMin = Box("15", "임계지점 최소 허용 수압(m) — 고정유출 · 시간제어는 이 값을 지키는 가장 낮은 유출 수압을 저절로 찾음"),
-        _kTarget = Box("15", "유량비례의 임계지점 목표 수압(m) — 시간마다 임계지점이 이 값이 되게 유출 수압을 맞춤");
+        _kTarget = Box("15", "유량비례의 임계지점 목표 수압(m) — 시간마다 임계지점이 이 값이 되게 유출 수압을 맞춤"),
+        _kDzA = Box("0", "표고 차(m) = 유입점 표고 − 평균수압지점 표고 — 손실수두 · 평균지점 수압에 씀(모르면 0)"),
+        _kDzC = Box("0", "표고 차(m) = 유입점 표고 − 임계지점 표고 — 손실수두 · 임계지점 수압에 씀(모르면 0)"),
+        _kVar = Box("400", "변동비(원/㎥) — 누수를 줄인 물 1 ㎥ 의 값(정수 구입 · 동력 · 약품 …) · 편익(구입 절감)에 씀 · 처음 값 = 설명서 86쪽 예시"),
+        _kTariff = Box("656", "물값(평균 수도요금 · 원/㎥) — 감압으로 줄어든 사용량의 요금 감소에 씀 · 처음 값 = 설명서 86쪽 예시"),
+        _kFixed = Box("0", "고른 방식의 고정비(천원) — 감압밸브 · 제어설비 · 설치비 합 · 회수기간 = 고정비 ÷ 편익 · 방식마다 따로 저장\n처음 값 = 설명서 86쪽 예시(고정유출 11,000 · 시간제어 5,020 · 유량비례 5,020)");
 
     /// <summary>수압관리 구역 — 목록에서 고른 구역(⑥ · 수량 목록의 줄) · 없으면 첫 구역.</summary>
     private DiagZoneStats? KpZone() => _dstats?.FirstOrDefault(s => s.Index == _dzonePick) ?? _dstats?.FirstOrDefault();
 
+    /// <summary>방식 단추 번호(1 고정유출 · 2 시간제어 · 3 유량비례) → 엔진의 방식.</summary>
+    private static KpMode KpModeOf(int view) => view switch { 1 => KpMode.FixedOutlet, 2 => KpMode.TimeControl, 3 => KpMode.FlowProportional, _ => KpMode.Current };
+
+    /// <summary>비용 — 칸의 값(처음 값 = 엔진 KpCost). 고정비는 고른 방식의 칸 하나를 그 방식의 감압밸브 칸에 넣고 나머지 칸은 0(합이 칸의 값이 되게).</summary>
+    private KpCost KpCostNow(int view)
+    {
+        var c = new KpCost();
+        c.VariableCostWonPerM3 = Math.Max(0, Num(_kVar, c.VariableCostWonPerM3));
+        c.AvgTariffWonPerM3 = Math.Max(0, Num(_kTariff, c.AvgTariffWonPerM3));
+        if (view is >= 1 and <= 3)
+        {
+            int i = view - 1;
+            double fx = Math.Max(0, Num(_kFixed, c.FixedCostKwon(KpModeOf(view))));
+            c.PrvKwon[i] = fx; c.TimeEquipKwon[i] = 0; c.FlowEquipKwon[i] = 0; c.InstallKwon[i] = 0;
+        }
+        return c;
+    }
+
     private void KpTake(string zone)
     {
+        var c0 = new KpCost();
+        JudgeExtra[ExKpVar] = N(Math.Max(0, Num(_kVar, c0.VariableCostWonPerM3)), "0.##");
+        JudgeExtra[ExKpTariff] = N(Math.Max(0, Num(_kTariff, c0.AvgTariffWonPerM3)), "0.##");
+        if (_kpView is >= 1 and <= 3) JudgeExtra[ExKpFixed + KpModeName[_kpView]] = N(Math.Max(0, Num(_kFixed, c0.FixedCostKwon(KpModeOf(_kpView)))), "0.##");      // 지금 보이는 방식의 고정비
+        JudgeExtra[ExKpDzA] = N(Num(_kDzA, 0), "0.###");
+        JudgeExtra[ExKpDzC] = N(Num(_kDzC, 0), "0.###");
         JudgeExtra[ExKpZone] = zone;
         JudgeExtra[ExKpTaps] = N(Math.Max(0, Math.Round(Num(_kTaps, 0))), "0");
         JudgeExtra[ExKpDom] = N(Math.Max(0, Math.Round(Num(_kDom, 0))), "0");
@@ -130,6 +161,12 @@ internal sealed partial class HydroStudio
         double min0 = JudgeExNum(ExKpMin, 15);
         _kMin.Text = N(min0, "0.##");
         _kTarget.Text = N(JudgeExNum(ExKpTarget, min0), "0.##");
+        _kDzA.Text = N(same ? JudgeExNum(ExKpDzA, 0) : 0, "0.###");      // 표고 차는 구역마다 다름 → 급수전처럼 다른 구역이면 0 부터
+        _kDzC.Text = N(same ? JudgeExNum(ExKpDzC, 0) : 0, "0.###");
+        var c0 = new KpCost();
+        _kVar.Text = N(JudgeExNum(ExKpVar, c0.VariableCostWonPerM3), "0.##");
+        _kTariff.Text = N(JudgeExNum(ExKpTariff, c0.AvgTariffWonPerM3), "0.##");
+        if (_kpView is >= 1 and <= 3) _kFixed.Text = N(JudgeExNum(ExKpFixed + KpModeName[_kpView], c0.FixedCostKwon(KpModeOf(_kpView))), "0.##");
         var rows = KpParse(JudgeEx(ExKpText, ""), out string why);
         bool has = rows != null;
         void KpGo(int v) { KpTake(zname); _kpView = v; Go(_step); }
@@ -140,6 +177,9 @@ internal sealed partial class HydroStudio
             B("유량비례", "시간마다 임계지점이 목표 수압이 되게 유출 수압을 맞춤\n→ 누수 저감 · 편익 · 회수기간 · 밸브 구경", () => KpGo(3), has && _kpView == 3)));
         p.Children.Add(Row(PipeUi.Lab($"구역 «{zname}» · 급수전"), _kTaps, PipeUi.Lab("가정"), _kDom, PipeUi.Lab("비가정"), _kNon, PipeUi.Lab("N1"), _kN1,
             PipeUi.Lab("최소 허용 m"), _kMin, PipeUi.Lab("목표 임계 m"), _kTarget));
+        var costRow = Row(PipeUi.Lab("표고 차 m — 유입 − 평균지점"), _kDzA, PipeUi.Lab("유입 − 임계지점"), _kDzC, PipeUi.Lab("변동비 원/㎥"), _kVar, PipeUi.Lab("물값 원/㎥"), _kTariff);
+        if (_kpView is >= 1 and <= 3) { costRow.Children.Add(PipeUi.Lab($"고정비 천원({KpModeName[_kpView]})")); costRow.Children.Add(_kFixed); }
+        p.Children.Add(costRow);
         p.Children.Add(_dsum);
         if (rows == null)
         {
@@ -148,14 +188,16 @@ internal sealed partial class HydroStudio
             ClearList("수압관리 — [붙여 넣기] 뒤에 나옴");
             return;
         }
+        // 표고: 유입점 = 0 으로 두고 평균지점 · 임계지점을 표고 차만큼 아래로(엔진은 유입 − 그 지점의 차만 씀)
         var site = new KpSite
         {
             Taps = (int)Math.Max(0, Math.Round(Num(_kTaps, 0))), DomesticCustomers = (int)Math.Max(0, Math.Round(Num(_kDom, 0))),
             NonDomesticCustomers = (int)Math.Max(0, Math.Round(Num(_kNon, 0))), N1 = Math.Clamp(Num(_kN1, 1), 0.1, 3), MinCpPressureM = Math.Max(0, Num(_kMin, 15)),
+            InletElevM = 0, AzpElevM = -Num(_kDzA, 0), CpElevM = -Num(_kDzC, 0),
         };
         var cur = KPressure.Current(rows.Select(r => r.In).ToList(), site);
         if (_kpView == 0) KpShowCurrent(zname, rows, cur, site);
-        else KpShowScenario(zname, rows, cur, site, _kpView);
+        else KpShowScenario(zname, rows, cur, site, _kpView, KpCostNow(_kpView));
     }
 
     private void KpShowCurrent(string zname, List<KpRowIn> rows, KpState cur, KpSite site)
@@ -183,7 +225,7 @@ internal sealed partial class HydroStudio
     /// <summary>유출 수압을 운영하기 쉬운 값으로 — 0.5 m 단위로 올림(올려야 임계지점 최소 허용을 지킴).</summary>
     private static double KpUp(double m) => Math.Ceiling(m * 2 - 1e-9) / 2;
 
-    private void KpShowScenario(string zname, List<KpRowIn> rows, KpState cur, KpSite site, int view)
+    private void KpShowScenario(string zname, List<KpRowIn> rows, KpState cur, KpSite site, int view, KpCost cost)
     {
         double min = site.MinCpPressureM;
         string name = KpModeName[Math.Clamp(view, 0, 3)];
@@ -232,7 +274,7 @@ internal sealed partial class HydroStudio
                 break;
             }
         }
-        var b = KPressure.Benefit(cur.Summary, sc.Summary, mode, site.NonDomesticDailyM3, new KpCost());
+        var b = KPressure.Benefit(cur.Summary, sc.Summary, mode, site.NonDomesticDailyM3, cost);
         var vs = KPressure.SizeValve(sc, KpValveTable.A);
         var s0 = cur.Summary; var s1 = sc.Summary;
         double savedDay = s0.DependentM3d - s1.DependentM3d;
@@ -246,7 +288,10 @@ internal sealed partial class HydroStudio
             : "감압밸브 구경 — " + vs.Note));
         sb.Append($"\n평균지점 평균 {Nf(s0.MeanAzpPressureM, "0.0")} → {Nf(s1.MeanAzpPressureM, "0.0")} m · 임계지점 최저 {Nf(s1.MinCpPressureM, "0.0")} m" + (below > 0 ? $"(최소 허용 아래 {below}시간)" : ""));
         foreach (string w in cur.Warnings.Concat(sc.Warnings).Distinct()) sb.Append("\n알림: " + w);
-        sb.Append("\n비용은 예시 값 — 실제 단가로 바꿔야 함");
+        var c0 = new KpCost();
+        bool example = Math.Abs(cost.VariableCostWonPerM3 - c0.VariableCostWonPerM3) < 1e-9 && Math.Abs(cost.AvgTariffWonPerM3 - c0.AvgTariffWonPerM3) < 1e-9 && Math.Abs(b.FixedCostKwon - c0.FixedCostKwon(mode)) < 1e-9;
+        sb.Append($"\n비용: 변동비 {N(cost.VariableCostWonPerM3, "N0")} · 물값 {N(cost.AvgTariffWonPerM3, "N0")} 원/㎥ · 고정비 {N(b.FixedCostKwon, "N0")} 천원"
+            + (example ? " — 예시 값 → 칸에 실제 단가를 넣고 방식 단추 다시" : " → 칸을 고치면 방식 단추 다시"));
         _dsum.Text = sb.ToString();
         if (below > 0 || !(b.BenefitKwon > 0) || vs.DiameterMm == null) _dsum.Foreground = PipeUi.Warn;
         KpShowList($"{name} — 시간 {rows.Count}줄(임계지점이 최소 허용 아래인 시간 = 빨강)", rows, sc);
@@ -345,8 +390,40 @@ internal sealed partial class HydroStudio
 
     private static string CalibDur(double sec) => sec < 60 ? $"{Math.Max(1, Math.Round(sec)):0}초" : $"{sec / 60:0.#}분";
 
-    /// <summary>창을 한 번 다시 그림(오래 걸리는 일 가운데 상태 줄을 보이게) — 누름 같은 입력은 안 받음(그리기 차례까지만).</summary>
-    private void CalibFlush() { try { Dispatcher.Invoke(DispatcherPriority.Render, new Action(() => { })); } catch { } }
+    /// <summary>
+    /// 오래 걸리는 일 가운데 쌓인 그리기 · 입력을 처리(상태 줄이 바뀌어 보이고 [중지]를 누를 수 있게) — 다른 단추는 CalibLock 이 막아 둔다.
+    /// </summary>
+    private void CalibFlush() { try { Dispatcher.Invoke(DispatcherPriority.Background, new Action(() => { })); } catch (System.Exception ex) { PipeLog.Line("[진단] 조도 보정 화면 — " + ex.Message); } }
+
+    private Button? _cStop;
+    private bool _calBusy, _calStop;
+
+    /// <summary>
+    /// 조도 보정이 도는 동안 창의 다른 단추를 막는다([중지]만 남김 · 창 닫기도 막음) — 관망이 바뀌거나 보정이 두 번 돌지 않게.
+    /// 되돌리는 일을 돌려준다(finally 에서 반드시 부름).
+    /// </summary>
+    private Action CalibLock()
+    {
+        var off = new List<UIElement>();
+        void Off(UIElement? e) { if (e != null && !ReferenceEquals(e, _cStop) && e.IsEnabled) { e.IsEnabled = false; off.Add(e); } }
+        foreach (var b in _stepBtns) Off(b);
+        Off(_modeBtn); Off(_needs); Off(_layers); Off(_rows);
+        if (_stepBody.Content is Panel step)
+            foreach (UIElement c in step.Children)
+            {
+                if (c is Panel row && _cStop != null && row.Children.Contains(_cStop)) foreach (UIElement x in row.Children) Off(x);
+                else Off(c);
+            }
+        if (_cStop != null) _cStop.IsEnabled = true;
+        System.ComponentModel.CancelEventHandler noClose = (_, e) => { e.Cancel = true; try { Say("조도 보정 중 → [중지] 뒤에 닫기", true); } catch { } };
+        Closing += noClose;
+        return () =>
+        {
+            foreach (var e in off) try { e.IsEnabled = true; } catch { }
+            try { if (_cStop != null) _cStop.IsEnabled = false; } catch { }
+            Closing -= noClose;
+        };
+    }
 
     private void JudgeCalib(StackPanel p)
     {
@@ -360,7 +437,7 @@ internal sealed partial class HydroStudio
             B("보정 실행", "관을 묶음(관재질 · 구경 · 설치 10년 단위)으로 나눠 묶음마다 조도(H-W C 70 ~ 150)를 바꿔 가며 해석 → 측정과의 RMSE 가 가장 작은 조도\n해석 횟수만큼 돌림 · 관 자료는 아직 안 바꿈",
                 () => { CalibTake(); CalibRun(); Go(_step); }, has && _jCalView == 1),
             B("보정값 적용", "보정 조도를 관 자료에 넣고 다시 해석 — 조도계수 칸(모든 관 일괄)은 0(관마다의 값)으로 바뀜", () => { CalibApply(); Go(_step); }, _jCal != null),
-            PipeUi.Lab("해석 횟수"), _cMax));
+            PipeUi.Lab("해석 횟수"), _cMax, CalibStopButton()));
         p.Children.Add(_dsum);
         if (!has)
         {
@@ -386,6 +463,19 @@ internal sealed partial class HydroStudio
         }
         if (_jCalView == 1 && _jCal != null) CalibShowResult(meas.Count, missLine);
         else CalibShowError(meas, label, missLine);
+    }
+
+    /// <summary>[중지] — 보정이 도는 동안만 눌림. 누르면 도는 해석이 끝난 뒤 멈추고 그때까지 가장 좋은 값을 보임(Safe 를 안 거침 — 보정이 도면을 잠근 채 돈다).</summary>
+    private Button CalibStopButton()
+    {
+        _cStop = PipeUi.Btn("중지", "조도 보정을 멈춤 — 도는 해석이 끝나면 멈추고 그때까지 가장 좋은 조도를 보임", () =>
+        {
+            try { if (_calBusy && !_calStop) { _calStop = true; Say("중지 누름 — 도는 해석이 끝나면 멈춤"); } }
+            catch (System.Exception ex) { PipeLog.Line("[진단] 조도 보정 중지 — " + ex.Message); }
+        });
+        _cStop.Height = 28; _cStop.Padding = new Thickness(11, 0, 11, 0);
+        _cStop.IsEnabled = _calBusy;
+        return _cStop;
     }
 
     private string CalibRoughLine()
@@ -416,6 +506,7 @@ internal sealed partial class HydroStudio
 
     private void CalibRun()
     {
+        if (_calBusy) return;
         if (!JudgeHydReady()) { Say("해석 결과 없음 → ⑧ 진단 해석에서 [해석 실행] 먼저", true); return; }
         if (!string.Equals(_p.Hydro.Headloss, "H-W", StringComparison.OrdinalIgnoreCase)) { Say($"조도 보정은 H-W 공식만 — 지금 {_p.Hydro.Headloss} → ⑤ 에서 공식을 H-W 로", true); return; }
         var meas = CalibMeasured(out _, out _);
@@ -444,27 +535,59 @@ internal sealed partial class HydroStudio
         string dir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dhpipe-hydro-calib");
         var sw = Stopwatch.StartNew();
         int calls = 0;
+        double dt1 = 0;
+        // 지금까지 가장 좋은 값(엔진과 같은 잣대 — RMSE · 더 작아질 때만 받음) — [중지] 때 이것을 결과로 보임
+        HydCalibError? first = null, bestErr = null;
+        Dictionary<string, double>? bestC = null;
+        var hist = new List<double>();
         IReadOnlyDictionary<string, double>? Sim(IReadOnlyDictionary<string, double> c)
         {
+            if (_calStop) throw new OperationCanceledException();      // [중지] — 다음 해석부터 그만(엔진 밖으로 나가 아래 catch 에서 가장 좋은 값을 씀)
             foreach (var (g, cg) in groups)
                 if (c.TryGetValue(g, out double v)) foreach (var hp in cg.Pipes) { hp.Rough = v; hp.RoughFixed = true; }
             double t0 = sw.Elapsed.TotalSeconds;
             var res = HydroRunner.Run(net, HydroOps.RunnerPath(), dir);
             calls++;
-            double dt = sw.Elapsed.TotalSeconds - t0;
-            if (calls == 1) { Say($"조도 보정 중 — 해석 한 번 {dt:0.0}초 · 묶음 {groups.Count}개 · 최대 {max}회 → 길면 약 {CalibDur(dt * max)}"); CalibFlush(); }
-            else if (calls % 5 == 0) { Say($"조도 보정 중 — 해석 {calls}/{max}회 · {CalibDur(sw.Elapsed.TotalSeconds)} 지남"); CalibFlush(); }
-            if (!res.Ok) return null;
-            var d = new Dictionary<string, double>();
-            foreach (string id in meas.Keys) if (res.Nodes.TryGetValue(id, out var o)) d[id] = o.Pressure;
+            if (calls == 1) dt1 = sw.Elapsed.TotalSeconds - t0;
+            Dictionary<string, double>? d = null;
+            if (res.Ok)
+            {
+                d = new Dictionary<string, double>();
+                foreach (string id in meas.Keys) if (res.Nodes.TryGetValue(id, out var o)) d[id] = o.Pressure;
+                var e = HydDiag.CalibError(meas, d);
+                first ??= e;
+                if (e.Points.Count > 0 && (bestErr == null || e.RmseM < bestErr.RmseM - 1e-12)) { bestErr = e; bestC = new Dictionary<string, double>(c); hist.Add(e.RmseM); }
+            }
+            // 해석 한 번마다 상태 줄을 바꾸고 화면을 그림(로그에는 처음과 20회마다만)
+            string msg = $"조도 보정 중 — 해석 {calls}/{max}회 · RMSE {(bestErr != null ? N(bestErr.RmseM, "0.00") + " m" : "-")} · {CalibDur(sw.Elapsed.TotalSeconds)} 지남"
+                + (calls == 1 ? $"(한 번 {dt1:0.0}초 · 길면 약 {CalibDur(dt1 * max)})" : "") + " → 멈추려면 [중지]";
+            if (calls == 1 || calls % 20 == 0) Say(msg); else { _state.Text = msg; _state.Foreground = PipeUi.Sub; }
+            CalibFlush();
             return d;
         }
-        HydCalibResult r;
+        HydCalibResult? r = null;
+        bool stopped = false;
+        HydroBlink.Stop();      // 화면을 처리하는 동안 모형 깜박임(도면 고침)이 끼지 않게
+        _calBusy = true; _calStop = false;
+        var unlock = CalibLock();
         try { r = HydDiag.Calibrate(init, meas, Sim, new HydCalibOptions { MaxEvaluations = max }); }
-        finally { foreach (var (hp, rough, fixd) in keep) { hp.Rough = rough; hp.RoughFixed = fixd; } }      // 관망은 해석 결과와 같은 조도로 되돌림(적용 전에는 안 바꿈)
+        catch (OperationCanceledException) when (_calStop)
+        {
+            stopped = true;
+            if (first != null && bestErr != null && bestC != null)
+                r = new HydCalibResult(bestC, first, bestErr, calls, hist, false, new[] { $"[중지]로 멈춤 — 해석 {calls}회까지의 가장 좋은 값" });
+        }
+        finally
+        {
+            foreach (var (hp, rough, fixd) in keep) { hp.Rough = rough; hp.RoughFixed = fixd; }      // 관망은 해석 결과와 같은 조도로 되돌림(적용 전에는 안 바꿈)
+            _calBusy = false; _calStop = false;
+            unlock();
+        }
+        if (r == null) { Say($"조도 보정 중지 — 끝난 해석 없음(해석 {calls}회) → [보정 실행] 다시", true); return; }
         _jCal = r; _jCalBuilt = built; _jCalGroups = groups; _jCalSecs = sw.Elapsed.TotalSeconds; _jCalView = 1; _jCalNote = "";
         bool better = r.After.RmseM < r.Before.RmseM - 1e-9;
-        Say($"조도 보정 끝 — RMSE {Nf(r.Before.RmseM, "0.00")} → {Nf(r.After.RmseM, "0.00")} m · 해석 {r.Evaluations}회({CalibDur(_jCalSecs)})" + (better ? " → [보정값 적용]" : " · 더 줄지 않음"), !better);
+        Say((stopped ? "조도 보정 중지" : "조도 보정 끝") + $" — RMSE {Nf(r.Before.RmseM, "0.00")} → {Nf(r.After.RmseM, "0.00")} m · 해석 {r.Evaluations}회({CalibDur(_jCalSecs)})"
+            + (stopped ? " · 그때까지 가장 좋은 값" : "") + (better ? " → [보정값 적용]" : " · 더 줄지 않음"), !better || stopped);
     }
 
     private void CalibShowResult(int measured, string missLine)
@@ -492,7 +615,7 @@ internal sealed partial class HydroStudio
                 return (new[] { kv.Key, kv.Value.Pipes.Count.ToString("N0"), N(kv.Value.LenM / 1000, "0.00"), N(kv.Value.Init, "0.#"), N(c, "0.#"), (dlt > 0 ? "+" : "") + N(dlt, "0.#") },
                     ri0 >= 0 ? MidOf(ri0) : new P2(0, 0), Edge(kv.Key));
             }),
-            rows.Count, span: 100, click: k =>
+            rows.Count, span: 100, click: DiagClick(k =>
             {
                 if (k < 0 || k >= rows.Count) return null;
                 var (g, cg) = (rows[k].Key, rows[k].Value);
@@ -502,7 +625,7 @@ internal sealed partial class HydroStudio
                     if (shapes.Count > 0) GoGroup(shapes);
                     Say($"«{g}» — 관 {cg.Pipes.Count:N0}개 · {N(cg.LenM / 1000, "0.00")} km · C {N(cg.Init, "0.#")} → {N(Cal(g), "0.#")}", Edge(g));
                 };
-            });
+            }));
     }
 
     /// <summary>보정 조도를 관 자료(_p.Pipes 의 같은 관 · _raw · 만든 관망)에 넣고 다시 해석한다. 일괄 조도가 켜져 있으면 끄고(0) 나머지 관에는 그 일괄 값을 넣어 둔다(해석 값이 안 바뀌게).</summary>
@@ -690,6 +813,24 @@ internal sealed partial class HydroStudio
         Say($"직접평가 — 조사 {rows.Count:N0}줄 · 맞춘 열: {cols}" + (noPipe > 0 ? $" · 못 찾은 관 {noPipe:N0}" : "") + (miss.Length > 0 ? " · 못 맞춘 열: " + miss : ""), noPipe > 0 || miss.Length > 0);
     }
 
+    /// <summary>직접평가 결과(조사 줄 · 관 짝 · 등급) — ⑩ 선적 우선순위가 씀. 관 번호에 묶여 있어 관망이 바뀌면 DiagReset 이 지움.</summary>
+    private List<(DirRow Row, AssetDirectResult R)>? _jDirect;
+    private string _jDirectText = "";
+
+    /// <summary>직접평가 결과 — 저장된 조사표로 셈(같은 글이면 지닌 것). 조사표가 없거나 못 읽으면 null.</summary>
+    private List<(DirRow Row, AssetDirectResult R)>? DirResults()
+    {
+        string text = JudgeEx(ExDirText, "");
+        if (text.Length == 0) { _jDirect = null; _jDirectText = ""; return null; }
+        if (_jDirect != null && _jDirectText == text) return _jDirect;
+        var rows = DirParse(text, out _, out _, out _);
+        if (rows == null) { _jDirect = null; _jDirectText = ""; return null; }
+        var o = new AssetDirectOptions();
+        _jDirect = rows.Select(x => (x, AssetDirect.Evaluate(x.In, o))).ToList();
+        _jDirectText = text;
+        return _jDirect;
+    }
+
     /// <summary>[직접평가] 결과 — 저장된 조사표로 그때마다 셈(⑨ 시설 갈래가 부름).</summary>
     private void JudgeShowDirect()
     {
@@ -710,6 +851,7 @@ internal sealed partial class HydroStudio
         }
         var o = new AssetDirectOptions();
         var res = rows.Select(x => (Row: x, R: AssetDirect.Evaluate(x.In, o))).ToList();
+        _jDirect = res; _jDirectText = text;      // ⑩ 선적 우선순위가 이 결과를 씀
         int G(int g) => res.Count(x => x.R.Grade == g);
         var why0 = res.Where(x => x.R.Grade == 0).GroupBy(x => x.R.Note.Length > 0 ? x.R.Note.Split(" · ")[0] : "판정 못 함").OrderByDescending(g => g.Count()).Take(3).Select(g => $"{g.Key} {g.Count():N0}").ToList();
         var sb = new StringBuilder($"조사 {res.Count:N0}줄 · Ⅴ 교체 {G(5):N0} · Ⅳ 갱생 또는 교체 {G(4):N0} · Ⅲ 갱생 {G(3):N0} · Ⅱ 세척 {G(2):N0} · Ⅰ 양호 {G(1):N0} · 판정 못 함 {G(0):N0}"
@@ -732,12 +874,12 @@ internal sealed partial class HydroStudio
                     q != null && q.Pts.Count >= 2 ? MidOf(ri) : new P2(0, 0), x.R.Grade >= 4);
             }),
             list.Count, span: 60,
-            pipe: k =>
+            pipe: DiagPipe(k =>
             {
                 int ri = k >= 0 && k < list.Count ? list[k].Row.Raw : -1;
                 return ri >= 0 && ri < _raw.Pipes.Count && _raw.Pipes[ri].Pts.Count >= 2 ? _raw.Pipes[ri].Pts.ToList() : null;
-            },
-            click: k => k >= 0 && k < list.Count && (list[k].Row.Raw < 0 || list[k].Row.Raw >= _raw.Pipes.Count || _raw.Pipes[list[k].Row.Raw].Pts.Count < 2)
-                ? () => Say($"«{list[k].Row.Key}» — 관 자료에서 못 찾음 → 관리번호 · 관 번호 확인", true) : null);
+            }),
+            click: DiagClick(k => k >= 0 && k < list.Count && (list[k].Row.Raw < 0 || list[k].Row.Raw >= _raw.Pipes.Count || _raw.Pipes[list[k].Row.Raw].Pts.Count < 2)
+                ? () => Say($"«{list[k].Row.Key}» — 관 자료에서 못 찾음 → 관리번호 · 관 번호 확인", true) : null));
     }
 }

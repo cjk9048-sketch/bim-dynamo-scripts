@@ -93,6 +93,9 @@ internal static class EpaNodeDots
 
     private static readonly Queue<int> _ring = new();
 
+    /// <summary>도면을 닫음 — 기호 목록 · 색인을 버린다(닫힌 도면의 객체를 건드리지 않게).</summary>
+    internal static void Forget() { _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear(); _layerOff = false; _seenView = 0; }
+
     /// <summary>화면 둘레의 기호를 한 번에 1,500개씩 맞춘다(한가할 때마다 이어서).</summary>
     private static void RingStep(Autodesk.AutoCAD.ApplicationServices.Document doc, double r)
     {

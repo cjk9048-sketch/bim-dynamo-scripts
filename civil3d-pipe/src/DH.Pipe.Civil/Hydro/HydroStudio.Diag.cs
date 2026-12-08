@@ -103,7 +103,12 @@ internal sealed partial class HydroStudio
     /// <summary>[검토 1208 높음] 관망 자료가 바뀌면 진단 결과를 모두 버린다(옛 관 번호로 누수를 싣지 않게). ⑨ · ⑩ 의 결과만 버릴 때는 judgeOnly.</summary>
     private void DiagReset(bool judgeOnly = false)
     {
-        if (!judgeOnly) { _dset = null; _dstats = null; _dleak = null; _dload = null; _dzonePick = -1; }
+        if (!judgeOnly)
+        {
+            _dset = null; _dstats = null; _dleak = null; _dload = null; _dzonePick = -1;
+            // Diag3 의 결과 가운데 관 번호 · 해석 관에 묶인 것(조도 보정 묶음 · 직접평가의 관 짝) — 붙여 넣은 글(Extra)은 그대로 두고 다시 셈
+            _jCal = null; _jCalGroups = null; _jCalBuilt = null; _jCalView = 0; _jDirect = null; _jDirectText = "";
+        }
         _dUseKey = double.NaN;
         _jHyd = null; _jHydRes = null; _jQty = null; _jAssets = null; _jSegs = null; _jSegScores = null; _jPipeScores = null; _jPhys = null; _jBreak = null;
         _tArea = null; _tLine = null; _tLineSum = null; _tRank = null; _tZones = null;
@@ -187,6 +192,30 @@ internal sealed partial class HydroStudio
         return z;
     }
 
+    /// <summary>
+    /// 목록 줄을 눌렀을 때의 일 — 목록 줄 누르기는 Safe 밖에서 돈다(띄운 채 쓰는 창 · 처리 안 된 예외는 AutoCAD 를 죽임) →
+    /// 예외는 기록하고 상태 줄에만 알림. 줄의 일을 고르다 예외가 나면 null(목록의 기본 일 = 그 자리로).
+    /// </summary>
+    private Func<int, Action?> DiagClick(Func<int, Action?> f) => k =>
+    {
+        Action? a;
+        try { a = f(k); }
+        catch (System.Exception ex) { PipeLog.Line("[진단] 목록 줄 — " + ex); return null; }
+        if (a == null) return null;
+        return () =>
+        {
+            try { a(); }
+            catch (System.Exception ex) { PipeLog.Line("[진단] 목록 줄 — " + ex); try { Say("못 함 — " + ex.Message, true); } catch { } }
+        };
+    };
+
+    /// <summary>목록 줄의 관 모양(모형 깜박임) — 같은 까닭으로 예외는 기록만 하고 null.</summary>
+    private static Func<int, List<P2>?> DiagPipe(Func<int, List<P2>?> f) => k =>
+    {
+        try { return f(k); }
+        catch (System.Exception ex) { PipeLog.Line("[진단] 목록 관 — " + ex.Message); return null; }
+    };
+
     private void FocusZone(int zone)
     {
         if (_dset == null || zone < 0 || zone >= _dset.Rings.Count || _dset.Rings[zone].Count < 3) return;
@@ -198,14 +227,19 @@ internal sealed partial class HydroStudio
     private void DiagStepZones(StackPanel p)
     {
         p.Children.Add(Row(B("구역 묶기", "블록경계로 관 · 계량기 · 사고 · 민원을 블록마다 묶음(블록경계가 없으면 관망 전체를 구역 하나로)", () => { DiagBuildSet(); Go(_step); Say($"구역 {_dstats!.Count:N0}개로 묶음" + (_dnote.Length > 0 ? " — " + _dnote : "")); }, true),
-            B("블록 평가", "고른 구역의 적정성 · 소블록 평가(100점)를 목록에 — 줄을 먼저 눌러 구역을 고름", () => ShowZoneEval(_dzonePick))));
-        p.Children.Add(_dsum);
+            B("블록 평가", "고른 구역의 적정성 · 소블록 평가(100점)를 목록에 — 줄을 먼저 눌러 구역을 고름\n유입유량 · 유수율(⑦) · 수압 편차(⑧ 해석) · 누수 발생(사고이력 ÷ 자료 기간)은 저절로 · 나머지는 아래 칸에", () => ShowZoneEval(_dzonePick))));
         if (_dset == null || _dstats == null)
         {
+            p.Children.Add(_dsum);
             _dsum.Text = _p.Zones.Count == 0 ? "블록경계가 아직 없음 → ① 의 준비물에서 넣거나, 그대로 [구역 묶기]를 누르면 관망 전체를 구역 하나로 봄" : $"블록경계 {_p.Zones.Count:N0}개 → [구역 묶기]";
             ClearList("구역 — [구역 묶기]를 누르면 나옴");
             return;
         }
+        // 블록 평가에서 «자료 없음»인 항목을 넣는 칸 — 고른 구역(없으면 첫 구역)
+        p.Children.Add(_zeRow);
+        var zs0 = _dstats.FirstOrDefault(q => q.Index == _dzonePick) ?? _dstats.FirstOrDefault();
+        if (zs0 != null) ZeFill(zs0); else { ZeTake(); _zeRow.Children.Clear(); _zeBoxes.Clear(); }
+        p.Children.Add(_dsum);
         int outside = _dset.PipeZone.Count(z => z < 0);
         _dsum.Text = $"구역 {_dstats.Count:N0}개 · 배수관 {_dstats.Sum(s => s.MainM) / 1000:N1} km · 급수관 {_dstats.Sum(s => s.ServiceM) / 1000:N1} km · 급수전 {_dstats.Sum(s => s.Meters):N0}개 · 사고 {_dstats.Sum(s => s.Leaks):N0}건"
             + (outside > 0 ? $" · 구역 밖 관 {outside:N0}개" : "") + (_dnote.Length > 0 ? "\n" + _dnote : "") + (_dset.Issues.Count > 0 ? "\n알림: " + string.Join(" · ", _dset.Issues.Take(4).Select(i => i.Text)) + (_dset.Issues.Count > 4 ? $" 외 {_dset.Issues.Count - 4}건" : "") : "");
@@ -214,25 +248,122 @@ internal sealed partial class HydroStudio
         ListRows($"구역 현황 — {st.Count:N0}개(줄을 누르면 그 구역으로)", new[] { "구역", "배수관 km", "급수관 km", "급수전", "사고", "건/km", "민원", "표고차 m" }, new[] { 110.0, 76, 76, 60, 50, 56, 50, 70 },
             st.Select(s => (new[] { s.Name, N(s.MainM / 1000, "0.00"), N(s.ServiceM / 1000, "0.00"), s.Meters.ToString("N0"), s.Leaks.ToString("N0"), s.LeaksPerKm is double lk ? N(lk, "0.0") : "-", s.Complaints.ToString("N0"), s.ElevDiff is double ed ? N(ed, "0.0") : "-" },
                 _dset.Rings[s.Index].Count > 0 ? _dset.Rings[s.Index][0] : new P2(0, 0), false)).ToList(), st.Count, span: 200,
-            click: k => k >= 0 && k < st.Count ? () => { _dzonePick = st[k].Index; FocusZone(st[k].Index); Say($"«{st[k].Name}» — 배수관 {st[k].MainM / 1000:0.00} km · 급수전 {st[k].Meters:N0}개 → [블록 평가]"); } : null);
+            click: DiagClick(k => k >= 0 && k < st.Count ? () => { _dzonePick = st[k].Index; FocusZone(st[k].Index); ZeFill(st[k]); Say($"«{st[k].Name}» — 배수관 {st[k].MainM / 1000:0.00} km · 급수전 {st[k].Meters:N0}개 → [블록 평가]"); } : null));
     }
     private int _dzonePick = -1;
+
+    // ───────────────────────────────────────────────────────── ⑥ 블록 평가 — 저절로 넣는 값 · 사람이 넣는 칸
+    private readonly WrapPanel _zeRow = new() { Margin = new Thickness(0, 2, 0, 0) };
+    private readonly List<(string Key, TextBox Box)> _zeBoxes = new();
+
+    /// <summary>블록 평가에서 사람이 넣는 값의 이름(구역마다 · 항목마다) — 수압 = 편차 kPa · 정체부 = 개소 · 유수율 = % · 그 밖 = 점수.</summary>
+    private static string ZeKey(string zone, string item) => "ZE:" + zone + ":" + item;
+
+    /// <summary>칸 이름 · 풍선말(항목 · 배점). 점수 경계는 엔진(DiagZones.Evaluate · 핸드북 5.3)과 같다.</summary>
+    private static (string Lab, string Tip) ZeLabel(string item, int max) => item switch
+    {
+        "블록 내의 수압" => ("수압 편차 kPa", "블록 안 최고 − 최저 수압(kPa · 1 m ≈ 9.8 kPa) — ⑧ 해석이 있으면 저절로\n200 이하 10점 · 300 이하 9점 · 넘으면 8점"),
+        "블록 내외의 정체부" => ("정체부 개소", "블록 안팎의 정체부(물이 고이는 곳) 개수\n0개 5점 · 1개 4점 · 2 ~ 3개 3점 · 4 ~ 5개 2점 · 6개 이상 1점"),
+        "유수율 실적" => ("유수율 %", "이 블록의 유수율(%) — ⑦ 에 유입 · 사용량을 넣으면 저절로\n90 이상 20점 · 85 이상 17점 · 80 이상 15점 · 70 이상 12점 · 그 밖 10점"),
+        "누수 발생" => ($"누수 발생 점(0~{max})", $"사고이력이 없어 못 셈 → 점수(0 ~ {max})를 직접 · 사고이력(SA300)을 넣으면 저절로(년 · 10 km 당 건수)"),
+        "블록내의 누수량 측정시설" => ($"측정시설 점(0~{max})", $"블록 안 누수량 측정시설 점수(0 ~ {max}) — 핸드북 5.3 소블록 평가표대로 · 비우면 «자료 없음»"),
+        "누수량 측정관리" => ($"측정관리 점(0~{max})", $"누수량 측정관리 점수(0 ~ {max}) — 핸드북 5.3 소블록 평가표대로 · 비우면 «자료 없음»"),
+        "녹물 발생" => ($"녹물 점(0~{max})", $"녹물 발생 점수(0 ~ {max}) — 핸드북 5.3 소블록 평가표대로(원문에 건수 경계 없음) · 비우면 «자료 없음»"),
+        "관의 스케일 부착" => ($"스케일 점(0~{max})", $"관의 스케일 부착 점수(0 ~ {max}) — 핸드북 5.3 소블록 평가표대로 · 비우면 «자료 없음»"),
+        _ => ($"{item} 점(0~{max})", $"«{item}» 점수(0 ~ {max}) — 비우면 «자료 없음»"),
+    };
+
+    /// <summary>
+    /// 블록 평가에 넣을 값 — 있는 것은 저절로(유입유량 · 유수율 · 자료 기간 · ⑧ 해석의 구역 수압 편차) ·
+    /// withManual 이면 그래도 «자료 없음»인 항목에 칸에 넣은 값(Extra «ZE:구역:항목»)을 더한다.
+    /// </summary>
+    private DiagScoreInput ZoneEvalInput(DiagZoneStats s, bool withManual)
+    {
+        var input = new DiagScoreInput();
+        double days = _p.Diag.DaysPerMonth > 0 ? _p.Diag.DaysPerMonth : 30;
+        _p.Diag.Zones.TryGetValue(s.Name, out var zin);
+        if (zin != null && zin.InflowMonth > 0) input.SupplyM3PerDay = zin.InflowMonth / days;
+        var lz = _dleak?.Zones.FirstOrDefault(q => q.Name == s.Name);
+        if (lz?.RevenueRatioPct is double rr) input.RevenueRatioPct = rr;
+        else if (zin != null && zin.InflowMonth > 0)
+        {
+            // 누수량 분석 전이면 ⑦ 에 넣은 유입 · 사용량으로(사용 > 유입은 값이 잘못된 것 → 안 씀)
+            double use = zin.UseMonth > 0 ? zin.UseMonth : ZoneUseMonth(s.Index);
+            if (use > 0 && use <= zin.InflowMonth) input.RevenueRatioPct = 100 * use / zin.InflowMonth;
+        }
+        // 누수 발생 = 사고 건수 ÷ 자료 기간 — 사고이력이 아예 없으면 «0건»(만점)이 아니라 «자료 없음»
+        if (_p.Facilities.Any(f => f.Kind == DiagKind.Leak)) input.LeakYears = JudgeYears();
+        // 블록 안 수압 편차 = 그 구역 절점 수압의 최고 − 최저(해석 결과) × 9.80665 kPa/m
+        HydZonePressure? hz = null;
+        try { hz = JudgeHydNow()?.PressureZones.FirstOrDefault(z => z.Zone == s.Name); }
+        catch (System.Exception ex) { PipeLog.Line("[진단] 블록 평가 수압 편차 — " + ex.Message); }      // 못 내면 «자료 없음»(칸에 넣을 수 있음)
+        if (hz != null && hz.Nodes > 0 && double.IsFinite(hz.MaxM - hz.MinM)) input.PressureSpreadKpa = Math.Max(0, hz.MaxM - hz.MinM) * 9.80665;
+        if (!withManual) return input;
+        foreach (var sc in DiagZones.Evaluate(s, input).Scores.Where(x => x.Score == null))
+        {
+            double v = JudgeExNum(ZeKey(s.Name, sc.Item), double.NaN);
+            if (!double.IsFinite(v)) continue;
+            switch (sc.Item)
+            {
+                case "블록 내의 수압": input.PressureSpreadKpa = Math.Max(0, v); break;
+                case "블록 내외의 정체부": input.StagnantSpots = (int)Math.Max(0, Math.Round(v)); break;
+                case "유수율 실적": input.RevenueRatioPct = Math.Clamp(v, 0, 100); break;
+                default: input.Manual[sc.Item] = (int)Math.Round(v); break;      // 배점 밖이면 엔진이 알리고 무시
+            }
+        }
+        return input;
+    }
+
+    /// <summary>칸의 값을 Extra 로(빈칸 = 지움 · 못 읽는 글 = 그대로 둠).</summary>
+    private void ZeTake()
+    {
+        foreach (var (key, tb) in _zeBoxes)
+        {
+            string t = tb.Text.Trim();
+            if (t.Length == 0) JudgeExtra.Remove(key);
+            else if (double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out double v) && double.IsFinite(v)) JudgeExtra[key] = v.ToString("0.###", CultureInfo.InvariantCulture);
+        }
+    }
+
+    /// <summary>그 구역의 «자료 없음» 항목마다 칸 하나 — 앞 구역의 칸 값은 먼저 저장.</summary>
+    private void ZeFill(DiagZoneStats s)
+    {
+        ZeTake();
+        _zeRow.Children.Clear(); _zeBoxes.Clear();
+        var miss = DiagZones.Evaluate(s, ZoneEvalInput(s, false)).Scores.Where(x => x.Score == null).ToList();
+        if (miss.Count == 0) return;
+        _zeRow.Children.Add(new TextBlock { Text = $"«{s.Name}» 직접 넣기", Foreground = PipeUi.Ink, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6), MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = "블록 평가에서 «자료 없음»인 항목 — 넣으면 100점 합계 · 등급이 나옴(구역마다 따로 · 도면에 저장)" });
+        foreach (var sc in miss)
+        {
+            var (lab, tip) = ZeLabel(sc.Item, sc.Max);
+            string key = ZeKey(s.Name, sc.Item);
+            var tb = Box(JudgeEx(key, ""), tip);
+            tb.LostFocus += (_, _) => { try { ZeTake(); } catch (System.Exception ex) { PipeLog.Line("[진단] 블록 평가 칸 — " + ex.Message); } };
+            _zeRow.Children.Add(PipeUi.Lab(lab)); _zeRow.Children.Add(tb);
+            _zeBoxes.Add((key, tb));
+        }
+    }
 
     private void ShowZoneEval(int zone)
     {
         if (_dstats == null) { Say("먼저 [구역 묶기]", true); return; }
         var s = _dstats.FirstOrDefault(q => q.Index == zone) ?? _dstats.FirstOrDefault();
         if (s == null) return;
-        var input = new DiagScoreInput();
-        var zin = ZoneIn(s.Name);
-        if (zin.InflowMonth > 0) input.SupplyM3PerDay = zin.InflowMonth / _p.Diag.DaysPerMonth;
-        var lz = _dleak?.Zones.FirstOrDefault(q => q.Name == s.Name);
-        if (lz?.RevenueRatioPct is double rr) input.RevenueRatioPct = rr;
-        var ev = DiagZones.Evaluate(s, input);
+        ZeTake();
+        var ev = DiagZones.Evaluate(s, ZoneEvalInput(s, true));
+        ZeFill(s);      // 저절로 채워진 항목이 바뀌었을 수 있음(⑧ 해석 · ⑦ 값) → 칸을 다시
         var rows = new List<(string[], P2, bool)>();
         foreach (var c in ev.Checks) rows.Add((new[] { "적정성", c.Item, c.Criterion, c.Value, c.Verdict == DiagVerdict.Ok ? "맞음" : c.Verdict == DiagVerdict.Bad ? "안 맞음" : "자료 없음" }, new P2(0, 0), c.Verdict == DiagVerdict.Bad));
-        foreach (var c in ev.Scores) rows.Add((new[] { "평가", c.Item, "배점 " + c.Max, c.Value, c.Score is int sc ? sc + "점" : "자료 없음" }, new P2(0, 0), false));
-        ListRows($"«{s.Name}» 블록 평가 — {(ev.Total is int t ? t + "점 · " + ev.Grade : $"낸 점수 {ev.KnownScore}/{ev.KnownMax}(자료 없는 항목 {ev.Missing})")}", new[] { "구분", "항목", "기준", "이 구역", "판정" }, new[] { 60.0, 150, 150, 130, 80 }, rows, rows.Count, span: 0);
+        foreach (var c in ev.Scores) rows.Add((new[] { "평가", c.Item, "배점 " + c.Max, c.Basis == "직접 넣음" ? "직접 넣음" : c.Value, c.Score is int sc ? sc + "점" : "자료 없음" }, new P2(0, 0), false));
+        var missing = ev.Scores.Where(x => x.Score == null).Select(x => ZeLabel(x.Item, x.Max).Lab.Split(' ')[0]).ToList();
+        int bad = ev.Checks.Count(c => c.Verdict == DiagVerdict.Bad);
+        _dsum.Text = (ev.Total is int t0 ? $"«{s.Name}» 소블록 평가 {t0}점 · {ev.Grade}" : $"«{s.Name}» 낸 점수 {ev.KnownScore}/{ev.KnownMax} · 빠진 항목 {ev.Missing}개({string.Join(" · ", missing)}) → 위 칸에 넣으면 합계가 나옴")
+            + $"\n적정성 — 맞음 {ev.Checks.Count(c => c.Verdict == DiagVerdict.Ok)} · 안 맞음 {bad} · 자료 없음 {ev.Checks.Count(c => c.Verdict == DiagVerdict.NoData)}"
+            + (ev.Warnings.Count > 0 ? "\n알림: " + string.Join(" · ", ev.Warnings) : "");
+        _dsum.Foreground = ev.Total == null || bad > 0 || ev.Warnings.Count > 0 ? PipeUi.Warn : PipeUi.Sub;
+        ListRows($"«{s.Name}» 블록 평가 — {(ev.Total is int t ? t + "점 · " + ev.Grade : $"낸 점수 {ev.KnownScore}/{ev.KnownMax}(빠진 항목 {ev.Missing}개 → 위 칸에)")}", new[] { "구분", "항목", "기준", "이 구역", "판정" }, new[] { 60.0, 150, 150, 130, 80 }, rows, rows.Count, span: 0);
+        Say(ev.Total is int t1 ? $"«{s.Name}» 블록 평가 {t1}점 · {ev.Grade}" : $"«{s.Name}» 블록 평가 — 빠진 항목 {ev.Missing}개 → 위 칸에 넣고 [블록 평가] 다시", ev.Total == null);
     }
 
     // ───────────────────────────────────────────────────────── ⑦ 사용량 · 누수량
@@ -295,13 +426,42 @@ internal sealed partial class HydroStudio
             return;
         }
         var lk = _dleak;
+        // 분석에서 빠진 구역(유입유량 없음 · 분석 뒤에 넣음)도 표에 보인다 — 숫자 0 대신 할 일을
+        var left = _dstats!.Where(s => !lk.Zones.Any(z => z.Index == s.Index)).Select(s =>
+        {
+            bool has = _p.Diag.Zones.TryGetValue(s.Name, out var zi) && zi.InflowMonth > 0;
+            return (S: s, Note: has ? "유입 넣음 → [누수량 분석] 다시" : "유입유량 없음 → 위 칸에 넣기");
+        }).ToList();
+        static bool Over(DiagLeakZone z) => z.UseM3PerDay > z.InflowM3PerDay + 1e-9;
+        int over = lk.Zones.Count(Over);
         _dsum.Text = $"유입 {N(lk.InflowM3PerDay)} · 사용 {N(lk.UseM3PerDay)} · 무수 {N(lk.InflowM3PerDay - lk.UseM3PerDay)} · 배경누수 {N(lk.BackgroundM3PerDay)} · 파열누수 {N(lk.BurstM3PerDay)} ㎥/일"
+            + (over > 0 ? $"\n사용량이 유입보다 큰 구역 {over:N0}개 → 값 확인" : "")
+            + (left.Count > 0 ? $"\n분석에서 빠진 구역 {left.Count:N0}개 → 유입유량을 넣고 [누수량 분석]" : "")
             + (lk.Warnings.Count > 0 ? "\n알림: " + string.Join(" · ", lk.Warnings.Take(3)) : "");
-        _dsum.Foreground = lk.Warnings.Count > 0 ? PipeUi.Warn : PipeUi.Sub;
-        ListRows($"누수량 분석 — 구역 {lk.Zones.Count:N0}개 · ㎥/일(줄을 누르면 그 구역으로)", new[] { "구역", "유입", "사용", "무수", "유수율 %", "배경누수", "파열누수", "나눈 기준" }, new[] { 100.0, 70, 70, 70, 64, 70, 70, 70 },
-            lk.Zones.Select(z => (new[] { z.Name, N(z.InflowM3PerDay), N(z.UseM3PerDay), N(z.NonRevenue), z.RevenueRatioPct is double r ? N(r, "0.0") : "-", N(z.Background, "N2"), N(z.Burst, "N2"), z.Weight },
-                z.Ring.Count > 0 ? z.Ring[0] : new P2(0, 0), z.Warnings.Count > 0)).ToList(), lk.Zones.Count, span: 200,
-            click: k => k >= 0 && k < lk.Zones.Count ? () => { _dzonePick = lk.Zones[k].Index; FocusZone(lk.Zones[k].Index); Say($"«{lk.Zones[k].Name}» — 무수 {N(lk.Zones[k].NonRevenue)} ㎥/일" + (lk.Zones[k].Warnings.Count > 0 ? " · " + string.Join(" · ", lk.Zones[k].Warnings) : "") + " → [관별 누수]", lk.Zones[k].Warnings.Count > 0); } : null);
+        _dsum.Foreground = lk.Warnings.Count > 0 || over > 0 || left.Count > 0 ? PipeUi.Warn : PipeUi.Sub;
+        // 알릴 것이 있으면 구역 바로 뒤에 «알림» 칸(목록이 좁아도 보이게)
+        bool noteCol = over > 0 || left.Count > 0;
+        var heads = new List<string> { "구역", "유입", "사용", "무수", "유수율 %", "배경누수", "파열누수", "나눈 기준" };
+        var widths = new List<double> { 100.0, 70, 70, 70, 64, 70, 70, 70 };
+        if (noteCol) { heads.Insert(1, "알림"); widths.Insert(1, 200); }
+        string[] Cells(string name, string note, params string[] rest) => (noteCol ? new[] { name, note } : new[] { name }).Concat(rest).ToArray();
+        var rows = new List<(string[], P2, bool)>();
+        var acts = new List<Action>();
+        foreach (var z in lk.Zones)
+        {
+            bool ov = Over(z);
+            rows.Add((Cells(z.Name, ov ? "사용량이 유입보다 큼 → 값 확인" : "", N(z.InflowM3PerDay), N(z.UseM3PerDay), N(z.NonRevenue), z.RevenueRatioPct is double r ? N(r, "0.0") : "-", N(z.Background, "N2"), N(z.Burst, "N2"), z.Weight),
+                z.Ring.Count > 0 ? z.Ring[0] : new P2(0, 0), z.Warnings.Count > 0 || ov));
+            acts.Add(() => { _dzonePick = z.Index; FocusZone(z.Index); Say($"«{z.Name}» — " + (ov ? "사용량이 유입보다 큼 → 위 칸의 값 확인" : $"무수 {N(z.NonRevenue)} ㎥/일") + (z.Warnings.Count > 0 ? " · " + string.Join(" · ", z.Warnings) : "") + " → [관별 누수]", z.Warnings.Count > 0 || ov); });
+        }
+        foreach (var (s, note) in left)
+        {
+            var ring = _dset != null && s.Index >= 0 && s.Index < _dset.Rings.Count && _dset.Rings[s.Index].Count > 0 ? _dset.Rings[s.Index][0] : new P2(0, 0);
+            rows.Add((Cells(s.Name, note, "-", "-", "-", "-", "-", "-", "-"), ring, false));
+            acts.Add(() => { _dzonePick = s.Index; FocusZone(s.Index); Say($"«{s.Name}» — {note}", true); });
+        }
+        ListRows($"누수량 분석 — 구역 {rows.Count:N0}개 · ㎥/일(줄을 누르면 그 구역으로)", heads.ToArray(), widths.ToArray(), rows, rows.Count, span: 200,
+            click: DiagClick(k => k >= 0 && k < acts.Count ? acts[k] : null));
     }
 
     private void DiagAnalyze()

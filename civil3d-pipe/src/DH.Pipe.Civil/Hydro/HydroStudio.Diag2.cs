@@ -335,7 +335,7 @@ internal sealed partial class HydroStudio
             new[] { "관", "구역", "구경", "유속 m/s", "적정 m/s", "손실 m/km", "판정" }, new[] { 60.0, 110, 50, 66, 80, 70, 60 },
             bad.Select((x, k) => (new[] { raw[k] >= 0 ? (raw[k] + 1).ToString(CultureInfo.InvariantCulture) : _p.Names.Of(x.Name), x.Zone, N(x.DiaMm, "0"), N(x.VelocityMs, "0.00"),
                 $"{N(x.MinMs, "0.0#")}~{N(x.MaxMs, "0.0#")}", Nf(x.UnitHeadlossMPerKm, "0.0"), HydDiag.Text(x.Grade) }, raw[k] >= 0 ? MidOf(raw[k]) : new P2(0, 0), x.Grade == HydVelocityGrade.High)),
-            bad.Count, span: 60, pipe: k => k >= 0 && k < raw.Count && raw[k] >= 0 ? _raw.Pipes[raw[k]].Pts.ToList() : null);
+            bad.Count, span: 60, pipe: DiagPipe(k => k >= 0 && k < raw.Count && raw[k] >= 0 && raw[k] < _raw.Pipes.Count ? _raw.Pipes[raw[k]].Pts.ToList() : null));
     }
 
     // ───────────────────────────────────────────────────────── 수량(⑦ 의 값)
@@ -395,7 +395,7 @@ internal sealed partial class HydroStudio
             new[] { "구역", "유수율 %", "무수율 %", "무수 ㎥/일", "급수전당", "km 당", "급수전/km", "판정" }, new[] { 100.0, 62, 62, 74, 64, 64, 64, 50 },
             rows.Select(x => (new[] { x.Zone, Nf(x.RevenuePct, "0.0"), Nf(x.NonRevenuePct, "0.0"), Nf(x.NonRevenueM3d, "N1"), Nf(x.NrwPerTapM3d, "0.000"), Nf(x.NrwPerKmM3d, "N1"), Nf(x.TapDensityPerKm, "N0"), x.Verdict.Length > 0 ? x.Verdict : "-" },
                 JudgeZoneAt(x.Zone), x.Verdict == "나쁨")),
-            rows.Count, span: 200, click: k => k >= 0 && k < rows.Count ? () => JudgeGoZone(rows[k].Zone) : null);
+            rows.Count, span: 200, click: DiagClick(k => k >= 0 && k < rows.Count ? () => JudgeGoZone(rows[k].Zone) : null));
     }
 
     // ───────────────────────────────────────────────────────── 수질(붙여 넣은 검사 값)
@@ -617,7 +617,7 @@ internal sealed partial class HydroStudio
             ListRows($"기초진단 — 지점 × 항목 {rows.Count:N0}줄(위반 많은 것 먼저)", new[] { "지점", "항목", "횟수", "평균", "최소", "최대", "위반", "위반율 %", "기준" }, new[] { 100.0, 100, 40, 60, 60, 60, 40, 60, 120 },
                 rows.Select(x => (new[] { x.Point, WaterQualityDiag.Name(x.Item), x.Count.ToString("N0"), Nf(x.Mean, "0.###"), Nf(x.Min, "0.###"), Nf(x.Max, "0.###"), x.Violations.ToString("N0"), Nf(x.ViolationPct, "0.#"), x.Standard },
                     _jWqAt.GetValueOrDefault(x.Point), x.Violations > 0)),
-                rows.Count, span: 80, click: k => k >= 0 && k < rows.Count ? NoAt(rows[k].Point) : null);
+                rows.Count, span: 80, click: DiagClick(k => k >= 0 && k < rows.Count ? NoAt(rows[k].Point) : null));
         }
         else
         {
@@ -628,7 +628,7 @@ internal sealed partial class HydroStudio
                     string low = x.Conditions.Count == 0 ? "-" : string.Join(" · ", x.Conditions.Where(c => c.Value < 1).OrderBy(c => c.Value).Take(3).Select(c => $"{WaterQualityDiag.Name(c.Key)} {N(c.Value, "0.##")}"));
                     return (new[] { x.Point, JudgeWqZone(x.Point), Nf(x.Score, "0.0"), x.GradeText, low.Length > 0 ? low : "없음", x.Missing.Count.ToString("N0") }, _jWqAt.GetValueOrDefault(x.Point), x.Grade >= 3);
                 }),
-                rows.Count, span: 80, click: k => k >= 0 && k < rows.Count ? NoAt(rows[k].Point) : null);
+                rows.Count, span: 80, click: DiagClick(k => k >= 0 && k < rows.Count ? NoAt(rows[k].Point) : null));
         }
     }
 
@@ -799,7 +799,7 @@ internal sealed partial class HydroStudio
                     N(s.LengthM, "N0"), s.Score is double sc ? N(sc, "0.0") : "-", s.GradeText.Length > 0 ? s.GradeText : s.Note.Length > 0 ? s.Note : "-", s.Action.Length > 0 ? s.Action : "-",
                     g != null ? Nf(Data(g) * 100, "0") + "%" : "-" }, JudgeSegAt(g), s.Grade == 3);
             }),
-            rows.Count, span: 100, click: k =>
+            rows.Count, span: 100, click: DiagClick(k =>
             {
                 if (k < 0 || k >= rows.Count || !segs.TryGetValue(rows[k].SegmentId, out var g)) return null;
                 var s = rows[k];
@@ -809,7 +809,7 @@ internal sealed partial class HydroStudio
                     if (shapes.Count > 0) GoGroup(shapes);
                     Say($"{g.Id} — {g.Label} · 관 {g.PipeNames.Count:N0}개 · {N(g.LengthM, "N0")} m" + (s.WorstPipe.Length > 0 && RawIndexOf(s.WorstPipe) >= 0 ? $" · 가장 낮은 관 {RawIndexOf(s.WorstPipe) + 1}" : "") + (s.Note.Length > 0 ? " · " + s.Note : ""), s.Grade == 3);
                 };
-            });
+            }));
     }
 
     private void JudgeShowPhysical()
@@ -844,11 +844,11 @@ internal sealed partial class HydroStudio
                     a?.InstallYear?.ToString(CultureInfo.InvariantCulture) ?? "-", r.SfNow is double sf ? N(sf, "0.00") : "-", r.GradeText.Length > 0 ? r.GradeText : "-", remain,
                     r.Action.Length > 0 ? r.Action : "-", r.Note }, ri >= 0 && ri < _raw.Pipes.Count ? MidOf(ri) : new P2(0, 0), r.Grade == 3);
             }),
-            rows.Count, span: 60, pipe: k =>
+            rows.Count, span: 60, pipe: DiagPipe(k =>
             {
                 int ri = k >= 0 && k < rows.Count ? RawIndexOf(rows[k].PipeName) : -1;
                 return ri >= 0 && ri < _raw.Pipes.Count ? _raw.Pipes[ri].Pts.ToList() : null;
-            });
+            }));
     }
 
     private void JudgeShowBreakEven()
@@ -874,7 +874,7 @@ internal sealed partial class HydroStudio
             rows.Select(r => (new[] { r.SegmentId, N(r.LengthM, "N0"), r.Breaks.ToString("N0"), Nf(r.ThresholdRate, "0.00"), r.OptimalAge is double oa ? N(oa, "0") + "년" : "-",
                 r.RemainingYears is double ry ? N(ry, "0") + "년" : "-", r.GradeText.Length > 0 ? r.GradeText : "-", r.Action.Length > 0 ? r.Action : "-", r.Note },
                 JudgeSegAt(segs.GetValueOrDefault(r.SegmentId)), r.Grade == 3)),
-            rows.Count, span: 100, click: k =>
+            rows.Count, span: 100, click: DiagClick(k =>
             {
                 if (k < 0 || k >= rows.Count || !segs.TryGetValue(rows[k].SegmentId, out var g)) return null;
                 var r = rows[k];
@@ -884,7 +884,7 @@ internal sealed partial class HydroStudio
                     if (shapes.Count > 0) GoGroup(shapes);
                     Say($"{g.Id} — {g.Label} · 파손 {r.Breaks:N0}건" + (r.Fit != null ? $" · 맞춤 R² {N(r.Fit.R2, "0.00")}" : "") + (r.Note.Length > 0 ? " · " + r.Note : ""), r.Grade == 3);
                 };
-            });
+            }));
     }
 
     // ═══════════════════════════════════════════════════════ ⑩ 종합 — 개량 우선순위
@@ -907,7 +907,7 @@ internal sealed partial class HydroStudio
         p.Children.Add(Row(
             B("면적 개량 우선순위", "구역마다 여섯 항목(급수전당 무수수량 · 관 상태 점수 · 불량관종 비율 · 누수 빈도 · 수질 위반율 · 수질민원)을 등급 × 가중치로 더해 먼저 할 구역부터(설명서 130 ~ 132쪽) — 자료 없는 항목은 Ⅰ 로 봄",
                 () => { JudgeTakeYears(); TotalArea(); _tView = 0; Go(_step); }, _tView == 0),
-            B("선적 개량 우선순위", "관마다 시설(점수 · 물리적 모델) · 수리(저수압 · 과유속) · 수질(구역 수질안전성) 등급으로 개량 방안(계속사용 ~ 교체)을 고름 — 가장 무거운 방안(설명서 133 ~ 135쪽)",
+            B("선적 개량 우선순위", "관마다 시설(직접평가가 있으면 그것 — 실측 우선 · 없으면 점수 · 물리적 모델) · 수리(저수압 · 과유속) · 수질(구역 수질안전성) 등급으로 개량 방안(계속사용 ~ 교체)을 고름 — 가장 무거운 방안(설명서 133 ~ 135쪽)",
                 () => { JudgeTakeYears(); TotalLine(); _tView = 1; Go(_step); }, _tView == 1),
             B("정비 순위(핸드북)", "핸드북 표 6.14 의 일곱 항목(출수불량 · 적수 민원 → 불량관종 → 누수다발 → 문제관 → 누수량 → 유수율 저조 → 미확인관)에 걸린 구역부터",
                 () => { JudgeTakeYears(); TotalRank(); _tView = 2; Go(_step); }, _tView == 2)));
@@ -1046,7 +1046,7 @@ internal sealed partial class HydroStudio
             new[] { "순위", "구역", "평가", "무수", "관상태", "불량관", "누수", "수질위반", "수질민원" }, new[] { 40.0, 100, 54, 44, 50, 50, 44, 60, 60 },
             rs.Select(r => (new[] { r.Rank.ToString(CultureInfo.InvariantCulture), r.Zone, N(r.Result, "0.000"), G(r, AreaItem.NonRevenue), G(r, AreaItem.PipeCondition), G(r, AreaItem.PoorPipe),
                 G(r, AreaItem.LeakFrequency), G(r, AreaItem.WqViolation), G(r, AreaItem.WqComplaint) }, JudgeZoneAt(r.Zone), r.Result >= 0.6 - 1e-9)),
-            rs.Count, span: 200, click: k => k >= 0 && k < rs.Count ? () => JudgeGoZone(rs[k].Zone) : null);
+            rs.Count, span: 200, click: DiagClick(k => k >= 0 && k < rs.Count ? () => JudgeGoZone(rs[k].Zone) : null));
     }
 
     private void TotalLine()
@@ -1065,6 +1065,12 @@ internal sealed partial class HydroStudio
         }
         var physGrade = new Dictionary<string, int>();
         foreach (var r in _jPhys ?? new List<AssetPhysicalResult>()) if (r.Grade > 0) physGrade[r.PipeName] = r.Grade;
+        // 직접평가(현장 조사 = 실측 · HydroStudio.Diag3.cs) — 그 관에 결과가 있으면 시설 R = 직접평가 등급(Ⅰ ~ Ⅴ = R 1 ~ 5)으로 간접(점수 · 물리적 모델)보다 앞섬.
+        //   한 관에 조사 줄이 여럿이면 가장 나쁜 등급. 간접이 더 무거웠으면 «까닭»에 함께 적음(내 판단 — 실측이 추정보다 앞섬).
+        var direct = new Dictionary<string, int>();
+        foreach (var (row, dr) in DirResults() ?? new List<(DirRow Row, AssetDirectResult R)>())
+            if (dr.Grade > 0 && row.Raw >= 0) { string id = RawId(row.Raw); direct[id] = Math.Max(direct.GetValueOrDefault(id), dr.Grade); }
+        var indirectOf = new Dictionary<string, int?>();
         // 수리 H — 관의 유속 등급 · 양 끝 절점의 수압 등급
         var nodeG = new Dictionary<string, HydPressureGrade>();
         var pipeG = new Dictionary<int, HydVelocityGrade>();
@@ -1091,17 +1097,27 @@ internal sealed partial class HydroStudio
             int? rg = null;
             if (segGrade.TryGetValue(name, out int sg)) rg = sg switch { 1 => 1, 2 => 3, _ => 4 };
             if (physGrade.TryGetValue(name, out int pg)) rg = Math.Max(rg ?? 0, pg switch { 1 => 1, 2 => 3, _ => 5 });
+            if (direct.TryGetValue(name, out int dg)) { indirectOf[name] = rg; rg = dg; }
             HydVelocityGrade? vg = pipeG.TryGetValue(i, out var v0) ? v0 : null;
             HydPressureGrade? pgr = netOf.TryGetValue(i, out var hp) ? TotalWorstPressure(nodeG, hp.From, hp.To) : null;
             string zone = JudgeZoneOfRaw(i, dIdx);
             int? wg = wqGrade.TryGetValue(zone, out int w) ? w : null;
             inputs.Add(new LinePipeInput(name, zone, AssetMaterials.Normalize(MatOf(q)), q.DiaMm, q.Length, rg, RenewPriority.HydraulicGrade(pgr, vg), wg));
         }
-        _tLine = RenewPriority.Line(inputs);
+        // 직접평가를 쓴 관은 «까닭»에 표시 — 엔진의 «시설 R(…)» 을 «직접평가 R(…)» 로 · 간접 등급이 달랐으면 함께
+        _tLine = RenewPriority.Line(inputs).Select(r =>
+        {
+            if (!indirectOf.TryGetValue(r.Input.Id, out int? ig) || r.Input.FacilityGrade is not int dg2) return r;
+            string why = r.Reason.Contains("시설 R(", StringComparison.Ordinal) ? r.Reason.Replace("시설 R(", "직접평가 R(", StringComparison.Ordinal) : r.Reason + $" · 직접평가 R({RenewPriority.Roman(dg2)})";
+            if (ig is int g0 && g0 != dg2) why += $" · 간접 R({RenewPriority.Roman(g0)})";
+            return r with { Reason = why };
+        }).ToList();
         _tLineSum = RenewPriority.LineSummary(_tLine);
         int ev = _tLine.Count(r => r.Final != null);
+        int dirN = indirectOf.Count;
         _tLineNote = $"관 {_tLine.Count:N0}개 · 방안 나옴 {ev:N0} · 미실시 {_tLine.Count - ev:N0}"
-            + $" · 반영: 시설 {(segGrade.Count + physGrade.Count > 0 ? "있음" : "없음 → ⑨ 시설")} · 수리 {(hyd != null ? "있음" : "없음 → ⑧ 해석")} · 수질 {(wqGrade.Count > 0 ? "있음" : _jWq == null ? "없음 → ⑨ 수질" : "없음(지점 자리 모름)")}";
+            + $" · 반영: 시설 {(segGrade.Count + physGrade.Count + dirN > 0 ? "있음" : "없음 → ⑨ 시설")}" + (dirN > 0 ? $"(직접평가 {dirN:N0}개 관 — 실측 우선)" : "")
+            + $" · 수리 {(hyd != null ? "있음" : "없음 → ⑧ 해석")} · 수질 {(wqGrade.Count > 0 ? "있음" : _jWq == null ? "없음 → ⑨ 수질" : "없음(지점 자리 모름)")}";
         Say($"선적 개량 우선순위 — 교체 {_tLine.Count(r => r.Final is RenewAction.ReplaceSame or RenewAction.ReplaceUpsize or RenewAction.ReplaceUpsizeParallel):N0}개 · 미실시 {_tLine.Count - ev:N0}개", ev == 0);
     }
 
@@ -1138,11 +1154,11 @@ internal sealed partial class HydroStudio
                     R(r.Input.FacilityGrade), R(r.Input.HydraulicGrade), R(r.Input.QualityGrade), r.Final is RenewAction fa ? RenewPriority.Name(fa) : "미실시", r.Reason },
                     ri >= 0 && ri < _raw.Pipes.Count ? MidOf(ri) : new P2(0, 0), r.Final is RenewAction.ReplaceSame or RenewAction.ReplaceUpsize or RenewAction.ReplaceUpsizeParallel);
             }),
-            rows.Count, span: 60, pipe: k =>
+            rows.Count, span: 60, pipe: DiagPipe(k =>
             {
                 int ri = k >= 0 && k < rows.Count ? RawIndexOf(rows[k].Input.Id) : -1;
                 return ri >= 0 && ri < _raw.Pipes.Count ? _raw.Pipes[ri].Pts.ToList() : null;
-            });
+            }));
     }
 
     private void TotalRank()
@@ -1177,6 +1193,6 @@ internal sealed partial class HydroStudio
                     Nf(z?.PoorPct ?? double.NaN, "0.0"), Nf(z?.LeakRate ?? double.NaN, "0.00"), Nf(z?.ProblemPct ?? double.NaN, "0.0"), Nf(z?.RevPct ?? double.NaN, "0.0") },
                     JudgeZoneAt(r.Zone), r.Flags.Take(3).Any(f => f));
             }),
-            rs.Count, span: 200, click: k => k >= 0 && k < rs.Count ? () => JudgeGoZone(rs[k].Zone) : null);
+            rs.Count, span: 200, click: DiagClick(k => k >= 0 && k < rs.Count ? () => JudgeGoZone(rs[k].Zone) : null));
     }
 }

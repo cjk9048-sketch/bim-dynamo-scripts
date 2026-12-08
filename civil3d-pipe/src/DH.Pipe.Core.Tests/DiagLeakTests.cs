@@ -175,7 +175,7 @@ public class DiagLeakTests
         Assert.Equal(-50, z.NonRevenue, 9); Assert.Equal(0, z.Burst);
         Assert.Contains(z.Warnings, w => w.StartsWith("사용량"));
         z = DiagLeak.Analyze(set, new Dictionary<string, DiagZoneFlow> { ["Z"] = new(100, 99.5, 50) }).Zones.Single();
-        Assert.Equal(0.96, z.Background, 9); Assert.Equal(0, z.Burst);
+        Assert.Equal(0.5, z.Background, 9);      // 배경누수(식 0.96)는 무수수량(0.5)까지만 — 공급이 유입을 넘지 않게 Assert.Equal(0, z.Burst);
         Assert.Contains(z.Warnings, w => w.StartsWith("배경누수량"));
         var r = DiagLeak.Analyze(set, new Dictionary<string, DiagZoneFlow> { ["없는 구역"] = new(1, 1, 1) });
         Assert.Empty(r.Zones); Assert.Contains(r.Warnings, w => w.Contains("없는 구역"));

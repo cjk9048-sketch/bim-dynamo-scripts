@@ -343,7 +343,7 @@ public static class HydDiag
                     var e = Err(trial);
                     double v = Obj(e);
                     if (double.IsPositiveInfinity(v)) { failed++; continue; }
-                    if (v < best - 1e-12) { cur = trial; best = v; bestErr = e; improved = true; break; }
+                    if (v < best * (1 - 0.002) - 1e-12) { cur = trial; best = v; bestErr = e; improved = true; break; }      // 0.2 % 넘게 나아질 때만(티끌만 한 개선으로 조도를 크게 바꾸지 않게 — 끝까지 시험 1208)
                 }
             }
             hist.Add(best);

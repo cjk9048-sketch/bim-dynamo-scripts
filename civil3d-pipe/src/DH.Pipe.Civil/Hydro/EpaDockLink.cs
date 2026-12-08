@@ -1792,6 +1792,7 @@ internal static class EpaDockLink
     /// <summary>연동을 끊는다(도면을 닫을 때).</summary>
     internal static void Forget()
     {
+        EpaNodeDots.Forget();      // [검토 1208] 닫힌 도면의 기호 목록을 들고 있지 않게
         Doc = null; Cur = null; Sent = null; _cadSent = null; _links.Clear(); _nodes.Clear(); _byHandle.Clear(); _odBase.Clear(); _selWatch.Clear();
         _epaKnown.Clear(); _lastPull = null; _runAfter = false;
         ClearDrawn();
