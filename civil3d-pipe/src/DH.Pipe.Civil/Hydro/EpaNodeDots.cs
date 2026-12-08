@@ -43,35 +43,172 @@ internal static class EpaNodeDots
     /// <summary>기호의 배율(절점 반지름) — 화면이 있으면 화면 높이 기준 · 없으면(시험) 관망 크기 기준.</summary>
     private static double Radius(IReadOnlyList<EpaDockLink.NodeMap> nodes, double view) => view > 0 ? view * NodeRatio : SizeOf(nodes) * 0.3;
 
-    /// <summary>화면 배율이 바뀌었으면(12 % 넘게) 절점 기호의 배율만 다시 맞춘다 — 한가할 때 부른다(문서 잠금은 여기서).</summary>
-    internal static void ResizeIfZoomed(Autodesk.AutoCAD.ApplicationServices.Document doc)
+    // ★[JACK 1208 «크리티컬 — 관로 개수가 3만 개만 넘어가도 EPANET 연동모드일 때 줌인 줌아웃 등이 너무 버벅여 · 노드 뷰 문제인 것 같은데 · 획기적으로 개선»]
+    //   원인(코드): 화면 배율이 12 % 넘게 바뀔 때마다 «모든» 기호(절점 3만 개 = 블록 3만 개)의 배율을 한 트랜잭션에서 고쳤다 — 휠 한 칸마다 객체 3만 개 고치기.
+    //   고침: 화면에 들어온 절점만 본다.
+    //    · 화면 안의 절점이 ShowLimit(2,500) 넘음 = 멀리서 봄(기호가 점으로 뭉개지는 배율) → 기호 레이어를 통째로 끈다(한 번의 일 · 다시 그릴 것도 3만 개 줄어든다)
+    //    · 그 아래 = 가까이 봄 → 레이어를 켜고 «화면 안의 기호만» 배율을 맞춘다(화면 밖은 안 건드림 — 화면에 들어올 때 맞춤)
+    //   절점 자리는 칸(200 m) 색인으로 찾는다(Sync 가 채움). 걸린 시간이 50 ms 넘으면 기록에 남긴다(다음에 재 보게).
+    private const int ShowLimit = 2500;
+    private const double GridCell = 200;
+    private static readonly List<(double X, double Y)> _at = new();
+    private static readonly List<double> _sc = new();
+    private static readonly Dictionary<(int, int), List<int>> _grid = new();
+    private static double _seenView, _seenX, _seenY;
+    private static bool _layerOff, _toldOff;
+
+    private static void Reindex()
     {
-        double view = ViewSize();
-        if (view <= 0 || _drawnView <= 0 || _ids.Count == 0) return;
-        double k = view / _drawnView;
-        if (k < 1.12 && k > 0.89) return;
+        _grid.Clear();
+        for (int i = 0; i < _at.Count; i++)
+        {
+            var key = ((int)Math.Floor(_at[i].X / GridCell), (int)Math.Floor(_at[i].Y / GridCell));
+            if (!_grid.TryGetValue(key, out var l)) _grid[key] = l = new List<int>();
+            l.Add(i);
+        }
+        _seenView = 0;
+    }
+
+    /// <summary>화면에 든 기호의 번호들 — limit 를 넘으면 거기서 그만(null = 너무 많음).</summary>
+    private static List<int>? InView(double x0, double y0, double x1, double y1, int limit)
+    {
+        int cx0 = (int)Math.Floor(x0 / GridCell), cx1 = (int)Math.Floor(x1 / GridCell), cy0 = (int)Math.Floor(y0 / GridCell), cy1 = (int)Math.Floor(y1 / GridCell);
+        var res = new List<int>();
+        // 칸이 아주 많으면(아주 멀리서 봄) 칸을 돌지 않고 절점을 바로 센다
+        if ((long)(cx1 - cx0 + 1) * (cy1 - cy0 + 1) > _grid.Count * 2L)
+        {
+            for (int i = 0; i < _at.Count; i++)
+                if (_at[i].X >= x0 && _at[i].X <= x1 && _at[i].Y >= y0 && _at[i].Y <= y1) { res.Add(i); if (res.Count > limit) return null; }
+            return res;
+        }
+        for (int cx = cx0; cx <= cx1; cx++)
+            for (int cy = cy0; cy <= cy1; cy++)
+            {
+                if (!_grid.TryGetValue((cx, cy), out var l)) continue;
+                foreach (int i in l)
+                    if (i < _at.Count && _at[i].X >= x0 && _at[i].X <= x1 && _at[i].Y >= y0 && _at[i].Y <= y1) { res.Add(i); if (res.Count > limit) return null; }
+            }
+        return res;
+    }
+
+    private static readonly Queue<int> _ring = new();
+
+    /// <summary>화면 둘레의 기호를 한 번에 1,500개씩 맞춘다(한가할 때마다 이어서).</summary>
+    private static void RingStep(Autodesk.AutoCAD.ApplicationServices.Document doc, double r)
+    {
         var db = doc.Database;
-        if (_ids[0].Database != db) { _ids.Clear(); return; }
-        double r = view * NodeRatio;
         bool was = EpaDockLink.Cutting, undoOff = false;
-        EpaDockLink.Cutting = true;      // 우리가 고치는 것 — «사람이 기호를 옮김»으로 보지 않게
+        EpaDockLink.Cutting = true;
         try
         {
             using var _lock = doc.LockDocument();
             try { db.DisableUndoRecording(true); undoOff = true; } catch { }
             using var tr = db.TransactionManager.StartTransaction();
-            foreach (var id in _ids)
+            for (int n = 0; n < 1500 && _ring.Count > 0; n++)
             {
+                int i = _ring.Dequeue();
+                if (i >= _ids.Count || i >= _sc.Count) continue;
+                var id = _ids[i];
                 if (id.IsNull || id.IsErased) continue;
                 if (tr.GetObject(id, OpenMode.ForRead, false, true) is not BlockReference br || Locked(tr, br)) continue;
-                br.UpgradeOpen();
-                br.ScaleFactors = new Scale3d(r);
+                br.UpgradeOpen(); br.ScaleFactors = new Scale3d(r); _sc[i] = r;
             }
             tr.Commit();
-            _drawnView = view;
         }
-        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 절점 기호 크기 맞추기 — " + ex.Message); _drawnView = view; }
+        catch (System.Exception ex) { _ring.Clear(); PipeLog.Line("[EPANET 도킹] 절점 기호 둘레 맞추기 — " + ex.Message); }
         finally { if (undoOff) try { db.DisableUndoRecording(false); } catch { } EpaDockLink.Cutting = was; }
+    }
+
+    /// <summary>기호 레이어를 끄거나 켠다(바뀌었으면 true).</summary>
+    private static bool LayerOff(Autodesk.AutoCAD.ApplicationServices.Document doc, Transaction tr, bool off)
+    {
+        var lt = (LayerTable)tr.GetObject(doc.Database.LayerTableId, OpenMode.ForRead);
+        if (!lt.Has(Layer)) return false;
+        var rec = (LayerTableRecord)tr.GetObject(lt[Layer], OpenMode.ForRead);
+        if (rec.IsOff == off) return false;
+        rec.UpgradeOpen(); rec.IsOff = off;
+        return true;
+    }
+
+    /// <summary>화면이 바뀌었으면 절점 기호를 화면에 맞춘다(멀리서 = 끔 · 가까이서 = 화면 안의 것만 배율) — 한가할 때 부른다(문서 잠금은 여기서).</summary>
+    internal static void ResizeIfZoomed(Autodesk.AutoCAD.ApplicationServices.Document doc)
+    {
+        double view = ViewSize();
+        if (view <= 0 || _ids.Count == 0) return;
+        var db = doc.Database;
+        if (_ids[0].Database != db) { _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); return; }
+        if (_at.Count != _ids.Count) return;      // 색인이 아직 없음(다음 맞추기가 채움)
+        double cx, cy, aspect = 2;
+        try
+        {
+            var ctr = (Point3d)Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("VIEWCTR");
+            var w = ctr.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+            cx = w.X; cy = w.Y;
+            var ss = (Point2d)Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("SCREENSIZE");
+            if (ss.Y > 1) aspect = Math.Max(0.2, ss.X / ss.Y);
+        }
+        catch { return; }
+        // 화면이 거의 그대로면 아무것도 안 함(배율 2 % · 가운데가 화면의 2 % 안)
+        if (_seenView > 0 && Math.Abs(view / _seenView - 1) < 0.02 && Math.Abs(cx - _seenX) < view * 0.02 && Math.Abs(cy - _seenY) < view * 0.02)
+        {
+            // ★[JACK 1208 «휠로 뷰 이동 시에도 부드럽게 — 계속 바뀌는 게 순간적으로 보이는 건 없어야»] 화면이 멈춰 있는 동안 화면 둘레(2.5배)의 기호를 조금씩 미리 맞춰 둔다
+            //   → 화면을 옮겨 새로 들어오는 기호는 이미 맞는 크기다
+            if (_ring.Count > 0 && !_layerOff) RingStep(doc, _seenView * NodeRatio);
+            return;
+        }
+        _ring.Clear();
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        double hw = view * aspect / 2 * 1.15, hh = view / 2 * 1.15;
+        // [검토 1208] 화면이 돌아가 있으면(UCS 를 돌리고 PLAN) 돌린 네모를 감싸는 네모로
+        try
+        {
+            double tw = Convert.ToDouble(Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("VIEWTWIST"), CultureInfo.InvariantCulture);
+            double ct = Math.Abs(Math.Cos(tw)), st = Math.Abs(Math.Sin(tw));
+            (hw, hh) = (hw * ct + hh * st, hw * st + hh * ct);
+        }
+        catch { }
+        var inView = _ids.Count <= ShowLimit ? InView(cx - hw, cy - hh, cx + hw, cy + hh, int.MaxValue) : InView(cx - hw, cy - hh, cx + hw, cy + hh, ShowLimit);
+        // 켜고 끄는 경계에서 깜박이지 않게: 끌 때는 2,500 넘음 · 다시 켤 때는 2,000 아래
+        bool off = inView == null || (_layerOff && inView.Count > ShowLimit * 4 / 5);
+        double r = view * NodeRatio;
+        int changed = 0; bool layerChanged = false;
+        bool was = EpaDockLink.Cutting, undoOff = false;
+        EpaDockLink.Cutting = true;      // 우리가 고치는 것 — «사람이 기호를 옮김»으로 보지 않게
+        try
+        {
+            var todo = off || inView == null ? new List<int>() : inView.Where(i => !(Math.Abs(_sc[i] / r - 1) < 0.12)).ToList();
+            if (off != _layerOff || todo.Count > 0)
+            {
+                using var _lock = doc.LockDocument();
+                try { db.DisableUndoRecording(true); undoOff = true; } catch { }
+                using var tr = db.TransactionManager.StartTransaction();
+                layerChanged = LayerOff(doc, tr, off);
+                foreach (int i in todo)
+                {
+                    var id = _ids[i];
+                    if (id.IsNull || id.IsErased) continue;
+                    if (tr.GetObject(id, OpenMode.ForRead, false, true) is not BlockReference br || Locked(tr, br)) continue;
+                    br.UpgradeOpen();
+                    br.ScaleFactors = new Scale3d(r);
+                    _sc[i] = r; changed++;
+                }
+                tr.Commit();
+                _layerOff = off;
+                if (layerChanged) { try { doc.Editor.ApplyCurDwgLayerTableChanges(); doc.Editor.Regen(); } catch { } }
+            }
+            _seenView = view; _seenX = cx; _seenY = cy; _drawnView = view;
+            // 화면 둘레(2.5배 범위)에서 배율이 안 맞는 기호 — 다음 한가할 때부터 조금씩(위 RingStep)
+            if (!off)
+            {
+                var around = InView(cx - hw * 2.5, cy - hh * 2.5, cx + hw * 2.5, cy + hh * 2.5, 15000);
+                if (around != null) foreach (int i in around) if (!(Math.Abs(_sc[i] / r - 1) < 0.12)) _ring.Enqueue(i);
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 절점 기호 맞추기 — " + ex.Message); _seenView = view; _seenX = cx; _seenY = cy; }
+        finally { if (undoOff) try { db.DisableUndoRecording(false); } catch { } EpaDockLink.Cutting = was; }
+        if (layerChanged && off && !_toldOff) { _toldOff = true; try { EpaDockTools.Tell($"절점 기호 — 화면에 {ShowLimit:N0}개 넘게 들어오면 숨김(확대하면 다시 보임 · 확대 · 축소가 가벼워짐)"); } catch { } }
+        if (sw.ElapsedMilliseconds >= 50 || layerChanged)
+            PipeLog.Line($"[EPANET 도킹] 절점 기호 맞추기 {sw.ElapsedMilliseconds} ms — 절점 {_ids.Count:N0} · 화면 안 {(inView == null ? ShowLimit + " 넘음" : inView.Count.ToString("N0"))} · 고친 기호 {changed:N0}" + (layerChanged ? (off ? " · 레이어 끔" : " · 레이어 켬") : ""));
     }
 
     /// <summary>우리 절점 기호인가(연 객체).</summary>
@@ -167,8 +304,11 @@ internal static class EpaNodeDots
             if (cur.Nodes.Count == 0 && have.Count == 0 && extra.Count == 0) return (0, 0, 0);
             double view = ViewSize();
             double rad = Radius(cur.Nodes, view);
-            _ids.Clear();
+            _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear();      // [검토 1208] 도중에 예외가 나도 옛 색인이 남지 않게
             ObjectId lay = CivilUtil.EnsureLayer(db, tr, Layer, 7);
+            // [검토 1208] 레이어가 꺼진 채 남은 도면(멀리서 본 채 저장 · 연동 끔)이면 켜고 시작 — 화면에 맞추기가 다시 판단한다
+            if (tr.GetObject(lay, OpenMode.ForRead) is LayerTableRecord { IsOff: true } lrec) { lrec.UpgradeOpen(); lrec.IsOff = false; }
+            _layerOff = false;
             var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
             if (!rat.Has(EpaDockLink.XApp)) { rat.UpgradeOpen(); var rec = new RegAppTableRecord { Name = EpaDockLink.XApp }; rat.Add(rec); tr.AddNewlyCreatedDBObject(rec, true); }
             var live = new HashSet<string>(StringComparer.Ordinal);
@@ -183,12 +323,12 @@ internal static class EpaNodeDots
                     var nb = new BlockReference(new Point3d(n.X, n.Y, 0), Def(db, tr, want, lay)) { ScaleFactors = new Scale3d(rad), LayerId = lay, ColorIndex = 256 };
                     ms.AppendEntity(nb); tr.AddNewlyCreatedDBObject(nb, true);
                     using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, EpaDockLink.XApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, "N:" + n.Id))) nb.XData = rb;
-                    _ids.Add(nb.ObjectId);
+                    _ids.Add(nb.ObjectId); _at.Add((n.X, n.Y)); _sc.Add(rad);
                     made++;
                     continue;
                 }
-                _ids.Add(br.ObjectId);
-                if (Math.Abs(br.ScaleFactors.X - rad) > rad * 0.01 && !Locked(tr, br)) { br.UpgradeOpen(); br.ScaleFactors = new Scale3d(rad); }
+                _ids.Add(br.ObjectId); _at.Add((n.X, n.Y)); _sc.Add(br.ScaleFactors.X);
+                // [1208] 배율은 여기서 다 맞추지 않는다 — 화면에 든 것만 한가할 때 맞춤(ResizeIfZoomed · 3만 개를 보낼 때마다 고치지 않게)
                 if (keep != null && keep.Contains(br.Handle.ToString())) continue;
                 if ((Math.Abs(br.Position.X - n.X) > 1e-6 || Math.Abs(br.Position.Y - n.Y) > 1e-6 || Math.Abs(br.Position.Z) > 1e-6) && !Locked(tr, br))
                 {
@@ -205,6 +345,7 @@ internal static class EpaNodeDots
             }
             tr.Commit();
             _drawnView = view;
+            Reindex();
         }
         finally { EpaDockLink.Cutting = was; }
         if (made + erased > 0) EpaDockLink.ShapeTouched = true;
@@ -215,6 +356,7 @@ internal static class EpaNodeDots
     internal static int Hide(Database db)
     {
         int n = 0;
+        _layerOff = false; _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear();
         bool was = EpaDockLink.Cutting;
         EpaDockLink.Cutting = true;
         try
@@ -227,6 +369,9 @@ internal static class EpaNodeDots
                 if (tr.GetObject(id, OpenMode.ForRead) is not BlockReference br || !IsOurs(br.Name) || Locked(tr, br)) continue;
                 br.UpgradeOpen(); br.Erase(); n++;
             }
+            // [검토 1208] 꺼 둔 레이어는 켜 둔다(다음 연동 때 기호가 안 보이는 일이 없게)
+            var lt0 = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+            if (lt0.Has(Layer) && tr.GetObject(lt0[Layer], OpenMode.ForRead) is LayerTableRecord { IsOff: true } lr0) { lr0.UpgradeOpen(); lr0.IsOff = false; }
             tr.Commit();
         }
         finally { EpaDockLink.Cutting = was; }

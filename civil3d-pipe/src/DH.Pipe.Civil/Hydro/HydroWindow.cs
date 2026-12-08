@@ -270,7 +270,7 @@ internal sealed class HydroNetView : FrameworkElement
             double k = Math.Clamp((ph - 0.22) / 0.40, 0, 1); k = k * k * (3 - 2 * k);      // 움직임(천천히 떠나 천천히 닿음)
             double s = Math.Clamp((ph - 0.62) / 0.16, 0, 1);                                // 나뉨
             bool blink = ph < 0.22 && ((int)(ph / 0.055) % 2 == 1);
-            var pink = Color.FromRgb(0xFF, 0x4F, 0xC8); var green = Color.FromRgb(0x4D, 0xFF, 0x9A);
+            var pink = Color.FromRgb(0xFF, 0x4F, 0xC8); var green = Color.FromRgb(0x4D, 0xFF, 0x9A); var third = Color.FromRgb(0xFF, 0xA6, 0x3D);
             var round = new Func<Brush, double, Pen>((br, w) => new Pen(br, w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
             StreamGeometry Geo(List<P2> pts)
             {
@@ -291,7 +291,7 @@ internal sealed class HydroNetView : FrameworkElement
             {
                 Point a = T(an), f = T(fr), z = T(to), m = new(f.X + (z.X - f.X) * k, f.Y + (z.Y - f.Y) * k);
                 if (k > 0) { dc.PushOpacity(Math.Min(1, k * 1.5)); dc.DrawLine(round(PipeUi.View, 7), a, f); dc.Pop(); }
-                if (k > 0) dc.DrawLine(round(new SolidColorBrush(green), 3.2), a, m);
+                if (k > 0) dc.DrawLine(round(new SolidColorBrush(third), 3.2), a, m);      // 끝을 옮기는 관 = 셋째 색(주황)
                 if (k < 1) { dc.PushOpacity(blink ? 0.4 : 1); dc.DrawEllipse(null, new Pen(new SolidColorBrush(pink), 2.2), f, 8, 8); dc.Pop(); }      // 지금 끝 = 분홍 고리
                 dc.DrawEllipse(null, new Pen(new SolidColorBrush(green), 1.6) { DashStyle = DashStyles.Dot }, z, 6, 6);                                  // 붙을 자리 = 초록 점선 고리
                 dc.DrawEllipse(new SolidColorBrush(k >= 1 ? green : Colors.White), new Pen(Brushes.Black, 1), m, 4.5, 4.5);                               // 움직이는 끝

@@ -224,7 +224,8 @@ public enum NetCheck
 
 /// <param name="Other">★[JACK 1208 «설명엔 오류 사유만 · 목록에 대상 관 · 원인 관 두 개를 같이»] 이 오류를 함께 만든 다른 관(원인 관)의 번호 — 겹친 짝 · 끝이 닿은 관 · 끝이 붙을 관 · 엇갈린 관. 없으면 −1.</param>
 /// <param name="Group">★[JACK 1208 «독립 관로는 관 객체별이 아니라 그 독립 관로 그룹으로»] 독립 관로의 덩어리 번호(같은 덩어리의 관은 같은 번호) — 그 밖에는 −1.</param>
-public sealed record NetIssue(NetCheck Kind, int Pipe, P2 At, string Text, bool Fixable, int Other = -1, int Group = -1);
+/// <param name="How">★[JACK 1208 «안 나뉨을 분리 — 연장 미달 · 스냅됐는데 안 나뉨 · 넘어가서 안 나뉨»] 벌어진 끝의 갈래: TRIM(넘어감) · EXTEND(미달) · JOIN(끝끼리) · BESIDE(곁을 지남) · 그 밖에는 빈 값.</param>
+public sealed record NetIssue(NetCheck Kind, int Pipe, P2 At, string Text, bool Fixable, int Other = -1, int Group = -1, string How = "");
 
 public sealed class RepairOptions
 {
@@ -704,7 +705,7 @@ public static class NetRepair
                 if (node >= 0 && degree[node] == 1 && PickGap(pipes, grid.Near(e, o.Gap), i, side == 0, node, ends, nodes, pipesAt, o) is { } g)
                 {
                     bool fix = g.How != GapHow.Beside;
-                    res.Add(new(NetCheck.Gap, i, e, GapText(g.How, g.Move), fix, g.Pipe));
+                    res.Add(new(NetCheck.Gap, i, e, GapText(g.How, g.Move), fix, g.Pipe, -1, g.How.ToString().ToUpperInvariant()));
                     if (fix) gapEnds[(i, side)] = g.To;
                 }
             }

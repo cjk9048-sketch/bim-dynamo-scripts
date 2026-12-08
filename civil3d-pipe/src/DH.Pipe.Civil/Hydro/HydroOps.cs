@@ -58,6 +58,13 @@ internal sealed class HydroProject
     public List<string> DesignErase { get; set; } = new();
     public List<RawPipe> Pipes { get; set; } = new();
     public List<RawMeter> Meters { get; set; } = new();
+    /// <summary>★[JACK 1208 «처음 단계에서 일반 관망해석을 수행할지 진단용 관망해석을 수행할지를 고르고»] 고른 길 — "GEN" 일반 · "DIAG" 진단 · "" 아직 안 고름(일반으로 봄).</summary>
+    public string Mode { get; set; } = "";
+    /// <summary>진단용 준비물 가운데 점 시설(배수지 · 유량계 · 제수밸브 · 사고이력 · 민원) · 구역 경계(블록경계).</summary>
+    public List<HydroFacility> Facilities { get; set; } = new();
+    public List<HydroZone> Zones { get; set; } = new();
+    /// <summary>진단용 관망해석에서 넣는 값(구역마다 유입유량 · 사용량 · 평균수압 · 시설상태계수 · 패턴 · 해석 방식 …).</summary>
+    public HydroDiagData Diag { get; set; } = new();
     public List<RoadLine> Roads { get; set; } = new();
     public List<RawSource> Sources { get; set; } = new();
     public RepairOptions Options { get; set; } = new();
@@ -99,7 +106,7 @@ internal sealed class HydroProject
     /// </summary>
     public int Epsg { get; set; }
     /// <summary>★[JACK 1208 «상태 창을 만들어서 현재 원지반으로 사용할지 서버용으로 사용할지 사용자가 고를 수 있게»] 절점 표고를 어디서 읽나 —
-    /// "SURF" = 원지반(지표면)만 · "SERVER" = 서버 등고선만 · "" = 옛 방식(원지반 먼저 · 없는 자리는 서버).</summary>
+    /// "SURF" = 원지반(지표면)만 · "SERVER" = 서버 등고선만 · "DEM" = 해외 DEM(공개 지형 타일 · 약 30 m) · "" = 옛 방식(원지반 먼저 · 없는 자리는 서버).</summary>
     public string GlFrom { get; set; } = "";
     /// <summary>좌표계 창을 한 번 보여 주었다(좌표계 없는 도면에서 처음 켤 때 한 번만 저절로 띄운다).</summary>
     public bool CsAsked { get; set; }
@@ -1187,6 +1194,17 @@ internal static class HydroOps
     internal static Func<P2, double?>? ElevFunc(Database db, Transaction tr, HydroProject p, IEnumerable<P2>? need = null, List<string>? notes = null)
     {
         var surfs = GlSurfaces(db, tr, p);
+        // ★[JACK 1208 «서버에도 GL 자료가 없는 곳(파주) — 해외 DEM 으로 가져오는 방안»] 쓸 곳 = 해외 DEM: 공개 지형 타일에서 그 자리의 표고를 읽는다(HydroDem)
+        if (p.GlFrom == "DEM")
+        {
+            int demEpsg = EpsgFor(db, p, out _);
+            if (need != null && !PipeLog.Headless)
+            {
+                var r = HydroDem.Prepare(need.ToList(), demEpsg);
+                if (r.Note.Length > 0) notes?.Add(r.Note);
+            }
+            return q => HydroDem.At(q, demEpsg);
+        }
         // ★[JACK 1208] 고른 쪽만 쓴다 — 서버면 지표면을 안 보고 · 원지반이면 서버 등고선을 안 받고 안 읽는다
         if (p.GlFrom == "SERVER") surfs.Clear();
         bool server = p.GlFrom != "SURF";

@@ -26,6 +26,42 @@ public sealed class HydroNode
     /// </summary>
     public bool Tank { get; set; }
     public Dictionary<string, string> Props { get; set; } = new();
+    /// <summary>
+    /// ★[JACK 1208 «수요 카테고리 셋(사용량 · 배경누수량 · 파열누수량) + 패턴 둘»] 수요 범주 여러 줄 — 접합점만.
+    /// 비어 있으면 지금처럼 Demand 한 줄. 비어 있지 않으면 INP 에는 Demand 대신 이것을 쓴다([JUNCTIONS] 에 첫 줄 · [DEMANDS] 에 줄마다 — Demand 값은 그대로 둔다).
+    /// </summary>
+    public List<HydroDemand> Demands { get; set; } = new();
+}
+
+/// <summary>
+/// 절점 수요 한 줄(EPANET 의 수요 범주 — INP [DEMANDS] 한 줄) — Base = 기본 수요(L/s · INP 에는 흐름 단위로 바꿔 씀) ·
+/// Pattern = 패턴 이름(빈 글 = 기본 패턴) · Category = 범주 이름(INP 에는 «;» 뒤 꼬리말 — EPANET 의 Category).
+/// </summary>
+public sealed record HydroDemand(double Base, string Pattern, string Category)
+{
+    /// <summary>범주 이름(ASCII — 엔진이 한글을 못 읽을 수 있음): 사용량 · 배경누수 · 파열누수.</summary>
+    public const string Use = "USE", BgLeak = "BGLEAK", Burst = "BURST";
+    /// <summary>패턴 처음 이름(ASCII): 사용량 패턴 · 누수량 패턴.</summary>
+    public const string UsePattern = "USE", LeakPattern = "LEAK";
+
+    /// <summary>
+    /// INP 에 쓸 ASCII 이름 — 한글 범주 · 패턴 이름(사용량 · 배경누수(량) · 파열누수(량) · 파손누수량 · 누수(량))은 위의 이름으로,
+    /// 그 밖의 ASCII 가 아닌 글자 · 공백 · «;» · 따옴표는 «_»(31자로 자름 · 쓸 글자가 하나도 없으면 빈 글).
+    /// </summary>
+    public static string InpName(string? name)
+    {
+        string s = (name ?? "").Trim();
+        switch (s)
+        {
+            case "사용량": return Use;
+            case "배경누수" or "배경누수량": return BgLeak;
+            case "파열누수" or "파열누수량" or "파손누수" or "파손누수량": return Burst;
+            case "누수" or "누수량": return LeakPattern;
+        }
+        string a = new string(s.Select(c => c > 32 && c < 127 && c != ';' && c != '"' ? c : '_').ToArray());
+        if (a.Length > 31) a = a[..31];
+        return a.Any(char.IsLetterOrDigit) ? a : "";
+    }
 }
 
 /// <summary>관망의 관 한 토막(절점에서 절점까지).</summary>
@@ -250,6 +286,9 @@ public sealed class HydroOptions
     public double HeadError { get; set; }
     public double FlowChange { get; set; }
 
+    /// <summary>사본(옵션 사전도 따로) — 진단 해석처럼 잠깐 다른 값으로 풀 때.</summary>
+    public HydroOptions Clone() { var o = (HydroOptions)MemberwiseClone(); o.Extra = new Dictionary<string, string>(Extra); return o; }
+
     public static readonly string[] Units = { "LPS", "LPM", "MLD", "CMH", "CMD" };
     public static string UnitName(string u) => Array.IndexOf(Units, u) >= 0 ? u : "LPS";
     /// <summary>1 L/s 가 그 단위로 얼마인가.</summary>
@@ -314,7 +353,7 @@ public sealed class HydroNet
             if (adj.TryGetValue(id, out var nb)) foreach (string q in nb) todo.Push(q);
         }
         foreach (var n in Nodes) if (!seen.Contains(n.Id) && sources.Count > 0) res.Add(new(true, n.Id, "수원과 이어지지 않음(끊긴 관망)"));
-        if (Nodes.All(n => n.Kind != HydroNodeKind.Junction || n.Demand <= 0)) res.Add(new(false, "", "수요량이 모두 0 — 물이 흐르지 않음"));
+        if (Nodes.All(n => n.Kind != HydroNodeKind.Junction || (n.Demand <= 0 && n.Demands.All(d => d.Base <= 0)))) res.Add(new(false, "", "수요량이 모두 0 — 물이 흐르지 않음"));
         // ★[검토 1206 M3] 제어 · 규칙이 관망에 없는 이름을 가리킴(지운 펌프 · 밸브 · 절점 …) — 치명 아님
         //   ★[검토 1206 2차 M3] 그 줄(규칙은 묶음 통째)은 INP 에 안 넣음(ToInp · Sendable) — 알림은 한 줄(UnsentNote)
         var miss = HydroControlRefs.Missing(Controls, Rules, ids, lids);
@@ -351,7 +390,23 @@ public sealed class HydroNet
         sb.AppendLine("[JUNCTIONS]");
         // 수요는 안에서 늘 L/s 로 들고, 고른 흐름 단위(Flow Units)로 바꿔 쓴다 — 결과의 유량 · 수요도 그 단위로 돌아온다
         double qf = HydroOptions.PerLps(Options.FlowUnits);
-        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Junction)) sb.AppendLine($"{n.Id}\t{F(n.Elev)}\t{F(n.Demand * qf)}" + (HydroInpExtras.Pat(this, n.Props.TryGetValue("Pattern", out var jp) ? (jp ?? "").Trim() : "") is { Length: > 0 } jpat ? "\t" + jpat : ""));
+        // ★[JACK 1208] 수요 범주(Demands)의 패턴 — 모델에 있으면 그 이름 그대로, 없으면 ASCII 이름(HydroDemand.InpName)으로 쓰고 곱수 1 로 [PATTERNS] 에 함께 적는다
+        //   (없는 패턴 이름을 적으면 엔진이 입력 오류를 낸다)
+        var addPats = new List<string>();
+        string DemPat(string pat)
+        {
+            pat = (pat ?? "").Trim();
+            if (pat.Length == 0 || Patterns.Any(p => p.Id == pat)) return pat;
+            string a = HydroDemand.InpName(pat);
+            if (a.Length > 0 && !Patterns.Any(p => p.Id == a) && !addPats.Contains(a)) addPats.Add(a);
+            return a;
+        }
+        foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Junction))
+        {
+            // 범주가 있으면 [JUNCTIONS] 에는 첫 줄(EPANET 이 저장하는 꼴) — 아래 [DEMANDS] 가 이것을 갈음한다(EPANET 규칙)
+            if (n.Demands.Count > 0) { string p0 = DemPat(n.Demands[0].Pattern); sb.AppendLine($"{n.Id}\t{F(n.Elev)}\t{F(n.Demands[0].Base * qf)}" + (p0.Length > 0 ? "\t" + p0 : "")); continue; }
+            sb.AppendLine($"{n.Id}\t{F(n.Elev)}\t{F(n.Demand * qf)}" + (HydroInpExtras.Pat(this, n.Props.TryGetValue("Pattern", out var jp) ? (jp ?? "").Trim() : "") is { Length: > 0 } jpat ? "\t" + jpat : ""));
+        }
         sb.AppendLine().AppendLine("[RESERVOIRS]");
         foreach (var n in Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir && !n.Tank)) sb.AppendLine($"{n.Id}\t{F(n.Head)}" + (HydroInpExtras.Pat(this, n.Props.TryGetValue("Pattern", out var rp) ? (rp ?? "").Trim() : "") is { Length: > 0 } rpat ? "\t" + rpat : ""));
         var tanks = Nodes.Where(n => n.Kind == HydroNodeKind.Reservoir && n.Tank).ToList();
@@ -374,6 +429,18 @@ public sealed class HydroNet
         {
             sb.AppendLine().AppendLine("[EMITTERS]");
             foreach (var n in emit) sb.AppendLine($"{n.Id}\t{n.Props["Emitter"].Trim()}");
+        }
+        // ★[JACK 1208] 수요 범주 — 범주마다 한 줄 «절점 · 기본 수요 · 패턴 ;범주»(범주 이름은 ASCII 꼬리말)
+        var multi = Nodes.Where(n => n.Kind == HydroNodeKind.Junction && n.Demands.Count > 0).ToList();
+        if (multi.Count > 0)
+        {
+            sb.AppendLine().AppendLine("[DEMANDS]");
+            foreach (var n in multi)
+                foreach (var d in n.Demands)
+                {
+                    string cat = HydroDemand.InpName(d.Category);
+                    sb.AppendLine($"{n.Id}\t{F(d.Base * qf)}\t{DemPat(d.Pattern)}" + (cat.Length > 0 ? "\t;" + cat : ""));
+                }
         }
         sb.AppendLine().AppendLine("[PIPES]");
         foreach (var p in Pipes.Where(p => p.Kind.Length == 0)) sb.AppendLine($"{p.Id}\t{p.From}\t{p.To}\t{F(p.Length)}\t{F(p.DiaMm)}\t{F(Options.RoughAll > 0 && !p.RoughFixed ? Options.RoughAll : p.Rough)}\t{F(Math.Max(0, p.Loss))}\t{(p.Status is "Closed" or "CV" ? p.Status : "Open")}");
@@ -428,7 +495,15 @@ public sealed class HydroNet
         if (Options.HeadError > 0) sb.AppendLine("HEADERROR\t" + F(Options.HeadError));
         if (Options.FlowChange > 0) sb.AppendLine("FLOWCHANGE\t" + F(Options.FlowChange));
         HydroInpExtras.Options(sb, this);
-        HydroInpExtras.Sections(sb, this, allControls);
+        if (addPats.Count == 0) HydroInpExtras.Sections(sb, this, allControls);
+        else
+        {
+            // 모델에 없는 범주 패턴을 이번 글에만 더해 [PATTERNS] 를 한 번에 쓴다(관망의 패턴 목록은 그대로 되돌림)
+            var keep = Patterns;
+            Patterns = keep.Concat(addPats.Select(id => new HydroPattern { Id = id, Mult = new List<double> { 1 } })).ToList();
+            try { HydroInpExtras.Sections(sb, this, allControls); }
+            finally { Patterns = keep; }
+        }
         sb.AppendLine().AppendLine("[END]");
         return sb.ToString();
     }

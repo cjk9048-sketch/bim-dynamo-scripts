@@ -46,6 +46,7 @@ internal static class EpaFiles
     internal static void Clear(EpaMode.State s)
     {
         s.P.Pipes.Clear(); s.P.Meters.Clear(); s.P.Roads.Clear(); s.P.Sources.Clear(); s.P.Loose.Clear(); s.P.Layers.Clear(); s.P.Curves.Clear();
+        s.P.Facilities.Clear(); s.P.Zones.Clear();      // [검토 1208] 진단용 시설 · 블록경계도(레이어 줄이 없어졌는데 뷰 · 준비물에 남지 않게)
         s.P.Edits = new HydroEdits(); s.P.Book = new NodeBook(); s.P.NextUid = 1; s.P.NetPath = "";
         s.P.Patterns.Clear(); s.P.Controls = ""; s.P.Rules = ""; s.P.Title = ""; s.P.Notes = ""; s.P.Labels.Clear();
         s.P.Names = new HydroNames { Epanet = true };      // 새 관망 = EPANET 의 이름 규칙
