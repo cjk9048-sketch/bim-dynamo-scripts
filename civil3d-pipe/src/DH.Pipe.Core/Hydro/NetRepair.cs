@@ -555,6 +555,9 @@ public static class NetRepair
         return res;
     }
 
+    /// <summary>★[JACK 1208 «빨간 원 자리에 어느 관에서 몇 m»] 안 닿은 끝 하나 — 끝 자리 · 그 끝의 관 · 가장 가까운(안 이어진) 관 · 거리 · 그 관 위의 가장 가까운 자리.</summary>
+    public sealed record LooseEnd(P2 At, int Pipe, int NearPipe, double Dist, P2 NearAt);
+
     /// <summary>
     /// ★[JACK 1205 «참고자료 Civil3D_EPANET_평면관망_교차처리_설계기준 — 표시·경고만» · «OSNAP 쪽도 확인»] 잇지 않고 <b>알리기만</b> 할 곳(관망은 안 바꿈).
     /// 도킹 EPANET 연동이 보낼 때마다 센다(Join 으로 분기를 나눈 뒤의 관망에서).
@@ -564,7 +567,7 @@ public static class NetRepair
     /// 설계기준 7절: 평면 교차와 실제 연결을 같게 다루지 않는다 · 확정된 연결(끝을 관 위에 놓음)만 잇는다.
     /// </summary>
     /// <param name="cross">엇갈림도 셀지 — 도킹 연동은 안 셈(JACK 1205 «상하월은 표시하지 마» · 큰 관망에서 시간만 듦).</param>
-    public static (List<P2> Cross, List<P2> Loose, List<P2> Touch) Warnings(RawNet net, RepairOptions o, bool cross = true)
+    public static (List<P2> Cross, List<P2> Loose, List<P2> Touch) Warnings(RawNet net, RepairOptions o, bool cross = true, List<LooseEnd>? detail = null)
     {
         var crossAt = new List<P2>(); var loose = new List<P2>(); var touch = new List<P2>();
         var pipes = net.Pipes;
@@ -584,6 +587,8 @@ public static class NetRepair
                 if (degree[node] != 1) continue;
                 P2 e = side == 0 ? p.Pts[0] : p.Pts[^1];
                 bool touched = false, near = false;
+                int nearPipe = -1; double nearD = double.MaxValue; P2 nearAt = e;
+                void Hit(int j, double dd, P2 q) { near = true; if (dd < nearD) { nearD = dd; nearPipe = j; nearAt = q; } }
                 Dictionary<int, double>? reach = null;
                 foreach (int j in grid.Near(e, o.Gap))
                 {
@@ -593,19 +598,20 @@ public static class NetRepair
                     //   단 닿은 자리가 그 관의 끝 곁이면 «닿음»이 아니라 끝끼리 벌어진 것(절점이 따로) — 안 닿은 끝으로(재검토 1205 낮음 1)
                     if (pr.D <= o.Tol)
                     {
-                        if (RawPipe.Dist(pr.Q, pipes[j].Pts[0]) <= o.Tol || RawPipe.Dist(pr.Q, pipes[j].Pts[^1]) <= o.Tol) { near = true; continue; }
+                        if (RawPipe.Dist(pr.Q, pipes[j].Pts[0]) <= o.Tol || RawPipe.Dist(pr.Q, pipes[j].Pts[^1]) <= o.Tol) { Hit(j, pr.D, pr.Q); continue; }
                         touched = true; break;
                     }
-                    if (near || pr.D > o.Gap) continue;
+                    // 이미 걸린 끝은 더 가까운 관만 마저 본다(«어느 관에서 몇 m»는 가장 가까운 관으로 — JACK 1208)
+                    if (pr.D > o.Gap || (near && (detail == null || pr.D >= nearD))) continue;
                     // 짧은 가지(길이 ≤ 보정범위 2배)의 끝이 제 이음 곁의 관 곁인 것만 뺀다 — 긴 관(우회관 · 고리)이 제 시작 쪽을 놓친 끝은 센다(검토 1205 신7)
                     if (p.Length <= 2 * o.Gap && (ends[j].A == other || ends[j].B == other) && RawPipe.Dist(pr.Q, nodes[other]) <= o.Gap) continue;
                     if (PassedOver(p, pipes[j], e, o)) continue;      // [검토 1207 보통 2] 검증(Check)과 같은 예외
                     // ★[JACK 1207 P69] 관을 따라 가까이(보정범위 3배 안) 이미 이어진 관 곁 = 벌어진 것 아님(짧은 가지가 짧은 관을 거쳐 본관에 붙은 꼴)
                     if (JoinedNear(reach ??= ReachNodes(pipes, ends, pipesAt, node, o.Gap * 3), ends[j], nodes, pr.Q, o.Gap * 3)) continue;
-                    near = true;
+                    Hit(j, pr.D, pr.Q);
                 }
                 if (touched) touch.Add(e);
-                else if (near) loose.Add(e);
+                else if (near) { loose.Add(e); detail?.Add(new LooseEnd(e, i, nearPipe, nearD, nearAt)); }
             }
         }
         if (!cross) return (crossAt, loose, touch);

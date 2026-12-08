@@ -620,7 +620,7 @@ internal sealed class HydroStudio : Window
                 _glState.Margin = new Thickness(12, 0, 0, 6); _glState.VerticalAlignment = VerticalAlignment.Center; _glState.FontSize = 12;
                 p.Children.Add(GlBox("지반고",
                     Row(_cover, _depth, PipeUi.Lab("m")),
-                    Row(B("GL 가져오기", "절점 자리의 지반고를 가져옴 — 원지반이 있는 자리는 원지반 · 없는 자리는 서버 등고선(받아 둔 것은 버리고 다시)", () => { HydroOps.ClearField(_doc.Database); Build(); Go(2); }, glSurfs.Count == 0), _glState)));
+                    Row(B("GL 가져오기", "절점 자리의 지반고를 가져옴 — 원지반이 있는 자리는 원지반 · 없는 자리는 서버 등고선(받아 둔 것은 버리고 다시 · 일부만 받았으면 모자란 칸만)", () => { if (HydroOps.GlPartial) HydroOps.GlRetryNow(); else HydroOps.ClearField(_doc.Database); Build(); Go(2); }, glSurfs.Count == 0), _glState)));
                 if (_built == null && glSurfs.Count > 0 && _raw.Pipes.Count > 0) Build();
                 ShowGl();
                 break;

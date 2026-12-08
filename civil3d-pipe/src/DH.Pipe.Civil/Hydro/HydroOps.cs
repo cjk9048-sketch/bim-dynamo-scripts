@@ -933,16 +933,56 @@ internal static class HydroOps
     internal static ContourField Field(Database db)
     {
         if (Fields.TryGetValue(db.UnmanagedObject, out var f)) return f;
-        try { string t = PipeStore.GetText(db, GlKey); f = t.Length > 0 ? ContourField.Unpack(Convert.FromBase64String(t)) : new ContourField(); }
+        try
+        {
+            string t = PipeStore.GetText(db, GlKey);
+            if (t.StartsWith(GlFileMark, StringComparison.Ordinal))
+            {
+                string file = GlFile(t.Substring(GlFileMark.Length));
+                if (File.Exists(file)) f = ContourField.Unpack(File.ReadAllBytes(file));
+                else { f = new ContourField(); PipeLog.Line("[지반고] 이 PC 에 받아 둔 등고선 파일 없음 → 다시 받음"); }
+            }
+            else f = t.Length > 0 ? ContourField.Unpack(Convert.FromBase64String(t)) : new ContourField();
+        }
         catch (System.Exception ex) { PipeLog.Line("[지반고] 넣어 둔 등고선 못 읽음 — " + ex.Message); f = new ContourField(); }
         Fields[db.UnmanagedObject] = f;
         return f;
     }
 
+    // ★[JACK 1208 «군 · 시 단위 관망해석»] 큰 등고선 묶음(칸 4,000개 넘음 — 실측 3,413칸 = 7.4 MB)은 도면에 넣지 않고 이 PC 의 파일로 둔다
+    //   (도면이 수십 MB 불어나 저장이 느려지지 않게). 도면에는 그 파일의 이름표만. 다른 PC 에서 열면 파일이 없어 다시 받는다.
+    private const string GlFileMark = "FILE:";
+    internal const int GlInDrawingCells = 4000;
+    /// <summary>한 번에 받는 칸의 한도(400 m 칸 — 12,000칸 = 관이 지나는 땅 1,920 ㎢ · 40 km 네모를 꽉 채운 것보다 조금 큼).
+    /// 실측 1208: 2,809칸 = 14초 · 메모리 76 MB · 파일 9 MB → 12,000칸은 어림 1분 · 330 MB(이 크기는 재지 않음).</summary>
+    internal const int GlMaxCells = 12000;
+    /// <summary>마지막 받기가 일부만 됐다 — [GL 가져오기]가 받은 것을 버리지 않고 모자란 칸만 다시 받게.</summary>
+    internal static bool GlPartial { get; private set; }
+    /// <summary>실패 뒤 1분 기다림을 푼다(사용자가 단추로 다시 시킬 때).</summary>
+    internal static void GlRetryNow() => _glRetryAt = DateTime.MinValue;
+    private static string GlFile(string name) => Path.Combine(Path.GetDirectoryName(PipeLog.FilePath) ?? Path.GetTempPath(), "gl", new string(name.Where(char.IsLetterOrDigit).ToArray()) + ".glz");
+
     private static void SaveField(Database db, ContourField f)
     {
         try
         {
+            string was = "";
+            try { was = PipeStore.GetText(db, GlKey); } catch { }
+            string oldName = was.StartsWith(GlFileMark, StringComparison.Ordinal) ? was.Substring(GlFileMark.Length) : "";
+            if (f.CellCount > GlInDrawingCells)
+            {
+                string name = oldName.Length > 0 ? oldName : Guid.NewGuid().ToString("N");
+                string file = GlFile(name);
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                var bytes = f.Pack();
+                File.WriteAllBytes(file + ".tmp", bytes);      // 쓰다 끊겨도 옛 파일이 남게
+                File.Move(file + ".tmp", file, true);
+                if (oldName.Length == 0) PipeStore.SetText(db, GlKey, GlFileMark + name);
+                // 주인 없는 파일(저장 안 하고 닫은 도면 · 버린 것)이 쌓이지 않게 — 90일 넘게 안 쓴 것은 지움(다시 받으면 됨)
+                try { foreach (string old in Directory.GetFiles(Path.GetDirectoryName(file)!, "*.glz")) if (old != file && File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-90)) File.Delete(old); } catch { }
+                PipeLog.Line($"[지반고] 등고선을 이 PC 파일로 둠(큼) — {f.LineCount:N0}가닥 · 칸 {f.CellCount:N0}개 · {bytes.Length / 1024:N0} KB");
+                return;
+            }
             string t = Convert.ToBase64String(f.Pack());
             PipeStore.SetText(db, GlKey, t);
             PipeLog.Line($"[지반고] 등고선을 도면에 넣어 둠 — {f.LineCount:N0}가닥 · 칸 {f.CellCount:N0}개 · {t.Length / 1024:N0} KB");
@@ -954,6 +994,8 @@ internal static class HydroOps
     internal static void ClearField(Database db)
     {
         Fields[db.UnmanagedObject] = new ContourField();
+        // [검토 1208 보통 3 · 낮음 5] 이 PC 의 파일은 여기서 안 지운다 — 복사한 도면이 같은 파일을 쓰고, 되돌리기(UNDO)로 이름표가 돌아올 수 있다. 오래된 파일은 SaveField 가 치운다
+        GlPartial = false;
         try { PipeStore.SetText(db, GlKey, ""); } catch { }
         _glRetryAt = DateTime.MinValue;
     }
@@ -1148,6 +1190,7 @@ internal static class HydroOps
             return null;
         }
         var field = Field(db);
+        bool strict = false;
         if (need != null)
         {
             var cells = new HashSet<(int, int)>();
@@ -1156,18 +1199,41 @@ internal static class HydroOps
                 if (field.Covers(q) || Surf(q) != null) continue;
                 foreach (var c in ContourField.CellsFor(q)) if (!field.HasCell(c)) cells.Add(c);
             }
-            if (cells.Count > 4000) notes?.Add($"지반고 — 범위가 너무 넓음(칸 {cells.Count:N0}개 · 4,000개까지)");
+            if (cells.Count > GlMaxCells) notes?.Add($"지반고 — 범위가 너무 넓음(칸 {cells.Count:N0}개 · {GlMaxCells:N0}개까지) → 관망을 나눠서");
             else if (cells.Count > 0 && (_glFillForTest != null || (!PipeLog.Headless && DateTime.UtcNow >= _glRetryAt)))
             {
                 int epsg = EpsgFor(db, p, out string csNote);
-                var (ok, note) = _glFillForTest != null ? _glFillForTest(field, cells) : ((bool, string))GlServer.Fill(field, cells, epsg);
+                int had = field.CellCount;
+                var (ok, note) = _glFillForTest != null ? _glFillForTest(field, cells) : GlFetch(field, cells, epsg);
                 PipeLog.Line($"[지반고] {note} · 원점 EPSG {epsg}({csNote})");
-                if (ok) SaveField(db, field);
-                else { _glRetryAt = DateTime.UtcNow.AddMinutes(1); notes?.Add(note); }
+                if (ok || field.CellCount != had) SaveField(db, field);      // 일부만 받았어도 받은 것은 둔다(다시 누르면 모자란 칸만)
+                if (!ok) { _glRetryAt = DateTime.UtcNow.AddMinutes(1); notes?.Add(note); }
+                GlPartial = !ok && field.CellCount != had;
             }
+            // [검토 1208 높음 1] 받아야 할 칸이 남았으면(일부 실패 · 한도 넘음 · 기다리는 중) 칸을 다 못 받은 자리는 «없음»으로 —
+            //   곁 칸의 등고선만으로 읽으면 비탈에서 몇 m 틀린 값이 지반고로 들어간다
+            strict = cells.Any(c => !field.HasCell(c));
         }
         if (surfs.Count == 0 && field.LineCount == 0) return null;
+        if (strict) return q => Surf(q) ?? (field.Covers(q) ? field.At(q) : null);
         return q => Surf(q) ?? field.At(q);
+    }
+
+    /// <summary>서버에서 받는다 — 묶음이 여럿(큰 관망)이면 아래 진행 막대에 «지반고 받는 중»을 보인다.</summary>
+    private static (bool, string) GlFetch(ContourField field, IReadOnlyCollection<(int, int)> cells, int epsg)
+    {
+        if (cells.Count <= GlServer.BatchCells * 2) return GlServer.Fill(field, cells, epsg);
+        Autodesk.AutoCAD.Runtime.ProgressMeter? pm = null;
+        int said = 0;
+        try
+        {
+            try { pm = new Autodesk.AutoCAD.Runtime.ProgressMeter(); pm.Start($"지반고 받는 중(칸 {cells.Count:N0}개)"); pm.SetLimit((cells.Count + GlServer.BatchCells - 1) / GlServer.BatchCells); } catch { pm = null; }
+            return GlServer.Fill(field, cells, epsg, (done, all) =>
+            {
+                try { for (; said < done; said++) pm?.MeterProgress(); } catch { }
+            });
+        }
+        finally { try { pm?.Stop(); pm?.Dispose(); } catch { } }
     }
 
     /// <summary>도면에서 고른 선(폴리선 · 선)을 관으로 — 관경은 레이어 이름의 숫자(예 «상수_D150») · 없으면 기본값.</summary>

@@ -749,8 +749,10 @@ internal static class EpaDockTools
         }
         try
         {
-            var (_, loose, touch) = NetRepair.Warnings(raw, o, cross: false);
-            foreach (var q in loose) Add("안 닿은 끝", "관 곁에서 스냅이 안 걸림(안 이음)", q, "");
+            var det = new List<NetRepair.LooseEnd>();
+            var (_, loose, touch) = NetRepair.Warnings(raw, o, cross: false, detail: det);
+            // ★[JACK 1208] 어느 관에서 몇 m 인지 함께
+            foreach (var d in det) Add("안 닿은 끝", new EpaDockLink.LooseNote(d.At, EpaDockLink.PipeNameOf(s, d.NearPipe), d.Dist, d.NearAt).Say + " — 스냅이 안 걸림(안 이음)", d.At, "");
             foreach (var q in touch) Add("닿았지만 안 이은 끝", "자동 분할 꺼짐", q, "");
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 점검 — 안 닿은 끝 세기 못 함 · " + ex.Message); }

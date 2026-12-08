@@ -176,6 +176,17 @@ public sealed class ContourField
         return f;
     }
 
+    /// <summary>★[JACK 1208 군 · 시 단위 관망] 모자란 칸을 줄 차례로 늘어놓고 <paramref name="size"/>개씩 묶는다 — 묶음마다 따로 받는다(한꺼번에 받다 시간 초과 · 상한에 걸리지 않게).</summary>
+    public static List<List<(int, int)>> Batches(IEnumerable<(int, int)> cells, int size)
+    {
+        var all = new List<(int A, int B)>(cells);
+        all.Sort((p, q) => p.B != q.B ? p.B.CompareTo(q.B) : p.A.CompareTo(q.A));
+        var res = new List<List<(int, int)>>();
+        size = Math.Max(1, size);
+        for (int i = 0; i < all.Count; i += size) res.Add(all.GetRange(i, Math.Min(size, all.Count - i)).ConvertAll(c => (c.A, c.B)));
+        return res;
+    }
+
     /// <summary>모자란 칸을 가로로 이어 붙여 네모로(질의 수를 줄인다). 반환 = (x0, y0, x1, y1).</summary>
     public static List<(double X0, double Y0, double X1, double Y1)> Boxes(IEnumerable<(int, int)> cells)
     {

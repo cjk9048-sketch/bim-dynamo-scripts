@@ -301,9 +301,12 @@ internal static class EpaDockLink
         // 세다가 실패하면 앞 목록 그대로(빈 목록이면 표시가 다 사라진다 — 검토 1205)
         List<P2> wLoose = WarnLoose, wTouch = WarnTouch, wCut = WarnCut;
         var wCutLines = WarnCutLines;
+        var wInfo = WarnLooseInfo;
         try
         {
-            (_, wLoose, wTouch) = NetRepair.Warnings(s.Raw, s.P.Options, cross: false);
+            var det = new List<NetRepair.LooseEnd>();
+            (_, wLoose, wTouch) = NetRepair.Warnings(s.Raw, s.P.Options, cross: false, detail: det);
+            wInfo = det.Select(d => new LooseNote(d.At, PipeNameOf(s, d.NearPipe), d.Dist, d.NearAt)).ToList();
             var lines = new List<List<P2>>();
             if (here) wCut = CutOff(s, lines);
             else
@@ -429,6 +432,7 @@ internal static class EpaDockLink
         // ★[JACK 1205 «공급점과 안 이어진 관의 수는 어디서 보지?»] 공급 점이 하나도 없으면 «안 이어진 관»을 셀 수 없다(엔진은 공급 점이 있을 때만 셈) → 그것부터 알린다
         WarnCutSent = here;
         WarnCutLines = wCutLines;
+        WarnLooseInfo = wInfo;
         SetWarn(wLoose, wTouch, wCut, s.Raw.Sources.Count == 0 && net.Pipes.Count > 0, s.P.Options);
         if (!PipeLog.Headless) { DrawMarks(doc); if (ReferenceEquals(Doc, doc) || Doc == null) EpaDock.ShowJoin(); }      // 연동 중이면 확인할 곳에 화면 표시(도면에 저장 안 함) · 자동 분할 단추
         var issues = net.Validate();
@@ -539,6 +543,20 @@ internal static class EpaDockLink
     //   우리 규칙: 끝을 관 위에 놓음(스냅) = 확정된 연결 → 나눠 잇는다 · 가운데끼리 엇갈림 = 상월 · 하월(1203) → 안 잇고 알리지도 않음(JACK 1205 «상하월은 표시하지 마») ·
     //   관 곁(보정범위 1 m 안)인데 안 닿은 막힌 끝 = 스냅이 안 걸린 것 → 안 잇고 빨간 원. 표시는 화면 그림(도면에 저장 안 함 · 연동 중에만).
     internal static List<P2> WarnLoose { get; private set; } = new();
+    /// <summary>★[JACK 1208 «빨간 원 자리에 P○○ 관에서 0.○○ m»] 안 닿은 끝마다 — 가장 가까운(안 이어진) 관의 이름 · 거리 · 그 관 위의 자리.</summary>
+    internal sealed record LooseNote(P2 At, string Near, double Dist, P2 NearAt)
+    {
+        internal string Text => (Near.Length > 0 ? Near + " " : "") + Dist.ToString(Dist < 0.1 ? "0.###" : "0.##", CultureInfo.InvariantCulture) + " m";
+        internal string Say => (Near.Length > 0 ? Near + " 관에서 " : "곁의 관에서 ") + Dist.ToString(Dist < 0.1 ? "0.###" : "0.##", CultureInfo.InvariantCulture) + " m";
+    }
+    internal static List<LooseNote> WarnLooseInfo { get; private set; } = new();
+    /// <summary>관의 EPANET 이름(없으면 "").</summary>
+    internal static string PipeNameOf(EpaMode.State s, int i)
+    {
+        try { return i >= 0 && i < s.Raw.Pipes.Count && s.Raw.Pipes[i].Uid.Length > 0 ? s.P.Names.Of("P" + s.Raw.Pipes[i].Uid) : ""; } catch { return ""; }
+    }
+    /// <summary>이 자리(안 닿은 끝)의 «어느 관에서 몇 m»(없으면 null).</summary>
+    internal static LooseNote? LooseAt(P2 at) => WarnLooseInfo.FirstOrDefault(q => Math.Abs(q.At.X - at.X) < 1e-6 && Math.Abs(q.At.Y - at.Y) < 1e-6);
     /// <summary>다른 관 가운데에 닿았는데 안 나뉜 끝(자동 분할 꺼짐) — 미확정 연결(재검토 1205 · 설계기준 «해석 전에 알림»).</summary>
     internal static List<P2> WarnTouch { get; private set; } = new();
     /// <summary>공급 점과 안 이어진 관의 가운데 자리(연동 중이면 EPANET 에도 감 — WarnCutSent · 아니면 해석에서 빠짐).</summary>
@@ -763,6 +781,16 @@ internal static class EpaDockLink
             void Add(Entity e) { _marks.Add(e); tm.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectTopmost, 128, new IntegerCollection()); }
             foreach (var q in WarnLoose.Take(MaxMarks)) Add(new Circle(new Point3d(q.X, q.Y, 0), Vector3d.ZAxis, r) { ColorIndex = 1 });      // 빨간 원 = 안 닿은 끝
             foreach (var q in WarnTouch.Take(MaxMarks)) Add(new Circle(new Point3d(q.X, q.Y, 0), Vector3d.ZAxis, r * 0.7) { ColorIndex = 4 });      // 하늘색 원 = 닿았지만 안 이음(자동 분할 꺼짐)
+            // ★[JACK 1208] 빨간 원 곁에 «어느 관에서 몇 m» + 그 관까지 잇는 가는 빨간 선(벌어진 틈이 어디인지) — 글은 실패해도 원은 남게 따로
+            try
+            {
+                foreach (var q in WarnLooseInfo.Take(MaxMarks))
+                {
+                    if (q.Dist > 1e-6) Add(new Line(new Point3d(q.At.X, q.At.Y, 0), new Point3d(q.NearAt.X, q.NearAt.Y, 0)) { ColorIndex = 1 });
+                    Add(new DBText { Position = new Point3d(q.At.X + r * 1.15, q.At.Y + r * 0.5, 0), Height = r * 0.7, TextString = q.Text, ColorIndex = 1, TextStyleId = doc.Database.Textstyle });
+                }
+            }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 안 닿은 끝 글 — " + ex.Message); }
             // ★[JACK 1207 «공급점과 안 이어진 관은 누르면 그 안 이어진 덩어리 전체가 가시적이게»] [보기 ▶]로 고른 덩어리 — 굵은 자홍 선(굵기 = 화면 높이에 맞춤)
             if (_cutShow != null)
                 foreach (var (ln, col) in _cutShow.Take(MaxMarks * 8))
@@ -906,6 +934,7 @@ internal static class EpaDockLink
                 doc.Editor.SetCurrentView(v);
                 DrawMarks(doc);
             }
+            if (LooseAt(at) is { } ln) EpaDock.Status("안 닿은 끝 — " + ln.Say);
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 확인할 곳 보기 — " + ex.Message); }
     }
@@ -1772,7 +1801,7 @@ internal static class EpaDockLink
         lock (_addOns) _addOns.Clear();
         ClearHighlight();
         ClearMarks();
-        WarnNoSource = false; WarnLoose = new(); WarnTouch = new(); WarnCut = new(); WarnVer++;
+        WarnNoSource = false; WarnLoose = new(); WarnLooseInfo = new(); WarnTouch = new(); WarnCut = new(); WarnVer++;
         _blkHandles = new(StringComparer.OrdinalIgnoreCase);
     }
 

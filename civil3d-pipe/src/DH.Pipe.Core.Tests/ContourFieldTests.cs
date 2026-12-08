@@ -44,6 +44,13 @@ public class ContourFieldTests
         var boxes = ContourField.Boxes(new[] { (0, 0), (1, 0), (2, 0), (5, 0), (0, 1) });
         Assert.Equal(3, boxes.Count);                                  // 가로로 이어 붙임: (0~2) · (5) · 윗줄 (0)
         Assert.Contains((0.0, 0.0, 1200.0, 400.0), boxes);
+        // JACK 1208 군 · 시 단위: 줄 차례로 늘어놓고 묶음으로 — 빠지거나 겹치는 칸 없음
+        var many = Enumerable.Range(0, 25).SelectMany(a => Enumerable.Range(0, 30).Select(b => (a, b))).ToList();
+        var bs = ContourField.Batches(many, 300);
+        Assert.Equal(3, bs.Count);
+        Assert.Equal(new[] { 300, 300, 150 }, bs.Select(q => q.Count).ToArray());
+        Assert.Equal(many.Count, bs.SelectMany(q => q).Distinct().Count());
+        Assert.All(bs[0], c => Assert.True(c.Item2 < 12));               // 첫 묶음 = 아래 12줄
     }
 
     [Fact]

@@ -58,23 +58,72 @@ internal static class GlServer
         return msg.Split('\n')[0].Trim();
     }
 
-    /// <summary>모자란 칸의 등고선을 받아 묶음에 보탠다. 반환 = (됐나 · 알림 글).</summary>
-    internal static (bool Ok, string Note) Fill(ContourField field, IReadOnlyCollection<(int, int)> cells, int srid)
+    /// <summary>한 번에 묻는 칸 수 · 동시에 묻는 수.</summary>
+    internal const int BatchCells = 300, Lanes = 4;
+    /// <summary>등고선을 다듬는 정도(m). 크기와 상관없이 같게 — 실측 1208: 2 m 로 성기게 받으면 절점 1,743개 가운데 22개의 지반고가 1 m 넘게 달라졌다.</summary>
+    private const double Simplify = 0.5;
+
+    /// <summary>
+    /// 모자란 칸의 등고선을 받아 묶음에 보탠다. 반환 = (됐나 · 알림 글).
+    /// ★[JACK 1208 «군 · 시 단위 관망해석 — 빨리 노드에 GL»] 칸을 300개씩 묶어 넷씩 동시에 받는다(전: 한 번에 전부 — 4,000칸 한도 · 3,413칸에 21초).
+    /// 실측 1208(실제 서버 · 다듬기 0.5 m): 관망 절점 1,743개(칸 372) 2.9초 · 20 km 네모(칸 2,809) 14초 · 76 MB.
+    /// 일부 묶음만 실패하면 받은 것은 보태고 «일부만»으로 알린다(다시 누르면 모자란 칸만 받는다). <paramref name="progress"/>(끝난 묶음 · 전체)는 부른 쪽 스레드에서 불린다.
+    /// </summary>
+    internal static (bool Ok, string Note) Fill(ContourField field, IReadOnlyCollection<(int, int)> cells, int srid, Action<int, int>? progress = null)
     {
         if (cells.Count == 0) return (true, "");
         var d = Keys();
         if (!d.Ready) return (false, "서버 접속 정보 없음(키 파일) → 지반고를 못 읽음");
-        var boxes = ContourField.Boxes(cells);
+        var batches = ContourField.Batches(cells, BatchCells);
+        const double simp = Simplify;
         var sw = Stopwatch.StartNew();
+        string cs;
         try
         {
-            string cs = new NpgsqlConnectionStringBuilder
+            cs = new NpgsqlConnectionStringBuilder
             {
                 Host = d.Host, Port = d.Port, Database = d.Database, Username = d.User, Password = d.Password,
                 SslMode = SslMode.Require, Timeout = 5, CommandTimeout = 120, Pooling = true,
             }.ConnectionString;
-            // 칸(가로로 이어 붙인 네모)마다 색인으로 좁히고 → 도면 좌표계로 옮겨 네모로 자른다(행만 고르면 범위 밖 수 km 가 딸려 온다)
-            const string sql = @"
+        }
+        catch (Exception ex) { return (false, "서버 등고선 못 받음 — " + Clean(ex.Message, d)); }
+        var got = new List<(double, P2[])>?[batches.Count];
+        var errs = new string[batches.Count];
+        int done = 0;
+        void One(int i)
+        {
+            try { got[i] = Fetch(cs, batches[i], srid, simp); }
+            catch (Exception ex) { errs[i] = Clean(ex.InnerException?.Message ?? ex.Message, d); }
+            System.Threading.Interlocked.Increment(ref done);
+        }
+        if (batches.Count == 1) One(0);
+        else
+        {
+            var job = System.Threading.Tasks.Task.Run(() => System.Threading.Tasks.Parallel.For(0, batches.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = Lanes }, One));
+            while (!job.Wait(150)) progress?.Invoke(System.Threading.Volatile.Read(ref done), batches.Count);
+            progress?.Invoke(batches.Count, batches.Count);
+        }
+        int nLines = 0, nCells = 0, bad = 0; string err = "";
+        for (int i = 0; i < batches.Count; i++)
+        {
+            if (got[i] is { } lines)
+            {
+                try { field.Add(batches[i], lines); nLines += lines.Count; nCells += batches[i].Count; }
+                catch (Exception ex) { bad++; err = ex.Message; }
+            }
+            else { bad++; err = errs[i] ?? ""; }
+        }
+        if (bad == batches.Count) return (false, "서버 등고선 못 받음 — " + err);
+        if (bad > 0) return (false, $"서버 등고선 일부만 받음(칸 {nCells:N0}/{cells.Count:N0} · {sw.ElapsedMilliseconds:N0} ms) — {err} → [GL 가져오기] 다시(모자란 칸만 받음)");
+        return (true, $"서버 등고선 {nLines}가닥 · 칸 {cells.Count}개 · {sw.ElapsedMilliseconds} ms" + (batches.Count > 1 ? $" · 묶음 {batches.Count}개" : ""));
+    }
+
+    /// <summary>칸 한 묶음의 등고선(칸으로 잘린 것). 상한에 닿으면 잘린 채 «받음»으로 적지 않게 던진다.</summary>
+    private static List<(double, P2[])> Fetch(string cs, List<(int, int)> cells, int srid, double simp)
+    {
+        var boxes = ContourField.Boxes(cells);
+        // 칸(가로로 이어 붙인 네모)마다 색인으로 좁히고 → 도면 좌표계로 옮겨 네모로 자른다(행만 고르면 범위 밖 수 km 가 딸려 온다)
+        const string sql = @"
 WITH b AS (
   SELECT ST_MakeEnvelope(u.x0,u.y0,u.x1,u.y1,@srid) AS gd,
          ST_Transform(ST_MakeEnvelope(u.x0,u.y0,u.x1,u.y1,@srid), @dbsrid) AS g6
@@ -84,34 +133,30 @@ SELECT c.cont, ST_AsBinary(ST_Force2D(d.geom))
 FROM b JOIN public.contour c ON c.geom && b.g6 AND ST_Intersects(c.geom, b.g6)
 CROSS JOIN LATERAL ST_Dump(
   ST_SimplifyPreserveTopology(
-    ST_CollectionExtract(ST_Intersection(ST_Transform(c.geom, @srid), b.gd), 2), 0.5)) d
+    ST_CollectionExtract(ST_Intersection(ST_Transform(c.geom, @srid), b.gd), 2), @simp)) d
 LIMIT @max";
-            var lines = new List<(double, P2[])>();
-            using (var conn = new NpgsqlConnection(cs))
-            {
-                conn.Open();
-                using var cmd = new NpgsqlCommand(sql, conn);
-                cmd.Parameters.AddWithValue("srid", srid);
-                cmd.Parameters.AddWithValue("dbsrid", DbSrid);
-                cmd.Parameters.AddWithValue("x0", boxes.Select(q => q.X0).ToArray());
-                cmd.Parameters.AddWithValue("y0", boxes.Select(q => q.Y0).ToArray());
-                cmd.Parameters.AddWithValue("x1", boxes.Select(q => q.X1).ToArray());
-                cmd.Parameters.AddWithValue("y1", boxes.Select(q => q.Y1).ToArray());
-                cmd.Parameters.AddWithValue("max", MaxRows);
-                using var r = cmd.ExecuteReader();
-                while (r.Read())
-                {
-                    if (r.IsDBNull(0) || r.IsDBNull(1)) continue;
-                    double z = Convert.ToDouble(r.GetValue(0), System.Globalization.CultureInfo.InvariantCulture);
-                    var pts = Line((byte[])r.GetValue(1));
-                    if (pts != null && pts.Length >= 2) lines.Add((z, pts));
-                }
-            }
-            if (lines.Count >= MaxRows) return (false, $"서버 등고선이 너무 많음({lines.Count:N0}가닥 — 범위가 너무 넓음) → 지반고를 못 읽음");      // 잘린 채 «받음»으로 적지 않는다
-            field.Add(cells, lines);
-            return (true, $"서버 등고선 {lines.Count}가닥 · 칸 {cells.Count}개 · {sw.ElapsedMilliseconds} ms" + (lines.Count >= MaxRows ? " · 상한에 닿음(범위가 너무 넓음)" : ""));
+        var lines = new List<(double, P2[])>();
+        using var conn = new NpgsqlConnection(cs);
+        conn.Open();
+        using var cmd = new NpgsqlCommand(sql, conn);
+        cmd.Parameters.AddWithValue("srid", srid);
+        cmd.Parameters.AddWithValue("dbsrid", DbSrid);
+        cmd.Parameters.AddWithValue("x0", boxes.Select(q => q.X0).ToArray());
+        cmd.Parameters.AddWithValue("y0", boxes.Select(q => q.Y0).ToArray());
+        cmd.Parameters.AddWithValue("x1", boxes.Select(q => q.X1).ToArray());
+        cmd.Parameters.AddWithValue("y1", boxes.Select(q => q.Y1).ToArray());
+        cmd.Parameters.AddWithValue("simp", simp);
+        cmd.Parameters.AddWithValue("max", MaxRows);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+        {
+            if (r.IsDBNull(0) || r.IsDBNull(1)) continue;
+            double z = Convert.ToDouble(r.GetValue(0), System.Globalization.CultureInfo.InvariantCulture);
+            var pts = Line((byte[])r.GetValue(1));
+            if (pts != null && pts.Length >= 2) lines.Add((z, pts));
         }
-        catch (Exception ex) { return (false, "서버 등고선 못 받음 — " + Clean(ex.InnerException?.Message ?? ex.Message, d)); }
+        if (lines.Count >= MaxRows) throw new InvalidOperationException($"서버 등고선이 너무 많음({lines.Count:N0}가닥)");
+        return lines;
     }
 
     /// <summary>

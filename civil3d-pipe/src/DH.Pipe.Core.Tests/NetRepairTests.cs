@@ -273,9 +273,16 @@ public class NetRepairTests
         n.Pipes.Add(P(100, (50, 0), (50, 20), (150, 20), (150, 0.3)));
         n.EnsureUids();
         var o = new RepairOptions { SplitStored = true };
-        var (_, loose, _) = NetRepair.Warnings(NetRepair.Join(n, Array.Empty<RawPipe>(), o), o);
+        var det = new List<NetRepair.LooseEnd>();
+        var jn = NetRepair.Join(n, Array.Empty<RawPipe>(), o);
+        var (_, loose, _) = NetRepair.Warnings(jn, o, detail: det);
         var e = Assert.Single(loose);
         Assert.Equal(150, e.X, 6); Assert.Equal(0.3, e.Y, 6);
+        // JACK 1208 «어느 관에서 몇 m»: 가장 가까운 안 이어진 관 = 줄기의 뒤 토막 · 0.3 m · 그 관 위의 자리 (150,0)
+        var d1 = Assert.Single(det);
+        Assert.Equal(0.3, d1.Dist, 6); Assert.Equal(150, d1.NearAt.X, 6); Assert.Equal(0, d1.NearAt.Y, 6);
+        Assert.True(jn.Pipes[d1.NearPipe].Pts.Any(q => Math.Abs(q.X - 200) < 1e-6));
+        Assert.Equal(loose, NetRepair.Warnings(jn, o).Loose);      // 자세히 받든 말든 같은 목록
         // 검토 1205 ⑤: 자동 분할 끔(SplitStored 끔) — 관 가운데에 정확히 놓은 끝은 «스냅 빠짐»이 아님(닿았지만 안 나뉜 것)
         var m = Stored();
         m.Pipes.Add(P(100, (40, 0), (40, 50)));
