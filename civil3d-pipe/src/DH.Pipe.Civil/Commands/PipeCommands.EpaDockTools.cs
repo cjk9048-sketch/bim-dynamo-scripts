@@ -573,16 +573,23 @@ public sealed partial class PipeCommands
         DockNoMode(doc);
         DockNotPulling(doc);      // ★[검토 0.71 A] 닫은 뒤 바로 보내므로 — 받는 중이면 열기 전에 거절(연 동안 온 것은 DockResend 가 받은 뒤로 미룸)
         if (PipeLog.Headless) { EpaDockTools.Tell("수요 넣기(관망해석 작성기)는 창이라 화면에서만"); return; }
-        var w = HydroStudio.ShowIt(doc, 3);
-        EpaDockTools.CritForget();      // 작성기에서 기준을 바꿨을 수 있음 — 칸의 기준 칸을 다시 읽게
-        if (w.After.Length > 0)
+        // ★[JACK 1208] 띄운 채 쓰는 창 — 닫은 뒤의 일은 닫힐 때(도면을 잠근 채). 창이 열린 동안 연동의 받기 · 반영은 미뤄져 있다(EpaDockLink.OnIdle)
+        HydroStudio.ShowIt(doc, 3, w =>
         {
-            PipeArgs.Set(w.After, w.AfterArgs);
-            doc.SendStringToExecute(w.After + " ", true, false, true);
-            return;
-        }
-        string tail = DockResend(doc);
-        EpaDockTools.Tell("작성기 닫음" + (tail.Length > 0 ? " — " + tail : ""));
+            EpaDockTools.CritForget();      // 작성기에서 기준을 바꿨을 수 있음 — 칸의 기준 칸을 다시 읽게
+            if (w.After.Length > 0)
+            {
+                PipeArgs.Set(w.After, w.AfterArgs);
+                doc.SendStringToExecute(w.After + " ", true, false, true);
+                return;
+            }
+            try
+            {
+                string tail = DockResend(doc);
+                EpaDockTools.Tell("작성기 닫음" + (tail.Length > 0 ? " — " + tail : ""));
+            }
+            catch (InvalidOperationException ex) { EpaDockTools.Refused(ex.Message); }
+        });
     });
 
     /// <summary>[관망 점검] — 안 이어진 곳 · 아주 짧은 관(short · 처음 값 1 m) · 겹친 관 … 목록(칸에서 누르면 그 자리로).</summary>

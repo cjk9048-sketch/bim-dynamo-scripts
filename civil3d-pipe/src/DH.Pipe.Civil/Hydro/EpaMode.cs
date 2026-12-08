@@ -1646,6 +1646,7 @@ internal static class EpaMode
             double vnow = ViewSize();
             if (!s.DrawDirty && vnow > 0 && s.DrawnView > 0 && (vnow / s.DrawnView >= 1.12 || vnow / s.DrawnView <= 0.89))
                 using (doc.LockDocument()) ResizeNodes(doc, s);
+            if (HydroStudio.IsOpen) return;      // ★[JACK 1208] 작성기가 열린 동안 모드의 저장 · 다시 그리기는 미룬다(닫을 때 작성기 자료로 다시 읽음)
             if (s.DrawDirty || s.SaveDirty)
             {
                 using (doc.LockDocument())

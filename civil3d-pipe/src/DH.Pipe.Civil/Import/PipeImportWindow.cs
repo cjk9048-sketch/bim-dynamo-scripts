@@ -23,9 +23,11 @@ internal static class MapOd
     internal static Dictionary<string, string> Read(ObjectId id)
     {
         var res = new Dictionary<string, string>();
-        try { ReadCore(id, res); } catch (System.Exception ex) { PipeLog.Line("[객체 자료] " + ex.Message); }
+        // ★[1208 기록 실측 — 관 30,714개를 고르자 같은 줄 3만 개(기록 3 MB)] 못 읽은 것은 처음 3번과 1만 번마다만 적는다
+        try { ReadCore(id, res); } catch (System.Exception ex) { int n = ++_fail; if (n <= 3 || n % 10000 == 0) PipeLog.Line($"[객체 자료] 못 읽음({n:N0}번째) — " + ex.Message); }
         return res;
     }
+    private static int _fail;
 
     /// <summary>그 객체에 달린 첫 객체 자료 표의 이름(없으면 빈 글).</summary>
     internal static string TableOf(ObjectId id)

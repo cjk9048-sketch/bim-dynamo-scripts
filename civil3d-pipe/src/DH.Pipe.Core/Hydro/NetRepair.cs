@@ -222,7 +222,8 @@ public enum NetCheck
     MeterFar,
 }
 
-public sealed record NetIssue(NetCheck Kind, int Pipe, P2 At, string Text, bool Fixable);
+/// <param name="Other">★[JACK 1208 «설명엔 오류 사유만 · 목록에 대상 관 · 원인 관 두 개를 같이»] 이 오류를 함께 만든 다른 관(원인 관)의 번호 — 겹친 짝 · 끝이 닿은 관 · 끝이 붙을 관 · 엇갈린 관. 없으면 −1.</param>
+public sealed record NetIssue(NetCheck Kind, int Pipe, P2 At, string Text, bool Fixable, int Other = -1);
 
 public sealed class RepairOptions
 {
@@ -410,7 +411,7 @@ public static class NetRepair
         bool atStart = RawPipe.Dist(a.Pts[0], end) <= RawPipe.Dist(a.Pts[^1], end);
         // [검토 1207 보통 1] 곧게 살짝 넘친 끝(T 자에서 스냅이 안 걸려 넘어감 — 엇갈린 자리가 끝의 마지막 곧은 마디 위)은 «넘어간 관»이 아니다 → 벌어진 끝으로 남겨 붙인다.
         //   넘어간 뒤 꺾이거나 굽어(상월 모양) 끝난 것만 뺀다.
-        P2 lastA = atStart ? a.Pts[1] : a.Pts[^2];
+        P2 lastA = PrevOf(a, atStart, o.Tol) ?? (atStart ? a.Pts[1] : a.Pts[^2]);      // [검토 1208 ⑤] 끝에 겹친 꼭짓점은 건너뜀(전: 끝 자신이 잡혀 곧게 넘친 끝도 «넘어간 관»으로 빠짐)
         foreach (var x in Crossings(a, b, o.Tol))
             if (RawPipe.Dist(x, end) <= o.Gap * 5 && SegDist(x, end, lastA) > o.Tol) return true;
         // ★[JACK 1207(스샷) «이런 건 보정 누르면 그냥 관이 사라져»] 짧은 분기관(급수관 토막)의 막힌 끝이 «자기가 붙어 있는 그 관» 곁 — 벌어진 것이 아니다
@@ -473,6 +474,178 @@ public static class NetRepair
     static bool JoinedNear(Dictionary<int, double> reach, (int A, int B) endsJ, IReadOnlyList<P2> nodes, P2 q, double limit)
         => endsJ.A >= 0 && ((reach.ContainsKey(endsJ.A) && RawPipe.Dist(q, nodes[endsJ.A]) <= limit) || (reach.ContainsKey(endsJ.B) && RawPipe.Dist(q, nodes[endsJ.B]) <= limit));
 
+    // ───────────────────────────────────────── 벌어진 끝을 어떻게 붙일지
+    /// <summary>★[JACK 1208(스샷) «끝점이 스냅 못 해서 넘어간 건데 — 넘어간 건 삭제하고 · 모자르면 잇고 끊어줘야 맞는 거야»] 막힌 끝을 곁의 관에 붙이는 방법.
+    /// 실측(1208 · 관 30,714개 · 벌어진 끝 125건): 모자람 45 · 끝끼리 37 · 곁을 지남 31 · 넘어감 12.</summary>
+    public enum GapHow
+    {
+        /// <summary>상대 관의 끝(절점) 곁 — 그 끝에 붙인다.</summary>
+        Join,
+        /// <summary>모자람 — 끝의 방향대로 곧게 늘리면 상대 관에 닿는다 → 늘려 붙이고 그 자리에서 상대 관을 나눈다.</summary>
+        Extend,
+        /// <summary>넘어감 — 마지막 곧은 마디가 상대 관을 건너 조금 더 나갔다 → 건넌 자리에서 자르고(넘친 끝을 버림) 그 자리에서 상대 관을 나눈다.</summary>
+        Trim,
+        /// <summary>곁을 지남 — 그 관을 향하지도 건너지도 않았고 상대 관의 끝 곁도 아니다 → 저절로 안 고친다(확인만).</summary>
+        Beside,
+    }
+
+    /// <summary>끝의 «마지막 곧은 마디»의 안쪽 점 — 끝에서 오차범위 안의 꼭짓점(겹친 점 · 몇 mm 꼬리)은 끝과 한 묶음으로 보고 건너뛴다([검토 1208 ⑤ ⑧]). 없으면 null.</summary>
+    static P2? PrevOf(RawPipe a, bool atStart, double tol)
+    {
+        P2 e = atStart ? a.Pts[0] : a.Pts[^1];
+        for (int k = 1; k < a.Pts.Count; k++)
+        {
+            P2 q = atStart ? a.Pts[k] : a.Pts[a.Pts.Count - 1 - k];
+            if (RawPipe.Dist(q, e) > tol) return q;
+        }
+        return null;
+    }
+
+    /// <summary>막힌 끝(관 a 의 atStart 쪽)을 관 b 에 붙이는 방법 · 붙일 자리 · 끝을 옮기는 거리.
+    /// Back = 붙일 자리가 a 자신의 몸 위(이음점을 지나친 끝을 그 이음점으로 되돌려 자름 — 실측 1.7 cm).</summary>
+    static (GapHow How, P2 To, double Move, bool Back) Aim(RawPipe a, bool atStart, RawPipe b, RepairOptions o)
+    {
+        P2 e = atStart ? a.Pts[0] : a.Pts[^1], far = atStart ? a.Pts[^1] : a.Pts[0];
+        var pr = Project(b, e);
+        P2? hit = null; GapHow how = GapHow.Beside; double reach = double.MaxValue;
+        if (PrevOf(a, atStart, o.Tol) is { } prev)
+        {
+            double rx = e.X - prev.X, ry = e.Y - prev.Y, len = Math.Sqrt(rx * rx + ry * ry);
+            for (int j = 0; j + 1 < b.Pts.Count; j++)
+            {
+                P2 c = b.Pts[j]; double sx = b.Pts[j + 1].X - c.X, sy = b.Pts[j + 1].Y - c.Y;
+                double den = rx * sy - ry * sx;
+                if (Math.Abs(den) < 1e-12) continue;
+                double t = ((c.X - prev.X) * sy - (c.Y - prev.Y) * sx) / den, u = ((c.X - prev.X) * ry - (c.Y - prev.Y) * rx) / den;
+                if (u < -1e-9 || u > 1 + 1e-9 || t < 0) continue;      // [검토 1208 ⑨] 상대 관의 안쪽 꼭짓점을 정확히 향한 끝도 잡게 여유
+                double d = Math.Abs(t - 1) * len;      // 끝에서 그 자리까지(마디를 따라)
+                bool trim = t <= 1;
+                // [검토 1208 ④] 이미 건넌 자리(자름)가 뻗어 닿는 자리(늘림)보다 먼저 — 그다음 가까운 것
+                if (d > o.Gap || (hit != null && (how == GapHow.Trim) != trim ? !trim : d >= reach)) continue;
+                reach = d; hit = new P2(prev.X + rx * t, prev.Y + ry * t); how = trim ? GapHow.Trim : GapHow.Extend;
+            }
+        }
+        // 붙일 자리(건넌 · 닿는 자리, 없으면 가장 가까운 자리)가 상대 관의 끝 곁이면 그 끝으로(작은 토막이 생기지 않게) — 두 끝 가운데 가까운 쪽([검토 1208 ⑦])
+        P2 at = hit ?? pr.Q;
+        P2 q0 = b.Pts[0], q1 = b.Pts[^1], qn = RawPipe.Dist(q0, at) <= RawPipe.Dist(q1, at) ? q0 : q1;
+        // 끝을 옮기는 거리는 보정범위까지만(실측 1208: 1.5배로 넓히자 1.01 · 1.18 m 옮기는 것이 2건 — 창의 «보정범위»를 넘기지 않는다)
+        if (RawPipe.Dist(qn, at) <= o.Gap * 0.5 && RawPipe.Dist(qn, e) <= o.Gap)
+        {
+            // [검토 1208 ⑩] 제 반대쪽 끝으로 돌아와 붙으면 시작 = 끝인 관이 된다 → 안 붙인다
+            if (RawPipe.Dist(qn, far) <= o.Tol) return (GapHow.Beside, pr.Q, pr.D, false);
+            var self = Project(a, qn);
+            double tail = (atStart ? self.T : 1 - self.T) * a.Length;      // 그 자리에서 끝까지(제 몸을 따라)
+            return (GapHow.Join, qn, RawPipe.Dist(qn, e), self.D <= o.Tol && tail <= o.Gap * 1.5);
+        }
+        if (hit is { } x) return RawPipe.Dist(x, far) <= o.Tol ? (GapHow.Beside, pr.Q, pr.D, false) : (how, x, reach, false);
+        return (GapHow.Beside, pr.Q, pr.D, false);
+    }
+
+    /// <summary>막힌 끝(관 i 의 atStart 쪽 · 절점 node)이 붙을 관을 고른다 — 판정(Check)과 보정(Fix)이 같은 규칙을 쓴다.
+    /// 차례([검토 1208 ③ ④]): ① 이미 건넌 관(자름) ② 늘림 · 상대 관 끝에 붙임 — 그려진 것을 지우지 않는 보정 ③ 제 몸 위의 이음점으로 되돌려 자름(다른 길이 없을 때만 — 진짜 T 뒤로 더 가는 끝을 자르지 않게)
+    /// ④ 곁을 지남(확인만). 같은 차례에서는 끝을 가장 조금 옮기는 관. 곁에 관이 없거나 끝이 이미 어느 관에 닿아 있으면 null.</summary>
+    static (int Pipe, GapHow How, P2 To, double Move)? PickGap(IReadOnlyList<RawPipe> pipes, IEnumerable<int> cand, int i, bool atStart, int node,
+        List<(int A, int B)> ends, IReadOnlyList<P2> nodes, List<int>[] pipesAt, RepairOptions o)
+    {
+        P2 e = atStart ? pipes[i].Pts[0] : pipes[i].Pts[^1];
+        Dictionary<int, double>? reach = null;
+        (int Pipe, GapHow How, P2 To, double Move)? best = null; int bestRank = int.MaxValue;
+        foreach (int j in cand)
+        {
+            if (j == i || pipes[j].Pts.Count < 2 || pipes[j].Length <= o.Tol) continue;
+            var pr = Project(pipes[j], e);
+            if (pr.D <= o.Tol) return null;      // 이미 닿아 있다(안 나뉨 쪽의 일) — 다른 관으로 끌어가지 않는다
+            if (pr.D > o.Gap || PassedOver(pipes[i], pipes[j], e, o)) continue;
+            if (node >= 0 && j < ends.Count && JoinedNear(reach ??= ReachNodes(pipes, ends, pipesAt, node, o.Gap * 3), ends[j], nodes, pr.Q, o.Gap * 3)) continue;
+            var a = Aim(pipes[i], atStart, pipes[j], o);
+            int rank = a.How == GapHow.Trim ? 0 : a.How == GapHow.Beside ? 3 : a.Back ? 2 : 1;
+            if (rank < bestRank || (rank == bestRank && a.Move < best!.Value.Move)) { best = (j, a.How, a.To, a.Move); bestRank = rank; }
+        }
+        return best;
+    }
+
+    /// <summary>관의 끝을 붙일 자리로 옮긴다. 붙일 자리가 제 몸 위면(넘어감 · 지나친 이음점) 그 자리에서 잘라 넘친 쪽을 버리고, 아니면 끝(과 끝에 겹친 꼭짓점 묶음)을 그 자리 하나로 바꾼다
+    /// ([검토 1208 ⑤] 겹친 꼭짓점이 남아 관이 접히지 않게). 남는 길이가 오차범위 이하면 안 바꾼다.</summary>
+    static bool MoveEnd(RawPipe p, bool atStart, P2 to, double tol, double maxCut)
+    {
+        var pts = atStart ? Enumerable.Reverse(p.Pts).ToList() : p.Pts.ToList();      // 끝이 뒤에 오게
+        P2 e = pts[^1];
+        var body = new RawPipe { Pts = pts };
+        var pr = Project(body, to);
+        List<P2> neo;
+        // 제 몸 위라도 끝에서 멀리(maxCut 넘게) 잘라 내는 자리면 자르지 않는다 — 돌아온 관이 제 앞쪽 몸 곁에서 끝난 것(고리를 통째로 버리지 않게)
+        if (pr.D <= tol && (1 - pr.T) * body.Length <= maxCut)
+        {
+            neo = pts.Take(pr.Seg + 1).ToList();
+            if (RawPipe.Dist(neo[^1], to) > 1e-9) neo.Add(to); else neo[^1] = to;
+        }
+        else
+        {
+            neo = pts.ToList();
+            while (neo.Count > 1 && RawPipe.Dist(neo[^1], e) <= tol) neo.RemoveAt(neo.Count - 1);
+            neo.Add(to);
+        }
+        if (neo.Count < 2 || new RawPipe { Pts = neo }.Length <= tol) return false;
+        if (atStart) neo.Reverse();
+        p.Pts = neo;
+        return true;
+    }
+
+    /// <summary>그 자리에 끝이 있는 관(번호 · 어느 끝) — hint 번호의 관을 먼저 본다(앞선 보정이 그 관을 나눴으면 끝은 뒤 토막에 있다 · [검토 1208 ②]).</summary>
+    static (int Pipe, bool AtStart)? EndAt(IReadOnlyList<RawPipe> pipes, P2 at, int hint)
+    {
+        bool Is(int k, out bool start)
+        {
+            start = false;
+            if (k < 0 || k >= pipes.Count || pipes[k].Pts.Count < 2) return false;
+            if (RawPipe.Dist(pipes[k].Pts[0], at) <= 1e-9) { start = true; return true; }
+            return RawPipe.Dist(pipes[k].Pts[^1], at) <= 1e-9;
+        }
+        if (Is(hint, out bool s0)) return (hint, s0);
+        for (int k = pipes.Count - 1; k >= 0; k--) if (Is(k, out bool s1)) return (k, s1);
+        return null;
+    }
+
+    /// <summary>
+    /// ★[검토 1208 높음 ①] 그 자리의 벌어진 끝 하나만 고친다(줄마다 [보정] · 미리보기) — 끝을 옮기고 붙인 자리에서 상대 관을 나눈다.
+    /// 전체 보정을 돌려 «그 자리 가까이의 차이»만 옮기면 같은 상대 관에 붙은 다른 끝이 만든 먼 토막이 빠져 관이 사라졌다.
+    /// 돌려줌 = 고쳤는가(그 자리에 막힌 끝이 없거나 · 붙일 관이 없거나 · «곁을 지남»이면 false).
+    /// </summary>
+    public static bool FixGapAt(RawNet net, RepairOptions o, P2 at)
+    {
+        var (ends, nodes) = Nodes(net, o.Tol);
+        if (EndAt(net.Pipes, at, -1) is not { } w || ends[w.Pipe].A < 0) return false;
+        int node = w.AtStart ? ends[w.Pipe].A : ends[w.Pipe].B;
+        int deg = 0; foreach (var (a, b) in ends) { if (a == node) deg++; if (b == node) deg++; }
+        if (deg != 1) return false;
+        var pipesAt = PipesAt(ends, nodes.Count);
+        if (PickGap(net.Pipes, Enumerable.Range(0, net.Pipes.Count), w.Pipe, w.AtStart, node, ends, nodes, pipesAt, o) is not { } g || g.How == GapHow.Beside) return false;
+        if (!MoveEnd(net.Pipes[w.Pipe], w.AtStart, g.To, o.Tol, o.Gap * 1.5)) return false;
+        Split(net, g.Pipe, g.To, o.Tol);      // 상대 관의 끝 곁이면 안 나눈다(Split 이 가림)
+        return true;
+    }
+
+    /// <summary>★[검토 1208 높음 ① — 안 나뉨도 같은 꼴] 그 자리에 다른 관의 끝이 닿아 있는 관(들)을 그 자리에서 나눈다(줄마다 [보정] · 미리보기). 돌려줌 = 나눈 수.</summary>
+    public static int SplitTouchedAt(RawNet net, RepairOptions o, P2 at)
+    {
+        int n = 0, count = net.Pipes.Count;
+        for (int j = 0; j < count; j++)
+        {
+            var p = net.Pipes[j];
+            if (p.Pts.Count < 2 || p.Length <= o.Tol || Project(p, at).D > o.Tol) continue;
+            if (Split(net, j, at, o.Tol)) n++;
+        }
+        return n;
+    }
+
+    static string GapText(GapHow how, double d) => how switch
+    {
+        GapHow.Trim => $"끝이 {d:0.00} m 넘어감 — 넘친 끝을 자르고 원인 관을 나눔",
+        GapHow.Extend => $"끝이 {d:0.00} m 모자람 — 곧게 늘려 붙이고 원인 관을 나눔",
+        GapHow.Join => $"끝이 원인 관의 끝과 {d:0.00} m 떨어짐 — 그 끝에 붙임",
+        _ => $"끝이 원인 관 곁 {d:0.00} m — 그 관을 향하지 않음(확인)",
+    };
+
     // ───────────────────────────────────────── 검사
     public static List<NetIssue> Check(RawNet net, RepairOptions o)
     {
@@ -491,13 +664,17 @@ public static class NetRepair
         {
             if (pipes[i].Pts.Count < 2) continue;
             foreach (int j in grid.Near(pipes[i].Pts[0], o.Tol))
-                if (j > i && Same(pipes[i], pipes[j], o.Tol)) res.Add(new(NetCheck.Duplicate, j, Mid(pipes[j]), $"{i + 1}번 관과 겹침", true));
+                if (j > i && Same(pipes[i], pipes[j], o.Tol)) res.Add(new(NetCheck.Duplicate, j, Mid(pipes[j]), "같은 자리에 겹쳐 그려짐", true, i));
         }
         // 끝점: 다른 관의 가운데에 닿음(안 나뉨) · 살짝 벌어짐
         var (ends, nodes) = Nodes(net, o.Tol);
         var degree = new int[nodes.Count];
         foreach (var (a, b) in ends) { if (a >= 0) { degree[a]++; degree[b]++; } }
         var pipesAt = PipesAt(ends, nodes.Count);
+        // ★[JACK 1208(스샷) «이건 안 나뉜 게 아니고 끝점이 스냅 못 해서 넘어간 건데»] 닿은 자리가 그 관의 «막힌 끝» 곁(보정범위 안)이면 안 나뉜 것이 아니라
+        //   그 관의 끝이 이 절점을 조금 지나친 것 — 그 끝이 «벌어진 끝»(붙임 · 자름)으로 잡혔으면 «안 나뉨»으로는 안 적는다(나누면 몇 cm 토막이 생긴다 — 실측 1.7 cm)
+        var gapEnds = new Dictionary<(int Pipe, int Side), P2>();      // 고칠 수 있는 벌어진 끝 → 붙일 자리
+        var maybe = new List<(NetIssue Iss, int Pipe, int Side)>();
         for (int i = 0; i < pipes.Count; i++)
         {
             if (pipes[i].Pts.Count < 2 || pipes[i].Length <= o.Tol) continue;
@@ -505,21 +682,29 @@ public static class NetRepair
             {
                 P2 e = side == 0 ? pipes[i].Pts[0] : pipes[i].Pts[^1];
                 int node = side == 0 ? ends[i].A : ends[i].B;
-                Dictionary<int, double>? reach = null;      // 막힌 끝일 때만(처음 쓸 때 셈)
-                double bestGap = double.MaxValue; int gapPipe = -1; P2 gapAt = e;
                 foreach (int j in grid.Near(e, o.Gap))
                 {
                     if (j == i || pipes[j].Pts.Count < 2 || pipes[j].Length <= o.Tol) continue;
                     var pr = Project(pipes[j], e);
+                    if (pr.D > o.Tol) continue;
                     bool atEnd = RawPipe.Dist(pr.Q, pipes[j].Pts[0]) <= o.Tol || RawPipe.Dist(pr.Q, pipes[j].Pts[^1]) <= o.Tol;
-                    if (pr.D <= o.Tol) { if (!atEnd) res.Add(new(NetCheck.Unsplit, j, pr.Q, $"{i + 1}번 관의 끝이 닿는데 안 나뉨", true)); }
-                    else if (pr.D <= o.Gap && degree[node] == 1 && pr.D < bestGap && !PassedOver(pipes[i], pipes[j], e, o)
-                             && !JoinedNear(reach ??= ReachNodes(pipes, ends, pipesAt, node, o.Gap * 3), ends[j], nodes, pr.Q, o.Gap * 3)) { bestGap = pr.D; gapPipe = j; gapAt = pr.Q; }
+                    if (atEnd) continue;
+                    var iss = new NetIssue(NetCheck.Unsplit, j, pr.Q, "다른 관의 끝이 닿는데 안 나뉨", true, i);
+                    int over = ends[j].A >= 0 && degree[ends[j].A] == 1 && RawPipe.Dist(pr.Q, pipes[j].Pts[0]) <= o.Gap ? 0
+                             : ends[j].B >= 0 && degree[ends[j].B] == 1 && RawPipe.Dist(pr.Q, pipes[j].Pts[^1]) <= o.Gap ? 1 : -1;
+                    if (over < 0) res.Add(iss); else maybe.Add((iss, j, over));
                 }
                 // 벌어진 끝: 어디에도 안 붙은 끝(막힌 끝)이 다른 관 곁에 있을 때만
-                if (gapPipe >= 0) res.Add(new(NetCheck.Gap, i, e, $"끝이 {gapPipe + 1}번 관과 {bestGap:0.00} m 떨어짐", true));
+                if (node >= 0 && degree[node] == 1 && PickGap(pipes, grid.Near(e, o.Gap), i, side == 0, node, ends, nodes, pipesAt, o) is { } g)
+                {
+                    bool fix = g.How != GapHow.Beside;
+                    res.Add(new(NetCheck.Gap, i, e, GapText(g.How, g.Move), fix, g.Pipe));
+                    if (fix) gapEnds[(i, side)] = g.To;
+                }
             }
         }
+        // [검토 1208 ⑥] 그 끝의 보정이 «닿은 바로 그 자리»로 되돌려 자를 때만 안 적는다 — 끝이 다른 관으로 늘어나 붙는 것이면 여기는 진짜 T(안 나뉨)다
+        foreach (var m in maybe) if (!(gapEnds.TryGetValue((m.Pipe, m.Side), out var to) && RawPipe.Dist(to, m.Iss.At) <= o.Tol * 2)) res.Add(m.Iss);
         // 가운데끼리 엇갈림
         var crossed = new HashSet<int>();
         for (int i = 0; i < pipes.Count; i++)
@@ -528,7 +713,7 @@ public static class NetRepair
             foreach (int j in grid.Near(pipes[i], 0))
             {
                 if (j <= i || pipes[j].Pts.Count < 2) continue;
-                foreach (var x in Crossings(pipes[i], pipes[j], o.Tol)) { res.Add(new(NetCheck.Cross, i, x, $"{j + 1}번 관과 엇갈림(절점 없음)", o.JoinCross)); crossed.Add(i); crossed.Add(j); }
+                foreach (var x in Crossings(pipes[i], pipes[j], o.Tol)) { res.Add(new(NetCheck.Cross, i, x, "엇갈림(절점 없음)", o.JoinCross, j)); crossed.Add(i); crossed.Add(j); }
             }
         }
         // 독립 관로
@@ -748,32 +933,21 @@ public static class NetRepair
             Count(NetCheck.ShortPipe, net.Pipes.RemoveAll(p => p.Pts.Count < 2 || p.Length <= o.Tol));
         if (want.Contains(NetCheck.Gap))
         {
-            // 벌어진 끝을 가장 가까운 관 위의 점(끝점 곁이면 그 끝점)으로 옮긴다 — 그 뒤 «안 나뉨»이 그 자리에서 관을 나눈다
+            // ★[JACK 1208] 벌어진 끝을 붙인다 — 넘어간 끝은 건넌 자리에서 자르고 · 모자란 끝은 곧게 늘리고 · 상대 관의 끝 곁이면 그 끝에. 붙인 자리에서 상대 관을 나눈다.
+            //   «곁을 지나는 관»(향하지 않음)은 안 고친다(판정에서 확인만).
             int n = 0;
-            // 판정(Check)과 같은 예외로 고른다 — 이음은 보정 전 관망으로 한 번만 셈(끝을 옮기는 동안 다시 세지 않음)
+            // 판정(Check)과 같은 규칙으로 고른다(PickGap) — 이음은 보정 전 관망으로 한 번만 셈(끝을 옮기는 동안 다시 세지 않음)
             var (fEnds, fNodes) = Nodes(net, o.Tol);
             var fAt = PipesAt(fEnds, fNodes.Count);
-            foreach (var iss in Check(net, o).Where(i => i.Kind == NetCheck.Gap))
+            foreach (var iss in Check(net, o).Where(i => i.Kind == NetCheck.Gap && i.Fixable))
             {
-                var p = net.Pipes[iss.Pipe];
-                bool atStart = RawPipe.Dist(p.Pts[0], iss.At) <= RawPipe.Dist(p.Pts[^1], iss.At);
-                P2 e = atStart ? p.Pts[0] : p.Pts[^1];
-                double best = double.MaxValue; P2 to = e;
-                int fNode = iss.Pipe < fEnds.Count && fEnds[iss.Pipe].A >= 0 ? (atStart ? fEnds[iss.Pipe].A : fEnds[iss.Pipe].B) : -1;
-                Dictionary<int, double>? reach = null;
-                for (int j = 0; j < net.Pipes.Count; j++)
-                {
-                    if (j == iss.Pipe || net.Pipes[j].Pts.Count < 2) continue;
-                    var pr = Project(net.Pipes[j], e);
-                    if (pr.D >= best || pr.D > o.Gap) continue;
-                    if (PassedOver(p, net.Pipes[j], e, o)) continue;
-                    if (fNode >= 0 && j < fEnds.Count && JoinedNear(reach ??= ReachNodes(net.Pipes, fEnds, fAt, fNode, o.Gap * 3), fEnds[j], fNodes, pr.Q, o.Gap * 3)) continue;
-                    best = pr.D; to = pr.Q;
-                    // 끝점 곁이면 그 끝점으로(작은 토막이 생기지 않게)
-                    foreach (var q in new[] { net.Pipes[j].Pts[0], net.Pipes[j].Pts[^1] }) if (RawPipe.Dist(q, pr.Q) <= o.Gap * 0.5 && RawPipe.Dist(q, e) <= o.Gap) to = q;
-                }
-                if (best > o.Gap) continue;
-                if (atStart) p.Pts[0] = to; else p.Pts[^1] = to;
+                // [검토 1208 ②] 끝을 번호가 아니라 자리로 찾는다 — 앞선 보정이 이 관을 나눴으면 그 끝은 뒤 토막에 있다
+                if (EndAt(net.Pipes, iss.At, iss.Pipe) is not { } w) continue;
+                int fNode = w.Pipe < fEnds.Count && fEnds[w.Pipe].A >= 0 ? (w.AtStart ? fEnds[w.Pipe].A : fEnds[w.Pipe].B) : -1;
+                // 앞의 보정이 나눈 뒤 토막도 후보 — 이음 정보는 보정 전 것이라 그 토막에는 «가까이 이어짐» 예외를 안 본다(PickGap 의 j < ends.Count)
+                if (PickGap(net.Pipes, Enumerable.Range(0, net.Pipes.Count), w.Pipe, w.AtStart, fNode, fEnds, fNodes, fAt, o) is not { } g || g.How == GapHow.Beside) continue;
+                if (!MoveEnd(net.Pipes[w.Pipe], w.AtStart, g.To, o.Tol, o.Gap * 1.5)) continue;
+                Split(net, g.Pipe, g.To, o.Tol);      // 상대 관의 끝 곁이면 안 나눈다(Split 이 가림)
                 n++;
             }
             Count(NetCheck.Gap, n);

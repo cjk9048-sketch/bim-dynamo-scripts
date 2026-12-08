@@ -26,6 +26,34 @@ internal sealed class HydroNetView : FrameworkElement
     internal List<List<P2>>? Selected;
     /// <summary>공급 점(배수지 · 수원) — EPANET 의 Reservoir 기호로 그린다.</summary>
     internal List<P2> Reservoirs = new();
+    // ★[JACK 1208 «미리보기는 이 오류를 어떤 식으로 고치겠다인데 선만 띡 색칠돼 나오니 뭔지 모르겠어»] 보정 미리보기의 설명 — 글(왼쪽 위) · 옮기는 화살표 · 나누는 자리
+    /// <summary>뷰 왼쪽 위에 쓰는 글(보정 미리보기의 설명) — 없으면 "".</summary>
+    internal string Caption = "";
+    // ★[JACK 1208 «그런 식으로 미리보기가 영상 형태로 제공되어야 해»] 움직이는 미리보기 — 한 바퀴 3.6초를 되풀이:
+    //   ① 지금 모양(분홍 고리가 끝을 짚음 · 지워질 관이 깜박임) → ② 끝이 붙을 자리로 움직임(넘친 끝은 줄어들고 · 모자란 끝은 늘어남 · 지워질 관은 사라짐)
+    //   → ③ 붙은 자리에 흰 점이 생기며 상대 관이 두 쪽(초록 · 하늘)으로 나뉨 → 잠깐 멈춤
+    /// <summary>끝을 옮기는 것(Anchor = 그 끝의 이웃 꼭짓점 · From = 지금 끝 · To = 보정 뒤 끝).</summary>
+    internal List<(P2 Anchor, P2 From, P2 To)> Slides = new();
+    /// <summary>지워질 관.</summary>
+    internal List<List<P2>> Fades = new();
+    /// <summary>③ 에서 나타나는 선(나뉜 두 쪽 — 색이 다름).</summary>
+    internal List<(List<P2> Pts, Color C)> Stages = new();
+    /// <summary>관을 나누는 자리(흰 점) — ③ 에서 생긴다.</summary>
+    internal List<P2> Ticks = new();
+    private System.Windows.Threading.DispatcherTimer? _animTimer;
+    private DateTime _animT0;
+    private const double AnimCycle = 3.6;
+    /// <summary>움직이는 미리보기를 켠다(보일 것이 있을 때) · 없으면 끈다.</summary>
+    internal void Play()
+    {
+        bool any = Slides.Count + Fades.Count + Stages.Count + Ticks.Count > 0;
+        if (!any) { _animTimer?.Stop(); InvalidateVisual(); return; }
+        _animT0 = DateTime.UtcNow;
+        // 그릴 것이 없어지거나 창에서 떨어지면 스스로 멈춘다([검토 1208 ⑫])
+        _animTimer ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(40), System.Windows.Threading.DispatcherPriority.Render, (_, _) => { if (Slides.Count + Fades.Count + Stages.Count + Ticks.Count == 0 || !IsLoaded) _animTimer?.Stop(); InvalidateVisual(); }, Dispatcher);
+        _animTimer.Start();
+        InvalidateVisual();
+    }
 
     /// <summary>그 자리로 확대(동그라미 표시 없이).</summary>
     internal void FocusAt(P2 at, double span) { Focus(at, span); _mark = null; InvalidateVisual(); }
@@ -99,10 +127,32 @@ internal sealed class HydroNetView : FrameworkElement
     /// <summary>전체가 보이게.</summary>
     internal void Fit() { _zoom = 1; _px = _py = 0; _mark = null; _marks = null; InvalidateVisual(); }
 
+    // ★[1208 관 30,714개] 그릴 때마다 모든 선의 범위 · 굵기 차례를 다시 세지 않게 선 목록이 바뀔 때만 한 번(움직이는 미리보기가 1초에 25번 그린다) · 화면 밖 선은 안 그린다
+    private List<(List<P2> Pts, Color C, double W)>? _boxFor;
+    private (double X0, double Y0, double X1, double Y1)[] _boxes = Array.Empty<(double, double, double, double)>();
+    private int[] _order = Array.Empty<int>();
+    private (double X0, double Y0, double X1, double Y1) _ext;
+    private void Boxes()
+    {
+        if (ReferenceEquals(_boxFor, Lines) && _boxes.Length == Lines.Count) return;
+        _boxFor = Lines;
+        _boxes = new (double, double, double, double)[Lines.Count];
+        double ex0 = double.MaxValue, ey0 = double.MaxValue, ex1 = double.MinValue, ey1 = double.MinValue;
+        for (int i = 0; i < Lines.Count; i++)
+        {
+            double a0 = double.MaxValue, b0 = double.MaxValue, a1 = double.MinValue, b1 = double.MinValue;
+            foreach (var p in Lines[i].Pts) { a0 = Math.Min(a0, p.X); a1 = Math.Max(a1, p.X); b0 = Math.Min(b0, p.Y); b1 = Math.Max(b1, p.Y); }
+            _boxes[i] = (a0, b0, a1, b1);
+            if (a1 >= a0) { ex0 = Math.Min(ex0, a0); ex1 = Math.Max(ex1, a1); ey0 = Math.Min(ey0, b0); ey1 = Math.Max(ey1, b1); }
+        }
+        _ext = (ex0, ey0, ex1, ey1);
+        _order = Enumerable.Range(0, Lines.Count).OrderBy(i => Lines[i].W).ToArray();      // 가는 선 먼저(같은 굵기는 넣은 차례 그대로)
+    }
+
     private (double X0, double Y0, double K, double Ox, double Oy) Base()
     {
-        double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
-        foreach (var it in Lines) foreach (var p in it.Pts) { x0 = Math.Min(x0, p.X); x1 = Math.Max(x1, p.X); y0 = Math.Min(y0, p.Y); y1 = Math.Max(y1, p.Y); }
+        Boxes();
+        double x0 = _ext.X0, y0 = _ext.Y0, x1 = _ext.X1, y1 = _ext.Y1;
         double w = Math.Max(x1 - x0, 1e-6), h = Math.Max(y1 - y0, 1e-6), pad = 12;
         double k = Math.Min((ActualWidth - 2 * pad) / w, (ActualHeight - 2 * pad) / h);
         return (x0, y0, k, pad + (ActualWidth - 2 * pad - w * k) / 2, pad + (ActualHeight - 2 * pad - h * k) / 2);
@@ -140,9 +190,16 @@ internal sealed class HydroNetView : FrameworkElement
             dc.Pop(); dc.Pop();
         }
         var pens = new Dictionary<(Color, double), Pen>();
-        foreach (var it in Lines.OrderBy(q => q.W))
+        // 화면에 보이는 범위(도면 좌표 · 여유 조금) — 그 밖의 선은 건너뛴다
+        double vx0 = b.X0 + (((0 - _px - cx) / _zoom + cx) - b.Ox) / b.K, vx1 = b.X0 + (((ActualWidth - _px - cx) / _zoom + cx) - b.Ox) / b.K;
+        double vy1 = b.Y0 + ((ActualHeight - ((0 - _py - cy) / _zoom + cy)) - b.Oy) / b.K, vy0 = b.Y0 + ((ActualHeight - ((ActualHeight - _py - cy) / _zoom + cy)) - b.Oy) / b.K;
+        double vm = (vx1 - vx0) * 0.02; vx0 -= vm; vx1 += vm; vy0 -= vm; vy1 += vm;
+        foreach (int li in _order)
         {
+            var it = Lines[li];
             if (it.Pts.Count < 2) continue;
+            var bx = _boxes[li];
+            if (bx.X1 < vx0 || bx.X0 > vx1 || bx.Y1 < vy0 || bx.Y0 > vy1) continue;
             if (!pens.TryGetValue((it.C, it.W), out var pen)) { pen = new Pen(new SolidColorBrush(it.C), it.W) { LineJoin = PenLineJoin.Round }; pen.Freeze(); pens[(it.C, it.W)] = pen; }
             var geo = new StreamGeometry();
             using (var g = geo.Open())
@@ -194,6 +251,57 @@ internal sealed class HydroNetView : FrameworkElement
                 g.Freeze();
                 dc.DrawGeometry(null, wall, g);
             }
+        }
+        if (Slides.Count + Fades.Count + Stages.Count + Ticks.Count > 0)
+        {
+            // 한 바퀴 안의 자리(0~1) → ① 지금(0~0.22) ② 움직임(0.22~0.62) ③ 나뉨(0.62~0.78) · 그 뒤 멈춤
+            double ph = _animTimer is { IsEnabled: true } ? ((DateTime.UtcNow - _animT0).TotalSeconds % AnimCycle) / AnimCycle : 1;
+            double k = Math.Clamp((ph - 0.22) / 0.40, 0, 1); k = k * k * (3 - 2 * k);      // 움직임(천천히 떠나 천천히 닿음)
+            double s = Math.Clamp((ph - 0.62) / 0.16, 0, 1);                                // 나뉨
+            bool blink = ph < 0.22 && ((int)(ph / 0.055) % 2 == 1);
+            var pink = Color.FromRgb(0xFF, 0x4F, 0xC8); var green = Color.FromRgb(0x4D, 0xFF, 0x9A);
+            var round = new Func<Brush, double, Pen>((br, w) => new Pen(br, w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
+            StreamGeometry Geo(List<P2> pts)
+            {
+                var geo = new StreamGeometry();
+                using (var g = geo.Open()) { g.BeginFigure(T(pts[0]), false, false); for (int i = 1; i < pts.Count; i++) g.LineTo(T(pts[i]), true, false); }
+                geo.Freeze(); return geo;
+            }
+            // 지워질 관: 깜박이다가 사라진다(밑의 원래 선은 바탕색으로 덮는다)
+            foreach (var pts in Fades)
+            {
+                if (pts.Count < 2) continue;
+                var geo = Geo(pts);
+                if (k > 0) { dc.PushOpacity(k); dc.DrawGeometry(null, round(PipeUi.View, 7), geo); dc.Pop(); }
+                dc.PushOpacity(blink ? 0.35 : 1 - k); dc.DrawGeometry(null, round(new SolidColorBrush(pink), 4.5), geo); dc.Pop();
+            }
+            // 옮기는 끝: 옛 마디(이웃 꼭짓점 → 지금 끝)를 지우며 새 마디(이웃 꼭짓점 → 움직이는 끝)를 그린다
+            foreach (var (an, fr, to) in Slides)
+            {
+                Point a = T(an), f = T(fr), z = T(to), m = new(f.X + (z.X - f.X) * k, f.Y + (z.Y - f.Y) * k);
+                if (k > 0) { dc.PushOpacity(Math.Min(1, k * 1.5)); dc.DrawLine(round(PipeUi.View, 7), a, f); dc.Pop(); }
+                if (k > 0) dc.DrawLine(round(new SolidColorBrush(green), 3.2), a, m);
+                if (k < 1) { dc.PushOpacity(blink ? 0.4 : 1); dc.DrawEllipse(null, new Pen(new SolidColorBrush(pink), 2.2), f, 8, 8); dc.Pop(); }      // 지금 끝 = 분홍 고리
+                dc.DrawEllipse(null, new Pen(new SolidColorBrush(green), 1.6) { DashStyle = DashStyles.Dot }, z, 6, 6);                                  // 붙을 자리 = 초록 점선 고리
+                dc.DrawEllipse(new SolidColorBrush(k >= 1 ? green : Colors.White), new Pen(Brushes.Black, 1), m, 4.5, 4.5);                               // 움직이는 끝
+            }
+            // 나뉜 두 쪽 · 나누는 자리
+            if (s > 0)
+            {
+                dc.PushOpacity(s);
+                foreach (var (pts, col) in Stages) if (pts.Count >= 2) dc.DrawGeometry(null, round(new SolidColorBrush(col), 3.2), Geo(pts));
+                dc.Pop();
+                double r = 2 + 4 * s + (s < 1 ? 3 * Math.Sin(s * Math.PI) : 0);
+                foreach (var t0 in Ticks) dc.DrawEllipse(Brushes.White, new Pen(Brushes.Black, 1.5), T(t0), r, r);
+            }
+        }
+        if (Caption.Length > 0)
+        {
+            double dipC = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            var ft = new FormattedText(Caption, System.Globalization.CultureInfo.CurrentUICulture, System.Windows.FlowDirection.LeftToRight, new Typeface("Malgun Gothic"), 13.5, Brushes.White, dipC) { MaxTextWidth = Math.Max(120, ActualWidth - 40) };
+            ft.SetFontWeight(FontWeights.SemiBold);
+            dc.DrawRoundedRectangle(new SolidColorBrush(Color.FromArgb(0xE0, 0x13, 0x15, 0x17)), new Pen(new SolidColorBrush(Color.FromRgb(0x4D, 0xFF, 0x9A)), 1), new Rect(10, 10, ft.Width + 20, ft.Height + 12), 6, 6);
+            dc.DrawText(ft, new Point(20, 16));
         }
         if (Labels.Count > 0)
         {

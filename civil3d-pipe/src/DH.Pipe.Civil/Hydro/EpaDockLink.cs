@@ -4763,6 +4763,9 @@ internal static class EpaDockLink
             try { quiet = doc.Editor.IsQuiescent; } catch { return; }
             if (!quiet) return;
             if (_marksAgain) { _marksAgain = false; if (WarnLoose.Count + WarnTouch.Count > 0) DrawMarks(doc); }      // 명령 뒤 표시 다시 그리기(위 Watch)
+            // ★[JACK 1208 작성기 = 띄운 채 쓰는 창] 작성기가 열린 동안 받기 · 반영 · 보내기는 미룬다(작성기가 쥔 자료를 닫을 때 저장 — 그사이 받은 것이 덮이지 않게). 닫으면 이어서
+            //   [검토 1208 보통 3] 절점 기호 크기 맞춤은 자료를 안 건드린다 — 창을 둔 채 확대 · 축소해도 따라오게 미루지 않는다
+            if (HydroStudio.IsOpen) { if (Linked && !_dotMoved && ReferenceEquals(doc, Doc)) EpaNodeDots.ResizeIfZoomed(doc); return; }
             // ③ EPANET 해석 결과 — 반영은 명령 안에서(되돌리기 · 문서 잠금이 한 묶음 — 검토 1204)
             if (EpaDock.HasRun)
             {

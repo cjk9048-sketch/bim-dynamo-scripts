@@ -47,6 +47,9 @@ public sealed partial class PipeCommands
     {
         var doc = Doc;
         if (doc == null) return;
+        // ★[JACK 1208 작성기 = 띄운 채 쓰는 창] 작성기가 열린 동안 DH 관로 명령은 안 돈다(작성기가 쥔 자료와 엇갈림 — 닫을 때 작성기 것이 덮는다) → 작성기를 앞으로.
+        //   붙여 둔 값(PipeArgs)은 건드리지 않는다 · 캐드 기본 명령(확대 · 옮기기 · 선 고치기)은 그대로
+        if (HydroStudio.IsOpen) { HydroStudio.Front(); try { doc.Editor.WriteMessage("\n[DH 관로] 관망해석 작성기가 열려 있음 → 닫고 다시"); } catch { } return; }
         // ★[검토 1206 칸 재검토] 이 명령에 붙인 값만(명령 함수의 CommandMethod 이름 · 지금 도는 명령 이름) — 다른 명령이 가로채지 않게
         string live = "";
         try { live = doc.CommandInProgress ?? ""; } catch { }

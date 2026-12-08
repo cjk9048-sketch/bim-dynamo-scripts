@@ -9,13 +9,16 @@ public sealed partial class PipeCommands
     [CommandMethod("DH_PIPE", "DHPIPENET", CommandFlags.Modal)]
     public void HydroNet() => Run("관망해석", doc =>
     {
-        var w = HydroStudio.ShowIt(doc);
-        // ③ 원지반 단계의 [원지반 가져오기] — 창을 닫고 부지정지의 원지반 가져오기 창을 연다
-        if (w.After.Length > 0)
+        // ★[JACK 1208] 띄운 채 쓰는 창 — 닫은 뒤의 일은 닫힐 때(도면을 잠근 채)
+        HydroStudio.ShowIt(doc, 0, w =>
         {
-            PipeArgs.Set(w.After, w.AfterArgs);
-            doc.SendStringToExecute(w.After + " ", true, false, true);
-        }
+            // ③ 원지반 단계의 [원지반 가져오기] — 창을 닫고 부지정지의 원지반 가져오기 창을 연다
+            if (w.After.Length > 0)
+            {
+                PipeArgs.Set(w.After, w.AfterArgs);
+                doc.SendStringToExecute(w.After + " ", true, false, true);
+            }
+        });
     });
 
     /// <summary>

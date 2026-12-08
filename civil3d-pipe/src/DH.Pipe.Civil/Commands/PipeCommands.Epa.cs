@@ -342,18 +342,24 @@ public sealed partial class PipeCommands
         if (Epa(doc) is not { } s) return;
         CsFirst(doc, s);
         HydroOps.Save(doc.Database, s.P);
-        var w = HydroStudio.ShowIt(doc);
-        s.P = HydroOps.Load(doc.Database);
-        // ★[JACK 1203 «만들지도 않았는데 작성기 닫으면 골격화가 돼 버림»] [관망 만들기]로 닫았을 때만 모형에 관망을 그린다.
-        //   그냥 닫았으면 자료만 다시 읽고(브라우저는 맞춤) 모형의 그림은 그대로 둔다
-        if (w.After == "DHEPANET") EpaAgain(doc, s);
-        else { s.SaveDirty = false; EpaMode.Rebuild(doc, s); EpaMode.ReloadBrowser(); }
-        // [원지반 가져오기]로 닫았으면 서버 지도를 연다([관망 만들기]로 닫았으면 위에서 이미 모형에 다시 그렸다)
-        if (w.After.Length > 0 && w.After != "DHEPANET")
+        // ★[JACK 1208] 띄운 채 쓰는 창 — 닫은 뒤의 일은 닫힐 때(도면을 잠근 채). 창이 열린 동안 DH 관로 명령은 막혀 있어(Run) 모드 상태는 그대로다
+        HydroStudio.ShowIt(doc, 0, w =>
         {
-            PipeArgs.Set(w.After, w.AfterArgs);
-            doc.SendStringToExecute(w.After + " ", true, false, true);
-        }
+            if (ReferenceEquals(EpaMode.Of(doc), s))
+            {
+                s.P = HydroOps.Load(doc.Database);
+                // ★[JACK 1203 «만들지도 않았는데 작성기 닫으면 골격화가 돼 버림»] [관망 만들기]로 닫았을 때만 모형에 관망을 그린다.
+                //   그냥 닫았으면 자료만 다시 읽고(브라우저는 맞춤) 모형의 그림은 그대로 둔다
+                if (w.After == "DHEPANET") EpaAgain(doc, s);
+                else { s.SaveDirty = false; EpaMode.Rebuild(doc, s); EpaMode.ReloadBrowser(); }
+            }
+            // [원지반 가져오기]로 닫았으면 서버 지도를 연다([관망 만들기]로 닫았으면 위에서 이미 모형에 다시 그렸다)
+            if (w.After.Length > 0 && w.After != "DHEPANET")
+            {
+                PipeArgs.Set(w.After, w.AfterArgs);
+                doc.SendStringToExecute(w.After + " ", true, false, true);
+            }
+        });
     });
 
     [CommandMethod("DH_PIPE", "DHEPAINP", CommandFlags.Modal)]
