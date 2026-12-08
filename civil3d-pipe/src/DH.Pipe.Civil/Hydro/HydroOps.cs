@@ -98,6 +98,9 @@ internal sealed class HydroProject
     /// 도면 좌표계 이름으로는 새 원점(5186 · 북쪽 가산 600,000)과 옛 원점(5181 · 500,000)을 가릴 수 없다 — 틀리면 100 km 떨어진 곳의 높이를 읽는다.
     /// </summary>
     public int Epsg { get; set; }
+    /// <summary>★[JACK 1208 «상태 창을 만들어서 현재 원지반으로 사용할지 서버용으로 사용할지 사용자가 고를 수 있게»] 절점 표고를 어디서 읽나 —
+    /// "SURF" = 원지반(지표면)만 · "SERVER" = 서버 등고선만 · "" = 옛 방식(원지반 먼저 · 없는 자리는 서버).</summary>
+    public string GlFrom { get; set; } = "";
     /// <summary>좌표계 창을 한 번 보여 주었다(좌표계 없는 도면에서 처음 켤 때 한 번만 저절로 띄운다).</summary>
     public bool CsAsked { get; set; }
     public HydroOptions Hydro { get; set; } = new();
@@ -1184,14 +1187,17 @@ internal static class HydroOps
     internal static Func<P2, double?>? ElevFunc(Database db, Transaction tr, HydroProject p, IEnumerable<P2>? need = null, List<string>? notes = null)
     {
         var surfs = GlSurfaces(db, tr, p);
+        // ★[JACK 1208] 고른 쪽만 쓴다 — 서버면 지표면을 안 보고 · 원지반이면 서버 등고선을 안 받고 안 읽는다
+        if (p.GlFrom == "SERVER") surfs.Clear();
+        bool server = p.GlFrom != "SURF";
         double? Surf(P2 q)
         {
             foreach (var s in surfs) { try { return s.FindElevationAtXY(q.X, q.Y); } catch { } }
             return null;
         }
-        var field = Field(db);
+        var field = server ? Field(db) : new ContourField();
         bool strict = false;
-        if (need != null)
+        if (need != null && server)
         {
             var cells = new HashSet<(int, int)>();
             foreach (var q in need)
@@ -1237,7 +1243,8 @@ internal static class HydroOps
     }
 
     /// <summary>도면에서 고른 선(폴리선 · 선)을 관으로 — 관경은 레이어 이름의 숫자(예 «상수_D150») · 없으면 기본값.</summary>
-    internal static List<RawPipe> FromEntities(Database db, IEnumerable<ObjectId> ids, double defaultDia)
+    /// <param name="rawOd">객체 자료(OD)의 모든 열을 «OD:이름»으로도 담는다 — 속성 짝짓기 창이 구경 · 관재질 · 관리번호 열을 고르게(짝지은 뒤 지움).</param>
+    internal static List<RawPipe> FromEntities(Database db, IEnumerable<ObjectId> ids, double defaultDia, bool rawOd = false)
     {
         var res = new List<RawPipe>();
         using var tr = db.TransactionManager.StartTransaction();
@@ -1260,6 +1267,7 @@ internal static class HydroOps
                 string dCol = DH.Pipe.Core.Model.PipeWords.FindDia(od.Keys.ToList()), mCol = DH.Pipe.Core.Model.PipeWords.FindMat(od.Keys.ToList());
                 foreach (var kv in od)
                 {
+                    if (rawOd) props["OD:" + kv.Key] = kv.Value;
                     if (kv.Key == dCol) odDia = NetImport.Number(kv.Value);
                     else if (kv.Key == mCol) { if (mat.Length == 0) mat = kv.Value; }
                     else props["DBF:" + kv.Key] = kv.Value;
@@ -1277,6 +1285,8 @@ internal static class HydroOps
 
     // ───────────────────────────────────────────────────────── 도로(VWorld 도로중심선 — 폭 포함)
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+
+    internal static string MapKey() => VWorldKey();
 
     private static string VWorldKey()
     {

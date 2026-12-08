@@ -29,7 +29,7 @@ internal sealed class HydroNetView : FrameworkElement
     // ★[JACK 1208 «미리보기는 이 오류를 어떤 식으로 고치겠다인데 선만 띡 색칠돼 나오니 뭔지 모르겠어»] 보정 미리보기의 설명 — 글(왼쪽 위) · 옮기는 화살표 · 나누는 자리
     /// <summary>뷰 왼쪽 위에 쓰는 글(보정 미리보기의 설명) — 없으면 "".</summary>
     internal string Caption = "";
-    // ★[JACK 1208 «그런 식으로 미리보기가 영상 형태로 제공되어야 해»] 움직이는 미리보기 — 한 바퀴 3.6초를 되풀이:
+    // ★[JACK 1208 «그런 식으로 미리보기가 영상 형태로 제공되어야 해»] 움직이는 미리보기 — 한 바퀴 2.88초를 되풀이:
     //   ① 지금 모양(분홍 고리가 끝을 짚음 · 지워질 관이 깜박임) → ② 끝이 붙을 자리로 움직임(넘친 끝은 줄어들고 · 모자란 끝은 늘어남 · 지워질 관은 사라짐)
     //   → ③ 붙은 자리에 흰 점이 생기며 상대 관이 두 쪽(초록 · 하늘)으로 나뉨 → 잠깐 멈춤
     /// <summary>끝을 옮기는 것(Anchor = 그 끝의 이웃 꼭짓점 · From = 지금 끝 · To = 보정 뒤 끝).</summary>
@@ -42,7 +42,7 @@ internal sealed class HydroNetView : FrameworkElement
     internal List<P2> Ticks = new();
     private System.Windows.Threading.DispatcherTimer? _animTimer;
     private DateTime _animT0;
-    private const double AnimCycle = 3.6;
+    private const double AnimCycle = 2.88;      // ★[JACK 1208 «지금보다 1.25배 정도 빠르게»] 3.6초 → 2.88초
     /// <summary>움직이는 미리보기를 켠다(보일 것이 있을 때) · 없으면 끈다.</summary>
     internal void Play()
     {
@@ -122,6 +122,17 @@ internal sealed class HydroNetView : FrameworkElement
         };
         MouseUp += (_, _) => { _dragging = false; ReleaseMouseCapture(); };
         Cursor = System.Windows.Input.Cursors.SizeAll;
+    }
+
+    /// <summary>지금 뷰에 보이는 범위(도면 좌표) — 선이 없거나 뷰가 접혀 있으면 null.</summary>
+    internal (double X0, double Y0, double X1, double Y1)? VisibleBox()
+    {
+        if (Lines.Count == 0 || ActualWidth < 20 || ActualHeight < 20) return null;
+        var b = Base();
+        double cx = ActualWidth / 2, cy = ActualHeight / 2;
+        double vx0 = b.X0 + (((0 - _px - cx) / _zoom + cx) - b.Ox) / b.K, vx1 = b.X0 + (((ActualWidth - _px - cx) / _zoom + cx) - b.Ox) / b.K;
+        double vy1 = b.Y0 + ((ActualHeight - ((0 - _py - cy) / _zoom + cy)) - b.Oy) / b.K, vy0 = b.Y0 + ((ActualHeight - ((ActualHeight - _py - cy) / _zoom + cy)) - b.Oy) / b.K;
+        return (vx0, vy0, vx1, vy1);
     }
 
     /// <summary>전체가 보이게.</summary>

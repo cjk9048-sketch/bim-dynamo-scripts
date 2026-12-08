@@ -223,7 +223,8 @@ public enum NetCheck
 }
 
 /// <param name="Other">★[JACK 1208 «설명엔 오류 사유만 · 목록에 대상 관 · 원인 관 두 개를 같이»] 이 오류를 함께 만든 다른 관(원인 관)의 번호 — 겹친 짝 · 끝이 닿은 관 · 끝이 붙을 관 · 엇갈린 관. 없으면 −1.</param>
-public sealed record NetIssue(NetCheck Kind, int Pipe, P2 At, string Text, bool Fixable, int Other = -1);
+/// <param name="Group">★[JACK 1208 «독립 관로는 관 객체별이 아니라 그 독립 관로 그룹으로»] 독립 관로의 덩어리 번호(같은 덩어리의 관은 같은 번호) — 그 밖에는 −1.</param>
+public sealed record NetIssue(NetCheck Kind, int Pipe, P2 At, string Text, bool Fixable, int Other = -1, int Group = -1);
 
 public sealed class RepairOptions
 {
@@ -521,15 +522,20 @@ public static class NetRepair
                 double d = Math.Abs(t - 1) * len;      // 끝에서 그 자리까지(마디를 따라)
                 bool trim = t <= 1;
                 // [검토 1208 ④] 이미 건넌 자리(자름)가 뻗어 닿는 자리(늘림)보다 먼저 — 그다음 가까운 것
-                if (d > o.Gap || (hit != null && (how == GapHow.Trim) != trim ? !trim : d >= reach)) continue;
+                // ★[JACK 1208(스샷) «만난 점을 기준으로 수정»] 비스듬히 만나면 관을 따라 잰 거리가 보정범위를 넘는다(직각 거리는 보정범위 안 — 후보가 된 까닭) →
+                //   만난 점까지의 한계는 보정범위의 3배(전: 보정범위 — 넘으면 만난 점을 버리고 가장 가까운 자리(직각 방향)로 붙였다)
+                if (d > o.Gap * 3 || (hit != null && (how == GapHow.Trim) != trim ? !trim : d >= reach)) continue;
                 reach = d; hit = new P2(prev.X + rx * t, prev.Y + ry * t); how = trim ? GapHow.Trim : GapHow.Extend;
             }
         }
-        // 붙일 자리(건넌 · 닿는 자리, 없으면 가장 가까운 자리)가 상대 관의 끝 곁이면 그 끝으로(작은 토막이 생기지 않게) — 두 끝 가운데 가까운 쪽([검토 1208 ⑦])
+        // ★[JACK 1208(스샷) «만난 점을 기준으로 수정이 되어야 하는데 직각 방향으로 수정해 버리는 미리보기»] 건넌 자리 · 뻗어 닿는 자리가 있으면 그 자리가 붙일 자리다.
+        //   전: 그 자리가 상대 관의 끝에서 보정범위의 반(0.5 m) 안이면 «그 끝»으로 끌어가 끝이 옆으로 꺾였다.
+        //   이제: 그 자리가 상대 관의 끝과 사실상 같은 점(오차범위의 10배 — 처음 값 0.1 m)일 때만 그 끝으로(몇 cm 토막을 만들지 않게).
+        //   건넌 · 닿는 자리가 없을 때(끝끼리 가까움)만 전처럼 가장 가까운 자리가 상대 관의 끝 곁이면 그 끝으로 — 두 끝 가운데 가까운 쪽([검토 1208 ⑦])
         P2 at = hit ?? pr.Q;
         P2 q0 = b.Pts[0], q1 = b.Pts[^1], qn = RawPipe.Dist(q0, at) <= RawPipe.Dist(q1, at) ? q0 : q1;
         // 끝을 옮기는 거리는 보정범위까지만(실측 1208: 1.5배로 넓히자 1.01 · 1.18 m 옮기는 것이 2건 — 창의 «보정범위»를 넘기지 않는다)
-        if (RawPipe.Dist(qn, at) <= o.Gap * 0.5 && RawPipe.Dist(qn, e) <= o.Gap)
+        if (RawPipe.Dist(qn, at) <= (hit != null ? o.Tol * 10 : o.Gap * 0.5) && RawPipe.Dist(qn, e) <= o.Gap)
         {
             // [검토 1208 ⑩] 제 반대쪽 끝으로 돌아와 붙으면 시작 = 끝인 관이 된다 → 안 붙인다
             if (RawPipe.Dist(qn, far) <= o.Tol) return (GapHow.Beside, pr.Q, pr.D, false);
@@ -620,7 +626,7 @@ public static class NetRepair
         if (deg != 1) return false;
         var pipesAt = PipesAt(ends, nodes.Count);
         if (PickGap(net.Pipes, Enumerable.Range(0, net.Pipes.Count), w.Pipe, w.AtStart, node, ends, nodes, pipesAt, o) is not { } g || g.How == GapHow.Beside) return false;
-        if (!MoveEnd(net.Pipes[w.Pipe], w.AtStart, g.To, o.Tol, o.Gap * 1.5)) return false;
+        if (!MoveEnd(net.Pipes[w.Pipe], w.AtStart, g.To, o.Tol, o.Gap * 3)) return false;
         Split(net, g.Pipe, g.To, o.Tol);      // 상대 관의 끝 곁이면 안 나눈다(Split 이 가림)
         return true;
     }
@@ -727,7 +733,7 @@ public static class NetRepair
                 if (comp[i] >= 0 && comp[i] != main && sizes[comp[i]] <= o.IsolatedMax)
                 {
                     bool x = crossComp.Contains(comp[i]);
-                    res.Add(new(NetCheck.Isolated, i, Mid(pipes[i]), $"독립 관로(관 {sizes[comp[i]]}개 덩어리)" + (x ? " — 다른 관과 엇갈림 · 이을지 확인" : ""), !x));
+                    res.Add(new(NetCheck.Isolated, i, Mid(pipes[i]), $"독립 관로(관 {sizes[comp[i]]}개 덩어리)" + (x ? " — 다른 관과 엇갈림 · 이을지 확인" : ""), !x, -1, comp[i]));
                 }
         }
         // 계량기
@@ -946,7 +952,7 @@ public static class NetRepair
                 int fNode = w.Pipe < fEnds.Count && fEnds[w.Pipe].A >= 0 ? (w.AtStart ? fEnds[w.Pipe].A : fEnds[w.Pipe].B) : -1;
                 // 앞의 보정이 나눈 뒤 토막도 후보 — 이음 정보는 보정 전 것이라 그 토막에는 «가까이 이어짐» 예외를 안 본다(PickGap 의 j < ends.Count)
                 if (PickGap(net.Pipes, Enumerable.Range(0, net.Pipes.Count), w.Pipe, w.AtStart, fNode, fEnds, fNodes, fAt, o) is not { } g || g.How == GapHow.Beside) continue;
-                if (!MoveEnd(net.Pipes[w.Pipe], w.AtStart, g.To, o.Tol, o.Gap * 1.5)) continue;
+                if (!MoveEnd(net.Pipes[w.Pipe], w.AtStart, g.To, o.Tol, o.Gap * 3)) continue;
                 Split(net, g.Pipe, g.To, o.Tol);      // 상대 관의 끝 곁이면 안 나눈다(Split 이 가림)
                 n++;
             }
@@ -1371,6 +1377,8 @@ public static class NetRepair
         public List<int> PipeOf { get; } = new();
         public List<MeterLink> Links { get; set; } = new();
         public List<string> Notes { get; } = new();
+        /// <summary>[검토 1208] 표고를 못 읽어 0 으로 들어간 절점의 이름 — ELV 분석기가 따로 다시 판정하지 않고 이것을 쓴다.</summary>
+        public HashSet<string> NoElev { get; } = new();
         public double DemandTotal { get; set; }
         public double DemandLost { get; set; }
         /// <summary>공급 점과 이어지지 않아 해석에서 뺀 관(불러온 관 번호) · 그 길이의 합.</summary>
@@ -1407,7 +1415,7 @@ public static class NetRepair
             else
             {
                 double? g = elevAt?.Invoke(nodes[i]);
-                if (g == null) noElev++;
+                if (g == null) { noElev++; b.NoElev.Add(nid[i]); }
                 elev = (g ?? 0) - (g == null ? 0 : depth);
             }
             b.Net.Nodes.Add(new HydroNode { Id = nid[i], X = nodes[i].X, Y = nodes[i].Y, Elev = elev, Label = nid[i] });

@@ -106,16 +106,25 @@ internal sealed class DbfGrid : Grid
         _grid.CellStyle = cs;
         _grid.ColumnReordered += (_, _) => Dispatcher.BeginInvoke(new Action(Reordered));
         _grid.LoadingRow += (_, e) => Paint(e.Row);
-        _grid.BeginningEdit += (_, _) => _editing = true;
+        // ★[JACK 1208 «필터 상태에서 다중 셀 선택하고 키보드로 값을 치면 선택된 것들만 일괄로»] 치기 시작할 때 고른 칸을 적어 둔다 —
+        //   Enter 로 넣으면 선택이 아래 칸 하나로 바뀌고, 필터가 걸린 열의 값을 바꾸면 그 줄이 필터에서 빠져 «고른 칸 목록»이 도중에 달라진다(전: 일부만 바뀌거나 안 바뀜)
+        _grid.BeginningEdit += (_, _) => { _editing = true; _editSel = _grid.SelectedCells.Count > 1 ? Snapshot() : null; };
         _grid.CellEditEnding += (_, e) =>
         {
             _editing = false;
+            var picked = _editSel; _editSel = null;
             if (e.EditAction != DataGridEditAction.Commit || e.EditingElement is not TextBox tb) return;
             string text = tb.Text;
             // 칸의 값은 이 뒤에 표에 들어간다 → 지금이 고치기 전
-            if (!(e.Row.Item is DataRowView erv && e.Column != null && (erv.Row[e.Column.DisplayIndex] as string ?? "") == text && _grid.SelectedCells.Count <= 1)) Remember();
+            if (!(e.Row.Item is DataRowView erv && e.Column != null && (erv.Row[e.Column.DisplayIndex] as string ?? "") == text && _grid.SelectedCells.Count <= 1 && !(picked is { Count: > 1 }))) Remember();      // [검토 1208 ⑫] 여러 칸을 고르고 쳤으면 늘 기록
             // 여러 칸을 고른 채 쳤으면 고른 칸 모두에 같은 값(엑셀의 Ctrl+Enter)
-            Dispatcher.BeginInvoke(new Action(() => { if (_grid.SelectedCells.Count > 1) FillSelected(text); Done(); }));
+            //   고른 칸 = 치기 시작할 때 적어 둔 것(필터로 보이는 줄 가운데 고른 칸만 — 숨은 줄은 고른 칸에 들어 있지 않다)
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (picked is { Count: > 1 }) { int n = Fill(picked, text); int left = Table.DefaultView.Count; Tell?.Invoke($"고른 {n:N0}칸에 «{text}»" + (_filters.Count > 0 ? $" · 필터에 남은 줄 {left:N0}" : ""), false); }
+                else if (_grid.SelectedCells.Count > 1) FillSelected(text);
+                Done();
+            }));
         };
         _grid.PreviewKeyDown += (_, e) =>
         {
@@ -753,20 +762,38 @@ internal sealed class DbfGrid : Grid
         _grid.Focus();
     }
 
-    private void FillSelected(string text)
+    private List<(System.Data.DataRow Row, int Col)>? _editSel;
+
+    /// <summary>지금 고른 칸(고칠 수 있는 칸만)을 줄 · 열 번호로 적는다 — 값을 바꾸는 동안 필터 · 선택이 바뀌어도 이 칸들만 바꾸려고.</summary>
+    private List<(System.Data.DataRow Row, int Col)> Snapshot()
     {
-        if (_busy) return;
+        var list = new List<(System.Data.DataRow, int)>();
+        foreach (var cell in _grid.SelectedCells)
+        {
+            if (cell.Item is not DataRowView rv || cell.Column == null || cell.Column.IsReadOnly) continue;
+            list.Add((rv.Row, cell.Column.DisplayIndex));
+        }
+        return list;
+    }
+
+    private int Fill(List<(System.Data.DataRow Row, int Col)> cells, string text)
+    {
+        if (_busy) return 0;
         _busy = true;
+        int n = 0;
         try
         {
-            foreach (var cell in _grid.SelectedCells)
+            foreach (var (row, col) in cells)
             {
-                if (cell.Item is not DataRowView rv || cell.Column == null || cell.Column.IsReadOnly) continue;
-                rv.Row[cell.Column.DisplayIndex] = text;
+                if (row.RowState == System.Data.DataRowState.Detached || col < 0 || col >= Table.Columns.Count) continue;
+                row[col] = text; n++;
             }
         }
         finally { _busy = false; }
+        return n;
     }
+
+    private void FillSelected(string text) => Fill(Snapshot(), text);
 
     /// <summary>붙여 넣기 — 값 하나면 고른 칸 모두에, 여러 칸(엑셀에서 복사한 것)이면 고른 칸의 왼쪽 위부터 그 꼴대로.</summary>
     private void Paste()

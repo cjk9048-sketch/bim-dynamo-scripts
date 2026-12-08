@@ -657,4 +657,21 @@ public class NetRepairTests
         Assert.Equal(1, NetRepair.SplitTouchedAt(net, o, new P2(50, 1.4)));
         Assert.DoesNotContain(NetRepair.Check(net, o), i => i.Kind == NetCheck.Unsplit);
     }
+
+    [Fact]
+    public void 비스듬히_넘어간_끝도_만난_점에서_자른다()
+    {
+        // JACK 1208(스샷): 비스듬히 건너 1.4 m 더 나간 끝 — 직각 거리는 0.6 m(보정범위 안)라 잡히지만 관을 따라 잰 거리는 보정범위를 넘는다. 직각 방향이 아니라 만난 점으로
+        var o = new RepairOptions();
+        var net = new RawNet();
+        net.Pipes.Add(P(100, (0, 0), (100, 0)));
+        net.Pipes.Add(P(50, (30, 9), (51.27, -0.6)));                // 기울기 약 24° — (50, 0) 쯤에서 건넘
+        var g = Assert.Single(NetRepair.Check(net, o), i => i.Kind == NetCheck.Gap);
+        Assert.True(g.Fixable); Assert.Contains("넘어감", g.Text);
+        Assert.True(NetRepair.FixGapAt(net, o, new P2(51.27, -0.6)));
+        var end = net.Pipes[1].Pts[^1];
+        Assert.Equal(0, end.Y, 9);
+        Assert.InRange(end.X, 49.9, 50.0);                           // 수직으로 떨어뜨린 (51.27, 0) 이 아님
+        Assert.Equal(3, net.Pipes.Count);
+    }
 }

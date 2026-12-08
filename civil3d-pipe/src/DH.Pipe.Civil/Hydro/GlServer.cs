@@ -114,7 +114,7 @@ internal static class GlServer
             else { bad++; err = errs[i] ?? ""; }
         }
         if (bad == batches.Count) return (false, "서버 등고선 못 받음 — " + err);
-        if (bad > 0) return (false, $"서버 등고선 일부만 받음(칸 {nCells:N0}/{cells.Count:N0} · {sw.ElapsedMilliseconds:N0} ms) — {err} → [GL 가져오기] 다시(모자란 칸만 받음)");
+        if (bad > 0) return (false, $"서버 등고선 일부만 받음(칸 {nCells:N0}/{cells.Count:N0} · {sw.ElapsedMilliseconds:N0} ms) — {err} → [서버에서 노드 ELV. 가져오기] 다시(모자란 칸만 받음)");
         return (true, $"서버 등고선 {nLines}가닥 · 칸 {cells.Count}개 · {sw.ElapsedMilliseconds} ms" + (batches.Count > 1 ? $" · 묶음 {batches.Count}개" : ""));
     }
 

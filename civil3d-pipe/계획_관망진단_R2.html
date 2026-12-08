@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>계획 R2 — 관망 진단(수자원공사 가이드북 기준)</title>
+<style>
+  :root { --bg:#f6f7f8; --card:#fff; --ink:#2b3238; --sub:#66717a; --line:#d9dee2; --acc:#1f6fd6; --warn:#b4530a; --ok:#19794a; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.65 "Malgun Gothic","맑은 고딕",sans-serif; }
+  main { max-width:1040px; margin:0 auto; padding:28px 20px 60px; }
+  h1 { font-size:26px; margin:0 0 4px; }
+  h2 { font-size:19px; margin:34px 0 10px; padding-top:14px; border-top:2px solid var(--line); }
+  h3 { font-size:15.5px; margin:18px 0 6px; color:var(--acc); }
+  p, li { max-width:82ch; }
+  .sub { color:var(--sub); font-size:13.5px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 18px; margin:10px 0; }
+  .quote { border-left:4px solid var(--acc); padding:6px 14px; background:#eef4fc; border-radius:0 8px 8px 0; margin:8px 0; }
+  table { border-collapse:collapse; width:100%; background:var(--card); font-size:14px; }
+  th, td { border:1px solid var(--line); padding:7px 10px; text-align:left; vertical-align:top; }
+  th { background:#eef1f3; white-space:nowrap; }
+  .wrap { overflow-x:auto; }
+  .tag { display:inline-block; font-size:12px; padding:1px 8px; border-radius:10px; white-space:nowrap; }
+  .ok { background:#e3f3ea; color:var(--ok); }
+  .mid { background:#fdf0dc; color:var(--warn); }
+  .no { background:#fbe3e3; color:#a12626; }
+  .have { background:#e7eef8; color:var(--acc); }
+  .flow { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:8px 0; }
+  .flow span { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:5px 11px; font-size:13.5px; }
+  .flow b { color:var(--sub); font-weight:400; }
+</style>
+</head>
+<body>
+<main>
+
+<h1>계획 R2 — 관망 진단</h1>
+<p class="sub">DH 관로 · 수자원공사 «유수율 제고 · 관리 핸드북»과 «Dr.Pipe 2.0 사용자 설명서» 기준 · 2026-12-08 · 빌드 전 확인용 · <b>R2</b>(같은 날 JACK 의 두 가지 결정 반영 — 3장 · 4장의 ④)</p>
+
+<div class="quote">
+JACK 1208: «순수하게 관망해석에 필요한 건 SAA004, SA122 만 있으면 가능하긴 한데 나머지는 수자원공사 기준대로 관망해석을 수행할 때 필요한 거야 … 지금은 단순히 모델만 만드는 기능이지만 이젠 가이드북 기준으로 수행할 수 있게 만들어야 해» · «진단 기능을 별도로 만든다고 생각하면 돼» · «먼저 빌드하기 전에 계획서부터 작성해»
+</div>
+
+<h2>1. 한 줄로</h2>
+<div class="card">
+지금의 «관망해석 작성기»는 Dr.Pipe 의 <b>Map-Maker</b>(관망도를 검증 · 보정해 해석 모델을 만드는 부분)에 해당합니다.
+여기에 Dr.Pipe 의 나머지인 <b>관망 진단</b>(구역분할 → 수리 · 수질분석 → 관망해석 → 수리 · 수질 · 시설 진단 → 종합의사결정)을 별도 창으로 만듭니다.
+JACK 의 «필수 SHP 12가지»는 이 진단 계산들이 요구하는 입력입니다.
+</div>
+
+<h2>2. Dr.Pipe 의 전체 흐름과 우리 위치</h2>
+<div class="flow">
+  <span><span class="tag have">있음</span> 관망도 불러오기</span><b>→</b>
+  <span><span class="tag have">있음</span> 검증 · 보정</span><b>→</b>
+  <span><span class="tag have">있음</span> 표고 · 수요 · INP</span><b>→</b>
+  <span>구역분할</span><b>→</b>
+  <span>수리분석 · 수질분석</span><b>→</b>
+  <span>관망해석(3가지)</span><b>→</b>
+  <span>수리 · 수질 · 시설 진단</span><b>→</b>
+  <span>종합의사결정</span>
+</div>
+<p>앞의 세 칸이 지금까지 만든 것이고, 뒤의 다섯 칸이 이번 계획의 범위입니다. 설명서 34쪽의 흐름도 그대로입니다.</p>
+
+<h2>3. 화면 구성 — 처음에 길을 고른다</h2>
+<div class="quote">JACK 1208: «관망해석을 처음 사용자가 단계를 지정하고 넘어가는 식으로 — 처음 시작할 때 아예 고를 수 있는 거지, 일반 수리해석 · 관망진단 수리해석 이렇게»</div>
+<p>R1 에서는 «작성기와 별도 창»으로 적었으나, 창은 하나로 두고 <b>처음에 길을 고르는 방식</b>으로 바꿉니다. 진단이 앞 단계에서 만든 모델을 그대로 받기 때문입니다.</p>
+<div class="wrap">
+<table>
+<tr><th>고르는 것</th><th>언제</th><th>필요한 자료</th><th>단계 띠</th></tr>
+<tr><td><b>일반 수리해석</b></td><td>관망 모델을 만들어 수압 · 유속만 볼 때</td><td>관(SAA004) · 계량기(SA122)</td><td>① 불러오기 → ② 검증 · 보정 → ③ 지반고 → ④ 사용량 → ⑤ INP · 해석 <span class="tag have">지금 것 그대로</span></td></tr>
+<tr><td><b>관망진단 수리해석</b></td><td>수자원공사 기준대로 진단까지 갈 때</td><td>필수 SHP 12가지 + 엑셀 자료</td><td>① ~ ④ 는 같음 → ⑤ 구역분할 → ⑥ 누수량 · 패턴 → ⑦ 관망해석(누수 반영) → ⑧ 수리진단 → ⑨ 수질진단 → ⑩ 시설진단 → ⑪ 종합</td></tr>
+</table>
+</div>
+<ul>
+  <li>[관망해석]을 누르면 가운데에 고르는 창이 먼저 뜹니다. 고른 것은 도면에 기억해 다음부터는 묻지 않고, 위쪽의 단추로 바꿀 수 있습니다.</li>
+  <li>앞쪽 단계(불러오기 · 검증 · 지반고 · 사용량)는 두 길이 같은 것을 씁니다. 일반으로 시작했다가 진단으로 바꿔도 만든 모델을 그대로 이어 씁니다.</li>
+  <li>진단을 고르면 ① 에서 «필수 SHP 가운데 무엇이 있고 무엇이 빠졌는지»와 그 때문에 못 하는 진단을 먼저 보여 줍니다.</li>
+  <li>가운데는 지도 뷰(블록 · 관 · 등급을 색으로), 오른쪽은 그 단계의 입력 칸과 결과 표입니다. 결과 표의 줄을 누르면 뷰와 모형이 그 자리로 갑니다.</li>
+  <li>진단 결과는 도면에 «진단 자료»로 따로 저장합니다(Dr.Pipe 의 진단DB 에 해당).</li>
+</ul>
+
+<h2>4. 기능 목록</h2>
+<p class="sub">«근거» = 설 n쪽(Dr.Pipe 설명서) · 핸 n.n(핸드북). «식 · 기준» = <span class="tag ok">있음</span> 원문에 그대로 있음 · <span class="tag mid">되짚음</span> 원문에 식은 없으나 예제 숫자로 맞는 식을 찾음(확인 필요) · <span class="tag no">없음</span> 원문에 없어 다른 자료나 결정이 필요.</p>
+<div class="wrap">
+<table>
+<tr><th>단계</th><th>기능</th><th>하는 일</th><th>꼭 필요한 자료</th><th>근거</th><th>식 · 기준</th></tr>
+
+<tr><td rowspan="2">① 자료</td><td>레이어 인식</td><td>필수 SHP 12가지를 파일 이름으로 알아보고, 속성 열을 짝지음. 빠진 자료와 그 때문에 못 하는 진단을 알려 줌</td><td>아래 5장의 표</td><td>설 13~15 · 핸 4.4 · 4.5</td><td><span class="tag ok">있음</span></td></tr>
+<tr><td>비도형 자료</td><td>엑셀로 받는 값: 월별 유입유량 · 월별 사용량 · 유량/수압 시계열 · 수질검사 값</td><td>엑셀(양식을 우리가 정함)</td><td>설 45~50 · 핸 5.9</td><td><span class="tag mid">양식 결정</span></td></tr>
+
+<tr><td rowspan="3">② 구역분할</td><td>블록분할</td><td>블록경계로 관 · 계량기 · 사고 · 민원을 블록마다 묶음. 블록 적정성(급수전 수 · 표고차 등) 검토</td><td>블록경계 · 관 · 급수전 · 표고</td><td>설 36~38 · 핸 5.5</td><td><span class="tag ok">있음</span></td></tr>
+<tr><td>진단구역 분할</td><td>블록 안을 진단 단위 구역으로 나눔</td><td>블록 · 관</td><td>설 39~40 · 핸 6.4.3(2)</td><td><span class="tag ok">있음</span></td></tr>
+<tr><td>진단구간 분할</td><td>관을 시설진단의 단위 구간으로 나눔(관종 · 구경 · 매설연도가 같은 이어진 관)</td><td>관 속성(관재질 · 구경 · 설치일자)</td><td>설 41~43 · 핸 6.4.3(3)</td><td><span class="tag ok">있음</span></td></tr>
+
+<tr><td rowspan="4">③ 수리 · 수질분석</td><td>누수량 분석</td><td>무수수량 = 유입유량 − 사용량. 배경누수량 = (배수관 km × 9.6 + 급수전 수 × 0.6 + 급수관 km × 16.0) × 시설상태계수(기본 4) × 평균수압. 파열누수량 = 무수수량 − 배경누수량</td><td>유량계 유입량 · 사용량 · 관 연장 · 급수전 수 · 평균수압</td><td>설 45~50 · 핸 5.9 · 6.4.6</td><td><span class="tag ok">있음</span></td></tr>
+<tr><td>수요패턴 정의</td><td>시간대별 사용 배수(패턴)를 만들어 모델에 넣음</td><td>유량 시계열 또는 표준 패턴</td><td>설 51~53</td><td><span class="tag ok">있음</span></td></tr>
+<tr><td>조도계수 보정</td><td>현장에서 잰 수압과 맞게 관의 조도를 자동으로 맞춤(범위 70~150)</td><td>수압 측정값(위치 · 시간 · 수압)</td><td>설 54~57</td><td><span class="tag mid">되짚음</span> 맞춤 기준 식 없음</td></tr>
+<tr><td>잔류염소 감쇄능</td><td>수온에 따른 물속 반응계수(Kb)를 정함</td><td>수온 · 실험값</td><td>설 58~62</td><td><span class="tag mid">되짚음</span></td></tr>
+
+<tr><td rowspan="3">④ 관망해석</td><td>누수 미고려</td><td>지금의 해석과 같음(수요만)</td><td>모델</td><td>설 64~67</td><td><span class="tag have">있음</span></td></tr>
+<tr><td>파열 · 배경누수량 반영 <span class="tag have">기본</span></td><td><b>절점의 수요 카테고리 셋</b>(사용량 · 배경누수량 · 파열누수량)으로 넣고, <b>패턴은 둘</b>(사용량 패턴 · 누수량 패턴)을 따로 붙임(JACK 1208). 표준 EPANET 그대로 · 실측 무수수량이 수량으로 정확히 맞음. 수압이 바뀌어도 누수량은 그대로라 «현재 상태 재현»용</td><td>누수량 분석 결과 · 두 패턴</td><td>설 68~69 · 핸 6.4.1</td><td><span class="tag ok">있음</span> 절점에 나누는 기준은 결정 필요</td></tr>
+<tr><td>수압 · 누수계수 반영</td><td>누수가 수압에 따라 달라지게 해석(방출계수). 관 누수 = 누수계수 × 길이 × 수압^N1. «감압하면 누수가 얼마나 줄어드나»를 볼 때</td><td>누수계수 · N1</td><td>설 70~73 · 핸 6.4.1</td><td><span class="tag mid">되짚음</span></td></tr>
+
+<tr><td rowspan="4">⑤ 수리진단</td><td>수량진단</td><td>블록마다 유수율 · 무수수량 · 누수 지표를 표로</td><td>③ 결과</td><td>설 74</td><td><span class="tag no">없음</span> 좋음/나쁨 경계</td></tr>
+<tr><td>수압진단</td><td>절점 수압을 기준과 견줘 색으로(저수압 · 고수압)</td><td>해석 결과</td><td>설 75 · 핸 7장</td><td><span class="tag ok">있음</span> 최소 150 kPa · 최대 4.0 kgf/㎠</td></tr>
+<tr><td>유속진단</td><td>관 유속을 기준과 견줘 색으로</td><td>해석 결과</td><td>설 76 · 핸 5.7</td><td><span class="tag ok">있음</span> 0.7~1.4 m/s(저유속 경계는 없음)</td></tr>
+<tr><td>수압관리(K-PRESSURE)</td><td>감압밸브를 달면 누수가 얼마나 줄고 몇 년에 본전인지. 해석 없이 유입점 · 평균수압지점 · 임계지점 측정값으로 계산</td><td>세 지점의 유량 · 수압 시계열</td><td>설 77~88 · 핸 7.4</td><td><span class="tag mid">일부 없음</span></td></tr>
+
+<tr><td rowspan="3">⑥ 수질진단</td><td>기초진단</td><td>수질검사 값을 기준과 견줌</td><td>수질검사 값</td><td>설 92~96</td><td><span class="tag ok">있음</span> 일부 칸 흐림</td></tr>
+<tr><td>일반진단(수질안전성)</td><td>14항목 가중치로 점수(100점) · 4등급(75 · 50 · 25점 경계)</td><td>수질검사 값 · 수질민원</td><td>설 97~102 · 핸 6.4.4</td><td><span class="tag ok">있음</span></td></tr>
+<tr><td>수질예측</td><td>잔류염소가 관망 끝에서 얼마나 남는지 해석</td><td>Kb · 관벽 반응계수</td><td>설 103~104</td><td><span class="tag mid">되짚음</span></td></tr>
+
+<tr><td rowspan="2">⑦ 시설진단</td><td>관 상태 간접평가</td><td>점수평가 · 물리적 모델 · 손익분기 분석 세 가지로 관의 노후 등급</td><td>관 속성 · 사고이력 · 민원</td><td>설 105~120 · 핸 6.4.3</td><td><span class="tag no">없음</span> 관종별 가중치 · 조건값 표</td></tr>
+<tr><td>관 상태 직접평가</td><td>현장에서 잰 값(부식깊이 등)으로 5등급</td><td>현장 조사값</td><td>설 121~128</td><td><span class="tag ok">있음</span></td></tr>
+
+<tr><td rowspan="3">⑧ 종합</td><td>면적 개량 우선순위</td><td>구역마다 항목 등급(1~5) × 가중치 → 합계 ÷ 5. 큰 구역부터</td><td>⑤~⑦ 결과</td><td>설 131~132 · 핸 6.5.2</td><td><span class="tag mid">되짚음</span> 등급 경계 없음</td></tr>
+<tr><td>선적 개량 우선순위</td><td>관 구간마다 시설 · 수리 · 수질 등급을 묶어 개량 방안</td><td>⑤~⑦ 결과</td><td>설 133~135</td><td><span class="tag no">없음</span> 묶는 규칙표</td></tr>
+<tr><td>결과 저장 · 보고</td><td>진단 결과를 도면에 저장, 표는 엑셀로</td><td>—</td><td>설 136 · 핸 4.7</td><td><span class="tag mid">양식 결정</span></td></tr>
+</table>
+</div>
+
+<h2>5. 필요한 자료(레이어)</h2>
+<div class="wrap">
+<table>
+<tr><th>자료</th><th>파일 이름</th><th>꼴</th><th>어디에 쓰나</th><th>지금</th></tr>
+<tr><td>배수관로</td><td>SAA004</td><td>선</td><td>모델의 관 · 배경누수(연장) · 시설진단 · 구간 분할</td><td><span class="tag have">인식</span></td></tr>
+<tr><td>급수관로</td><td>SAA005</td><td>선</td><td>계량기를 배수관에 붙이는 길 · 배경누수(연장)</td><td><span class="tag have">인식</span></td></tr>
+<tr><td>급수전(계량기)</td><td>SA122</td><td>점</td><td>수요량 · 블록 규모 · 평균수압지점 · 배경누수(급수전 수)</td><td><span class="tag have">인식</span></td></tr>
+<tr><td>배수지</td><td>SA114</td><td>점</td><td>모델의 수원(표고 + 수위)</td><td>손으로 찍음</td></tr>
+<tr><td>유량계</td><td>SA117</td><td>점</td><td>블록 유입량 · 누수량 분석 · 모델 보정</td><td>없음</td></tr>
+<tr><td>제수밸브</td><td>SA200</td><td>점</td><td>블록 경계밸브 · 관 나누기 · 모델의 밸브</td><td>없음</td></tr>
+<tr><td>사고이력(누수지점)</td><td>SA300</td><td>점</td><td>시설진단 · 누수 다발 구간 · 소블록 평가</td><td>없음</td></tr>
+<tr><td>블록경계</td><td>WTL_BLSM_AS</td><td>선</td><td>모든 블록 단위 집계의 틀(닫힌 선인지 검사 필요)</td><td>없음</td></tr>
+<tr><td>수압민원</td><td>C_Pressure</td><td>점</td><td>정비 우선순위 1순위(출수불량) · 저수압 결과와 견주기</td><td>없음</td></tr>
+<tr><td>수질민원</td><td>C_Quality</td><td>점</td><td>정비 우선순위 2순위(적수 등) · 수질진단</td><td>없음</td></tr>
+<tr><td>표고점 · 등고선</td><td>CA002 · CAA001</td><td>점 · 선</td><td>절점 표고 · 블록 표고차</td><td>서버 · 원지반으로 대신함</td></tr>
+</table>
+</div>
+<p><b>목록에는 없지만 일부 계산이 요구하는 것</b>: 가압장 · 감압밸브(설정압력), 소화전(수압 측정 지점), 수압계, 그리고 도형이 아닌 자료(요금 자료 · 유량/수압 시계열 · 수질검사 값 · 가정/비가정 가구 수). 없으면 그 기능은 «자료 없음»으로 막고 나머지는 돌아가게 만듭니다.</p>
+
+<h2>6. 만드는 순서(안)</h2>
+<p class="sub">한 단계가 끝날 때마다 설치해서 화면으로 확인하고 다음으로 넘어갑니다. 앞 단계의 결과가 뒤 단계의 입력이라 차례를 바꾸기 어렵습니다.</p>
+<div class="wrap">
+<table>
+<tr><th>차례</th><th>만드는 것</th><th>끝나면 되는 일</th><th>걸림돌</th></tr>
+<tr><td>0</td><td>자료 바탕: 필수 SHP 12가지 인식 · 속성 짝짓기 확대 · 진단 자료 저장 틀 · 엑셀 입력 양식</td><td>SHP 를 넣으면 «무엇이 있고 무엇이 빠졌는지»가 표로 나옴</td><td>엑셀 양식을 정해야 함</td></tr>
+<tr><td>1</td><td>[관망 진단] 창 틀 + 구역분할(블록 · 진단구역 · 진단구간) + 현황 통계</td><td>블록마다 관 연장 · 급수전 수 · 사고 · 민원이 표와 색으로</td><td>블록경계가 선이라 닫힘 검사</td></tr>
+<tr><td>2</td><td>누수량 분석 · 수요패턴 · 수량진단</td><td>블록마다 무수수량 · 배경 · 파열누수량</td><td>수량진단의 좋음/나쁨 경계</td></tr>
+<tr><td>3</td><td>관망해석 3가지 + 수압 · 유속진단</td><td>누수를 넣은 해석 · 저수압/고수압 · 유속 색 구분</td><td>아래 7장의 «엔진» 결정</td></tr>
+<tr><td>4</td><td>조도계수 보정 · 수압관리(감압밸브 효과)</td><td>실측 수압에 모델 맞추기 · 감압 효과와 회수기간</td><td>맞춤 기준 식 · 일부 식 없음</td></tr>
+<tr><td>5</td><td>수질: 잔류염소 · 기초/일반진단 · 예측</td><td>수질안전성 점수 · 등급, 잔류염소 분포</td><td>수질검사 자료</td></tr>
+<tr><td>6</td><td>시설진단(간접 · 직접)</td><td>관 구간마다 노후 등급</td><td>관종별 점수표가 원문에 없음</td></tr>
+<tr><td>7</td><td>종합의사결정 + 결과 내보내기</td><td>구역 · 구간의 개량 우선순위 표</td><td>등급 경계 · 묶는 규칙</td></tr>
+</table>
+</div>
+
+<h2>7. 원문에 없어서 정하거나 구해야 하는 것</h2>
+<ol>
+  <li><b>관 상태 점수평가의 관종별 가중치와 조건값 표</b> — 설명서에는 화면 일부만, 핸드북에는 방법 이름만 있습니다. 환경부 «상수도 관망진단 매뉴얼(2007)» 또는 고시 제2007-12호가 있어야 합니다.</li>
+  <li><b>물리적 모델의 하중 · 응력 식</b>(토압 · 차량하중 · 수충격 등) — 변수 이름만 보입니다.</li>
+  <li><b>면적 우선순위의 항목별 등급(1~5) 경계</b>와 <b>선적 우선순위의 묶는 규칙표</b>.</li>
+  <li><b>수량진단 지표의 좋음/나쁨 경계</b>, <b>저유속 · 수두손실의 숫자 기준</b>, <b>모델 보정의 허용 오차</b>.</li>
+  <li><b>조도계수 보정의 맞춤 기준 식</b>, <b>수압관리 계산의 일부 식</b>, <b>잔류염소 계수의 온도 사이값 구하는 법</b>.</li>
+  <li><b>핸드북에서 식 그림이 빠진 곳 14군데</b>(야간-일 보정계수 · 수압보정인자 등) — 가이드북 PDF(스캔본)의 해당 쪽을 그림으로 읽어 채울 수 있습니다.</li>
+</ol>
+<p>위 1 · 2 번이 없으면 시설진단의 간접평가(6단계)는 «직접평가»와 «사고민원 빈도»만으로 반쪽이 됩니다.</p>
+
+<h2>8. JACK 이 정해 주실 것</h2>
+<ol>
+  <li><b>누수량을 절점에 나누는 기준</b>(기본 해석 = 수요 카테고리 셋 + 패턴 둘 — JACK 1208 결정): 추천은 배경누수 = 절점에 닿은 관 길이와 급수전 수에 비례 · 파열누수 = 사고이력이 있으면 그 밀도에 비례, 없으면 관 길이에 비례. 쓰시는 방식이 있으면 그대로 따릅니다.</li>
+  <li><b>수압에 따라 달라지는 누수</b>(감압 효과 검토용): Dr.Pipe 는 자체 확장판(EPANET-K)을 씁니다. 우리는 표준 EPANET 2.2 의 «방출계수»로 같은 식을 구현하는 것을 권합니다. 결과가 Dr.Pipe 와 소수점 아래에서 다를 수 있습니다.</li>
+  <li><b>먼저 할 것</b>: 위 6장의 차례대로 갈지, 급한 진단(예: 수압 · 유속진단, 누수량 분석)을 앞으로 당길지.</li>
+  <li><b>원문에 없는 자료</b>: 환경부 «상수도 관망진단 매뉴얼(2007)»을 갖고 계신지. 없으면 그 부분은 가중치를 사용자가 넣는 칸으로 만들 수 있습니다.</li>
+  <li><b>비도형 자료의 양식</b>: 월별 유입유량 · 사용량 · 시계열 · 수질검사 값을 어떤 엑셀 꼴로 받을지(쓰시는 양식이 있으면 그대로 맞춥니다).</li>
+  <li><b>결과물</b>: 화면의 표와 색 구분까지인지, 엑셀이나 한글 보고서 양식까지 뽑을지.</li>
+  <li><b>관리번호 앞 글자</b>: 송수관이 N 인지 T 인지(지금은 T · 배수관 P · 급수관 S · 도수관 C).</li>
+</ol>
+
+<h2>9. 참고한 자료</h2>
+<ul>
+  <li><code>D:\각종참고자료\각종양식\메뉴얼\Dr.Pipe2.0 사용자 매뉴얼\Dr.Pipe2.0 사용자 매뉴얼.pdf</code> — 142쪽 스캔본. 쪽 그림으로 읽어 정리.</li>
+  <li><code>D:\개인자료백업\개인자료\개인작업\유수율제고 관리 핸드북(수공)</code> — 1~9장 한글 파일에서 글을 뽑아 정리(가이드북 PDF 508쪽은 스캔본이라 아직 안 읽음).</li>
+  <li><code>참고자료\관망해석 필수 shp.xlsx</code> — 필수 SHP 12가지와 속성.</li>
+  <li>정리 노트(자세한 식 · 표 · 화면): <code>참고자료\_추출텍스트\DrPipe2.0_사용자매뉴얼\요약_1 ~ 3.md</code> · <code>참고자료\_추출텍스트\유수율제고 관리 핸드북(수공)\요약_진단기능용.md</code></li>
+</ul>
+<p class="sub">«되짚음»으로 표시한 식은 설명서의 예제 숫자와 맞는 것을 찾은 것이지 원문에 적힌 식이 아닙니다. 만들기 전에 JACK 이 아는 식과 견줘 봐야 합니다. 정리 노트는 도우미가 그림을 읽어 쓴 것이라, 흐려서 «읽지 못함»으로 남긴 칸이 쪽마다 조금씩 있습니다.</p>
+
+</main>
+</body>
+</html>

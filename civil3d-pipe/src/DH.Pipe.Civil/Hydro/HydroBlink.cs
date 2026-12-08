@@ -20,21 +20,52 @@ internal static class HydroBlink
     private static Document? _doc;
     private static System.Windows.Threading.DispatcherTimer? _timer;
     private static int _tick;
-    private static List<P2>? _pipe;
+    private static List<List<P2>>? _pipe;      // 깜박일 관(여럿일 수 있다 — 독립 관로 덩어리)
     private static P2 _at;
 
-    internal static void Start(Document doc, List<P2>? pipe, P2 at)
+    internal static void Start(Document doc, List<P2>? pipe, P2 at) => Start(doc, pipe == null ? null : new List<List<P2>> { pipe }, at);
+
+    internal static void Start(Document doc, List<List<P2>>? pipes, P2 at)
     {
         Stop();
-        _doc = doc; _pipe = pipe is { Count: >= 2 } ? pipe.ToList() : null; _at = at; _tick = 0;
+        var keep = pipes?.Where(q => q.Count >= 2).Take(400).Select(q => q.ToList()).ToList();
+        _doc = doc; _pipe = keep is { Count: > 0 } ? keep : null; _at = at; _tick = 0;
+        Hook(doc);
         _timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(280) };
         _timer.Tick += (_, _) => Step();
         _timer.Start();
         Step();
     }
 
+    // ★[JACK 1208 «점으로 깜박이는 것은 모형 탭에서 ESC 를 하거나 해당 객체를 누르면 사라지게»] 모형에서 Esc · 객체 고르기(고른 것이 바뀜) · 명령 취소 = 깜박임 끔
+    private static Document? _hooked;
+    private static void OnPick(object? s, EventArgs e) => Stop();
+    private static void OnCancel(object? s, CommandEventArgs e) => Stop();
+    private static void OnMessage(object? s, PreTranslateMessageEventArgs e)
+    {
+        const int WM_KEYDOWN = 0x0100, VK_ESCAPE = 0x1B;
+        try { if (e.Message.message == WM_KEYDOWN && (int)e.Message.wParam == VK_ESCAPE) Stop(); } catch { }
+    }
+    private static void Hook(Document doc)
+    {
+        Unhook();
+        _hooked = doc;
+        try { doc.ImpliedSelectionChanged += OnPick; } catch { }
+        try { doc.CommandCancelled += OnCancel; } catch { }
+        try { AcadApp.PreTranslateMessage += OnMessage; } catch { }
+    }
+    private static void Unhook()
+    {
+        if (_hooked is not { } d) return;
+        _hooked = null;
+        try { d.ImpliedSelectionChanged -= OnPick; } catch { }
+        try { d.CommandCancelled -= OnCancel; } catch { }
+        try { AcadApp.PreTranslateMessage -= OnMessage; } catch { }
+    }
+
     internal static void Stop()
     {
+        Unhook();
         try { _timer?.Stop(); } catch { }
         _timer = null;
         Erase();
@@ -73,11 +104,14 @@ internal static class HydroBlink
             // 관 = 처음 3번만(tick 0 · 2 · 4)
             if (_pipe != null && tick < 6)
             {
-                var pl = new Polyline();
-                for (int i = 0; i < _pipe.Count; i++) pl.AddVertexAt(i, new Point2d(_pipe[i].X, _pipe[i].Y), 0, 0, 0);
-                pl.ConstantWidth = view * 0.008;
-                pl.Color = Color.FromColorIndex(ColorMethod.ByAci, 4);
-                Add(pl);
+                foreach (var one in _pipe)
+                {
+                    var pl = new Polyline();
+                    for (int i = 0; i < one.Count; i++) pl.AddVertexAt(i, new Point2d(one[i].X, one[i].Y), 0, 0, 0);
+                    pl.ConstantWidth = view * 0.008;
+                    pl.Color = Color.FromColorIndex(ColorMethod.ByAci, 4);
+                    Add(pl);
+                }
             }
             // 문제 자리 = 노란 점(채운 원 — 두 반원 호에 폭을 준 폴리선) — 관이 다 깜박인 다음부터(관 모양이 없으면 처음부터)
             if (_pipe != null && tick < 6) { try { doc.Editor.UpdateScreen(); } catch { } return; }
