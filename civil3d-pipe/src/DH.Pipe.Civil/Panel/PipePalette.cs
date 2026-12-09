@@ -45,12 +45,12 @@ internal static class PipePalette
                 MinimumSize = new System.Drawing.Size(PipePanel.PanelWidth - 40, 420),
             };
             _ps.AddVisual(Title, DockClose.Wrap(_panel, () => _ps));
-            try { _ps.Size = new System.Drawing.Size((int)(PipePanel.PanelWidth * k), (int)(780 * k)); } catch { }
+            try { _ps.Size = new System.Drawing.Size((int)(PipePanel.PanelWidth * k), (int)(780 * k)); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         if (!_hooked)
         {
             _hooked = true;
-            try { AcadApp.DocumentManager.DocumentActivated += (_, _) => RefreshSoon(); } catch { }
+            try { AcadApp.DocumentManager.DocumentActivated += (_, _) => RefreshSoon(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         HookErase();
         DhDock.ShowRight(_ps, Title, (int)(PipePanel.PanelWidth * k));
@@ -76,17 +76,17 @@ internal static class PipePalette
                 MinimumSize = new System.Drawing.Size(PipePanel.PanelWidth - 40, 420),
             };
             ps.AddVisual(title, DockClose.Wrap(panel, () => ps));
-            try { ps.Size = new System.Drawing.Size((int)(PipePanel.PanelWidth * k), (int)(780 * k)); } catch { }
+            try { ps.Size = new System.Drawing.Size((int)(PipePanel.PanelWidth * k), (int)(780 * k)); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             w = (ps, panel);
             _wins[stage] = w;
         }
         if (!_hooked)
         {
             _hooked = true;
-            try { AcadApp.DocumentManager.DocumentActivated += (_, _) => RefreshSoon(); } catch { }
+            try { AcadApp.DocumentManager.DocumentActivated += (_, _) => RefreshSoon(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         HookErase();
-        try { if (AcadApp.DocumentManager.MdiActiveDocument is { } wd) ProfileMarks.Watch(wd); } catch { }
+        try { if (AcadApp.DocumentManager.MdiActiveDocument is { } wd) ProfileMarks.Watch(wd); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         DhDock.ShowRight(w.Ps, title, (int)(PipePanel.PanelWidth * k));
         RefreshSoon();
     }
@@ -170,7 +170,7 @@ internal sealed class AboutWindow : System.Windows.Window
             using var s = typeof(AboutWindow).Assembly.GetManifestResourceStream("DH.Pipe.ReleaseNotes.txt");
             if (s != null) { using var rd = new StreamReader(s); notes = rd.ReadToEnd().Trim(); }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         var body = new StackPanel { Margin = new Thickness(18, 10, 18, 14) };
         body.Children.Add(new TextBlock { Text = PipeSettings.ProductName + " " + PipeSettings.Version, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = DhBrand.Ink });
         body.Children.Add(new TextBlock { Text = "상수 관로: 노선 · 종단 · 구간 공법 · 횡단 · 토적표 · 3D", Foreground = DhBrand.Sub, Margin = new Thickness(0, 2, 0, 10) });

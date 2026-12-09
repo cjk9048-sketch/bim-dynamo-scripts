@@ -25,13 +25,31 @@ public static class NetImport
     /// <summary>글에서 숫자만(«D150» · «150mm» · «150.0» → 150). 못 읽으면 0.</summary>
     public static double Number(string s)
     {
+        // ★[중간 점검 1209] «12,345» 가 12 로, «-5» 가 5 로 읽혔다 — 숫자 사이 «,» 뒤에 숫자 3자리면 천 단위 쉼표로 건너뛰고, 글 맨 앞의 «-» 는 부호로 살린다(«D-100» 같은 이름 꼴의 «-» 는 부호 아님).
+        string t = (s ?? "").Normalize(NormalizationForm.FormKC);      // 전각 숫자 · 기호 → 반각(«１５０» 이 0 이 되지 않게)
         var sb = new StringBuilder();
-        foreach (char c in s ?? "")
+        for (int i = 0; i < t.Length; i++)
         {
+            char c = t[i];
             if (char.IsDigit(c) || (c == '.' && sb.Length > 0 && !sb.ToString().Contains('.'))) sb.Append(c);
+            else if (c == '-' && sb.Length == 0 && t[..i].Trim().Length == 0 && i + 1 < t.Length && (char.IsDigit(t[i + 1]) || t[i + 1] == '.')) sb.Append(c);
+            else if (c == ',' && sb.Length > 0 && !sb.ToString().Contains('.') && i + 3 < t.Length && char.IsDigit(t[i + 1]) && char.IsDigit(t[i + 2]) && char.IsDigit(t[i + 3]) && (i + 4 >= t.Length || !char.IsDigit(t[i + 4]))) continue;
             else if (sb.Length > 0) break;
         }
         return double.TryParse(sb.ToString().TrimEnd('.'), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : 0;
+    }
+
+    /// <summary>관경으로 받을 수 있는 가장 큰 값(mm) — 넘으면 «관경 미입력»(0)으로 본다.</summary>
+    public const double MaxDiaMm = 4000;
+
+    /// <summary>
+    /// ★[중간 점검 1209 독립 검토 8 · 9] 관경 칸의 글 → 관경(mm). 0 이하(«-100») · <see cref="MaxDiaMm"/> 초과(«150,200» 이 천 단위 쉼표로 150200 이 됨 등)는 0
+    /// = «관경 미입력»으로 검증 목록에 올라 사람이 본다(말없이 엉뚱한 관경으로 해석하지 않게).
+    /// </summary>
+    public static double DiaMm(string s)
+    {
+        double d = Number(s);
+        return d > 0 && d <= MaxDiaMm && double.IsFinite(d) ? d : 0;
     }
 
     /// <summary>선 SHP → 관(조각마다 하나). diaField = 관경 칸 이름(없으면 관경 0).</summary>
@@ -49,7 +67,7 @@ public static class NetImport
                 if (pts.Count < 2) continue;
                 res.Add(new RawPipe
                 {
-                    Pts = pts, DiaMm = di >= 0 && di < rec.Attr.Length ? Number(rec.Attr[di]) : 0, Source = "SHP:" + (r + 1) + (rec.Parts.Count > 1 ? "." + (k + 1) : ""),
+                    Pts = pts, DiaMm = di >= 0 && di < rec.Attr.Length ? DiaMm(rec.Attr[di]) : 0, Source = "SHP:" + (r + 1) + (rec.Parts.Count > 1 ? "." + (k + 1) : ""),
                     Label = li >= 0 && li < rec.Attr.Length ? rec.Attr[li].Trim() : "", FromMulti = rec.Parts.Count > 1, Layer = layer,
                 });
             }
@@ -92,7 +110,12 @@ public static class NetImport
             byte[] raw = File.ReadAllBytes(path);
             bool utf8 = raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF;
             string text = utf8 ? Encoding.UTF8.GetString(raw, 3, raw.Length - 3) : LooksUtf8(raw) ? Encoding.UTF8.GetString(raw) : Encoding.GetEncoding(949).GetString(raw);
-            foreach (string line in text.Split('\n')) { string l = line.TrimEnd('\r'); if (l.Length > 0) rows.Add(l.Split(l.Contains('\t') ? '\t' : ',').Select(c => c.Trim().Trim('"')).ToArray()); }
+            // ★[중간 점검 1209] 따옴표를 무시하고 쉼표로 잘라 «"A-001","1,234"» 가 갈라졌다 — 따옴표를 아는 공용 파서(PriceTable.Records)로 읽는다.
+            // ★[중간 점검 1209 독립 검토 7] 구분자는 머리 줄로 정한다(파일 어딘가의 칸 하나에 탭이 있다고 쉼표 CSV 전체를 탭으로 자르지 않게)
+            string head = text.Split('\n', 2)[0];
+            char sep = head.Count(ch => ch == '\t') > head.Count(ch => ch == ',') ? '\t' : ',';
+            foreach (var rec in DH.Pipe.Core.Hydro.Analysis.PriceTable.Records(text, sep))
+                if (!(rec.Count == 1 && rec[0].Length == 0)) rows.Add(rec.Select(c => c.Trim()).ToArray());
             return rows;
         }
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);

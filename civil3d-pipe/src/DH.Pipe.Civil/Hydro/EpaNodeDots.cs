@@ -105,7 +105,7 @@ internal static class EpaNodeDots
         try
         {
             using var _lock = doc.LockDocument();
-            try { db.DisableUndoRecording(true); undoOff = true; } catch { }
+            try { db.DisableUndoRecording(true); undoOff = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             using var tr = db.TransactionManager.StartTransaction();
             for (int n = 0; n < 1500 && _ring.Count > 0; n++)
             {
@@ -119,7 +119,7 @@ internal static class EpaNodeDots
             tr.Commit();
         }
         catch (System.Exception ex) { _ring.Clear(); PipeLog.Line("[EPANET 도킹] 절점 기호 둘레 맞추기 — " + ex.Message); }
-        finally { if (undoOff) try { db.DisableUndoRecording(false); } catch { } EpaDockLink.Cutting = was; }
+        finally { if (undoOff) try { db.DisableUndoRecording(false); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } EpaDockLink.Cutting = was; }
     }
 
     /// <summary>기호 레이어를 끄거나 켠다(바뀌었으면 true).</summary>
@@ -169,7 +169,7 @@ internal static class EpaNodeDots
             double ct = Math.Abs(Math.Cos(tw)), st = Math.Abs(Math.Sin(tw));
             (hw, hh) = (hw * ct + hh * st, hw * st + hh * ct);
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         var inView = _ids.Count <= ShowLimit ? InView(cx - hw, cy - hh, cx + hw, cy + hh, int.MaxValue) : InView(cx - hw, cy - hh, cx + hw, cy + hh, ShowLimit);
         // 켜고 끄는 경계에서 깜박이지 않게: 끌 때는 2,500 넘음 · 다시 켤 때는 2,000 아래
         bool off = inView == null || (_layerOff && inView.Count > ShowLimit * 4 / 5);
@@ -183,7 +183,7 @@ internal static class EpaNodeDots
             if (off != _layerOff || todo.Count > 0)
             {
                 using var _lock = doc.LockDocument();
-                try { db.DisableUndoRecording(true); undoOff = true; } catch { }
+                try { db.DisableUndoRecording(true); undoOff = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 using var tr = db.TransactionManager.StartTransaction();
                 layerChanged = LayerOff(doc, tr, off);
                 foreach (int i in todo)
@@ -197,7 +197,7 @@ internal static class EpaNodeDots
                 }
                 tr.Commit();
                 _layerOff = off;
-                if (layerChanged) { try { doc.Editor.ApplyCurDwgLayerTableChanges(); doc.Editor.Regen(); } catch { } }
+                if (layerChanged) { try { doc.Editor.ApplyCurDwgLayerTableChanges(); doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
             }
             _seenView = view; _seenX = cx; _seenY = cy; _drawnView = view;
             // 화면 둘레(2.5배 범위)에서 배율이 안 맞는 기호 — 다음 한가할 때부터 조금씩(위 RingStep)
@@ -208,8 +208,8 @@ internal static class EpaNodeDots
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 절점 기호 맞추기 — " + ex.Message); _seenView = view; _seenX = cx; _seenY = cy; }
-        finally { if (undoOff) try { db.DisableUndoRecording(false); } catch { } EpaDockLink.Cutting = was; }
-        if (layerChanged && off && !_toldOff) { _toldOff = true; try { EpaDockTools.Tell($"절점 기호 — 화면에 {ShowLimit:N0}개 넘게 들어오면 숨김(확대하면 다시 보임 · 확대 · 축소가 가벼워짐)"); } catch { } }
+        finally { if (undoOff) try { db.DisableUndoRecording(false); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } EpaDockLink.Cutting = was; }
+        if (layerChanged && off && !_toldOff) { _toldOff = true; try { EpaDockTools.Tell($"절점 기호 — 화면에 {ShowLimit:N0}개 넘게 들어오면 숨김(확대하면 다시 보임 · 확대 · 축소가 가벼워짐)"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         if (sw.ElapsedMilliseconds >= 50 || layerChanged)
             PipeLog.Line($"[EPANET 도킹] 절점 기호 맞추기 {sw.ElapsedMilliseconds} ms — 절점 {_ids.Count:N0} · 화면 안 {(inView == null ? ShowLimit + " 넘음" : inView.Count.ToString("N0"))} · 고친 기호 {changed:N0}" + (layerChanged ? (off ? " · 레이어 끔" : " · 레이어 켬") : ""));
     }
@@ -491,7 +491,7 @@ internal static class EpaNodeDots
                         var cp = oc.GetClosestPointTo(new Point3d(now.X, now.Y, oc.StartPoint.Z), false);
                         if (Math.Abs(cp.X - now.X) <= tol && Math.Abs(cp.Y - now.Y) <= tol) { onLine = true; break; }
                     }
-                    catch { }
+                    catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 }
                 if (onLine) continue;      // 다른 관 위에 놓음 = 그 관에 다시 이음
                 if (cv is Line ln) { ln.UpgradeOpen(); if (atStart) ln.StartPoint = new Point3d(old[0], old[1], s.Z); else ln.EndPoint = new Point3d(old[0], old[1], e.Z); }

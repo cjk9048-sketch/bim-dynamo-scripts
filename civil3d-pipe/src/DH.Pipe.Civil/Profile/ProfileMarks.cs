@@ -70,7 +70,7 @@ internal static class ProfileMarks
             {
                 var t = new DBText { TextString = s, Height = h * f, TextStyleId = style, Rotation = rot, Position = at, HorizontalMode = mode, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at };
                 Put(t, textLay, color);
-                try { t.AdjustAlignment(db); } catch { }
+                try { t.AdjustAlignment(db); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
 
             // ── 관 모양(JACK 1130 «관 모양인데 움직일 수 있는 PVI») — PVI 선(Civil 종단)은 그대로 끌어 고치고, 거기에 맞춰 관 하단 · 상단 두 줄을 그린다.
@@ -183,7 +183,7 @@ internal static class ProfileMarks
             {
                 var t = new DBText { TextString = str, Height = hgt * f, TextStyleId = style, Position = at, HorizontalMode = mode, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at, Oblique = oblique };
                 PutC(t, textLay, c);
-                try { t.AdjustAlignment(db); } catch { }
+                try { t.AdjustAlignment(db); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             // ★[JACK 1130 «도곽에서 키맵 · 종단 · 평면 · 노트 · 범례 부분을 미리 정하고 거기에 맞춰 배치 · 절대다수 모양은 모형탭에서»]
             //   장 안 자리(종이 mm · 가이드 왼쪽 아래에서): 평면 = 위 왼쪽(높이 PlanBandMm · 배치탭이 가상 경계를 비춘다) · 종단 = 그 아래 ·
@@ -846,7 +846,7 @@ internal static class ProfileMarks
                         var at2 = new Point3d(sx / cnt, sy / cnt + planBand * f * 0.3, 0);
                         var t2 = new DBText { TextString = (sIdx + 1).ToString("00"), Height = 12 * f, TextStyleId = style, Position = at2, HorizontalMode = TextHorizontalMode.TextCenter, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at2 };
                         Put(t2, boundLay);
-                        try { t2.AdjustAlignment(db); } catch { }
+                        try { t2.AdjustAlignment(db); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     }
                 }
                 cur = ids;
@@ -899,7 +899,7 @@ internal static class ProfileMarks
                 return;
             }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private static void OnIdleCurrent(object? sender, EventArgs e)
@@ -965,7 +965,7 @@ internal static class ProfileMarks
                     _pending = true;
                     AcadApp.Idle += OnIdle;
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             };
         }
         catch (System.Exception ex) { PipeLog.Line("[종단 라벨] 지켜보기 실패 — " + ex.Message); }
@@ -976,7 +976,7 @@ internal static class ProfileMarks
         var doc = AcadApp.DocumentManager.MdiActiveDocument;
         if (doc == null) { AcadApp.Idle -= OnIdle; _pending = false; return; }
         // 명령(그립 끌기 포함)이 도는 동안은 기다린다 — 끝난 뒤 한 번에
-        try { if (!string.IsNullOrEmpty(doc.CommandInProgress)) return; } catch { }
+        try { if (!string.IsNullOrEmpty(doc.CommandInProgress)) return; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         AcadApp.Idle -= OnIdle;
         _pending = false;
         try

@@ -71,7 +71,7 @@ internal static partial class Ops
             catch
             {
                 // PVI 를 못 넣었으면 빈 종단을 지운다
-                try { using var trE = db.TransactionManager.StartTransaction(); trE.GetObject(pid, OpenMode.ForWrite).Erase(); trE.Commit(); } catch { }
+                try { using var trE = db.TransactionManager.StartTransaction(); trE.GetObject(pid, OpenMode.ForWrite).Erase(); trE.Commit(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 throw;
             }
             route.PipeProfileHandle = CivilUtil.Handle(pid);
@@ -134,7 +134,7 @@ internal static partial class Ops
             var lo = db.Extmin; var hi = db.Extmax;
             if (lo.X < hi.X && lo.Y < hi.Y && hi.Y - lo.Y < 1e7 && lo.Y < minY) minY = lo.Y;
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         // 주황 가이드(A1 종이) 한 장 높이 + 띄움
         double f = Math.Max(1, route.Std.ProfileHScale) / 1000.0;
         return new Point3d(minX, minY - (SheetGeom.PaperH + SheetGeom.ModelGap) * f, 0);
@@ -663,7 +663,7 @@ internal static partial class Ops
                     for (int k = 0; k < cells.Count; k++)
                         if (cx >= cells[k].Gx && cx <= cells[k].Gx + set.SheetW) { tops[k] = Math.Max(tops[k], x.MaxPoint.Y); break; }
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
         tr.Commit();
         var at = new Point3d(cells[0].Gx, cells[0].Gy, 0);

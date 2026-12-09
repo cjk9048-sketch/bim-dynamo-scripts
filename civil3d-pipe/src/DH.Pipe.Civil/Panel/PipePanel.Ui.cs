@@ -35,7 +35,7 @@ internal sealed partial class PipePanel : UserControl
         // ESC 두 번(돌던 명령 끊기) + 명령. "\x03" 은 뒤 글자를 16진으로 먹으므로 \u0003 으로 쓴다.
         doc.SendStringToExecute("\u0003\u0003" + command + " ", true, false, true);
         // ★[JACK 1203 «각 맞춤 후 되돌리기 Ctrl+Z 가 안 돼»] 단추를 누른 뒤 글쇠가 도킹 창에 머물러 Ctrl+Z 가 캐드로 안 갔다 → 도면으로 돌려준다
-        try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch { }
+        try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private static Dictionary<string, string> D(params (string Key, string Value)[] kv)
@@ -99,7 +99,7 @@ internal sealed partial class PipePanel : UserControl
     {
         var left = new StackPanel { Orientation = Orientation.Horizontal };
         if (IconOf.TryGetValue(command, out string? icon))
-            try { left.Children.Add(new Image { Source = PipeIcons.Glyph(icon, 18), Width = 18, Height = 18, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }); } catch { }
+            try { left.Children.Add(new Image { Source = PipeIcons.Glyph(icon, 18), Width = 18, Height = 18, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center }); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (command == "DHPIPEPROFILE") { _profText.FontSize = 13; _profText.FontWeight = FontWeights.SemiBold; left.Children.Add(_profText); }
         else left.Children.Add(new TextBlock { Text = text, FontSize = 13, FontWeight = primary ? FontWeights.SemiBold : FontWeights.Normal, VerticalAlignment = VerticalAlignment.Center });
         var right = new TextBlock
@@ -117,7 +117,7 @@ internal sealed partial class PipePanel : UserControl
             HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Center,
         };
         // 단추 모양표가 알맹이를 가운데 두므로 알맹이 폭을 단추 폭에 맞춘다(부지정지 Big 단추와 같은 길)
-        b.SizeChanged += (_, _) => { try { body.Width = Math.Max(0, b.ActualWidth - b.Padding.Left - b.Padding.Right - 4); } catch { } };
+        b.SizeChanged += (_, _) => { try { body.Width = Math.Max(0, b.ActualWidth - b.Padding.Left - b.Padding.Right - 4); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
         if (!string.IsNullOrEmpty(tip)) b.ToolTip = tip + $" ({command})";
         if (primary) _primary.Add(b);
         if (demo != null) HookDemo(b, demo);

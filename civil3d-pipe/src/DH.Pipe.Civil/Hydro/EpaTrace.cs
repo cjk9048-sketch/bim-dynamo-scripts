@@ -106,7 +106,7 @@ internal static class EpaTrace
             foreach (string pid in w.Pipes) if (s.Ent.TryGetValue("L:" + pid, out var lid) && !lid.IsNull && !lid.IsErased) ids.Add(lid);
             using (doc.LockDocument()) doc.Editor.SetImpliedSelection(ids.ToArray());
             _selCount = ids.Count;
-            try { doc.Editor.UpdateScreen(); } catch { }
+            try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             // 명령줄 한 줄(짧게)
             string dir = up ? "상류" : "하류";
             string how = w.ByFlow ? "" : " · 해석 전: 배수지 거리로 방향 판단";

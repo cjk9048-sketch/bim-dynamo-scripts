@@ -217,6 +217,17 @@ internal static class EpaDockLink
     /// <summary>받은 뒤 보낸다 — 받는 중이라 미룬 [다시 보내기] · SYNC 를 한가할 때 실시간 적용(SYNC)으로(받기가 끝나면).</summary>
     internal static void SendLater() { if (Linked && Doc != null) { _dirty = true; _dirtyAt = DateTime.UtcNow.AddSeconds(-5); _syncAsked = false; _holdN = -1; } }
     /// <summary>
+    /// ★[중간 점검 1209 독립 검토 L-6] EPANET 이 다시 읽기(RELOAD)를 못 받고 그만둠(통로 끊김 · 90초 바쁨) — 캐드는 이미 새 관망을 보낸 것으로 적었다(Cur · Sent = 새 표식 · _dirty 꺼짐)
+    /// → «안 보내짐» 표시를 켠다. soon = 한가할 때 곧(1초 뒤) 다시 보냄 · 아니면 SendWhenOpen 과 같은 꼴로 저절로 보내기만 막음
+    /// (캐드에서 고치면 풀림 · [다시 보내기] · [해석 돌리기]는 앞섬을 보고 먼저 보냄).
+    /// </summary>
+    internal static void ReloadLost(bool soon)
+    {
+        if (!Linked || Doc == null) return;
+        _dirty = true; _dirtyAt = DateTime.UtcNow; _syncAsked = false;
+        _holdN = soon ? -1 : _dirtyN;
+    }
+    /// <summary>
     /// ★[검토 1206 N2] EXPORT 를 못 받은 때(ExportLost) — 그때까지의 도면 바뀜은 실시간 적용(SYNC)이 저절로 보내지 않는다(거절 → EXPORT → 실패 되풀이 막음).
     /// 그 뒤 캐드에서 고치거나(바뀜 순번 _dirtyN 이 늘어남) 보내면(Use) · [다시 보내기] · 연동 켜기 · 자동 분할 바꾸기 · 온전히 받으면(P7)(_holdN = -1) 풀린다.
     /// [해석 돌리기]는 Dirty 를 보므로 먼저 보낸다.
@@ -249,6 +260,16 @@ internal static class EpaDockLink
         var sw = System.Diagnostics.Stopwatch.StartNew();
         // 도면 객체를 다시 읽어 바뀐 것은 바로 아래에서 한 번에 저장한다(읽을 때 따로 저장하지 않음 — 큰 관망에서 저장이 두 번이던 것 · 1204 잰 값)
         var s = new EpaMode.State { P = HydroOps.Load(db, saveSynced: false) };
+        // ★[중간 점검 1209 독립 검토 L-1] 저장된 관망 자료를 못 읽은 도면(LoadFail — 빈 자료를 받음)에서도 아래 기호 맞추기(PumpBlocks.Sync)가 돌아
+        //   빈 자료라 «주인 없는 기호»로 보고 펌프 · 밸브 기호 블록을 모두 지운 뒤 커밋했다(저장 거절보다 먼저 — 관 자료는 그대로인데 도면 기호만 사라짐).
+        //   → 읽기 실패면 도면을 건드리기 전에 멈춘다(그 글로 알림) · 연동 중인 이 도면이면 저장 실패 때와 같이 저절로 보내기를 막음(5초마다 같은 실패를 되풀이하지 않게 — 캐드에서 고치거나 [다시 보내기]로)
+        if (s.P.LoadFail.Length > 0)
+        {
+            if (Linked && ReferenceEquals(Doc, doc)) { _dirty = true; _holdN = _dirtyN; }
+            string msg = s.P.LoadFail + " → EPANET 에 안 보냄(도면의 펌프 · 밸브 기호도 그대로)";
+            EpaDock.Status(msg);
+            throw new InvalidOperationException(msg);
+        }
         LastSyncNote = HydroOps.TakeSyncNotes();      // 도면 다시 읽기에서 알릴 것(밸브를 새 선에 못 놓음 · 넣은 길이 뺌 — 검토 1205)
         // ★[JACK 1205 «연동모드면 무조건 캐드도 — 자동분할 켰으면 캐드도 EPANET도 자동분할되어야 해»] 도킹 연동 중(이 도면) · 자동 분할 켬이면
         //   관망을 만들기 전에 분기 자리(관 끝이 다른 설계 평면선의 가운데에 닿은 곳)에서 그 선을 실제로 자른다 — 같은 명령 안(되돌리기 한 번) · 연동을 켠 뒤 첫 보내기도(이미 있던 분기 자리까지)
@@ -324,17 +345,29 @@ internal static class EpaDockLink
         //   아직 안 받은 사람 고침만 받음 — 전: STRETCH 200 → 250 · 보내기가 OD 250 · U 한 번 → OD 200 · 선은 250 → 다음 보내기가 200 을 «고친 길이»로 받았다) ·
         //   그 지문의 사본이 없을 때만 받지 않고 기준을 지금 OD 로 다시 읽음(적기는 아래 OdWrite 가 지금 값으로)
         int odIn = 0;
+        Dictionary<string, string[]>? odKeep = null;      // ★[중간 점검 1209] 아래 저장이 실패하면 OD 기준을 되돌릴 사본(OdPull 은 배열을 갈아 끼우므로 얕은 사본이면 됨)
         if (ReferenceEquals(Doc, doc))
         {
             if (OdOn && _odBase.Count > 0)
             {
                 if (_odRebaseAll) OdRebase(doc, null);
-                else odIn = OdPull(doc, s);
+                else { odKeep = new Dictionary<string, string[]>(_odBase); odIn = OdPull(doc, s); }
             }
             _odRebaseAll = false;
         }
         // 관망을 만들며 붙은 이름(EPANET 의 ID)을 도면에 저장 — 받은 «고친 값»이 같은 이름에 붙게
-        HydroOps.Save(db, s.P);
+        // ★[중간 점검 1209] 저장 실패를 삼킨 채 보내 기준(Sent)이 바뀌고 OD 에서 받은 고침 · 이름이 관 자료에서 빠졌다(다음 보내기가 말없이 덮음) —
+        //   실패하면 OD 기준 · 되돌리기 뒤 깃발을 되돌리고 보내지 않는다(Sent 그대로 · 저절로 보내기는 캐드에서 고칠 때까지 멈춤) · 칸 띠와 명령 줄에 알림.
+        try { HydroOps.Save(db, s.P, rethrow: true); }
+        catch (System.Exception ex)
+        {
+            if (odKeep != null) { _odBase.Clear(); foreach (var (h, v) in odKeep) _odBase[h] = v; }
+            if (undoNoCut) _undoNoCut = true;
+            if (here) { _dirty = true; _holdN = _dirtyN; }
+            string msg = $"관 자료 저장 실패 — EPANET 에 안 보냄({ex.Message}) · 캐드에서 고치거나 [다시 보내기]로 다시";
+            EpaDock.Status(msg);
+            throw new InvalidOperationException(msg, ex);
+        }
         if (undoNoCut) _undoBase = _undoNext;      // ★[검토 1205 N1 · F4] 되돌리기 뒤 다시 보낸 것 — 그것만 되돌린 U 는 자료가 이 지문으로 돌아온다(또 안 보냄) · 저장 바로 뒤에(뒤에서 실패해도)
         long tSave = sw.ElapsedMilliseconds; sw.Restart();
         var b = s.Built!;
@@ -386,7 +419,7 @@ internal static class EpaDockLink
                         if (rp.Props.TryGetValue(HydroOps.SigKey, out string? sg) && sg.Length > 0) shape.TryAdd(h, sg + "|" + he.Layer);
                     }
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
         _srcHandles = srcHandles; _netLayers = netLayers;
         _sentShape = shape;
@@ -815,7 +848,7 @@ internal static class EpaDockLink
         var d = _marksDoc;
         EraseNow(_marks);
         _marksDoc = null;
-        try { d?.Editor.UpdateScreen(); } catch { }      // 명령 밖([연동 끊기] · 알림이 0 이 됨)에서도 지운 표시가 바로 사라지게(검토 1205)
+        try { d?.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // 명령 밖([연동 끊기] · 알림이 0 이 됨)에서도 지운 표시가 바로 사라지게(검토 1205)
     }
 
     /// <summary>공급 점과 안 이어진 관의 모양(<see cref="WarnCut"/> 와 같은 차례).</summary>
@@ -949,7 +982,7 @@ internal static class EpaDockLink
             if (doc.IsNamedDrawing && f.Length > 0 && File.Exists(f))
                 return Path.Combine(Path.GetDirectoryName(f)!, Path.GetFileNameWithoutExtension(f) + "_수리검토");
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "DH관로", "수리검토");
     }
 
@@ -969,10 +1002,10 @@ internal static class EpaDockLink
             try { File.Move(tmp, path, true); return true; }
             catch (System.Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                if (k >= 3) { try { File.Delete(tmp); } catch { } PipeLog.Line($"[EPANET 도킹] 바꿔치기 못 함 — {Path.GetFileName(path)} · {ex.Message}"); return false; }
+                if (k >= 3) { try { File.Delete(tmp); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } PipeLog.Line($"[EPANET 도킹] 바꿔치기 못 함 — {Path.GetFileName(path)} · {ex.Message}"); return false; }
                 System.Threading.Thread.Sleep(100);
             }
-            catch { try { File.Delete(tmp); } catch { } throw; }
+            catch { try { File.Delete(tmp); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } throw; }
         }
     }
 
@@ -1134,18 +1167,27 @@ internal static class EpaDockLink
     private static void WatchDb(Database db)
     {
         if (ReferenceEquals(_watchDb, db)) return;
-        if (_watchDb != null)
-        {
-            try
-            {
-                _watchDb.ObjectAppended -= OnAppended; _watchDb.ObjectModified -= OnModified; _watchDb.ObjectErased -= OnErased;
-                _watchDb.ObjectUnappended -= OnUnReappended; _watchDb.ObjectReappended -= OnUnReappended;
-            }
-            catch { }
-        }
+        UnwatchDb();
         _watchDb = db;
         db.ObjectAppended += OnAppended; db.ObjectModified += OnModified; db.ObjectErased += OnErased;
         db.ObjectUnappended += OnUnReappended; db.ObjectReappended += OnUnReappended;
+    }
+
+    /// <summary>
+    /// 지켜보던 도면의 Database 처리기를 모두 풀고 _watchDb 를 비운다 — 다른 도면으로 옮길 때(WatchDb) · 그 도면이 닫힐 때(DocumentToBeDestroyed — db 가 아직 살아 있을 때).
+    /// ★[중간 점검 1209] 닫힌 도면의 처리기를 안 풀고 _watchDb 를 남겨, 다른 도면에서 연동하면 WatchDb 가 파괴된 Database 에 -= 해 접근 위반으로 Civil 이 죽을 수 있었다.
+    /// </summary>
+    private static void UnwatchDb()
+    {
+        var w = _watchDb;
+        _watchDb = null;
+        if (w == null) return;
+        try
+        {
+            w.ObjectAppended -= OnAppended; w.ObjectModified -= OnModified; w.ObjectErased -= OnErased;
+            w.ObjectUnappended -= OnUnReappended; w.ObjectReappended -= OnUnReappended;
+        }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private static bool IsLineLike(DBObject o) => o is Line or Autodesk.AutoCAD.DatabaseServices.Polyline or Polyline2d or Polyline3d;
@@ -1206,7 +1248,7 @@ internal static class EpaDockLink
             Accept(ent.ObjectId);
             _dirty = true; _dirtyAt = DateTime.UtcNow;
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private static void OnModified(object? sender, ObjectEventArgs e)
@@ -1234,7 +1276,7 @@ internal static class EpaDockLink
             if (_cmdGrip) EndTouched(h);      // ★[JACK 1207] 그립으로 끈 관 — 보내기 전에 «절점에 붙은 끝을 끈 것»인지 봄(EndDragsTaken)
             _dirty = true; _dirtyAt = DateTime.UtcNow;
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>★[JACK 1207 «관로 끝이 선택될 때가 있어서 드래그하면 노드가 또 생겨»] 그립 · STRETCH 로 고친 관(손잡이) — 다음 보내기 앞에서 절점 끌기로 바꿀지 봄. TRIM · BREAK 같은 다른 명령은 안 봄(끝을 줄이는 것은 절점 옮기기가 아님).</summary>
@@ -1282,7 +1324,7 @@ internal static class EpaDockLink
             if (_cmdOn && watched && e.Erased && e.DBObject is Entity ee) _cmdEdited[h] = ee.Layer;      // ★[검토 1206 2차 N1] 이 명령이 지켜보던 선을 지움(JOIN · PEDIT · EXPLODE …)
             _dirty = true; _dirtyAt = DateTime.UtcNow;
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>
@@ -1300,7 +1342,7 @@ internal static class EpaDockLink
             if (_inUndo) { if (watched) _undoTouched.Add(h); else _undoLines = true; return; }
             _dirty = true; _dirtyAt = DateTime.UtcNow;
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>모형 공간 · 관망 레이어의 선인가(못 읽으면 그렇다고 봄 — 다시 보내기가 안전).</summary>
@@ -1382,7 +1424,7 @@ internal static class EpaDockLink
                 if (!PipeLog.Headless)
                 {
                     EpaDock.Status(LastTouchNote);
-                    try { AcadApp.DocumentManager.GetDocument(db)?.Editor.WriteMessage("\n[EPANET 연동] " + LastTouchNote + "\n"); } catch { }
+                    try { AcadApp.DocumentManager.GetDocument(db)?.Editor.WriteMessage("\n[EPANET 연동] " + LastTouchNote + "\n"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 }
             }
         }
@@ -1762,11 +1804,6 @@ internal static class EpaDockLink
             if (hv.Edit != null) withEdit.Add((q, hv.Edit));
             inherited++;
         }
-        if (inherited > 0)
-        {
-            var used = new HashSet<string>(add.Select(q => q.Source));
-            lock (_heirs) foreach (var k in _heirs.Keys.Where(i => i.IsNull || used.Contains("DWG:" + i.Handle)).ToList()) _heirs.Remove(k);
-        }
         p.Pipes.AddRange(add);
         if (withEdit.Count > 0)
         {
@@ -1782,7 +1819,23 @@ internal static class EpaDockLink
                 };
             }
         }
-        HydroOps.Save(db, p);
+        // ★[중간 점검 1209] 저장 실패를 삼켜 모은 새 선(_newIds) · 물려받을 값(_heirs)을 비운 채 보내 새 관이 관망에서 영영 빠졌다 —
+        //   실패하면 모은 것을 되돌리고(물려받을 값은 저장 뒤에만 지움) 예외로 보내기를 멈춘다(Sent 그대로 · 저절로 보내기는 캐드에서 고칠 때까지 멈춤).
+        try { HydroOps.Save(db, p, rethrow: true); }
+        catch (System.Exception ex)
+        {
+            lock (_newIds) _newIds.AddRange(ids);
+            if (again.Count > 0) _undoRescan = true;
+            _dirty = true; _holdN = _dirtyN;
+            string msg = $"관 자료 저장 실패 — 새 관 {add.Count}개를 못 넣어 EPANET 에 안 보냄({ex.Message}) · 캐드에서 고치거나 [다시 보내기]로 다시";
+            EpaDock.Status(msg);
+            throw new InvalidOperationException(msg, ex);
+        }
+        if (inherited > 0)
+        {
+            var used = new HashSet<string>(add.Select(q => q.Source));
+            lock (_heirs) foreach (var k in _heirs.Keys.Where(i => i.IsNull || used.Contains("DWG:" + i.Handle)).ToList()) _heirs.Remove(k);
+        }
         PipeLog.Line($"[EPANET 도킹] 연동 — 새 관 {add.Count}개 넣음(관경 = 객체 속성 → 레이어 이름의 숫자 → 기본값)"
             + (again.Count > 0 ? $" · 되돌리기로 관 자료에서 빠진 새 선 {again.Count}개 다시 넣음" : "")
             + (inherited > 0 ? $" · 편집 명령으로 생긴 선 {inherited}개는 고친 · 지운 관의 넣은 값을 물려받음" : ""));
@@ -2079,7 +2132,14 @@ internal static class EpaDockLink
 
     /// <summary>EPANET 이 썼다(EXPORTED) — 한가할 때 받는다.</summary>
     // ★[검토 1206 조건 1] 받을 파일이 왔으면 EXPORT 기다림(CHANGED · RELOADNO 뒤)은 끝 — 이제는 «받아 두고 아직 안 넣음»(_pullPath)이 보내기를 막는다(통로 EXPORTED 가 아닌 길로 와도 같게)
-    internal static void PutPull(string path) { _pullPath = path; _pullAsked = false; _exportAt = DateTime.MinValue; _pullOrphan = false; }
+    internal static void PutPull(string path) { _pullPath = path; _pullAsked = false; _exportAt = DateTime.MinValue; _pullOrphan = false; _pullTry = null; _pullFailN = 0; }
+    /// <summary>
+    /// ★[중간 점검 1209 독립 검토 L-3] 받기(Pull)의 읽기 구간(받을 파일을 붙들어 둔 곳 — holdPull ~ ReadDone)에 들어간 파일 · 그 파일의 읽기가 예외로 못 끝난 횟수.
+    /// 같은 파일로 다시 들어왔는데 앞 시도가 다 못 읽었으면(ReadDone 을 못 지남) 하나 셈 · 새로 쓴 파일(PutPull) · 다 읽음(ReadDone)이면 0.
+    /// </summary>
+    private static string? _pullTry;
+    private static int _pullFailN;
+    private const int PullFailMax = 3;
     /// <summary>★[검토 1206 6차 2] 마지막 받기(Pull) 직전에 EPANET 이 꺼져 있었음(쓴 EPANET 이 끝남 · 프로그램 없음) — 다시 보내야 하는 받기여도 다시 띄우지 않음(SendWhenOpen).</summary>
     internal static bool PulledClosed { get; private set; }
     /// <summary>
@@ -2205,6 +2265,27 @@ internal static class EpaDockLink
         }
         if (_tornN > 0) { if (_tornN >= 2) EpaDock.Status(""); _tornN = 0; }      // 다 읽음 — 잘린 파일 띠(둘째부터 띄움)도 지움(받은 글이 비어도 남지 않게)
         _pullOrphan = false;
+        // ★[중간 점검 1209] 받을 파일(_pullPath)을 맨 앞에서 비운 뒤 아래 INP 읽기 · 이름 견주기 · 관 자료 읽기가 예외면 «받을 것 있음»이 풀린 채 다음 SYNC 가 EPANET 고침을 덮었다 —
+        //   다 읽을 때까지(아래 _cutting 앞) 받을 파일을 되돌려 둬 보내기를 막고(SendMustWait) 예외면 5초 뒤 다시 읽는다(OnIdle).
+        //   캐드가 스스로 만든 받기(own) · EPANET 꺼짐 · 연동 끔이면 안 한다(그 파일을 끝없이 다시 읽지 않게 — 그때는 전처럼).
+        bool holdPull = !own && Linked && !PulledClosed;
+        if (holdPull)
+        {
+            // ★[중간 점검 1209 독립 검토 L-3] 이 읽기 구간이 매번 같은 까닭으로 던지면 받을 파일이 안 풀려 5초마다 DHEPADOCKPULL 을 다시 부르고(기록에 스택이 쌓임)
+            //   보내기도 영영 막혔다(SendMustWait) → 같은 파일의 읽기가 못 끝난 채 다시 오면 세어 3번째 실패 뒤에는 더 읽지 않고 받기를 포기한다 —
+            //   받을 파일을 비우고(위에서 이미 비움) ExportLost(거절 · 기다림을 풀고 저절로 보내기는 막음 — 캐드 것으로 말없이 덮지 않게) · 알림([다시 보내기]로 맞춤)
+            _pullFailN = _pullTry != null && string.Equals(_pullTry, path, StringComparison.OrdinalIgnoreCase) ? _pullFailN + 1 : 0;
+            if (_pullFailN >= PullFailMax)
+            {
+                _pullTry = null; _pullFailN = 0;
+                string giveUp = $"받기 포기 — EPANET 이 쓴 관망 파일을 {PullFailMax}번 잇달아 못 읽음(까닭은 실사용 기록) · [다시 보내기]로 맞추세요(EPANET 에서 고친 것은 캐드 것으로 덮임)";
+                ExportLost("같은 관망 파일 읽기 실패 되풀이", note: giveUp);
+                return giveUp;
+            }
+            _pullTry = path;
+            _pullPath = path; _pullAsked = true; _pullAt = DateTime.UtcNow;
+        }
+        void ReadDone() { _pullTry = null; _pullFailN = 0; if (holdPull && ReferenceEquals(_pullPath, path)) { _pullPath = null; _pullAsked = false; } }
         bool refusedHere = _refused;
         TakeRefusal();
         string tk = EpaDockInp.TokenOf(text);
@@ -2217,6 +2298,7 @@ internal static class EpaDockLink
             const string other = "EPANET 관망이 보낸 것과 다름(EPANET 에서 다른 파일을 열었음?) → 안 받음 · [다시 보내기]";
             PipeLog.Line($"[EPANET 도킹] {other} — 표식 {(tk.Length > 0 ? tk : "없음")}");      // 실사용 기록에도(전: 명령줄에만)
             _runAfter = false;      // ★[검토 1206 N3] 미룬 해석도 버림(다른 파일을 돌리거나 한참 뒤 관계없는 보내기가 RELOADRUN 이 되지 않게)
+            ReadDone();
             return other;
         }
         var back = EpaDockInp.Read(text);
@@ -2229,6 +2311,7 @@ internal static class EpaDockLink
             const string empty = "EPANET 이 빈 관망을 보냄 — 받지 않음(EPANET 에서 새 망을 열었으면 [다시 보내기]로 캐드 관망을 다시 보냄)";
             LastNote = $"{DateTime.Now:HH:mm} " + empty;
             PipeLog.Line($"[EPANET 도킹] {empty} — 표식 {(tk.Length > 0 ? tk : "없음")}");
+            ReadDone();
             return empty;
         }
         _holdN = -1;      // ★[검토 1206 P7] 온전히 받음 — SYNC 를 막던 까닭(못 받음)이 풀림(전: 다시 안 보낸 받기면 막음이 남아 그 전 캐드 고침이 다음 고침 때까지 안 감)
@@ -2250,6 +2333,7 @@ internal static class EpaDockLink
         if (old && !refusedHere && _lastPull is { } lp && lp.Token == tk && EpaDockInp.Same(lp.Data, back, tol))
         {
             PipeLog.Line("[EPANET 도킹] 방금 받은 EXPORT 가 또 옴(옛 표식 " + tk + ") → 건너뜀");
+            ReadDone();
             RunOnly();
             return runLost ?? "";
         }
@@ -2290,6 +2374,7 @@ internal static class EpaDockLink
             if (structural) Reconcile(db, p, back, tol);
             if (structural || applied > 0) HydroOps.Save(db, p, rethrow: true);
         }
+        ReadDone();      // ★[중간 점검 1209] 다 읽음 — 여기부터는 전처럼(모양 넣기가 실패하면 아래 catch 가 EPANET 을 캐드대로 다시 보냄)
         _cutting = true;      // 우리가 고치는 선 — 지켜보기가 다시 보내기를 부르지 않게(모양이 바뀌면 곧바로 다시 보냄)
         try
         {
@@ -2487,7 +2572,7 @@ internal static class EpaDockLink
             np.AddVertexAt(0, new Point2d(ln.StartPoint.X, ln.StartPoint.Y), 0, 0, 0);
             np.AddVertexAt(1, new Point2d(ln.EndPoint.X, ln.EndPoint.Y), 0, 0, 0);
             ms.AppendEntity(np); tr.AddNewlyCreatedDBObject(np, true);
-            try { using var xd = ln.XData; if (xd != null) np.XData = xd; } catch { }
+            try { using var xd = ln.XData; if (xd != null) np.XData = xd; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             var attr = PipeAttr.Read(ln);
             if (attr != null) PipeAttr.Write(db, tr, np, attr.Dn, attr.Mat, attr.Len);
             string nh = np.Handle.ToString();
@@ -2686,7 +2771,7 @@ internal static class EpaDockLink
                 }
                 part.SetPropertiesFrom(cv);
                 ms.AppendEntity(part); tr.AddNewlyCreatedDBObject(part, true);
-                try { using var xd = cv.XData; if (xd != null) part.XData = xd; } catch { }
+                try { using var xd = cv.XData; if (xd != null) part.XData = xd; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 ents.Add(part); names.Add(part.Handle.ToString());
             }
             if (!inPlace) { cv.UpgradeOpen(); cv.Erase(); }
@@ -2994,8 +3079,8 @@ internal static class EpaDockLink
         if (cNewNode > 0) sum.Add($"더한 절점 {cNewNode}");
         if (cGone > 0) sum.Add($"지운 관 · 펌프 · 밸브 {cGone}");
         if (goneNodes.Count > 0) sum.Add($"지운 절점 {goneNodes.Count}");
+        if (cSplit > 0) sum.Add($"분기 자리 남김 {cSplit}");      // ★[중간 점검 1209] 전: notes.Add 뒤에 sum 에 붙어 사용자에게 안 보였다 → 알림을 만들기 전으로
         if (sum.Count > 0) notes.Add("모양 — " + string.Join(" · ", sum));
-        if (cSplit > 0) sum.Add($"분기 자리 남김 {cSplit}");
         if (lenBad > 0) notes.Add($"⚠ 길이 칸이 숫자가 아니라 못 나눈 것 {lenBad}개(남은 조각 모두 원래 값 — 고칠 것)");
         // ★[검토 1206 보통 5] 선 위에서 관 토막의 자리를 못 찾은 것 — 관 자료는 그 선 모양을 따라 맞추되 끝은 절점 자리(선 끝과 다를 수 있음)
         if (rpBad > 0) { notes.Add($"⚠ 선 {rpBad}곳은 관 토막 자리를 선에서 못 찾아 관 자료를 선 모양에 가깝게만 맞춤(도면 선과 다를 수 있음 — 확인)"); PipeLog.Line($"[EPANET 도킹] Repiece — 선 위에서 토막 자리를 못 찾음 {rpBad}곳"); }
@@ -3444,7 +3529,7 @@ internal static class EpaDockLink
             _offSaidAt = DateTime.UtcNow;
             const string say = "관 위 넣기(펌프 · 밸브 · 절점) · 배수지 바꾸기는 [EPANET 연동하기]를 켠 뒤에 됩니다";
             EpaDock.Status(say);
-            try { AcadApp.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\n" + say + "\n"); } catch { }
+            try { AcadApp.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\n" + say + "\n"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             return;
         }
         lock (_addOns) _addOns.Enqueue(arg);
@@ -3577,10 +3662,17 @@ internal static class EpaDockLink
         if (!saved)
         {
             p.TakePipes(stored); KeepNames(db, p);
-            if (mid == null) HydroOps.Save(db, p);
+            // ★[중간 점검 1209] 저장 실패를 삼키고 «넣음»으로 알려 다시 보내기가 나누기 전 관망을 보냈다(EPANET 이 부탁한 절점이 말없이 사라짐) — 실패면 못 넣음(아무것도 안 바뀜)
+            if (mid == null)
+            {
+                try { HydroOps.Save(db, p, rethrow: true); }
+                catch (System.Exception ex) { return Fail("관 자료 저장 실패 — " + ex.Message); }
+            }
             else
             {
                 // ★[JACK 1206] 도면 선이 아닌 관의 펌프 · 밸브도 기호 블록(블록 · 관 자료 = 한 트랜잭션)
+                // ★[중간 점검 1209 독립 검토 L-4] 전에는 이 갈래만 저장 실패(rethrow)를 안 잡아 예외가 명령 밖으로 나갔다(«원인:» 한 줄 · 같은 명령의 다른 부탁도 멈춤)
+                //   → 위 절점 갈래와 같이 «못 넣음»으로(트랜잭션을 버려 블록 · 관 자료 모두 그대로)
                 _cutting = true;
                 try
                 {
@@ -3589,6 +3681,7 @@ internal static class EpaDockLink
                     HydroOps.Save(db, p, rethrow: true);
                     tr.Commit();
                 }
+                catch (System.Exception ex) { return Fail("관 자료 저장 실패 — " + ex.Message); }
                 finally { _cutting = false; }
             }
         }
@@ -3653,7 +3746,9 @@ internal static class EpaDockLink
             src.Head = src.Level;
         }
         p.Sources.Add(src);
-        HydroOps.Save(db, p);
+        // ★[중간 점검 1209] 저장 실패를 삼키고 «바꿈»으로 알려 다시 보내기가 공급 점 없는 관망을 보냈다 — 실패면 못 바꿈(아무것도 안 바뀜)
+        try { HydroOps.Save(db, p, rethrow: true); }
+        catch (System.Exception ex) { return fail("관 자료 저장 실패 — " + ex.Message); }
         ok = true;
         string note = $"EPANET 에서 절점 {nm.Id} 을 {what}로 바꿈 — " + (tank ? $"바닥 표고 {gl:0.##} m({glFrom}) · 수위 · 지름은 처음 값(EPANET 속성 창에서 고칠 것)" : "수두(Total Head) 0 — EPANET 속성 창에서 넣을 것");
         PipeLog.Line("[EPANET 도킹] " + note);
@@ -3782,7 +3877,7 @@ internal static class EpaDockLink
         back.SetPropertiesFrom(cv);
         ms.AppendEntity(back); tr.AddNewlyCreatedDBObject(back, true);
         ShapeTouched = true;
-        try { using var xd = cv.XData; if (xd != null) back.XData = xd; } catch { }
+        try { using var xd = cv.XData; if (xd != null) back.XData = xd; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (attr != null && attr.Len > 0)
         {
             PipeAttr.Write(db, tr, cv, attr.Dn, attr.Mat, attr.Len * d / total);
@@ -4294,6 +4389,17 @@ internal static class EpaDockLink
         // ★[검토 1206 L1] 양쪽이 고친 값 — 캐드의 넣은 값(속성 창)이 보낸 값과 다르고(보낸 뒤 캐드에서 고침 · 아직 안 보냄) EPANET 도 다르게 고쳤으면
         //   이김 규칙은 그대로(EPANET 값) · «EPANET 값으로 덮음 — 캐드 값 …»으로 알림(줄 단위 합치기는 안 함)
         var clash = new List<string>();
+        // ★[중간 점검 1209 독립 검토 L-13] 넣은 값의 자리 지문(At)을 글(==)로 견줘, 좌표 변환 · EPANET 의 자릿수 반올림으로 마지막 자리만 달라도 «다른 자리»가 되어
+        //   양쪽이 고친 값 알림이 빠졌다 → 점으로 읽어 0.5 m 안(HydroEdits.Apply 와 같은 기준 · 관은 양 끝 방향 무관)이면 같은 자리
+        static bool SameAt(string a, string b)
+        {
+            var pa = HydroEdits.ParseAt(a); var pb = HydroEdits.ParseAt(b);
+            static bool Near((double X, double Y) u, (double X, double Y) v) => Math.Abs(u.X - v.X) <= 0.5 && Math.Abs(u.Y - v.Y) <= 0.5;
+            if (pa.Count != pb.Count) return false;
+            if (pa.Count == 1) return Near(pa[0], pb[0]);
+            if (pa.Count == 2) return (Near(pa[0], pb[0]) && Near(pa[1], pb[1])) || (Near(pa[0], pb[1]) && Near(pa[1], pb[0]));
+            return false;
+        }
         void Clash(string what, double? cad, double sent, double? epa, double tol)
         {
             if (cad is double cv && epa is double ev && Math.Abs(cv - sent) > Math.Max(tol, Math.Abs(sent) * 1e-5) && Math.Abs(cv - ev) > Math.Max(tol, Math.Abs(ev) * 1e-5))
@@ -4303,7 +4409,7 @@ internal static class EpaDockLink
         {
             bool skipLen = reshaped?.Contains(c.Id) == true;
             if (skipLen && c.Dia == null && c.Rough == null && c.Loss == null && c.Status == null) continue;      // 바뀐 것이 길이뿐(자동 길이) — 받을 값 없음
-            if (p.Edits.Pipes.TryGetValue(c.Id, out var e0) && Sent!.Pipes.TryGetValue(c.Id, out var sp0) && (e0.At.Length == 0 || e0.At == EndsOf(c.Id)))
+            if (p.Edits.Pipes.TryGetValue(c.Id, out var e0) && Sent!.Pipes.TryGetValue(c.Id, out var sp0) && (e0.At.Length == 0 || SameAt(e0.At, EndsOf(c.Id))))      // ★[독립 검토 L-13]
             {
                 Clash($"관 {c.Id} 관경", e0.DiaMm, sp0.Dia, c.Dia, 0.005);
                 if (!skipLen) Clash($"관 {c.Id} 길이", e0.Length, sp0.Length, c.Length, 0.005);
@@ -4322,7 +4428,7 @@ internal static class EpaDockLink
         }
         foreach (var c in ch.Junctions)
         {
-            if (p.Edits.Nodes.TryGetValue(c.Id, out var n0) && Sent!.Junctions.TryGetValue(c.Id, out var sj0) && (n0.At.Length == 0 || n0.At == AtOf(c.Id)))
+            if (p.Edits.Nodes.TryGetValue(c.Id, out var n0) && Sent!.Junctions.TryGetValue(c.Id, out var sj0) && (n0.At.Length == 0 || SameAt(n0.At, AtOf(c.Id))))      // ★[독립 검토 L-13]
             {
                 Clash($"절점 {c.Id} 표고", n0.Elev, sj0.Elev, c.Elev, 0.005);
                 Clash($"절점 {c.Id} 수요", n0.Demand, sj0.Demand / HydroOptions.PerLps(Sent!.Units), c.Demand, 1e-7);      // L/s
@@ -4485,11 +4591,17 @@ internal static class EpaDockLink
         int applied = 0, lostHead = 0;
         var ch = new EpaDockInp.Changes();
         EpaDockInp.ExtraTarget? xr = null;
+        string saveFail = "";
         if (same)
         {
             (applied, lostHead, ch, xr) = TakeEdits(p, back, null, SourcesOf(p));
-            if (applied > 0) HydroOps.Save(db, p);
-            Sent = back;      // 다음 견주기(값)의 기준 = 지금 EPANET
+            // ★[중간 점검 1209] 저장 실패를 삼킨 채 기준(Sent)을 back 으로 옮겨, 관 자료에 못 넣은 EPANET 고침을 다음 보내기가 말없이 덮었다 —
+            //   실패하면 기준을 그대로 두고(다음 받기가 같은 고침을 다시 견줌) 알림에 적는다. 결과 그리기는 그대로.
+            bool kept = true;
+            if (applied > 0)
+                try { HydroOps.Save(db, p, rethrow: true); }
+                catch (System.Exception ex) { kept = false; saveFail = $" · ⚠ EPANET 에서 고친 값 {applied}개를 관 자료에 저장 못 함({ex.Message}) — 캐드에서 다시 보내면 그 값이 덮임"; applied = 0; }
+            if (kept) Sent = back;      // 다음 견주기(값)의 기준 = 지금 EPANET
         }
         else ch = EpaDockInp.Diff(Sent, back);      // 더하고 지운 수만(알림)
         var res = EpaDockInp.Result(back, outPath);
@@ -4502,7 +4614,7 @@ internal static class EpaDockLink
         OdResults(doc, back, worst);      // ★[JACK 1205] 연동 중 적어 둔 OD 줄에 해석 결과 · EPANET 이 쓴 값
         OdSnap();
         int bad = verdicts.Count(v => !v.Ok);
-        string note = $"관 {back.Pipes.Count:N0} · 절점 {back.Junctions.Count:N0} · 부적합 {bad:N0}" + (applied > 0 ? $" · EPANET 에서 고친 값 {applied}개 받음" : "")
+        string note = $"관 {back.Pipes.Count:N0} · 절점 {back.Junctions.Count:N0} · 부적합 {bad:N0}" + (applied > 0 ? $" · EPANET 에서 고친 값 {applied}개 받음" : "") + saveFail
             + (lostHead > 0 ? $" · 배수지 · 탱크 값 {lostHead}개는 공급 점을 못 찾아 안 받음" : "")
             + string.Concat(TakeNotes(xr, back).Select(x => " · " + x))
             + (same ? "" : " · EPANET 에서 더하거나 지우거나 이름을 바꾼 관망 — 값은 고친 것 받기가 모양과 함께 받음")
@@ -4572,7 +4684,7 @@ internal static class EpaDockLink
             var ap = new Point3d(at.X - Math.Sin(a) * h * 0.4, at.Y + Math.Cos(a) * h * 0.4, 0);
             var t = new DBText { TextString = s, Height = h, TextStyleId = style, Rotation = a, Position = ap, HorizontalMode = TextHorizontalMode.TextCenter, VerticalMode = TextVerticalMode.TextBottom, AlignmentPoint = ap };
             Put(t, lt, color, tag);
-            try { t.AdjustAlignment(db); } catch { }      // 가운데 맞춤 글은 도면에 넣은 뒤 자리를 다시 셈
+            try { t.AdjustAlignment(db); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // 가운데 맞춤 글은 도면에 넣은 뒤 자리를 다시 셈
         }
         foreach (var l in Cur.Links)
         {
@@ -4639,9 +4751,9 @@ internal static class EpaDockLink
         try
         {
             var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
-            foreach (var e in list) { try { tm.EraseTransient(e, new IntegerCollection()); } catch { } e.Dispose(); }
+            foreach (var e in list) { try { tm.EraseTransient(e, new IntegerCollection()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } e.Dispose(); }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         list.Clear();
     }
 
@@ -4653,7 +4765,7 @@ internal static class EpaDockLink
         var d = _hlDoc;
         EraseNow(_hl);
         _hlDoc = null;
-        try { d?.Editor.UpdateScreen(); } catch { }      // ★[JACK 1205 EPANET Esc → SEL NONE] 명령 밖(통로)에서 지워도 강조가 바로 사라지게(ClearMarks 와 같음)
+        try { d?.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // ★[JACK 1205 EPANET Esc → SEL NONE] 명령 밖(통로)에서 지워도 강조가 바로 사라지게(ClearMarks 와 같음)
     }
 
     /// <summary>앞 도면에 남은 옛 강조를 지운다(한가할 때).</summary>
@@ -4715,6 +4827,8 @@ internal static class EpaDockLink
             if (ReferenceEquals(e.Document, _marksDoc)) { _orphans.AddRange(_marks); _marks.Clear(); _marksDoc = null; }
             foreach (var x in _stale.Where(x => ReferenceEquals(x.D, e.Document))) _orphans.AddRange(x.E);
             _stale.RemoveAll(x => ReferenceEquals(x.D, e.Document));
+            // ★[중간 점검 1209] 닫히는 도면의 Database 처리기를 db 가 살아 있는 지금 푼다(전: 안 풀어 다음 연동의 WatchDb 가 파괴된 Database 에 -= — 접근 위반)
+            try { if (_watchDb != null && ReferenceEquals(_watchDb, e.Document.Database)) UnwatchDb(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             if (ReferenceEquals(e.Document, Doc)) { EpaDock.Close(); Forget(); }
         };
         foreach (Document d in AcadApp.DocumentManager) Watch(d);
@@ -4725,13 +4839,13 @@ internal static class EpaDockLink
     private static void Watch(Document d)
     {
         if (!_watched.Add(d)) return;
-        try { d.ImpliedSelectionChanged += (_, _) => { if (ReferenceEquals(d, Doc)) _selDirty = true; }; } catch { }
+        try { d.ImpliedSelectionChanged += (_, _) => { if (ReferenceEquals(d, Doc)) _selDirty = true; }; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         // ★[JACK 1205] 지도의 객체 자료 편집 명령이 끝나면 OD 를 모두 견줘 본다(연동 중)
-        try { d.CommandEnded += (_, e) => { if (Linked && ReferenceEquals(d, Doc) && IsOdCommand(e.GlobalCommandName)) _odCheckAll = true; }; } catch { }
+        try { d.CommandEnded += (_, e) => { if (Linked && ReferenceEquals(d, Doc) && IsOdCommand(e.GlobalCommandName)) _odCheckAll = true; }; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         // ★[JACK 1205 «도면상에 여러 표시가 있다가 하나를 수정하면 한번에 표시들이 다 사라져»] 명령이 끝나면(마침 · 취소 · 실패) 표시를 다시 그린다 —
         //   그 명령이 화면을 새로 그리며 화면 그림(transient)을 걷어 가도 남은 것이 되살아나게. 우리 연동 명령(DHEPADOCK…)은 끝에서 스스로 그림.
         void Again(CommandEventArgs e) { if (Linked && ReferenceEquals(d, Doc) && !e.GlobalCommandName.StartsWith("DHEPADOCK", StringComparison.OrdinalIgnoreCase)) _marksAgain = true; }
-        try { d.CommandEnded += (_, e) => Again(e); d.CommandCancelled += (_, e) => Again(e); d.CommandFailed += (_, e) => Again(e); } catch { }
+        try { d.CommandEnded += (_, e) => Again(e); d.CommandCancelled += (_, e) => Again(e); d.CommandFailed += (_, e) => Again(e); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         // ★[JACK 1205 되돌리기] 되돌리기 뒤 첫 보내기는 분기 자리 캐드 선을 안 자름(위 AfterUndo) · ★[검토 1205 N1] 되돌리기가 실제로 바꿨을 때만 다시 보냄 —
         //   시작(BeforeUndo)부터 끝(마침 · 취소 · 실패)까지 선 사건을 모아 견줌
         try
@@ -4740,7 +4854,7 @@ internal static class EpaDockLink
             d.CommandEnded += (_, e) => AfterUndo(d, e.GlobalCommandName); d.CommandCancelled += (_, e) => AfterUndo(d, e.GlobalCommandName);
             d.CommandFailed += (_, e) => AfterUndo(d, e.GlobalCommandName);
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         // ★[검토 1206 2차 N1] 편집 명령(JOIN · BREAK · EXPLODE …)이 지켜보던 선을 고치거나 지우며 만든 같은 레이어의 새 선 — 명령 끝에 후보로 · 넣은 값 물려받기
         try
         {
@@ -4748,13 +4862,13 @@ internal static class EpaDockLink
             d.CommandEnded += (_, e) => CmdEnd(d, e.GlobalCommandName); d.CommandCancelled += (_, e) => CmdEnd(d, e.GlobalCommandName);
             d.CommandFailed += (_, e) => CmdEnd(d, e.GlobalCommandName);
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>한가할 때: EPANET 결과 받기(명령으로) · 화면 옮기기 · 도면에서 고른 관 → EPANET 찾기.</summary>
     private static void OnIdle(object? sender, EventArgs e)
     {
-        if (_stale.Count > 0) try { EraseStale(); } catch { }
+        if (_stale.Count > 0) try { EraseStale(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         var doc = Doc;
         if (doc == null) return;
         try

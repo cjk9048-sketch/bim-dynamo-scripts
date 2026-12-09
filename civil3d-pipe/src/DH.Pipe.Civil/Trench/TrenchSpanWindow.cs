@@ -125,7 +125,7 @@ internal sealed class TrenchSpanWindow : Window
 
     internal static void ShowIt()
     {
-        if (_open != null) { try { _open.Activate(); _open.Reload(); } catch { } return; }
+        if (_open != null) { try { _open.Activate(); _open.Reload(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } return; }
         _open = new TrenchSpanWindow();
         AcadApp.ShowModelessWindow(_open);
     }
@@ -319,7 +319,7 @@ internal sealed class TrenchSpanWindow : Window
         var close = PipeUi.Btn("닫기", "창 닫기 — 구간은 이미 저장돼 있음", Close);
         PipeUi.Shell(this, "터파기 구간 설정", "구간마다 터파기 방식 또는 횡단을 정함", root, _state, close);
 
-        Closed += (_, _) => { _open = null; Unwatch(); try { _web3.Close(); } catch { } try { if (_peek != null) _peek.IsOpen = false; PipePreview.ClearSpan(); } catch { } };
+        Closed += (_, _) => { _open = null; Unwatch(); try { _web3.Close(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } try { if (_peek != null) _peek.IsOpen = false; PipePreview.ClearSpan(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
         Deactivated += (_, _) => { if (_peek != null) _peek.IsOpen = false; };
         Loaded += (_, _) => { if (_route == null) Reload(); };
     }
@@ -539,7 +539,7 @@ internal sealed class TrenchSpanWindow : Window
         double mid = _pts.Count > 0 ? 0.5 * (_pts[0].S + _pts[^1].S) : 0;
         double od = 0.3, cover = 1.2;
         int dn = 0;
-        try { var pipe = route.PipeAt(mid); od = pipe.Od > 0.01 ? pipe.Od : od; dn = pipe.Dn; cover = route.Std.MinCover(pipe); } catch { }
+        try { var pipe = route.PipeAt(mid); od = pipe.Od > 0.01 ? pipe.Od : od; dn = pipe.Dn; cover = route.Std.MinCover(pipe); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         foreach (var t in Sorted(route.TrenchTypes))
         {
             var one = t;
@@ -640,7 +640,7 @@ internal sealed class TrenchSpanWindow : Window
 
     private void Unwatch()
     {
-        try { if (_watchDb != null) _watchDb.ObjectModified -= OnDbModified; } catch { }
+        try { if (_watchDb != null) _watchDb.ObjectModified -= OnDbModified; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         _watchDb = null;
     }
 
@@ -651,7 +651,7 @@ internal sealed class TrenchSpanWindow : Window
             string h = e.DBObject.Handle.ToString();
             if (string.Equals(h, _watchAlign, StringComparison.OrdinalIgnoreCase) || string.Equals(h, _watchProf, StringComparison.OrdinalIgnoreCase)) RefreshSoon();
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>3D 노선도에 자료를 넣는다 — 웹 3D(기본) 또는 못 띄웠을 때의 WPF 3D 한쪽에만(둘 다 만들면 느리다).</summary>
@@ -720,7 +720,7 @@ internal sealed class TrenchSpanWindow : Window
             {
                 b.Background = i == _sel ? PipeUi.Tint : Brushes.Transparent;
                 // 3D 의 이름표 · 터파기를 눌러 골랐을 때도 그 줄이 보이게 목록을 옮긴다
-                if (i == _sel) try { b.BringIntoView(); } catch { }
+                if (i == _sel) try { b.BringIntoView(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
         _map.Select(_sel);
         if (_webFailed) _view3.Select(_sel); else _web3.Select(_sel);
@@ -731,7 +731,7 @@ internal sealed class TrenchSpanWindow : Window
     {
         _sel = index;
         Mark();
-        if (_route == null || index < 0 || index >= _route.Methods.Count) { try { PipePreview.ClearSpan(); } catch { } return; }
+        if (_route == null || index < 0 || index >= _route.Methods.Count) { try { PipePreview.ClearSpan(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } return; }
         var m = _route.Methods[index];
         var span = _spans.FirstOrDefault(s => s.Index == index);
         try
@@ -824,7 +824,7 @@ internal sealed class TrenchSpanWindow : Window
         }
         _state.Text = "도면에서 구간의 시작 · 끝 두 점 찍기";
         Send("DHPIPEMETHOD", args);
-        try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch { }
+        try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>[터파기 횡단 작성기] — 횡단을 만들고 저장한다.</summary>

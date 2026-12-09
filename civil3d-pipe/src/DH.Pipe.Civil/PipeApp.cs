@@ -23,7 +23,7 @@ public sealed class PipeApp : IExtensionApplication
 
     public void Initialize()
     {
-        try { PipeLog.Line($"=== {PipeSettings.ProductName} {PipeSettings.Version} 시작{(PipeLog.Headless ? " (화면 없음)" : "")}"); } catch { }
+        try { PipeLog.Line($"=== {PipeSettings.ProductName} {PipeSettings.Version} 시작{(PipeLog.Headless ? " (화면 없음)" : "")}"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (PipeLog.Headless) return;
         try
         {
@@ -37,7 +37,7 @@ public sealed class PipeApp : IExtensionApplication
             ComponentManager.ItemInitialized += (_, _) =>
             {
                 try { if (ComponentManager.Ribbon != null && ComponentManager.Ribbon.FindTab(TabId) == null) { AcadApp.Idle -= OnIdleBuild; AcadApp.Idle += OnIdleBuild; } }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             };
         }
         catch (System.Exception ex) { PipeLog.Line("[리본] " + ex); }
@@ -203,7 +203,7 @@ public sealed class PipeApp : IExtensionApplication
         {
             if (AppDomain.CurrentDomain.GetData("DH.Dock.All") is System.Collections.IEnumerable all)
                 foreach (object o in all.Cast<object>().ToList())
-                    if (o is Autodesk.AutoCAD.Windows.PaletteSet ps) try { if (ps.Visible) ps.Visible = false; } catch { }
+                    if (o is Autodesk.AutoCAD.Windows.PaletteSet ps) try { if (ps.Visible) ps.Visible = false; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         catch (System.Exception ex) { PipeLog.Line("[리본] 설계 창 닫기 — " + ex.Message); }
     }
@@ -220,18 +220,18 @@ public sealed class PipeApp : IExtensionApplication
             if (doc != null)
             {
                 string busy = "";
-                try { busy = doc.CommandInProgress ?? ""; } catch { }
+                try { busy = doc.CommandInProgress ?? ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 if (busy.Length > 0 && !force) return;      // 명령이 도는 중에는 도면을 안 읽는다
                 using (doc.LockDocument())
                 {
-                    try { surf = RouteBuilder.Surfaces(doc.Database).Count > 0; } catch { }
-                    try { var all = PipeStore.All(doc.Database); route = all.Count > 0; prof = all.Any(r => r.PipeProfileHandle.Length > 0); } catch { }
-                    try { sat = Commands.PipeCommands.HasBasemap(doc.Database); } catch { }
+                    try { surf = RouteBuilder.Surfaces(doc.Database).Count > 0; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                    try { var all = PipeStore.All(doc.Database); route = all.Count > 0; prof = all.Any(r => r.PipeProfileHandle.Length > 0); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                    try { sat = Commands.PipeCommands.HasBasemap(doc.Database); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 }
             }
             // ★[JACK 1204 «같은 도면 안에서 도면 모드와 EPANET 모드를 나누고 싶다 — 관망해석 모드에서는 순수하게 관망해석만»] EPANET 모드 동안에는 설계 단추를 잠근다
             bool epa = false;
-            try { epa = doc != null && EpaMode.Of(doc) != null; } catch { }
+            try { epa = doc != null && EpaMode.Of(doc) != null; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             string key = (surf ? "S" : "-") + (route ? "R" : "-") + (prof ? "P" : "-") + (sat ? "M" : "-") + (epa ? "E" : "-");
             if (key == _stageKey && !force) return;
             _stageKey = key;

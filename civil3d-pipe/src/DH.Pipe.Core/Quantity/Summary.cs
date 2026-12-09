@@ -314,13 +314,21 @@ public sealed class Summary
         }
 
         // ---------------------------------------------------------------- 곡관(평면 꺾임 · 종단 꺾임)
-        var judged = DH.Pipe.Core.Fitting.BendPlan.Evaluate(route, c.Plan).ToDictionary(b => Math.Round(b.Sta, 4));
+        // ★[독립 검토 17] 열쇠가 겹치면 둘째 꺾임이 첫 꺾임의 판정 글을 받았다(+90°/−90° 가 1e-5 m 차이) → 같은 열쇠 안에서 각도가 가장 가까운 것을 한 번씩만 짝짓는다
+        var judged = DH.Pipe.Core.Fitting.BendPlan.Evaluate(route, c.Plan).GroupBy(b => Math.Round(b.Sta, 4)).ToDictionary(g => g.Key, g => g.ToList());
+        DH.Pipe.Core.Fitting.BendPoint? Judged(double sta, double deg)
+        {
+            if (!judged.TryGetValue(Math.Round(sta, 4), out var l) || l.Count == 0) return null;
+            var best = l.OrderBy(b => Math.Abs(b.Deg - deg)).First();
+            l.Remove(best);
+            return best;
+        }      // ★[중간 점검 1209] 꺾인 점 둘이 1e-6~5e-5 m 차이로 붙으면 열쇠가 겹쳐 ArgumentException 으로 수량 산출 전체가 실패 → 겹치면 첫 것을 쓴다
         foreach (var (s, deg, curve) in c.Plan.Bends())
         {
             if (s < s0 - 1e-6 || s > s1 + 1e-6 || Math.Abs(deg) < 0.05) continue;
             // 곡선은 통째로 한 줄(교각) — 곡관으로 나눌지 이음에서 돌릴지는 설계자가 정한다
             sum.Bends.Add(new BendQty { Sta = s, Deg = deg, Curve = curve, Fitting = curve ? "곡선(교각) — 이음 조정 또는 곡관 나눔"
-                    : judged.TryGetValue(Math.Round(s, 4), out var jb) ? (jb.Verdict.Confirmed || jb.Verdict.Status == DH.Pipe.Core.Fitting.BendStatus.None ? "" : "[검토] ") + jb.Verdict.Text
+                    : Judged(s, deg) is { } jb ? (jb.Verdict.Confirmed || jb.Verdict.Status == DH.Pipe.Core.Fitting.BendStatus.None ? "" : "[검토] ") + jb.Verdict.Text
                     : FitText(deg, route.PipeAt(s), std) });
         }
         for (int i = 1; i + 1 < c.Profile.Pvi.Count; i++)

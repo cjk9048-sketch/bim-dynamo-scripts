@@ -28,7 +28,7 @@ internal static class PipePreview
         try
         {
             double view = 100;
-            try { view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")); } catch { }
+            try { view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
             for (int i = 0; i + 1 < xy.Length; i += 2) pl.AddVertexAt(i / 2, new Point2d(xy[i], xy[i + 1]), 0, 0, 0);
             pl.ColorIndex = 3;
@@ -109,7 +109,7 @@ internal static class PipePreview
         try
         {
             double view = 100;
-            try { view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")); } catch { }
+            try { view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             void Put(Drawable d)
             {
                 TransientManager.CurrentTransientManager.AddTransient(d, TransientDrawingMode.Main, 128, new IntegerCollection());
@@ -140,8 +140,8 @@ internal static class PipePreview
         {
             foreach (Drawable d in _span)
             {
-                try { TransientManager.CurrentTransientManager.EraseTransient(d, new IntegerCollection()); } catch { }
-                try { d.Dispose(); } catch { }
+                try { TransientManager.CurrentTransientManager.EraseTransient(d, new IntegerCollection()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                try { d.Dispose(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             _span.Clear();
             AcadApp.DocumentManager.MdiActiveDocument?.Editor.UpdateScreen();
@@ -162,8 +162,8 @@ internal static class PipePreview
         {
             foreach (Drawable d in _mark)
             {
-                try { TransientManager.CurrentTransientManager.EraseTransient(d, new IntegerCollection()); } catch { }
-                try { d.Dispose(); } catch { }
+                try { TransientManager.CurrentTransientManager.EraseTransient(d, new IntegerCollection()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                try { d.Dispose(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             _mark.Clear();
         }
@@ -177,8 +177,8 @@ internal static class PipePreview
         {
             foreach (Drawable d in _shown)
             {
-                try { TransientManager.CurrentTransientManager.EraseTransient(d, new IntegerCollection()); } catch { }
-                try { d.Dispose(); } catch { }
+                try { TransientManager.CurrentTransientManager.EraseTransient(d, new IntegerCollection()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                try { d.Dispose(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             _shown.Clear();
             AcadApp.DocumentManager.MdiActiveDocument?.Editor.UpdateScreen();

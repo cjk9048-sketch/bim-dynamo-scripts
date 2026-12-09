@@ -242,7 +242,7 @@ internal sealed class DrawCanvas : FrameworkElement
         ox = _panX + ox * _zoom; oy = _panY + oy * _zoom; k *= _zoom;
         Point P(double x, double y) => new(ox + (x - x0) * k, oy + (y1 - y) * k);
         double dpi = 1.0;
-        try { dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip; } catch { }
+        try { dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
 
         // 채움 먼저 → 선 → 글자
         foreach (var it in list.Items)

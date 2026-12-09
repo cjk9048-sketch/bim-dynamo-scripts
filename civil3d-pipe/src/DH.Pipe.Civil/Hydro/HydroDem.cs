@@ -95,10 +95,10 @@ internal static class HydroDem
             if (File.Exists(file))
             {
                 res = Decode(File.ReadAllBytes(file));
-                if (res == null) try { File.Delete(file); } catch { }      // 깨진 파일(차단 쪽 · 반쯤 쓴 것)은 지움
+                if (res == null) try { File.Delete(file); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // 깨진 파일(차단 쪽 · 반쯤 쓴 것)은 지움
             }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (res != null) Tiles[(x, y)] = res;
         return res;
     }
@@ -117,7 +117,7 @@ internal static class HydroDem
                 var data = Decode(bytes);
                 if (data == null) throw new InvalidDataException("그림이 아님");
                 lock (Tiles) { Tiles[t] = data; _downloads++; }
-                try { File.WriteAllBytes(FileOf(t.X, t.Y), bytes); } catch { }
+                try { File.WriteAllBytes(FileOf(t.X, t.Y), bytes); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 return true;
             }
             catch (Exception ex) { lock (Tiles) { _fails++; if (_fails <= 3) PipeLog.Line("[해외 DEM] 타일 못 받음 — " + (ex.InnerException?.Message ?? ex.Message)); } return false; }

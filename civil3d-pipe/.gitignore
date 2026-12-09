@@ -16,3 +16,5 @@ ErrorReports/
 src/DH.Pipe.Civil/DH.Pipe.bundle/Contents/Frames/
 # 관망해석 도우미(빌드할 때 만들어 넣는다 — EPANET DLL 포함)
 src/DH.Pipe.Civil/DH.Pipe.bundle/Contents/Epanet/
+# 다른 AI 검토용 묶음(tools/review/mkreview.py 가 만듦 · 소스 사본이라 올리지 않는다)
+코드검토_*/

@@ -68,7 +68,7 @@ public sealed partial class PipeCommands
                 try
                 {
                     string tpl = "";
-                    try { dynamic pref = AcadApp.Preferences; tpl = Convert.ToString(pref.Files.QNewTemplateFile) ?? ""; } catch { }
+                    try { dynamic pref = AcadApp.Preferences; tpl = Convert.ToString(pref.Files.QNewTemplateFile) ?? ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     Autodesk.AutoCAD.ApplicationServices.Document nd;
                     try { nd = Autodesk.AutoCAD.ApplicationServices.DocumentCollectionExtension.Add(dm, tpl.Length > 0 ? tpl : "acadiso.dwt"); }
                     catch { nd = Autodesk.AutoCAD.ApplicationServices.DocumentCollectionExtension.Add(dm, "acad.dwt"); }
@@ -163,12 +163,15 @@ public sealed partial class PipeCommands
         }
         // 관마다 읽을 자리(길을 따라 step 마다)
         var jobs = new List<(string Id, double Za, double Zb, bool ResA, bool ResB, List<P2> Pts)>();
+        // ★[중간 점검 1209] 관마다 이름으로 관 · 양 끝 절점을 선형으로 찾아 관 3만이면 O(n²) → 명령 시작에 색인을 한 번(같은 이름이 둘이면 첫 것 — 전의 FirstOrDefault 와 같다)
+        var pipeById = new Dictionary<string, HydroPipe>(); foreach (var cp in s.Built.Net.Pipes) pipeById.TryAdd(cp.Id, cp);
+        var nodeById = new Dictionary<string, HydroNode>(); foreach (var cn in s.Built.Net.Nodes) nodeById.TryAdd(cn.Id, cn);
         foreach (var (tag, pts) in s.LinkAt)
         {
             if (picked.Count > 0 && !picked.Contains(tag)) continue;
-            var hp = s.Built.Net.Pipes.FirstOrDefault(q => q.Id == tag[2..]);
+            var hp = pipeById.GetValueOrDefault(tag[2..]);
             if (hp == null || hp.Kind.Length > 0 || pts.Count < 2) continue;
-            var a = s.Built.Net.Node(hp.From); var b = s.Built.Net.Node(hp.To);
+            var a = nodeById.GetValueOrDefault(hp.From); var b = nodeById.GetValueOrDefault(hp.To);
             if (a == null || b == null) continue;
             double total = 0;
             for (int k = 0; k + 1 < pts.Count; k++) total += RawPipe.DistPublic(pts[k], pts[k + 1]);
@@ -487,7 +490,7 @@ public sealed partial class PipeCommands
         string kind = Arg("kind") ?? "J";
         var ed = doc.Editor;
         double r = 1.0;
-        try { r = Math.Max(0.3, Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")) * 0.012); } catch { }
+        try { r = Math.Max(0.3, Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")) * 0.012); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         var ucs = ed.CurrentUserCoordinateSystem;
         P2? Pick(string prompt, P2? from = null)
         {
@@ -525,7 +528,7 @@ public sealed partial class PipeCommands
                 {
                     // EPANET 의 처음 값(미터계): 처음 수위 10 · 최저 0 · 최고 20 · 지름 50. 바닥 표고 = 그 자리의 지반고(읽히면)
                     double gl = 0;
-                    try { using var trG = doc.Database.TransactionManager.StartTransaction(); gl = HydroOps.ElevFunc(doc.Database, trG, s.P, new[] { to })?.Invoke(to) ?? 0; trG.Commit(); } catch { }
+                    try { using var trG = doc.Database.TransactionManager.StartTransaction(); gl = HydroOps.ElevFunc(doc.Database, trG, s.P, new[] { to })?.Invoke(to) ?? 0; trG.Commit(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     src.Props = new() { ["Elev"] = gl.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), ["InitLevel"] = (s.P.Defaults.TankHeight / 2).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), ["MinLevel"] = "0", ["MaxLevel"] = s.P.Defaults.TankHeight.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), ["Diameter"] = s.P.Defaults.TankDia.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture), ["Overflow"] = "No", ["MixModel"] = "Mixed" };
                     src.Head = src.Level;
                 }
@@ -559,7 +562,7 @@ public sealed partial class PipeCommands
             // ★[JACK 1204 «밸브 · 가압장을 관로 위에 설치 시 노드가 안 생겨»] 10 cm 로 붙인 두 절점이 기호(반길이 2.6r · 가림 3.2r)에 가려 숨겨졌다
             //   → 넣는 순간의 화면에서 기호 바깥에 두 절점이 보이게 벌린다(절점 반지름 r 의 8배 · 관 길이의 1/3 까지). 수리 길이는 그대로 나눠 가진다.
             double rNode = 0;
-            if (!PipeLog.Headless) try { rNode = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")) * 0.0042 * Math.Clamp(s.P.Map.NodeSize, 1, 9) / 3.0; } catch { }      // 화면 없는 Civil = 예전 벌림(0.1 m)
+            if (!PipeLog.Headless) try { rNode = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE")) * 0.0042 * Math.Clamp(s.P.Map.NodeSize, 1, 9) / 3.0; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // 화면 없는 Civil = 예전 벌림(0.1 m)
             string what = kind == "V" ? "Valve" : "Pump";
             while (Pick(what + " 자리(관 위) <Enter = 끝>: ") is P2 at)
             {
@@ -597,12 +600,12 @@ public sealed partial class PipeCommands
                             if (!shown) { tm.AddTransient(ghost, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectShortTerm, 128, none); shown = true; }
                             else tm.UpdateTransient(ghost, none);
                         }
-                        catch { }
+                        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     }
                 }
                 finally
                 {
-                    try { if (shown) tm.EraseTransient(ghost, none); } catch { }
+                    try { if (shown) tm.EraseTransient(ghost, none); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     ghost.Dispose();
                 }
                 if (pts.Count < 2) break;
@@ -645,7 +648,10 @@ public sealed partial class PipeCommands
             foreach (TypedValue tv in xd) if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && !t.StartsWith("X:", StringComparison.Ordinal)) tags.Add(t);
         }
         // ★[JACK 1203 «캐드에 반영 시에도 사용자가 어떻게 선택해도 관로만 가져오게»] 절점 · 배수지 · 탱크 · 펌프 · 밸브는 골라도 뺀다 — 관만
-        tags = tags.Distinct().Where(t => t.StartsWith("L:", StringComparison.Ordinal) && s.Built.Net.Pipes.Any(q => "L:" + q.Id == t && q.Kind.Length == 0)).ToList();
+        // ★[중간 점검 1209] 고른 것마다 · 관마다 이름으로 관 · 절점을 선형으로 찾아 관 3만이면 O(n²) → 명령 시작에 색인을 한 번(같은 이름이 둘이면 첫 것)
+        var pipeById = new Dictionary<string, HydroPipe>(); foreach (var cp in s.Built.Net.Pipes) pipeById.TryAdd("L:" + cp.Id, cp);
+        var nodeById = new Dictionary<string, HydroNode>(); foreach (var cn in s.Built.Net.Nodes) nodeById.TryAdd(cn.Id, cn);
+        tags = tags.Distinct().Where(t => t.StartsWith("L:", StringComparison.Ordinal) && pipeById.TryGetValue(t, out var tp) && tp.Kind.Length == 0).ToList();
         if (tags.Count == 0) { tr.Commit(); Say("고른 것 가운데 관로 없음"); return; }
         // ★[JACK 1203 «관로 설계할 때 절점까지 보이면 평면도만 지저분 — 캐드에 반영은 관로만 하고 싶어»]
         //   절점은 딸려 보내지 않는다(고른 것만). 동수경사선에 필요한 양 끝 절점의 표고 · 수두 · 압력은 관의 OD 에 같이 적는다(EpaOd 의 Start… · End… 칸)
@@ -674,11 +680,11 @@ public sealed partial class PipeCommands
             Entity? e = null;
             if (tag.StartsWith("L:", StringComparison.Ordinal))
             {
-                var pts = s.LinkAt.FirstOrDefault(q => q.Tag == tag).Pts;
+                var pts = s.LinkPts.GetValueOrDefault(tag);
                 if (pts == null || pts.Count < 2) continue;
                 // 3D 폴리선: 양 끝 = 절점의 높이(절점 = 표고 · 배수지 = 수두) · 가운데 = 길이 비례
-                var hp = s.Built.Net.Pipes.FirstOrDefault(q => "L:" + q.Id == tag);
-                double Zn(string nid) { var nd = s.Built.Net.Node(nid); return nd == null ? 0 : nd.Kind == HydroNodeKind.Reservoir ? nd.Head : nd.Elev; }
+                var hp = pipeById.GetValueOrDefault(tag);
+                double Zn(string nid) { var nd = nodeById.GetValueOrDefault(nid); return nd == null ? 0 : nd.Kind == HydroNodeKind.Reservoir ? nd.Head : nd.Elev; }
                 double za = hp != null ? Zn(hp.From) : 0, zb = hp != null ? Zn(hp.To) : 0, total = 0, run = 0;
                 for (int k = 0; k + 1 < pts.Count; k++) total += RawPipe.DistPublic(pts[k], pts[k + 1]);
                 var p3 = new Autodesk.AutoCAD.Geometry.Point3dCollection();
@@ -691,7 +697,7 @@ public sealed partial class PipeCommands
             }
             else if (s.NodeAt.TryGetValue(tag, out var na))
             {
-                var n = s.Built.Net.Node(tag[2..]);
+                var n = nodeById.GetValueOrDefault(tag[2..]);
                 double z = na.Res ? (n?.Head ?? 0) : (n?.Elev ?? 0);
                 e = new DBPoint(new Autodesk.AutoCAD.Geometry.Point3d(na.At.X, na.At.Y, z)) { LayerId = na.Res ? lr : lj };
                 if (na.Res) nRes++; else nNode++;
@@ -860,7 +866,7 @@ public sealed partial class PipeCommands
                     if (xa || xb) freeMoved++; else bent++;
                     continue;
                 }
-                var old = s.LinkAt.FirstOrDefault(q => q.Tag == tag).Pts;
+                var old = s.LinkPts.GetValueOrDefault(tag);      // ★[중간 점검 1209] 색인(고친 관마다 LinkAt 을 선형으로 훑었다)
                 if (old == null || old.Count < 2) continue;
                 var np = new List<P2>();
                 var lobj = trV.GetObject(lid, OpenMode.ForRead);
@@ -1011,7 +1017,7 @@ public sealed partial class PipeCommands
         List<string> notes;
         try { notes = EpaFiles.Open(doc, s, path); }
         catch (System.Exception ex) { Say("못 읽음 — " + ex.Message); return; }
-        if (!PipeLog.Headless) { EpaMode.ReloadBrowser(); try { doc.SendStringToExecute("'_.ZOOM _E ", true, false, true); } catch { } }
+        if (!PipeLog.Headless) { EpaMode.ReloadBrowser(); try { doc.SendStringToExecute("'_.ZOOM _E ", true, false, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         Say($"열기 — {Path.GetFileName(path)} · 절점 {s.Built!.Net.Nodes.Count} · 관 {s.Built.Net.Pipes.Count}" + (notes.Count > 0 ? " · " + string.Join(" · ", notes) : ""));
         // ★[JACK 1203 «아예 처음부터 좌표계를 지정하는 순서»] 자료의 좌표계가 도면과 다르거나 도면에 좌표계가 없으면 좌표계 창을 먼저 띄운다
         if (!PipeLog.Headless && Arg("path") == null && (HydroOps.DrawingEpsg(doc.Database) == 0 || (s.P.Epsg != 0 && s.P.Epsg != HydroOps.DrawingEpsg(doc.Database)))) EpaMode.Send("DHEPAGL");
@@ -1087,7 +1093,7 @@ public sealed partial class PipeCommands
             {
                 HydroOps.ClearField(db);
                 notes.Add($"자료를 {HydroOps.EpsgName(r.DataEpsg)} → {HydroOps.EpsgName(drawEpsg)} 로 바꿔 넣음");
-                if (!PipeLog.Headless) try { doc.SendStringToExecute("'_.ZOOM _E ", true, false, true); } catch { }
+                if (!PipeLog.Headless) try { doc.SendStringToExecute("'_.ZOOM _E ", true, false, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
         }
         else HydroOps.SetEpsg(db, s.P, r.DataEpsg);

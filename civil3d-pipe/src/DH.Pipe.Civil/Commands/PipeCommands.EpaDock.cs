@@ -45,7 +45,7 @@ public sealed partial class PipeCommands
         EpaDock.Status(EpaDockLink.LastNote.Length > 0 && note.StartsWith("EPANET 결과", StringComparison.Ordinal) ? EpaDockLink.LastNote : note);
         // 화면 다시 그리기는 화면 없는 시험으로 못 잰다 → 실사용 기록에 걸린 시간을 남긴다(큰 도면에서 느린지 보려고 — 1204)
         var swR = System.Diagnostics.Stopwatch.StartNew();
-        try { doc.Editor.Regen(); } catch { }
+        try { doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         PipeLog.Line($"[EPANET 도킹] 결과 반영 뒤 화면 다시 그리기(REGEN) {swR.ElapsedMilliseconds} ms");
     });
 
@@ -87,8 +87,24 @@ public sealed partial class PipeCommands
         if (note.Length > 0) Say(note);
         if (resend)
         {
-            EpaDockLink.TakeNewLines(doc);      // 그사이 관망 레이어에 그린 새 선도 함께(다시 보내기가 지켜보던 새 선을 비우므로 — DHEPADOCKSYNC 와 같이)
-            string path = EpaDockLink.Prepare(doc, out _, live: true);
+            string path;
+            try
+            {
+                EpaDockLink.TakeNewLines(doc);      // 그사이 관망 레이어에 그린 새 선도 함께(다시 보내기가 지켜보던 새 선을 비우므로 — DHEPADOCKSYNC 와 같이)
+                path = EpaDockLink.Prepare(doc, out _, live: true);
+            }
+            catch
+            {
+                // ★[중간 점검 1209] 받기(Pull)는 이미 커밋됐는데 다시 보내기가 실패하면 Cur · _cadSent 는 옛것 · _epaHas 만 새것 — 다음 받기가 같은 구조 고침을 또 넣어
+                //   더한 관 폴리선이 두 번 그려질 수 있었다 → 캐드 앞섬을 켜 곧 다시 보냄(SYNC — 그 보내기가 기준을 맞춤) · 예외는 그대로 올려 알림
+                // ★[중간 점검 1209 독립 검토 L-5] 전에는 늘 SendLater 라, 다시 보내기가 «되풀이해도 같은» 까닭(관 자료 저장 실패 · 못 읽은 관망 자료 · 새 선 저장 실패)으로
+                //   실패해 Prepare · TakeNewLines 가 이미 저절로 보내기를 막아 두었어도(_holdN) 그 막음을 풀고(_holdN = -1 · 바뀜 순번도 늘림) 곧바로 같은 실패를 한 번 더 했다
+                //   → 막아 두었으면(SyncHeld) 그대로 둔다(캐드에서 고치거나 [다시 보내기]로) · 막지 않은 실패(파일 쓰기 등 — 곧 풀릴 수 있음)만 전처럼 곧 다시 보냄.
+                //   받기 전 값(_epaHas · _lastPull · _keepIfSame)으로 되돌리기는 안 함 — 캐드에는 이미 받은 고침이 들어가 있어, 되돌리면 같은 EXPORT 가 또 올 때 «방금 받은 것»으로
+                //   못 걸러 같은 고침을 두 번 넣는다(어긋남을 푸는 길은 성공한 다시 보내기뿐)
+                if (!EpaDockLink.SyncHeld) EpaDockLink.SendLater();
+                throw;
+            }
             // ★[검토 1206 6차 2] 받기 직전에 EPANET 이 꺼져 있었으면(다 쓴 파일을 남기고 끝남) 다시 띄우지 않음 — 짝 표 · 기준만 맞추고(Prepare) 캐드 앞섬을 켜 다음에 켤 때 보냄
             //   (전: Reload 가 Start 로 사용자가 막 닫은 EPANET 을 다시 띄움 · 연동 중 일반 SYNC 의 «꺼져 있으면 띄움»은 그대로)
             if (EpaDockLink.PulledClosed)
@@ -151,11 +167,12 @@ public sealed partial class PipeCommands
         var db = doc.Database;
         int res = EpaDockLink.ClearResults(db) + EpaDockTools.ClearLegend(db);
         EpaDockLink.ClearHighlight();
+        // ★[중간 점검 1209 독립 검토 L-2] 관망 자료를 못 읽은 도면(LoadFail)이면 Hide 가 블록을 지우기 전에 거절한다(전: 빈 자료라 저장 없이 블록만 지우고 커밋) — 그 글은 Run 이 명령 줄에
         int sym = PumpBlocks.Hide(db, HydroOps.Load(db, saveSynced: false)) + EpaNodeDots.Hide(db);
         string note = res + sym > 0 ? $"연동 끔 — 도면의 관망해석 객체를 걷음(결과 · 범례 {res:N0}개 · 절점 · 펌프 · 밸브 기호 {sym:N0}개) · 관 · 넣은 값은 그대로 · 다시 연동하면 기호는 새로" : "연동 끔";
         Say(note);
         PipeLog.Line("[EPANET 도킹] " + note);
-        if (!PipeLog.Headless) { EpaDock.Status(note); if (res + sym > 0) try { doc.Editor.Regen(); } catch { } }
+        if (!PipeLog.Headless) { EpaDock.Status(note); if (res + sym > 0) try { doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
     });
 
     /// <summary>
@@ -187,7 +204,7 @@ public sealed partial class PipeCommands
         string movedPath = EpaNodeDots.WriteMoved(sentPath, text);
         EpaDockLink.PutPull(movedPath);
         string note = EpaDockLink.Pull(doc, out _, own: true);
-        try { File.Delete(movedPath); } catch { }
+        try { File.Delete(movedPath); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         EpaDockLink.TakeNewLines(doc);
         string path = EpaDockLink.Prepare(doc, out _, live: true);      // 늘 다시 보냄(절점 기호도 관망 자리로 맞춤)
         if (!PipeLog.Headless) { if (EpaDockLink.PulledClosed) EpaDockLink.SendWhenOpen(); else EpaDock.Reload(path); }
@@ -220,7 +237,7 @@ public sealed partial class PipeCommands
         var db = doc.Database;
         var p = HydroOps.Load(db, saveSynced: false);
         p.AutoJoin = !p.AutoJoin;
-        HydroOps.Save(db, p);
+        HydroOps.Save(db, p, rethrow: true);      // ★[중간 점검 1209 독립 검토 L-12 같은 꼴] 저장 실패를 삼키고 «켬/끔»을 알렸다 → 실패면 Run 이 «원인:»으로 알리고 바꾸지 않음
         bool linked = EpaDockLink.Linked && ReferenceEquals(EpaDockLink.Doc, doc);
         if (EpaDockLink.Doc == null || ReferenceEquals(EpaDockLink.Doc, doc)) EpaDockLink.JoinOn = p.AutoJoin;      // 연동을 끊은 그 도면도(검토 1205 보통)
         string what = p.AutoJoin ? "켬 — 선 끝을 기존 관 위에 놓으면 그 자리에서 관이 나뉘고 절점이 생김" : "끔 — 캐드처럼 자유롭게(정확히 겹친 끝점만 하나로)";

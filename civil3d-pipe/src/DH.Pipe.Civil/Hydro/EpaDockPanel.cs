@@ -99,8 +99,8 @@ internal sealed class EpaDockCards : ScrollViewer
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
         Background = DhBrand.Wall;
-        try { DhBrand.Apply(this); } catch { }
-        foreach (var pb in _primary) try { if (DhBrand.Skin is { } sk) pb.Style = (Style)sk["DhAction"]; } catch { }
+        try { DhBrand.Apply(this); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        foreach (var pb in _primary) try { if (DhBrand.Skin is { } sk) pb.Style = (Style)sk["DhAction"]; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     // ───────────────────────────────────────────────────────── 보내기
@@ -113,7 +113,7 @@ internal sealed class EpaDockCards : ScrollViewer
             if (doc == null) return;
             PipeArgs.Set(command, args ?? new Dictionary<string, string>());
             doc.SendStringToExecute("\u0003\u0003" + command + " ", true, false, true);
-            try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch { }
+            try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 명령 보내기 — " + ex.Message); }
     }
@@ -318,7 +318,7 @@ internal sealed class EpaDockCards : ScrollViewer
             string? why = EpaDockPlan.Why(it.Key, s);
             var mi = new MenuItem { Header = new TextBlock { Text = "    " + EpaDockPlan.Text(it.Key, s) }, IsEnabled = why == null, ToolTip = TipOf(it.Key, why) };      // 글은 TextBlock — 밑줄(_)을 단축키 표시로 먹지 않게(EPANET 이름)
             ToolTipService.SetShowOnDisabled(mi, true);
-            try { mi.Icon = new Image { Source = PipeIcons.Glyph(it.Icon, 16), Width = 16, Height = 16 }; } catch { }
+            try { mi.Icon = new Image { Source = PipeIcons.Glyph(it.Icon, 16), Width = 16, Height = 16 }; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             string key = it.Key;
             if (key == "time" && why == null && EpaDockTools.Result(doc) is { } run)
             {
@@ -358,7 +358,7 @@ internal sealed class EpaDockCards : ScrollViewer
             else mi.Click += (_, _) => { if (it.Command.Length == 0) _inline(key); else Send(it.Command, EpaDockPlan.ArgsOf(it.Args)); };      // 메뉴는 (가려진) 카드 칸의 값을 안 읽음 — 찾기 = 명령 줄에서 물음(검토 1206)
             m.Items.Add(mi);
         }
-        try { DhBrand.Apply(m); } catch { }
+        try { DhBrand.Apply(m); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return m;
     }
 
@@ -387,7 +387,7 @@ internal sealed class EpaDockCards : ScrollViewer
             DockPanel.SetDock(img, Dock.Left);
             body.Children.Add(img);
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         bool pick = PickOf.TryGetValue(key, out string? what);
         var right = new TextBlock
         {
@@ -404,7 +404,7 @@ internal sealed class EpaDockCards : ScrollViewer
             HorizontalContentAlignment = HorizontalAlignment.Left, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = EpaDockPlan.Tip(it),
         };
         // 단추 모양표가 알맹이를 가운데 두므로 알맹이 폭을 단추 폭에 맞춘다(관로 칸 · 부지정지 Big 단추와 같은 길) — 좁으면 글이 줄을 바꿈
-        b.SizeChanged += (_, _) => { try { body.Width = Math.Max(0, b.ActualWidth - b.Padding.Left - b.Padding.Right - 4); } catch { } };
+        b.SizeChanged += (_, _) => { try { body.Width = Math.Max(0, b.ActualWidth - b.Padding.Left - b.Padding.Right - 4); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
         ToolTipService.SetShowOnDisabled(b, true);
         b.Click += (_, _) => { try { Press(key); } catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 단추 — " + ex.Message); } };
         _btn[key] = b; _label[key] = text;

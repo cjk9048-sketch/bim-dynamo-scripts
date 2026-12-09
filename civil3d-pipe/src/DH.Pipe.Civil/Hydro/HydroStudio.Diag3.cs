@@ -420,12 +420,12 @@ internal sealed partial class HydroStudio
                 else Off(c);
             }
         if (_cStop != null) _cStop.IsEnabled = true;
-        System.ComponentModel.CancelEventHandler noClose = (_, e) => { e.Cancel = true; try { Say("창 닫기 불가 — 사유: 조도 보정 중([중지] 선행 필요)", true); } catch { } };
+        System.ComponentModel.CancelEventHandler noClose = (_, e) => { e.Cancel = true; try { Say("창 닫기 불가 — 사유: 조도 보정 중([중지] 선행 필요)", true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
         Closing += noClose;
         return () =>
         {
-            foreach (var e in off) try { e.IsEnabled = true; } catch { }
-            try { if (_cStop != null) _cStop.IsEnabled = false; } catch { }
+            foreach (var e in off) try { e.IsEnabled = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+            try { if (_cStop != null) _cStop.IsEnabled = false; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             Closing -= noClose;
         };
     }
@@ -691,7 +691,7 @@ internal sealed partial class HydroStudio
         _res = res;
         _verdicts = _p.Criteria.Judge(net, res);
         Picture();
-        if (_p.ShowInModel) DrawToModel(true);
+        if (_p.ShowInModel) ModelLater();
         _jCalNote = head + " · 재해석 후 오차";
         Say(head + " · 재해석 완료");
     }
@@ -749,10 +749,10 @@ internal sealed partial class HydroStudio
         return null;
     }
 
-    /// <summary>붙여 넣은 조사표 → 줄들. 못 읽으면 null · miss 에 까닭. cols = 맞춘 열 · miss = 못 맞춘 열 · noPipe = 관 자료에서 못 찾은 줄 수.</summary>
-    private List<DirRow>? DirParse(string text, out string cols, out string miss, out int noPipe)
+    /// <summary>붙여 넣은 조사표 → 줄들. 못 읽으면 null · miss 에 까닭. cols = 맞춘 열 · miss = 못 맞춘 열 · noPipe = 관 자료에서 못 찾은 줄 수 · ambiguous = 관을 하나로 못 정한 줄 수.</summary>
+    private List<DirRow>? DirParse(string text, out string cols, out string miss, out int noPipe, out int ambiguous)
     {
-        cols = ""; miss = ""; noPipe = 0;
+        cols = ""; miss = ""; noPipe = 0; ambiguous = 0;
         var lines = (text ?? "").Replace("\r", "").Split('\n').Where(l => l.Trim().Length > 0).ToList();
         if (lines.Count < 2) { miss = "2줄 미만(제목 + 값)"; return null; }
         var head = PasteCells(lines[0]);
@@ -777,17 +777,25 @@ internal sealed partial class HydroStudio
             if (q.Props.TryGetValue(DbfKey + IdCol, out var mg) && (mg ?? "").Trim().Length > 0) byMgmt.TryAdd((mg ?? "").Trim(), i);
             if (q.Uid.Length > 0) byUid.TryAdd(q.Uid, i);
         }
-        string idHead = head[map[DirCol.Id]].ToUpperInvariant();
+        string idHead = head[map[DirCol.Id]].Replace(" ", "").ToUpperInvariant();
         bool mgmtFirst = idHead.Contains("관리") || idHead.Contains("FTR");
-        int Find(string key)
+        // ★[중간 점검 1209 W3] 관리번호로 못 찾으면 목록 번호로 조용히 바꿔 숫자 관리번호(1532)가 «목록 1532번 관»에 실리고 noPipe 도 안 늘었다 →
+        //   열 제목으로 정한 한 방식만: «관리 · FTR» = 관리번호만 · «관번호 · 관로번호» = 목록 번호(또는 EPANET 이름)만 · 그 밖(ID · 번호 …) = 둘 중 하나에만 맞을 때만
+        //   (둘 다 맞는데 서로 다른 관이면 «모호»로 세고 안 붙임). 못 찾으면 noPipe.
+        bool listOnly = !mgmtFirst && (idHead.Contains("관번호") || idHead.Contains("관로번호"));
+        int Find(string key, out bool amb)
         {
+            amb = false;
             int ByMgmt() => byMgmt.TryGetValue(key, out int i) ? i : -1;
             int ByNo() => int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out int n) && n >= 1 && n <= _raw.Pipes.Count ? n - 1 : -1;
             int ByName() { string inner = _p.Names.InnerOf(key, false); return inner.Length > 1 && inner[0] == 'P' && byUid.TryGetValue(inner[1..], out int i) ? i : -1; }
-            int a = mgmtFirst ? ByMgmt() : ByNo();
-            if (a < 0) a = mgmtFirst ? ByNo() : ByMgmt();
+            if (mgmtFirst) return ByMgmt();
+            int a = ByNo();
             if (a < 0) a = ByName();
-            return a;
+            if (listOnly) return a;
+            int m = ByMgmt();
+            if (a >= 0 && m >= 0 && m != a) { amb = true; return -1; }
+            return a >= 0 ? a : m;
         }
         var rows = new List<DirRow>();
         for (int r = 1; r < lines.Count; r++)
@@ -797,9 +805,10 @@ internal sealed partial class HydroStudio
             double? Val(DirCol k) => Cell(k) is { Length: > 0 } s ? DirNum(s) : null;
             string key = Cell(DirCol.Id);
             if (key.Length == 0) continue;
-            int ri = Find(key);
+            int ri = Find(key, out bool amb);
             var q = ri >= 0 ? _raw.Pipes[ri] : null;
-            if (q == null) noPipe++;
+            if (amb) ambiguous++;
+            else if (q == null) noPipe++;
             string mat = q != null ? MatOf(q) : "";
             if (mat.Length == 0) mat = Cell(DirCol.Mat);
             double dia = q != null && q.DiaMm > 0 ? q.DiaMm : Val(DirCol.Dia) ?? 0;
@@ -822,10 +831,11 @@ internal sealed partial class HydroStudio
     {
         string text = ClipText();
         if (text.Trim().Length == 0) { Say("붙여 넣기 불가 — 사유: 복사한 조사표 없음", true); return; }
-        var rows = DirParse(text, out string cols, out string miss, out int noPipe);
+        var rows = DirParse(text, out string cols, out string miss, out int noPipe, out int amb);
         if (rows == null) { Say("조사값 판독 불가 — 사유: " + miss, true); return; }
         JudgeExtra[ExDirText] = text;
-        Say($"조사값 입력 완료 · {rows.Count:N0}줄 · 일치 열: {cols}" + (noPipe > 0 ? $" · 관로 미확인 {noPipe:N0}줄" : "") + (miss.Length > 0 ? " · 불일치 열: " + miss : ""), noPipe > 0 || miss.Length > 0);
+        Say($"조사값 입력 완료 · {rows.Count:N0}줄 · 일치 열: {cols}" + (noPipe > 0 ? $" · 관로 미확인 {noPipe:N0}줄" : "") + (amb > 0 ? $" · 관로 모호 {amb:N0}줄(목록 번호 · 관리번호가 다른 관 — 열 제목을 «관리번호» 또는 «관번호»로)" : "")
+            + (miss.Length > 0 ? " · 불일치 열: " + miss : ""), noPipe > 0 || amb > 0 || miss.Length > 0);
     }
 
     /// <summary>직접평가 결과(조사 줄 · 관 짝 · 등급) — ⑩ 선적 우선순위가 씀. 관 번호에 묶여 있어 관망이 바뀌면 DiagReset 이 지움.</summary>
@@ -838,7 +848,7 @@ internal sealed partial class HydroStudio
         string text = JudgeEx(ExDirText, "");
         if (text.Length == 0) { _jDirect = null; _jDirectText = ""; return null; }
         if (_jDirect != null && _jDirectText == text) return _jDirect;
-        var rows = DirParse(text, out _, out _, out _);
+        var rows = DirParse(text, out _, out _, out _, out _);
         if (rows == null) { _jDirect = null; _jDirectText = ""; return null; }
         var o = new AssetDirectOptions();
         _jDirect = rows.Select(x => (x, AssetDirect.Evaluate(x.In, o))).ToList();
@@ -858,7 +868,7 @@ internal sealed partial class HydroStudio
             ClearList("직접평가");
             return;
         }
-        var rows = DirParse(text, out string cols, out string miss, out int noPipe);
+        var rows = DirParse(text, out string cols, out string miss, out int noPipe, out int amb);
         if (rows == null)
         {
             _dsum.Text = "";
@@ -870,7 +880,7 @@ internal sealed partial class HydroStudio
         }
         Problem("judgeDir", null);
         Problem("judgeDirCol", miss.Length > 0 ? "불일치 열: " + miss : null);
-        Problem("judgeDirPipe", noPipe > 0 ? $"관로 자료 미확인 {noPipe:N0}줄" : null);
+        Problem("judgeDirPipe", noPipe + amb > 0 ? string.Join(" · ", new[] { noPipe > 0 ? $"관로 자료 미확인 {noPipe:N0}줄" : "", amb > 0 ? $"관로 모호 {amb:N0}줄(열 제목을 «관리번호» 또는 «관번호»로)" : "" }.Where(s => s.Length > 0)) : null);      // ★[중간 점검 1209 W3]
         var o = new AssetDirectOptions();
         var res = rows.Select(x => (Row: x, R: AssetDirect.Evaluate(x.In, o))).ToList();
         _jDirect = res; _jDirectText = text;      // ⑩ 선적 우선순위가 이 결과를 씀

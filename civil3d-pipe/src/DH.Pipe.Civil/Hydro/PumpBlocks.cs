@@ -141,6 +141,9 @@ internal static class PumpBlocks
     /// </summary>
     internal static int Hide(Database db, HydroProject p)
     {
+        // ★[중간 점검 1209 독립 검토 L-1 · L-2] 못 읽은 관망 자료(LoadFail — 빈 자료)를 받으면 관 자료에 손잡이가 하나도 없어 «고칠 것 없음»(저장 안 함)으로 블록만 모두 지우고 커밋했다
+        //   (DHEPADOCKCLEAN) → 지우기 전에 거절(부르는 명령의 Run 이 그 글로 알림 · 블록 · 관 자료 모두 그대로)
+        if (p.LoadFail.Length > 0) throw new InvalidOperationException(p.LoadFail + " → 펌프 · 밸브 기호를 안 걷음");
         int n = 0;
         bool wasCutting = EpaDockLink.Cutting;
         EpaDockLink.Cutting = true;
@@ -166,7 +169,9 @@ internal static class PumpBlocks
                 q.Props = props;
                 touched = true;
             }
-            if (touched) HydroOps.Save(db, p);
+            // ★[중간 점검 1209] 블록을 지운 뒤 저장 실패를 삼키고 Commit 해 관 자료에 블록 손잡이가 남았다 → 다음 연동 Sync 가 «사람이 기호를 지움»으로 보고 펌프 · 밸브를 지우고 관을 합침(자료 잃음).
+            //   저장이 실패하면 예외로 트랜잭션째 버린다(블록도 그대로 · 부르는 DHEPADOCKCLEAN 의 Run 이 «원인:»으로 알림).
+            if (touched) HydroOps.Save(db, p, rethrow: true);
             tr.Commit();
         }
         finally { EpaDockLink.Cutting = wasCutting; }
@@ -221,6 +226,8 @@ internal static class PumpBlocks
     /// </summary>
     internal static string Sync(Database db, HydroProject p)
     {
+        // ★[중간 점검 1209 독립 검토 L-1] 못 읽은 관망 자료(LoadFail — 빈 자료)면 산 기호 목록(live)이 비어 아래 «주인 없는 블록» 고리가 펌프 · 밸브 기호를 모두 지웠다 → 지우기 전에 거절
+        if (p.LoadFail.Length > 0) throw new InvalidOperationException(p.LoadFail + " → 펌프 · 밸브 기호를 안 맞춤");
         LastStatusNote = "";
         var specials = p.Pipes.Where(q => q.Kind.Length > 0 && q.Pts.Count >= 2 && !p.Held(q)).ToList();
         int made = 0, moved = 0, erased = 0, dropped = 0, merged = 0, revived = 0, fixedDef = 0;

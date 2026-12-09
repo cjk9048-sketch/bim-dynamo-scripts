@@ -133,6 +133,13 @@ internal sealed class HydroProject
     /// <summary>절점 표고에 실제로 빼는 깊이(반영을 껐으면 0).</summary>
     [JsonIgnore] public double EffDepth => UseCover ? Depth : 0;
     /// <summary>
+    /// ★[중간 점검 1209 W1] 저장된 자료를 못 읽어 빈 자료를 돌려줄 때의 까닭(원문을 남긴 열쇠 포함). 비어 있지 않으면 HydroOps.Save 가 거절한다
+    ///   — 전에는 못 읽으면 빈 자료를 돌려주고 작성기를 닫기만 해도 그것을 저장해 관 · 계량기 · EPANET 편집이 모두 빈 것으로 덮였다. 저장하지 않는 값.
+    /// </summary>
+    [JsonIgnore] public string LoadFail { get; set; } = "";
+    /// <summary>★[중간 점검 1209 W1] 못 읽은 원문을 남긴 열쇠(못 남겼으면 "") — 작성기가 «새로 시작»을 내줄지 정함(원문이 보관돼 있을 때만).</summary>
+    [JsonIgnore] public string LoadKept { get; set; } = "";
+    /// <summary>
     /// ★[JACK 1202 «관망해석 모드 — 켜면 해석 결과가 모형탭에 뜨고, 끄면 관련 객체는 삭제»] 관망해석 모드(모형에도 표시).
     /// </summary>
     public bool ShowInModel { get; set; }
@@ -205,9 +212,21 @@ internal static class HydroOps
     /// <param name="saveSynced">도면 객체를 다시 읽어 바뀐 것이 있으면 바로 저장한다. 부르는 쪽이 곧이어 저장하면 false(큰 관망에서 저장을 두 번 하지 않게 — EpaDockLink.Prepare).</param>
     internal static HydroProject Load(Database db, bool saveSynced = true)
     {
+        // ★[중간 점검 1209 독립 검토 13] 도면 사전을 잠깐 못 읽은 것(잠금 등)과 원문이 이 판에서 못 읽는 꼴인 것을 나눈다
+        //   — 전에는 둘 다 «판을 맞춘 뒤 다시 여십시오» 였고, 사전을 못 읽은 때는 원문 보관도 비었다. 어느 쪽이든 저장은 거절(빈 자료로 덮지 않게).
+        string json;
+        try { json = PipeStore.GetText(db, Key); }
+        catch (System.Exception ex)
+        {
+            var nope = ToCmd(new HydroProject());
+            if (IsHome(db)) nope.IncludeRoutes = false;
+            nope.LoadFail = "도면에서 관망 자료를 못 꺼냄(" + ex.Message + ") — 이번에는 저장하지 않음. 도면을 닫았다가 다시 여십시오";
+            PipeLog.Line("[관망] " + nope.LoadFail);
+            TellLoadFail(db, nope.LoadFail, again: true);
+            return nope;
+        }
         try
         {
-            string json = PipeStore.GetText(db, Key);
             if (json.Length > 0)
             {
                 var p = JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject();
@@ -218,17 +237,68 @@ internal static class HydroOps
                 return p;
             }
         }
-        catch (System.Exception ex) { PipeLog.Line("[관망] 저장된 자료 못 읽음 — " + ex.Message); }
+        catch (System.Exception ex)
+        {
+            // ★[중간 점검 1209 W1] 못 읽은 자료를 빈 자료로 돌려주면 다음 Save 가 원문을 덮었다 → 원문을 다른 열쇠에 남기고 «읽기 실패» 표시(Save 거절) · 사용자에게 알림
+            var bad = ToCmd(new HydroProject());
+            if (IsHome(db)) bad.IncludeRoutes = false;
+            string kept = KeepUnreadable(db, json);
+            bad.LoadFail = "저장된 관망 자료 읽기 실패(" + ex.Message + ")" + (kept.Length > 0 ? " · 원문 보관 열쇠 «" + kept + "»" : "") + " — 이 도면의 관망 자료는 저장하지 않음(빈 자료로 덮지 않게)";
+            bad.LoadKept = kept;
+            PipeLog.Line("[관망] " + bad.LoadFail);
+            TellLoadFail(db, bad.LoadFail, again: false);
+            return bad;
+        }
         var fresh = ToCmd(new HydroProject());
         if (IsHome(db)) fresh.IncludeRoutes = false;
         return fresh;
+    }
+
+    /// <summary>
+    /// ★[중간 점검 1209 W1 · 독립 검토 12] 못 읽은 원문을 «HYDRO_읽기실패_원문지문 8자» 열쇠에 그대로 남긴다.
+    /// 전에는 열쇠가 날짜라 못 읽는 도면을 여는 날마다 원문이 한 벌씩 더 쌓이고, 같은 날 원문이 다르면 Load 마다(초 단위) 새 열쇠가 생겼다
+    /// → 같은 원문은 몇 번을 열어도 한 벌만 남는다. 돌려줌 = 남긴 열쇠(못 남겼으면 ""). 원래 열쇠는 Save 거절로 그대로 남는다.
+    /// </summary>
+    private static string KeepUnreadable(Database db, string json)
+    {
+        try
+        {
+            if (json.Length == 0) return "";
+            byte[] h = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(json));
+            string key = Key + "_읽기실패_" + Convert.ToHexString(h, 0, 4);
+            if (PipeStore.GetText(db, key) == json) return key;
+            PipeStore.SetText(db, key, json);
+            PipeLog.Line("[관망] 못 읽은 원문을 «" + key + "» 에 보관(" + DateTime.Now.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " · " + json.Length.ToString("N0", CultureInfo.InvariantCulture) + "자)");
+            return key;
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 못 읽은 원문 보관 실패(원래 열쇠에는 그대로 남음) — " + ex.Message); return ""; }
+    }
+
+    private static readonly HashSet<IntPtr> _loadFailSaid = new();
+    /// <summary>작성기는 읽기 실패를 스스로 묻는다(새로 시작 / 보기만) — 그동안 Load 의 경고 창을 끔(창 둘이 잇달아 뜨지 않게).</summary>
+    [ThreadStatic] internal static bool QuietLoadFail;
+
+    /// <summary>★[중간 점검 1209 W1] 읽기 실패를 명령줄에 · 도면마다 이번 실행에서 한 번은 경고 창으로(작성기 · 연동 · EPANET 모드가 모두 이 Load 를 거침).</summary>
+    private static void TellLoadFail(Database db, string text, bool again)
+    {
+        try
+        {
+            foreach (Autodesk.AutoCAD.ApplicationServices.Document d in Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager)
+                if (d.Database.UnmanagedObject == db.UnmanagedObject) { d.Editor.WriteMessage("\n[DH 관로] " + text + "\n"); break; }
+            if (!PipeLog.Headless && !QuietLoadFail && _loadFailSaid.Add(db.UnmanagedObject)) Autodesk.AutoCAD.ApplicationServices.Application.ShowAlertDialog("[DH 관로] " + text + (again ? "" : "\n\n원문은 도면에 그대로 있습니다. 판을 맞춘 뒤 다시 여십시오."));
+        }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>★[검토 1206 H2] 저장된 관 자료 그대로 — 도면 다시 읽기 · 되돌리기 출발점 없음(연동의 닿음 찾기가 아직 안 보낸 관을 볼 때 · 자료를 안 고침).</summary>
     internal static HydroProject Peek(Database db)
     {
         try { string json = PipeStore.GetText(db, Key); if (json.Length > 0) return JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject(); }
-        catch (System.Exception ex) { PipeLog.Line("[관망] 저장된 자료 못 읽음(연동 닿음 찾기 — 보낸 관망만 봄) — " + ex.Message); }
+        catch (System.Exception ex)
+        {
+            PipeLog.Line("[관망] 저장된 자료 못 읽음(연동 닿음 찾기 — 보낸 관망만 봄) — " + ex.Message);
+            return new HydroProject { LoadFail = "저장된 관망 자료 읽기 실패(" + ex.Message + ")" };      // ★[중간 점검 1209 W1] 혹시 저장으로 이어져도 거절되게(Load 와 같은 원리)
+        }
         return new HydroProject();
     }
 
@@ -306,7 +376,7 @@ internal static class HydroOps
             {
                 var q = pl.GetPoint3dAt(i);
                 double b = 0;
-                try { b = pl.GetBulgeAt(i); } catch { }
+                try { b = pl.GetBulgeAt(i); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 Mix((long)Math.Round(q.X * 1000)); Mix((long)Math.Round(q.Y * 1000)); Mix((long)Math.Round(b * 1e6));
             }
             Mix(pl.Closed ? 1 : 0); Mix(pl.Normal.Z < 0 ? -1 : 1);
@@ -467,9 +537,9 @@ internal static class HydroOps
             var all0 = g.ToList();
             var list = all0.Where(q => q.Kind.Length == 0).ToList();
             ObjectId id = ObjectId.Null;
-            try { id = CivilUtil.FromHandle(db, g.Key[4..]); } catch { }
+            try { id = CivilUtil.FromHandle(db, g.Key[4..]); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             Entity? ent = null;
-            try { if (!id.IsNull && !id.IsErased) ent = tr.GetObject(id, OpenMode.ForRead) as Entity; } catch { }
+            try { if (!id.IsNull && !id.IsErased) ent = tr.GetObject(id, OpenMode.ForRead) as Entity; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             if (ent == null) { foreach (var q in all0) p.Pipes.Remove(q); gone++; continue; }
             if (list.Count == 0) continue;      // 선은 있고 그 위엔 밸브 · 펌프 토막만 — 맞출 관 모양이 없음(그대로)
             string sig = EntitySig(tr, ent);
@@ -833,6 +903,8 @@ internal static class HydroOps
     {
         try
         {
+            // ★[중간 점검 1209 W1] 못 읽은 자료 대신 받은 빈 자료로 원문을 덮지 않는다(설계 평면선 연동보다 먼저) — rethrow 면 부르는 쪽에 올라가고 아니면 아래 catch 가 기록
+            if (p.LoadFail.Length > 0) throw new InvalidOperationException("저장 거절 — " + p.LoadFail);
             // ★[JACK 1204 «신설관 수리검토는 항시 설계 모드와 연동»] EPANET 모드의 자료를 저장할 때마다 관 모양을 설계 평면선에(홈 EPANET 도면 · 모드 밖 저장은 안 함)
             try
             {
@@ -977,7 +1049,7 @@ internal static class HydroOps
         try
         {
             string was = "";
-            try { was = PipeStore.GetText(db, GlKey); } catch { }
+            try { was = PipeStore.GetText(db, GlKey); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             string oldName = was.StartsWith(GlFileMark, StringComparison.Ordinal) ? was.Substring(GlFileMark.Length) : "";
             if (f.CellCount > GlInDrawingCells)
             {
@@ -989,7 +1061,7 @@ internal static class HydroOps
                 File.Move(file + ".tmp", file, true);
                 if (oldName.Length == 0) PipeStore.SetText(db, GlKey, GlFileMark + name);
                 // 주인 없는 파일(저장 안 하고 닫은 도면 · 버린 것)이 쌓이지 않게 — 90일 넘게 안 쓴 것은 지움(다시 받으면 됨)
-                try { foreach (string old in Directory.GetFiles(Path.GetDirectoryName(file)!, "*.glz")) if (old != file && File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-90)) File.Delete(old); } catch { }
+                try { foreach (string old in Directory.GetFiles(Path.GetDirectoryName(file)!, "*.glz")) if (old != file && File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-90)) File.Delete(old); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 PipeLog.Line($"[지반고] 등고선을 이 PC 파일로 둠(큼) — {f.LineCount:N0}가닥 · 칸 {f.CellCount:N0}개 · {bytes.Length / 1024:N0} KB");
                 return;
             }
@@ -1006,7 +1078,7 @@ internal static class HydroOps
         Fields[db.UnmanagedObject] = new ContourField();
         // [검토 1208 보통 3 · 낮음 5] 이 PC 의 파일은 여기서 안 지운다 — 복사한 도면이 같은 파일을 쓰고, 되돌리기(UNDO)로 이름표가 돌아올 수 있다. 오래된 파일은 SaveField 가 치운다
         GlPartial = false;
-        try { PipeStore.SetText(db, GlKey, ""); } catch { }
+        try { PipeStore.SetText(db, GlKey, ""); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         _glRetryAt = DateTime.MinValue;
     }
 
@@ -1023,7 +1095,7 @@ internal static class HydroOps
     {
         if (p.Epsg > 0) { note = "고른 값"; return p.Epsg; }
         string cs = "";
-        try { cs = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(db).Settings.DrawingSettings.UnitZoneSettings.CoordinateSystemCode ?? ""; } catch { }
+        try { cs = Autodesk.Civil.ApplicationServices.CivilDocument.GetCivilDocument(db).Settings.DrawingSettings.UnitZoneSettings.CoordinateSystemCode ?? ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         note = cs.Length == 0 ? "도면 좌표계 없음 → 중부원점으로 봄" : "도면 좌표계 " + cs;
         return EpsgOf(cs);
     }
@@ -1097,6 +1169,12 @@ internal static class HydroOps
         all.AddRange(p.Sources.Select(q => q.At)); all.AddRange(p.Loose); all.AddRange(p.Meters.Select(q => q.At));
         foreach (var q in p.Roads) all.AddRange(q.Pts);
         all.AddRange(p.Labels.Select(lb => new P2(lb.X, lb.Y)));
+        // ★[중간 점검 1209 W5] 진단용 시설 · 블록경계 · EPANET 편집의 자리 글(At)을 안 옮겨 좌표계를 바꾸면 구역분할이 틀어지고 넣은 값이 «주인 잃은 값»이 됐다 → 함께 옮긴다
+        all.AddRange(p.Facilities.Select(f => new P2(f.X, f.Y)));
+        foreach (var z in p.Zones) all.AddRange(z.Pts);
+        var nodeAt = p.Edits.Nodes.Values.Select(e => HydroEdits.ParseAt(e.At)).ToList();
+        var pipeAt = p.Edits.Pipes.Values.Select(e => HydroEdits.ParseAt(e.At)).ToList();
+        foreach (var a in nodeAt.Concat(pipeAt)) all.AddRange(a.Select(t => new P2(t.X, t.Y)));
         all.AddRange(p.Book.Marks.Select(m => new P2(m.X, m.Y)));
         var (moved, note) = GlServer.Transform(all, from, to);
         if (moved == null) return note;
@@ -1107,6 +1185,11 @@ internal static class HydroOps
         foreach (var q in p.Meters) q.At = moved[i++];
         foreach (var q in p.Roads) for (int k = 0; k < q.Pts.Count; k++) q.Pts[k] = moved[i++];
         foreach (var lb in p.Labels) { lb.X = moved[i].X; lb.Y = moved[i].Y; i++; }
+        foreach (var f in p.Facilities) { f.X = moved[i].X; f.Y = moved[i].Y; i++; }
+        foreach (var z in p.Zones) for (int k = 0; k < z.Pts.Count; k++) z.Pts[k] = moved[i++];
+        string MovedAt(List<(double X, double Y)> a) { var t = new (double X, double Y)[a.Count]; for (int k = 0; k < a.Count; k++, i++) t[k] = (moved[i].X, moved[i].Y); return HydroEdits.AtText(t); }
+        foreach (var (e, a) in p.Edits.Nodes.Values.Zip(nodeAt)) if (a.Count > 0) e.At = MovedAt(a);
+        foreach (var (e, a) in p.Edits.Pipes.Values.Zip(pipeAt)) if (a.Count > 0) e.At = MovedAt(a);
         var marks = p.Book.Marks.ToList();
         p.Book.SetAll(marks.Select((m, k) => (m.N, moved[i + k].X, moved[i + k].Y)));
         ClearField(db);
@@ -1123,6 +1206,12 @@ internal static class HydroOps
         foreach (var q in p.Meters) q.At = new P2(q.At.X + dx, q.At.Y + dy);
         foreach (var q in p.Roads) for (int i = 0; i < q.Pts.Count; i++) q.Pts[i] = new P2(q.Pts[i].X + dx, q.Pts[i].Y + dy);
         foreach (var lb in p.Labels) { lb.X += dx; lb.Y += dy; }
+        // ★[중간 점검 1209 W5] 진단용 시설 · 블록경계 · EPANET 편집의 자리 글(At)도 함께 옮긴다(전: 관만 옮겨 구역분할이 틀어지고 넣은 값이 «주인 잃은 값»이 됨)
+        foreach (var f in p.Facilities) { f.X += dx; f.Y += dy; }
+        foreach (var z in p.Zones) for (int i = 0; i < z.Pts.Count; i++) z.Pts[i] = new P2(z.Pts[i].X + dx, z.Pts[i].Y + dy);
+        string Shifted(string at) => HydroEdits.AtText(HydroEdits.ParseAt(at).Select(a => (a.X + dx, a.Y + dy)).ToArray());
+        foreach (var e in p.Edits.Nodes.Values) if (HydroEdits.ParseAt(e.At).Count > 0) e.At = Shifted(e.At);
+        foreach (var e in p.Edits.Pipes.Values) if (HydroEdits.ParseAt(e.At).Count > 0) e.At = Shifted(e.At);
         p.Book.ShiftAll(dx, dy);
     }
 
@@ -1177,7 +1266,7 @@ internal static class HydroOps
         var seen = new HashSet<ObjectId>();
         void Take(ObjectId id)
         {
-            try { if (!id.IsNull && seen.Add(id) && tr.GetObject(id, OpenMode.ForRead) is CivilDb.TinSurface t) res.Add(t); } catch { }
+            try { if (!id.IsNull && seen.Add(id) && tr.GetObject(id, OpenMode.ForRead) is CivilDb.TinSurface t) res.Add(t); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         var all = RouteBuilder.Surfaces(db);
         foreach (var (id, name) in all) if (name == FinalSurface) Take(id);
@@ -1210,7 +1299,7 @@ internal static class HydroOps
         bool server = p.GlFrom != "SURF";
         double? Surf(P2 q)
         {
-            foreach (var s in surfs) { try { return s.FindElevationAtXY(q.X, q.Y); } catch { } }
+            foreach (var s in surfs) { try { return s.FindElevationAtXY(q.X, q.Y); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
             return null;
         }
         var field = server ? Field(db) : new ContourField();
@@ -1254,10 +1343,10 @@ internal static class HydroOps
             try { pm = new Autodesk.AutoCAD.Runtime.ProgressMeter(); pm.Start($"지반고 받는 중(칸 {cells.Count:N0}개)"); pm.SetLimit((cells.Count + GlServer.BatchCells - 1) / GlServer.BatchCells); } catch { pm = null; }
             return GlServer.Fill(field, cells, epsg, (done, all) =>
             {
-                try { for (; said < done; said++) pm?.MeterProgress(); } catch { }
+                try { for (; said < done; said++) pm?.MeterProgress(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             });
         }
-        finally { try { pm?.Stop(); pm?.Dispose(); } catch { } }
+        finally { try { pm?.Stop(); pm?.Dispose(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
     }
 
     /// <summary>도면에서 고른 선(폴리선 · 선)을 관으로 — 관경은 레이어 이름의 숫자(예 «상수_D150») · 없으면 기본값.</summary>
@@ -1291,7 +1380,7 @@ internal static class HydroOps
                     else props["DBF:" + kv.Key] = kv.Value;
                 }
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             props["DBF:관재질"] = mat;
             props[SigKey] = EntitySig(tr, ent);
             double dia = attr != null && attr.Dn >= 1 ? attr.Dn : odDia >= 1 ? odDia : m.Success ? double.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture) : defaultDia;
@@ -1334,6 +1423,9 @@ internal static class HydroOps
         var res = new List<RoadLine>();
         string key = VWorldKey();
         if (key.Length == 0) return (res, "지도 열쇠 없음 → 부지정지 애드인의 키 설치가 필요");
+        // ★[중간 점검 1209 W10] 화면 스레드에서 동기로 받아(요청마다 15초 · 최대 400칸 × 30쪽) 서버가 느리면 수 분 멈췄다 → 받기 한 번에 합계 60초 · 넘으면 받은 데까지만 + 알림
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(RoadLimitSec));
+        string Partial() { string n = $"도로 받기 시간 한도({RoadLimitSec}초) 넘음 — 받은 데까지만({res.Count:N0}줄)"; PipeLog.Line("[관망] " + n); return n; }
         try
         {
             // 한 번에 받을 수 있는 넓이에 한도(약 1.9 ㎢)가 있다 → 1.3 km 칸으로 나눠 받는다. 관이 없는 칸은 건너뛴다(관망이 길쭉하면 빈 칸이 많다)
@@ -1356,9 +1448,10 @@ internal static class HydroOps
                     double bx0 = x0 + (x1 - x0) * ix / nx, bx1 = x0 + (x1 - x0) * (ix + 1) / nx, by0 = y0 + (y1 - y0) * iy / ny, by1 = y0 + (y1 - y0) * (iy + 1) / ny;
                     for (int page = 1; page <= 30; page++)
                     {
+                        if (limit.IsCancellationRequested) return (res, Partial());
                         string url = "https://api.vworld.kr/req/data?service=data&version=2.0&request=GetFeature&format=json"
                             + $"&size=1000&page={page}&data=LT_L_N3A0020000&crs=EPSG:{epsg}&geomFilter=BOX({F(bx0)},{F(by0)},{F(bx1)},{F(by1)})&geometry=true&attribute=true&key={Uri.EscapeDataString(key)}";
-                        string body = Task.Run(() => Http.GetStringAsync(url)).GetAwaiter().GetResult();
+                        string body = Task.Run(() => Http.GetStringAsync(url, limit.Token)).GetAwaiter().GetResult();
                         using var doc = JsonDocument.Parse(body);
                         if (!doc.RootElement.TryGetProperty("response", out var r)) break;
                         string status = r.TryGetProperty("status", out var st) ? st.GetString() ?? "" : "";
@@ -1392,8 +1485,12 @@ internal static class HydroOps
                 }
             return (res, res.Count == 0 ? "범위 안에 도로 없음" : "");
         }
+        catch (System.Exception ex) when (limit.IsCancellationRequested) { PipeLog.Swallow(ex); return (res, Partial()); }
         catch (System.Exception ex) { return (res, "도로 받기 실패 — " + (ex.InnerException?.Message ?? ex.Message)); }
     }
+
+    /// <summary>★[중간 점검 1209 W10] 도로 받기 한 번의 합계 시간 한도(초).</summary>
+    private const int RoadLimitSec = 60;
 
     // ───────────────────────────────────────────────────────── 도면에 그리기
     internal const string Group = "DHP_HYDRO";

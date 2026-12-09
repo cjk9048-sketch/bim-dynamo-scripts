@@ -71,24 +71,58 @@ internal static partial class Ops
     /// 여럿을 이은 사슬은 임시 폴리선을 새로 만들어 돌려준다(Temp = true — 노선을 만든 뒤 지운다).
     /// 한 점에서 셋 이상이 만나면(가지) 먼저 맞는 둘만 잇고 나머지는 따로 사슬이 된다.
     /// </summary>
+    /// <summary>★[독립 검토 17] 고른 것 가운데 노선으로 쓸 수 있는 것(점 2개 이상)이 있나 — 이름 · 관종 · 관경을 묻기 전에 가볍게(임시 선은 안 만듦).</summary>
+    internal static bool AnyPathable(Database db, IEnumerable<ObjectId> ids)
+    {
+        using var tr = db.TransactionManager.StartTransaction();
+        foreach (ObjectId id in ids)
+        {
+            bool ok = tr.GetObject(id, OpenMode.ForRead) switch
+            {
+                Polyline pl => pl.NumberOfVertices >= 2,
+                Line => true,
+                Polyline3d p3 => p3.Cast<ObjectId>().Skip(1).Any(),
+                Polyline2d p2 => p2.Cast<ObjectId>().Skip(1).Any(),
+                _ => false,
+            };
+            if (ok) { tr.Commit(); return true; }
+        }
+        tr.Commit();
+        return false;
+    }
+
     internal static List<(ObjectId Id, bool Temp, int Parts, ObjectId First)> ChainPolylines(Database db, IEnumerable<ObjectId> ids, double tol)
     {
-        var items = new List<(ObjectId Id, List<Point2d> Pts)>();
+        // ★[중간 점검 1209] 전에는 점만 읽고 호(bulge)를 버려, 호가 든 선 둘 이상을 이으면 노선 연장 · 측점이 그린 선과 달랐다(하나만 고르면 호를 지킴)
+        //   → 구간마다 호 값(Bul[k] = 점 k → k+1 구간)을 함께 담고, 뒤집어 이을 때는 차례와 부호를 뒤집는다
+        var items = new List<(ObjectId Id, List<Point2d> Pts, List<double> Bul)>();
         using (var tr = db.TransactionManager.StartTransaction())
         {
             foreach (ObjectId id in ids)
             {
                 var pts = new List<Point2d>();
+                var bul = new List<double>();
                 switch (tr.GetObject(id, OpenMode.ForRead))
                 {
-                    case Polyline pl: for (int i = 0; i < pl.NumberOfVertices; i++) pts.Add(pl.GetPoint2dAt(i)); break;
-                    case Line ln: pts.Add(new Point2d(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new Point2d(ln.EndPoint.X, ln.EndPoint.Y)); break;
-                    case Polyline3d p3: foreach (ObjectId vid in p3) if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v) pts.Add(new Point2d(v.Position.X, v.Position.Y)); break;
-                    case Polyline2d p2: foreach (ObjectId vid in p2) if (tr.GetObject(vid, OpenMode.ForRead) is Vertex2d v) pts.Add(new Point2d(v.Position.X, v.Position.Y)); break;
+                    // ★[독립 검토 18] 거울 복사한 폴리선(법선 −Z)은 GetPoint2dAt 가 OCS 좌표 — 세계 좌표(GetPoint3dAt)로 읽고 호의 부호도 뒤집는다(한 조각 길의 FlatCopy 와 같게)
+                    case Polyline pl: { double sg = pl.Normal.Z < 0 ? -1 : 1; for (int i = 0; i < pl.NumberOfVertices; i++) { var w = pl.GetPoint3dAt(i); pts.Add(new Point2d(w.X, w.Y)); bul.Add(pl.GetBulgeAt(i) * sg); } } break;
+                    case Line ln: pts.Add(new Point2d(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new Point2d(ln.EndPoint.X, ln.EndPoint.Y)); bul.Add(0); bul.Add(0); break;
+                    case Polyline3d p3: foreach (ObjectId vid in p3) if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v) { pts.Add(new Point2d(v.Position.X, v.Position.Y)); bul.Add(0); } break;
+                    case Polyline2d p2: foreach (ObjectId vid in p2) if (tr.GetObject(vid, OpenMode.ForRead) is Vertex2d v) { pts.Add(new Point2d(v.Position.X, v.Position.Y)); bul.Add(v.Bulge); } break;
                 }
-                if (pts.Count >= 2) items.Add((id, pts));
+                if (pts.Count >= 2) items.Add((id, pts, bul));
             }
             tr.Commit();
+        }
+        // 뒤집은 선 — 점 차례를 뒤집고, 구간 k 의 호 = −(원래 구간 n−2−k 의 호)
+        static (List<Point2d> P, List<double> B) Rev(List<Point2d> p, List<double> b)
+        {
+            int n = p.Count;
+            var rp = Enumerable.Reverse(p).ToList();
+            var rb = new List<double>(n);
+            for (int k = 0; k < n - 1; k++) rb.Add(-b[n - 2 - k]);
+            rb.Add(0);
+            return (rp, rb);
         }
         var res = new List<(ObjectId, bool, int, ObjectId)>();
         var used = new bool[items.Count];
@@ -97,6 +131,7 @@ internal static partial class Ops
             if (used[i]) continue;
             used[i] = true;
             var chain = new List<Point2d>(items[i].Pts);
+            var cb = new List<double>(items[i].Bul);
             int parts = 1;
             bool grew = true;
             while (grew)
@@ -105,11 +140,11 @@ internal static partial class Ops
                 for (int j = 0; j < items.Count; j++)
                 {
                     if (used[j]) continue;
-                    var q = items[j].Pts;
-                    if (chain[^1].GetDistanceTo(q[0]) <= tol) chain.AddRange(q.Skip(1));
-                    else if (chain[^1].GetDistanceTo(q[^1]) <= tol) chain.AddRange(Enumerable.Reverse(q).Skip(1));
-                    else if (chain[0].GetDistanceTo(q[^1]) <= tol) chain.InsertRange(0, q.Take(q.Count - 1));
-                    else if (chain[0].GetDistanceTo(q[0]) <= tol) chain.InsertRange(0, Enumerable.Reverse(q).Take(q.Count - 1));
+                    var q = items[j].Pts; var qb = items[j].Bul;
+                    if (chain[^1].GetDistanceTo(q[0]) <= tol) { cb[^1] = qb[0]; chain.AddRange(q.Skip(1)); cb.AddRange(qb.Skip(1)); }
+                    else if (chain[^1].GetDistanceTo(q[^1]) <= tol) { var (rp, rb) = Rev(q, qb); cb[^1] = rb[0]; chain.AddRange(rp.Skip(1)); cb.AddRange(rb.Skip(1)); }
+                    else if (chain[0].GetDistanceTo(q[^1]) <= tol) { chain.InsertRange(0, q.Take(q.Count - 1)); cb.InsertRange(0, qb.Take(q.Count - 1)); }
+                    else if (chain[0].GetDistanceTo(q[0]) <= tol) { var (rp, rb) = Rev(q, qb); chain.InsertRange(0, rp.Take(rp.Count - 1)); cb.InsertRange(0, rb.Take(rp.Count - 1)); }
                     else continue;
                     used[j] = true; parts++; grew = true;
                 }
@@ -119,7 +154,12 @@ internal static partial class Ops
             var ms = (BlockTableRecord)tr2.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
             var np = new Polyline();
             int n = 0;
-            foreach (var q in chain) { if (n > 0 && np.GetPoint2dAt(n - 1).GetDistanceTo(q) < 1e-6) continue; np.AddVertexAt(n++, q, 0, 0, 0); }
+            for (int k = 0; k < chain.Count; k++)
+            {
+                // 겹친 점(이음매)은 건너뛰되, 그 점에서 시작하는 구간의 호는 앞 점에 넘긴다
+                if (n > 0 && np.GetPoint2dAt(n - 1).GetDistanceTo(chain[k]) < 1e-6) { np.SetBulgeAt(n - 1, cb[k]); continue; }
+                np.AddVertexAt(n++, chain[k], k < chain.Count - 1 ? cb[k] : 0, 0, 0);
+            }
             ObjectId nid = ms.AppendEntity(np);
             tr2.AddNewlyCreatedDBObject(np, true);
             tr2.Commit();
@@ -148,7 +188,7 @@ internal static partial class Ops
         }
         catch
         {
-            try { using var trE = db.TransactionManager.StartTransaction(); if (!flat.IsErased) trE.GetObject(flat, OpenMode.ForWrite).Erase(); trE.Commit(); } catch { }
+            try { using var trE = db.TransactionManager.StartTransaction(); if (!flat.IsErased) trE.GetObject(flat, OpenMode.ForWrite).Erase(); trE.Commit(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             throw;
         }
         var route = new RouteData { Name = nm, AlignHandle = CivilUtil.Handle(aid), SurfaceHandle = CivilUtil.Handle(surfId) };

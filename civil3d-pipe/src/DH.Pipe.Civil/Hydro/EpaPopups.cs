@@ -50,7 +50,7 @@ internal static class EpaProps
                 _w.Left = Math.Max(0, p.X * k + 24); _w.Top = Math.Max(0, p.Y * k - 60);
             }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private static bool Fill(string tag)
@@ -99,7 +99,7 @@ internal static class EpaProps
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 속성 창 — " + ex.Message); }
     }
 
-    internal static void Close() { try { _w?.Hide(); } catch { } }
+    internal static void Close() { try { _w?.Hide(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
 
     [StructLayout(LayoutKind.Sequential)] private struct Pt { public int X, Y; }
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out Pt p);
@@ -201,7 +201,7 @@ internal static class EpaInput
                     var cur = doc.Editor.SelectImplied();
                     if (cur.Status == Autodesk.AutoCAD.EditorInput.PromptStatus.OK && cur.Value != null && cur.Value.GetObjectIds().Contains(pid)) return;      // 골라 둔 것 안에 있으면 캐드에 넘긴다(그립 끌기 · 여러 개 편집)
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 e.Handled = true; _eatUp = true;
                 string picked = tag;
                 System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() => EpaMode.Pick(picked)));

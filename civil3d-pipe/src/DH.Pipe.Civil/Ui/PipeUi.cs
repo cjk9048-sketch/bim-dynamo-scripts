@@ -113,7 +113,7 @@ internal static class PipeUi
     /// <summary>기본 동작 단추(청록 바탕 · 어두운 글자).</summary>
     internal static void Primary(Button b)
     {
-        try { if (Skin["PipePrimary"] is Style st) b.Style = st; } catch { }
+        try { if (Skin["PipePrimary"] is Style st) b.Style = st; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>작은 색 네모(범례 · 목록의 구간 색).</summary>
@@ -343,7 +343,7 @@ internal static class PipeUi
     {
         try
         {
-            try { DhBrand.KeepOnCivil(w); } catch { }
+            try { DhBrand.KeepOnCivil(w); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             if (!w.Resources.MergedDictionaries.Contains(Skin)) w.Resources.MergedDictionaries.Add(Skin);
             TextElement.SetFontFamily(w, Font);
             TextElement.SetFontSize(w, 12);
@@ -374,13 +374,13 @@ internal static class PipeUi
                     bar.Children.Add(sep);
                 }
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             var titles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             titles.Children.Add(new TextBlock { Text = title, Foreground = Accent, FontSize = 15, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
             if (!string.IsNullOrEmpty(subtitle)) titles.Children.Add(new TextBlock { Text = subtitle, Foreground = Sub, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 1, 0, 0) });
             bar.Children.Add(titles);
             var head = new Border { Background = B(0x14, 0x15, 0x18), Child = bar };
-            head.MouseLeftButtonDown += (_, e) => { try { if (e.ButtonState == MouseButtonState.Pressed) w.DragMove(); } catch { } };
+            head.MouseLeftButtonDown += (_, e) => { try { if (e.ButtonState == MouseButtonState.Pressed) w.DragMove(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
 
             var grid = new Grid();
             for (int i = 0; i < 5; i++) grid.RowDefinitions.Add(new RowDefinition { Height = i == 2 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto });
@@ -402,7 +402,7 @@ internal static class PipeUi
         catch (System.Exception ex)
         {
             PipeLog.Line("[창] 꾸미기 실패 — " + ex.Message);
-            try { w.WindowStyle = WindowStyle.SingleBorderWindow; w.Content = body; } catch { }
+            try { w.WindowStyle = WindowStyle.SingleBorderWindow; w.Content = body; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
     }
 }

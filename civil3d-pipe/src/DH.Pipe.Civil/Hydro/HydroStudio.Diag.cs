@@ -28,6 +28,12 @@ internal sealed class HydroDiagData
     /// <summary>수질검사 값(붙여 넣은 글 그대로) · 진단의 그 밖의 넣는 값(이름 → 값).</summary>
     public string WqText { get; set; } = "";
     public Dictionary<string, string> Extra { get; set; } = new();
+    /// <summary>
+    /// ★[중간 점검 1209 W4] ④ [적용] 때 계량기 수요에 곱한 시간계수(처음 값 1). 구역 사용량은 이 값으로 나눠 요금 사용량으로 되돌린다
+    ///   — 전에는 «지금 칸의» 시간계수(저장 안 됨 · 창을 다시 열면 1.0)로 나눠 1.3 으로 적용한 뒤 다시 열면 사용량이 30 % 커져 유수율 · 누수량이 틀렸다.
+    ///   ★[독립 검토 19] 비어 있음(null) = 기록 없음(이번 판 전에 적용한 도면) — 1.0 으로 보되 한 번 알린다(전에는 처음 값 1 이라 옛 도면을 구분 못 했다).
+    /// </summary>
+    public double? UseFactor { get; set; }
 }
 
 internal sealed class HydroDiagZoneIn
@@ -171,7 +177,15 @@ internal sealed partial class HydroStudio
         if (_dUse == null || !(key == _dUseKey))
         {
             // 계량기의 수요는 ④ 에서 시간계수를 곱해 넣은 값 → 요금 사용량으로 되돌린다(수요점 = 계획 수요량은 그대로)
-            double f = Num(_factor, 1); if (!(f > 0)) f = 1;
+            // ★[중간 점검 1209 W4] 칸의 지금 값(저장 안 됨) 대신 적용할 때 저장한 계수로 — 창을 다시 열어도 같은 사용량
+            double f = _p.Diag.UseFactor ?? 1; if (!(f > 0)) f = 1;
+            if (_p.Diag.UseFactor is null && !_useFactorSaid && _p.Meters.Any(m => m.Layer != DemLayer && m.Demand > 0))
+            {
+                _useFactorSaid = true;
+                const string said = "계량기 수요에 곱한 시간계수의 기록이 없음(이번 판 전에 적용한 도면) — 구역 사용량은 계수 1.0 으로 봄. 다른 계수로 적용했으면 ④ [적용]을 다시 누르십시오";
+                PipeLog.Line("[진단] " + said);
+                if (!PipeLog.Headless) Dispatcher.BeginInvoke(new Action(() => Safe(() => Say(said, true), later: true)), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
             var sum = new Dictionary<int, double>();
             foreach (var m in _p.Meters)
             {
@@ -184,6 +198,7 @@ internal sealed partial class HydroStudio
         return (_dUse.TryGetValue(zone, out double lps) ? lps : 0) * Cmd * _p.Diag.DaysPerMonth;
     }
     private Dictionary<int, double>? _dUse;
+    private bool _useFactorSaid;      // ★[독립 검토 19] 시간계수 기록 없음 알림 — 창마다 한 번
     private double _dUseKey = double.NaN;
 
     private HydroDiagZoneIn ZoneIn(string name)
@@ -205,7 +220,7 @@ internal sealed partial class HydroStudio
         return () =>
         {
             try { a(); }
-            catch (System.Exception ex) { PipeLog.Line("[진단] 목록 줄 — " + ex); try { Say("실행 불가 — 사유: " + ex.Message, true); } catch { } }
+            catch (System.Exception ex) { PipeLog.Line("[진단] 목록 줄 — " + ex); try { Say("실행 불가 — 사유: " + ex.Message, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         };
     };
 
@@ -300,7 +315,12 @@ internal sealed partial class HydroStudio
             if (use > 0 && use <= zin.InflowMonth) input.RevenueRatioPct = 100 * use / zin.InflowMonth;
         }
         // 누수 발생 = 사고 건수 ÷ 자료 기간 — 사고이력이 아예 없으면 «0건»(만점)이 아니라 «자료 없음»
-        if (_p.Facilities.Any(f => f.Kind == DiagKind.Leak)) input.LeakYears = JudgeYears();
+        if (_p.Facilities.Any(f => f.Kind == DiagKind.Leak))
+        {
+            input.LeakYears = JudgeYears();
+            // ★[중간 점검 1209 독립 검토 5] 모든 해의 누수지점이 아니라 점수평가와 같은 기간 안의 것만(사고이력이 길면 누수율이 부풀었다)
+            if (_dset != null) { var (fy, ty) = LeakWindow(); var zc = _dset.LeakZoneCountInYears(fy, ty, s.Index + 1); if (s.Index >= 0 && s.Index < zc.Length) input.LeakCount = zc[s.Index]; }
+        }
         // 블록 안 수압 편차 = 그 구역 절점 수압의 최고 − 최저(해석 결과) × 9.80665 kPa/m
         HydZonePressure? hz = null;
         try { hz = JudgeHydNow()?.PressureZones.FirstOrDefault(z => z.Zone == s.Name); }
@@ -610,7 +630,7 @@ internal sealed partial class HydroStudio
             + (_built.Notes.Count > 0 ? "\n" + string.Join(" · ", _built.Notes.Take(3)) : "");
         Problem("d8warn", _res.Warnings.Count > 0 ? string.Join(" · ", _res.Warnings.Take(3)) : null);
         Picture();
-        if (_p.ShowInModel) DrawToModel(true);
+        if (_p.ShowInModel) ModelLater();
         Go(_step);
         Say("진단 해석 완료 · " + kind);
     }

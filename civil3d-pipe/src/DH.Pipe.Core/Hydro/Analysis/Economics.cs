@@ -214,7 +214,7 @@ public sealed class PriceTable
     private static string Quote(string s) => s.IndexOfAny(new[] { ',', '"', '\r', '\n' }) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
 
     /// <summary>CSV 글 → 줄(칸 목록)들 — 따옴표 안의 쉼표 · 줄바꿈은 칸의 글.</summary>
-    private static List<List<string>> Records(string text)
+    internal static List<List<string>> Records(string text, char sep = ',')
     {
         var recs = new List<List<string>>();
         var cur = new List<string>();
@@ -229,8 +229,8 @@ public sealed class PriceTable
                 else if (i + 1 < text.Length && text[i + 1] == '"') { sb.Append('"'); i++; }
                 else q = false;
             }
-            else if (c == '"') q = true;
-            else if (c == ',') { cur.Add(sb.ToString()); sb.Clear(); }
+            else if (c == '"' && sb.Length == 0) q = true;      // ★[중간 점검 1209 독립 검토 6] 칸 맨 앞의 따옴표만 묶음의 시작 — 칸 가운데의 «12"관» 같은 따옴표가 파일 끝까지를 한 칸으로 삼켰다
+            else if (c == sep) { cur.Add(sb.ToString()); sb.Clear(); }
             else if (c == '\r' || c == '\n')
             {
                 if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n') i++;

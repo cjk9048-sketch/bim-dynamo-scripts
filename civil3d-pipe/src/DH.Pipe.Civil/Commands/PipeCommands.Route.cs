@@ -31,9 +31,8 @@ public sealed partial class PipeCommands
         if (psr0.Status != PromptStatus.OK || psr0.Value == null || psr0.Value.Count == 0)
             psr0 = ed.GetSelection(pso0, new SelectionFilter(new[] { new TypedValue((int)DxfCode.Start, "LWPOLYLINE,POLYLINE,LINE") }));
         if (psr0.Status != PromptStatus.OK) return;
-        try { ed.SetImpliedSelection(Array.Empty<ObjectId>()); } catch { }
-        var chains = Ops.ChainPolylines(db, psr0.Value.GetObjectIds(), 0.5);
-        if (chains.Count == 0) throw new InvalidOperationException("폴리선 점 부족");
+        try { ed.SetImpliedSelection(Array.Empty<ObjectId>()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        if (!Ops.AnyPathable(db, psr0.Value.GetObjectIds())) throw new InvalidOperationException("폴리선 점 부족 — 고른 선에 점이 2개 이상인 것이 없음");      // ★[독립 검토 17] 세 번 묻고 나서 실패하지 않게
         var pso = new PromptStringOptions("\n노선 이름") { DefaultValue = "관로", UseDefaultValue = true, AllowSpaces = true };
         string name = "관로";
         if (FromPanel) name = Arg("name") ?? name;
@@ -54,6 +53,9 @@ public sealed partial class PipeCommands
             if (dr.Status != PromptStatus.OK && dr.Status != PromptStatus.None) return;
             if (dr.Status == PromptStatus.OK) dia = dr.Value;
         }
+        // ★[중간 점검 1209] 맞닿은 선을 잇는 임시 폴리선을 묻기(이름 · 관종 · 관경) 앞에 만들어, 묻는 중 ESC 면 원본 위에 겹친 채 남았다 → 묻기 뒤에 만든다
+        var chains = Ops.ChainPolylines(db, psr0.Value.GetObjectIds(), 0.5);
+        if (chains.Count == 0) throw new InvalidOperationException("폴리선 점 부족");
         // 원지반: 지금 노선이 쓰던 것 · 마지막에 고른 것 · 하나뿐이면 그것
         ObjectId surf = CivilUtil.FromHandle(db, PipeStore.GetText(db, "SURFACE"));
         if (surf.IsNull || surfs.All(s => s.Id != surf)) surf = surfs.Count == 1 ? surfs[0].Id : ObjectId.Null;
@@ -75,7 +77,7 @@ public sealed partial class PipeCommands
                 }
                 trP.Commit();
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             return pts;
         }
         static double Off(Point2d q, List<Point2d> path)
@@ -90,6 +92,8 @@ public sealed partial class PipeCommands
             }
             return best;
         }
+        try
+        {
         foreach (var chain in chains)
         {
             var path = PathOf(chain.Id);
@@ -101,13 +105,16 @@ public sealed partial class PipeCommands
                         var ov = PlanOps.Vertices(db, old);
                         if (ov.Count < 2 || !ov.All(q => Off(new Point2d(q.X, q.Y), path) <= 0.5)) continue;
                         if (old.PipeProfileHandle.Length > 0) { log.AppendLine($"같은 선 위의 노선 «{old.Name}»(종단 있음)은 남김 → 필요 없으면 [이 노선 지우기]"); continue; }
+                        // ★[중간 점검 1209] 종단이 없어도 관 구간 · 공법 · 지장물 · 부속 · 분기 · 측점을 넣은 노선이면 설계 자료가 통째로 사라진다 → 남기고 알린다
+                        if (HasDesign(old))
+                        { log.AppendLine($"같은 선 위의 노선 «{old.Name}»(설계 자료 있음)은 남김 → 필요 없으면 [이 노선 지우기]"); continue; }
                         PlanOps.DeleteRoute(doc, old);
                         log.AppendLine($"같은 선 위의 옛 노선 «{old.Name}» 지움");
                     }
                     catch (System.Exception ex) { PipeLog.Line("[노선] 겹친 옛 노선 확인 — " + ex.Message); }
                 }
             var route = Ops.CreateRoute(doc, chain.Id, surf, name, log);
-            try { Ops.DrawMarks(doc, route); } catch { }        // 측점 눈금 · 이름
+            try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }        // 측점 눈금 · 이름
             // 고른 선에 속성(구경 · 관재질)이 있으면 그 값으로 — 없으면 창 · 명령줄의 값
             var attr = PipeAttr.Read(db, chain.First);
             int diaC = attr != null && attr.Dn >= 50 ? (int)Math.Clamp(Math.Round(attr.Dn), 50, 3000) : dia;
@@ -132,7 +139,14 @@ public sealed partial class PipeCommands
             pipeName = route.Runs[0].Pipe.Name;
             snapAll += snapMsg;
             // 이어 붙이려고 만든 임시 폴리선은 지운다(선형이 따로 생겼다)
-            if (chain.Temp) try { using var trT = db.TransactionManager.StartTransaction(); if (!chain.Id.IsErased) trT.GetObject(chain.Id, OpenMode.ForWrite).Erase(); trT.Commit(); } catch { }
+            if (chain.Temp) try { using var trT = db.TransactionManager.StartTransaction(); if (!chain.Id.IsErased) trT.GetObject(chain.Id, OpenMode.ForWrite).Erase(); trT.Commit(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        }
+        }
+        finally
+        {
+            // ★[중간 점검 1209] 반복 중간에 예외가 나도 남은 임시 폴리선을 지운다(전에는 원본 위에 겹친 채 남았다)
+            foreach (var c in chains.Where(c => c.Temp))
+                try { using var trT = db.TransactionManager.StartTransaction(); if (!c.Id.IsErased) trT.GetObject(c.Id, OpenMode.ForWrite).Erase(); trT.Commit(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         Say(log.ToString().TrimEnd() + $" · {pipeName}" + snapAll + (surf.IsNull ? " · 원지반 여럿 → [지표면 고르기]" : "")
             + (chains.Count > 1 ? $"\n떨어진 선 {chains.Count}묶음 → 노선 {made.Count}개(종단은 [종단 만들기]를 누르면 노선마다 따로)" : "")
@@ -164,7 +178,7 @@ public sealed partial class PipeCommands
         Ops.SetRun(route, a ?? 0, e ?? len, pipe, len);
         PipeStore.Save(db, route);
         PipeAttr.Sync(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"{Sta(route, a ?? 0)} ~ {Sta(route, e ?? len)} = {pipe.Name} (외경 {pipe.Od * 1000:0} mm)");
     });
 
@@ -283,18 +297,18 @@ public sealed partial class PipeCommands
                         foreach (var id in marks) if (!id.IsErased) tr.GetObject(id, OpenMode.ForWrite).Erase();
                         tr.Commit();
                     }
-                    catch { }
+                    catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 }
                 if (pts.Count >= (area != null ? 3 : 2) && !Ops.AddExisting(db, k, pts.Select(p => new Point2d(p.X, p.Y)).ToList(), h, w).IsNull)
                 {
                     made++;
-                    try { doc.TransactionManager.QueueForGraphicsFlush(); doc.TransactionManager.FlushGraphics(); ed.UpdateScreen(); } catch { }
+                    try { doc.TransactionManager.QueueForGraphicsFlush(); doc.TransactionManager.FlushGraphics(); ed.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 }
                 else if (pts.Count > 0) Say(area != null ? "점 3개 이상 필요" : "점 2개 이상 필요");
                 if (cancel || pts.Count == 0) break;          // 첫 점에서 Enter = 끝 · 여러 개를 이어 그린다
             }
         }
-        if (made > 0 && PipeStore.Current(db) is { } route) { try { Ops.DrawMarks(doc, route); } catch { } }
+        if (made > 0 && PipeStore.Current(db) is { } route) { try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         Say(made > 0 ? $"{kname} {made}개 넣음" + (skipped > 0 ? $" · 못 쓰는 선 {skipped}개 뺌" : "") : skipped > 0 ? $"못 쓰는 선 {skipped}개 — 닫힌 폴리선 · 점 수 확인" : "넣은 것 없음");
     });
 
@@ -342,7 +356,7 @@ public sealed partial class PipeCommands
                 foreach (var id in marks) if (!id.IsErased) tr.GetObject(id, OpenMode.ForWrite).Erase();
                 tr.Commit();
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         if (pts.Count < 2) { Say("점 2개 이상 필요"); return; }
         string name = "관로"; string? mat = "D"; int dia = 300;
@@ -375,7 +389,7 @@ public sealed partial class PipeCommands
             if (fx.Moved > 0 || fx.Left > 0)
                 snapMsg = $" · 보정: ⚠ {fx.Moved}곳 옮겨 맞춤" + (fx.Moved > 0 ? $"(최대 {fx.MaxShift:0.00} m)" : "") + (fx.Left > 0 ? $" · {fx.Left}곳은 남음 → 목록에서 [나누기]" : "");
         }
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         PipeAttr.Sync(db, route);          // 그린 노선에 구경 · 관재질 · 연장을 속성으로
         Say(log.ToString().TrimEnd() + $" · {route.Runs[0].Pipe.Name}" + snapMsg + (surf.IsNull ? " · 원지반 여럿 → 지표면 고르기" : ""));
     });
@@ -422,7 +436,7 @@ public sealed partial class PipeCommands
         if (pick is "A" or "") route.BendChoices.Remove(key);
         else route.BendChoices[key] = pick == "F" ? "fab" : pick;
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         var b = RouteBuilder.Build(db, route, needProfile: false);
         var bp = DH.Pipe.Core.Fitting.BendPlan.Evaluate(route, b.Ctx.Plan).FirstOrDefault(x => x.Key == key);
         Say(bp == null ? "그 굽은 점 없음 → [새로 고침]" : $"IP.{bp.Ip} = {bp.Verdict.Text}");
@@ -520,7 +534,7 @@ public sealed partial class PipeCommands
         s = Math.Clamp(s, b.S0, b.S1);
         var tee = PlanOps.AddTee(route, s, off > 0 ? -1 : 1, (int)dn.Value);      // 오른쪽(+)에 찍으면 오른쪽 분기
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"{Sta(route, s)} {tee.NameOn(route.PipeAt(s).Dn)} · {(tee.Side > 0 ? "왼쪽" : "오른쪽")} · 분기 {route.Tees.Count}개");
     });
 
@@ -542,7 +556,7 @@ public sealed partial class PipeCommands
         if (ix < 0 || ix >= route.Tees.Count) throw new InvalidOperationException("그 분기 없음 → [새로 고침]");
         route.Tees.RemoveAt(ix);
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"분기 지움 · 남은 것 {route.Tees.Count}");
     });
 
@@ -574,10 +588,10 @@ public sealed partial class PipeCommands
             route.Appts.Add(new Appurtenance { Sta = s.Value, Kind = kind, Auto = false, Reason = inProf ? "종단에서 넣음" : "평면에서 넣음", Spec = DH.Pipe.Core.Profile.Guide.SpecOf(kind, route.PipeAt(s.Value).Dn, route.Std) });
             route.Appts = route.Appts.OrderBy(x => x.Sta).ToList();
             PipeStore.Save(db, route);
-            try { Ops.DrawMarks(doc, route); } catch { }
+            try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             // ★[JACK 1130 «단추를 누르고 종단에 찍으면 바로 반영되게»] 찍을 때마다 종단도(기호 · 라벨)를 바로 다시 그리고 화면을 새로 고친다 — 명령이 끝나기를 기다리지 않는다
             try { ProfileMarks.Draw(doc, route); } catch (System.Exception ex) { PipeLog.Line("[밸브] 종단 다시 그리기 — " + ex.Message); }
-            try { doc.TransactionManager.QueueForGraphicsFlush(); doc.TransactionManager.FlushGraphics(); doc.Editor.UpdateScreen(); } catch { }
+            try { doc.TransactionManager.QueueForGraphicsFlush(); doc.TransactionManager.FlushGraphics(); doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             n++;
             doc.Editor.WriteMessage($"\n{Appurtenance.NameOf(kind)} No.{StationPlan.Name(s.Value, route.Std.StationInterval)} 넣음");
         }
@@ -588,9 +602,8 @@ public sealed partial class PipeCommands
     public void DelAppt() => Run("밸브 지우기", doc =>
     {
         var db = doc.Database;
-        var route = NeedRoute(doc);
-        if (route.Appts.Count == 0) throw new InvalidOperationException("밸브 없음");
         // 기호를 캐드에서 지웠을 때(ApptWatch) — 그 표식의 밸브들을 어느 노선의 것이든 찾아 지운다
+        // ★[중간 점검 1209] 전에는 이 앞에서 «지금 노선에 밸브 0개 → 멈춤»을 먼저 봐서, 다른 노선의 기호를 지우면 자료에 남아 다음 표시 때 되살아났다
         if (Arg("ids") is string idList)
         {
             var want = new HashSet<string>(idList.Split(',', StringSplitOptions.RemoveEmptyEntries));
@@ -601,12 +614,14 @@ public sealed partial class PipeCommands
                 if (n0 == 0) continue;
                 gone += n0;
                 PipeStore.Save(db, rt);
-                try { Ops.DrawMarks(doc, rt); } catch { }
-                try { if (Ops.ProfileViews(db, rt).Count > 0) ProfileMarks.Draw(doc, rt); } catch { }
+                try { Ops.DrawMarks(doc, rt); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                try { if (Ops.ProfileViews(db, rt).Count > 0) ProfileMarks.Draw(doc, rt); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             Say(gone > 0 ? $"밸브 {gone}개 지움(그 자리의 측점도 빠짐 — 원래 있던 측점은 그대로)" : "지운 기호의 밸브를 못 찾음");
             return;
         }
+        var route = NeedRoute(doc);
+        if (route.Appts.Count == 0) throw new InvalidOperationException("밸브 없음");
         int ix;
         if (ArgNum("i") is double ai) ix = (int)ai;
         else
@@ -619,7 +634,7 @@ public sealed partial class PipeCommands
         if (ix < 0 || ix >= route.Appts.Count) throw new InvalidOperationException("그 밸브 없음 → [새로 고침]");
         route.Appts.RemoveAt(ix);
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"밸브 지움 · 남은 것 {route.Appts.Count}");
     });
 
@@ -644,7 +659,7 @@ public sealed partial class PipeCommands
             route.ExtraStations.Sort();
         }
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"더한 측점 {route.ExtraStations.Count}곳");
     });
 
@@ -701,7 +716,7 @@ public sealed partial class PipeCommands
             if (k == "Y") pre = Ops.MakeProfile(doc, route, true, null, log) + "\n";
         }
         string msg = Ops.MakeGuide(doc, route, log);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say(pre + msg + (log.Length > 0 ? "\n" + log.ToString().TrimEnd() : ""));
     });
 
@@ -721,4 +736,14 @@ public sealed partial class PipeCommands
         PipeStore.SetCurrent(db, h);
         Say("지금 노선 = " + r.Name);
     });
+
+    /// <summary>
+    /// ★[중간 점검 1209 독립 검토 5] 같은 선으로 노선을 다시 만들 때 옛 노선(종단 없음)을 지워도 되는지 — 사람이 넣은 설계 자료가 하나라도 있으면 안 지운다.
+    /// 관 구간 · 공법 · 지층 점 · 지장물 · 부속 · 분기 · 측점 · 터파기 형식 · 전체 구간 기본 방식 · 곡관 고름 · 라벨 옮김 · 횡단 표 · 관저고를 본다.
+    /// 구간 하나의 관종 · 관경을 바꾼 것은 만들 때 고른 값과 가릴 수 없어 못 본다(남는 틈 — 그 노선은 지워질 수 있음).
+    /// </summary>
+    private static bool HasDesign(RouteData r) =>
+        r.Runs.Count > 1 || r.Methods.Count > 0 || r.Strata.Count > 0 || r.Obstacles.Count > 0 || r.Appts.Count > 0 || r.Tees.Count > 0
+        || r.ExtraStations.Count > 0 || r.TrenchTypes.Count > 0 || r.BendChoices.Count > 0 || r.LabelMoves.Count > 0 || r.XsecTable != null
+        || r.StartInvert != null || r.EndInvert != null || r.DefaultTrenchType.Length > 0 || r.DefaultKind != MethodKind.Open;
 }

@@ -64,7 +64,7 @@ internal sealed class RouteDrawWindow : Window
 
         var close = PipeUi.Btn("닫기", "창 닫기", Close);
         PipeUi.Shell(this, "노선 그리기", null, body, _state, close);
-        try { System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(7), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false }); } catch { }
+        try { System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(7), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false }); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         _state.Text = "구경을 누르면 그리기 시작";
         Closed += (_, _) => _open = null;
     }
@@ -79,7 +79,7 @@ internal sealed class RouteDrawWindow : Window
         _state.Text = $"D{dn} {(steel ? "강관" : "주철관")} — 평면에 점을 찍고 Enter 로 끝 · 끝나면 다른 구경을 눌러 이어서";
         PipeArgs.Set("DHPIPEDRAW", new Dictionary<string, string> { ["name"] = string.IsNullOrWhiteSpace(_name.Text) ? "관로" : _name.Text.Trim(), ["mat"] = steel ? "S" : "D", ["dn"] = dn.ToString(System.Globalization.CultureInfo.InvariantCulture) });
         // 도면으로 초점을 넘겨야 찍을 수 있다
-        try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch { }
+        try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         doc.SendStringToExecute("\u0003\u0003DHPIPEDRAW ", true, false, true);
     }
 }

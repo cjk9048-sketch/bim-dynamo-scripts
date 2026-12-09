@@ -121,9 +121,9 @@ internal sealed class HydroModeAsk : Window
     {
         if (PipeLog.Headless) return null;
         var w = new HydroModeAsk(now);
-        try { if (owner != null && owner.IsVisible) w.Owner = owner; } catch { }
+        try { if (owner != null && owner.IsVisible) w.Owner = owner; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         // [검토 1208] 주인 창이 없으면(처음 열 때) 캐드의 막는 창으로 — 캐드 뒤로 숨어 멈춘 것처럼 보이지 않게
-        if (w.Owner == null) { try { return Autodesk.AutoCAD.ApplicationServices.Application.ShowModalWindow(w) == true ? w._picked : null; } catch { } }
+        if (w.Owner == null) { try { return Autodesk.AutoCAD.ApplicationServices.Application.ShowModalWindow(w) == true ? w._picked : null; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         return w.ShowDialog() == true ? w._picked : null;
     }
 

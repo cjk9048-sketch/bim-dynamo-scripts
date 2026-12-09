@@ -45,7 +45,7 @@ internal static class GlServer
                 if (g.TryGetProperty("port", out var pt) && pt.ValueKind == JsonValueKind.Number && pt.TryGetInt32(out int port) && port > 0) d.Port = port;
                 if (d.Ready) return d;
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         return d;
     }
@@ -90,10 +90,17 @@ internal static class GlServer
         var got = new List<(double, P2[])>?[batches.Count];
         var errs = new string[batches.Count];
         int done = 0;
+        // ★[중간 점검 1209 W10] 화면 스레드가 끝까지 기다려(묶음마다 질의 120초) 서버가 느리면 수 분 멈췄다 → 받기 한 번에 합계 60초 ·
+        //   넘으면 새 묶음은 안 묻고 도는 질의는 취소 · 받은 묶음만 보탠다(아래 «일부만» 알림 · 다시 누르면 모자란 칸만)
+        using var limit = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(FillLimitSec));
         void One(int i)
         {
-            try { got[i] = Fetch(cs, batches[i], srid, simp); }
-            catch (Exception ex) { errs[i] = Clean(ex.InnerException?.Message ?? ex.Message, d); }
+            try
+            {
+                if (limit.IsCancellationRequested) errs[i] = $"시간 한도({FillLimitSec}초) 넘음";
+                else got[i] = Fetch(cs, batches[i], srid, simp, limit.Token);
+            }
+            catch (Exception ex) { errs[i] = limit.IsCancellationRequested ? $"시간 한도({FillLimitSec}초) 넘음" : Clean(ex.InnerException?.Message ?? ex.Message, d); }
             System.Threading.Interlocked.Increment(ref done);
         }
         if (batches.Count == 1) One(0);
@@ -118,8 +125,11 @@ internal static class GlServer
         return (true, $"서버 등고선 {nLines}가닥 · 칸 {cells.Count}개 · {sw.ElapsedMilliseconds} ms" + (batches.Count > 1 ? $" · 묶음 {batches.Count}개" : ""));
     }
 
-    /// <summary>칸 한 묶음의 등고선(칸으로 잘린 것). 상한에 닿으면 잘린 채 «받음»으로 적지 않게 던진다.</summary>
-    private static List<(double, P2[])> Fetch(string cs, List<(int, int)> cells, int srid, double simp)
+    /// <summary>★[중간 점검 1209 W10] 등고선 받기 한 번의 합계 시간 한도(초).</summary>
+    private const int FillLimitSec = 60;
+
+    /// <summary>칸 한 묶음의 등고선(칸으로 잘린 것). 상한에 닿으면 잘린 채 «받음»으로 적지 않게 던진다. <paramref name="stop"/> 이 오면 도는 질의를 취소한다.</summary>
+    private static List<(double, P2[])> Fetch(string cs, List<(int, int)> cells, int srid, double simp, System.Threading.CancellationToken stop)
     {
         var boxes = ContourField.Boxes(cells);
         // 칸(가로로 이어 붙인 네모)마다 색인으로 좁히고 → 도면 좌표계로 옮겨 네모로 자른다(행만 고르면 범위 밖 수 km 가 딸려 온다)
@@ -147,9 +157,12 @@ LIMIT @max";
         cmd.Parameters.AddWithValue("y1", boxes.Select(q => q.Y1).ToArray());
         cmd.Parameters.AddWithValue("simp", simp);
         cmd.Parameters.AddWithValue("max", MaxRows);
+        using var cancel = stop.Register(() => { try { cmd.Cancel(); } catch (Exception ignored) { PipeLog.Swallow(ignored); } });      // ★[중간 점검 1209 W10] 시간 한도 — 서버의 질의를 멈춘다
+        stop.ThrowIfCancellationRequested();
         using var r = cmd.ExecuteReader();
         while (r.Read())
         {
+            stop.ThrowIfCancellationRequested();
             if (r.IsDBNull(0) || r.IsDBNull(1)) continue;
             double z = Convert.ToDouble(r.GetValue(0), System.Globalization.CultureInfo.InvariantCulture);
             var pts = Line((byte[])r.GetValue(1));

@@ -290,7 +290,7 @@ internal sealed class XsecTableWindow : Window
         var cancel = PipeUi.Btn("취소", "바꾸지 않고 닫기", Close);
         PipeUi.Shell(this, "토적표 만들기", "두 번 눌러 바로 쓰기 · 끌기 / Ctrl 로 여러 칸 · Del = 지우기 · 선을 끌어 폭 조절", root, _state, basic, ok, cancel);
         // ★[JACK 1202 «창의 세로 가로를 줄였다 늘릴 수 있게»] 테두리 없는 창이라 귀퉁이 손잡이뿐이었다 → 네 변 어디서나 끌어 크기를 바꾼다
-        try { System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(7), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false }); } catch { }
+        try { System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(7), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false }); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         // Del = 고른 칸의 내용 지우기(글 상자에서 치는 중이 아닐 때)
         PreviewKeyDown += (_, e) =>
         {
@@ -318,7 +318,7 @@ internal sealed class XsecTableWindow : Window
         ComboBoxItem Item(string name, object tag, TableDef def, string tip)
         {
             int miss = 0;
-            try { def.Fix(); var own = def.Owners(); for (int i = 0; i < def.Rows.Count; i++) for (int c = 0; c < def.Cols; c++) if (own[i, c] == (i, c) && TableItems.MissingOf(def.Rows[i][c], _missing, _depthLimit) != null) miss++; } catch { }
+            try { def.Fix(); var own = def.Owners(); for (int i = 0; i < def.Rows.Count; i++) for (int c = 0; c < def.Cols; c++) if (own[i, c] == (i, c) && TableItems.MissingOf(def.Rows[i][c], _missing, _depthLimit) != null) miss++; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             var it = new ComboBoxItem { Content = miss > 0 ? $"{name}   — 뽑을 수 없는 칸 {miss}" : name, Uid = name, Tag = tag, ToolTip = tip.Length > 0 ? tip : null };
             if (miss > 0) it.Foreground = MissInk;
             return it;
@@ -505,7 +505,7 @@ internal sealed class XsecTableWindow : Window
             SectionDrawing.Table(d, _t, _sample, 0, 0, _scale / 1000.0, _depthLimit);
             _canvas.Set(d);
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>
@@ -789,7 +789,7 @@ internal sealed class XsecTableWindow : Window
                     if (e.LeftButton != MouseButtonState.Pressed) return;
                     var p = e.GetPosition(this);
                     if (Math.Abs(p.X - down.X) < 6 && Math.Abs(p.Y - down.Y) < 6) return;
-                    try { DragDrop.DoDragDrop(b, new DataObject(DragFormat, key), DragDropEffects.Copy); } catch { }
+                    try { DragDrop.DoDragDrop(b, new DataObject(DragFormat, key), DragDropEffects.Copy); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 };
                 wrap.Children.Add(b);
             }

@@ -76,7 +76,7 @@ public sealed partial class PipeCommands
         }
         route.Obstacles = route.Obstacles.OrderBy(x => x.Sta).ToList();
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         PipeLog.Line($"[지장물 SHP] {path} · 줄 {sf.Records.Count} · 그린 선 {drawn} · 지장물 {added} · 범위 {sf.MinX:0},{sf.MinY:0} ~ {sf.MaxX:0},{sf.MaxY:0}");
         Say(drawn == 0
             ? $"노선 둘레에 선 없음(SHP {sf.Records.Count}줄 · 범위 X {sf.MinX:0} ~ {sf.MaxX:0}) → 좌표계 확인"
@@ -129,7 +129,7 @@ public sealed partial class PipeCommands
         int n = AddCrossings(route, b, pts.Select(p => new P2(p.X, p.Y)).ToList(), proto, null);
         route.Obstacles = route.Obstacles.OrderBy(x => x.Sta).ToList();
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say(n > 0 ? $"{proto.Kind} 선 그림 · 지장물 {n}개 더함 · 모두 {route.Obstacles.Count}개" : $"{proto.Kind} 선 그림 · 노선과 안 만남(지장물 0)");
     });
 
@@ -147,7 +147,7 @@ public sealed partial class PipeCommands
         route.Obstacles.Add(o);
         route.Obstacles = route.Obstacles.OrderBy(x => x.Sta).ToList();
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"{Sta(route, o.Sta)} {o.Kind} " + (o.Round ? $"D{o.Width * 1000:0}" : $"{o.Width:0.00}×{o.Height:0.00}") + $" · 윗면 깊이 {o.Depth:0.00} · 지장물 {route.Obstacles.Count}개");
     });
 
@@ -188,7 +188,7 @@ public sealed partial class PipeCommands
         }
         route.Obstacles = route.Obstacles.OrderBy(x => x.Sta).ToList();
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"지장물 {n}개 더함(선의 높이를 윗면 표고로 쓴 것 {withZ}) · 모두 {route.Obstacles.Count}개");
     });
 
@@ -218,7 +218,7 @@ public sealed partial class PipeCommands
             route.Obstacles.Remove(near);
         }
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"지장물 {before - route.Obstacles.Count}개 지움 · 남은 것 {route.Obstacles.Count}");
     });
 }

@@ -58,6 +58,7 @@ internal static class PipeStore
 
     /// <summary>도면의 모든 노선(선형이 지워진 것은 뺀다).</summary>
     internal static List<RouteData> All(Database db) => All(db, false);
+    private static readonly HashSet<string> Unreadable = new();
 
     /// <param name="withErased">선형이 지워진 노선의 자료도 넣는다(남은 평면 표시를 정리할 때).</param>
     internal static List<RouteData> All(Database db, bool withErased)
@@ -70,8 +71,10 @@ internal static class PipeStore
             foreach (DBDictionaryEntry e in d)
             {
                 if (!e.Key.StartsWith(RoutePrefix, StringComparison.Ordinal)) continue;
-                var r = PipeJson.Load<RouteData>(ReadText(tr, d, e.Key));
-                if (r == null) continue;
+                string text = ReadText(tr, d, e.Key);
+                var r = PipeJson.Load<RouteData>(text, out string? why);
+                // ★[중간 점검 1209] 못 읽는 노선(판이 바뀜 · 깨짐)은 말없이 목록에서 빠졌다 → 기록에 남긴다(자료는 도면에 그대로 — 지우지 않음)
+                if (r == null) { if (text.Length > 0 && Unreadable.Add(db.Filename + "|" + e.Key)) PipeLog.Line($"[노선] 자료를 못 읽음 — {e.Key}({text.Length:N0}자 · {why}) · 목록에서 뺌(도면의 자료는 그대로)"); continue; }
                 if (!withErased && CivilUtil.FromHandle(db, r.AlignHandle).IsNull) continue;
                 res.Add(r);
             }
@@ -163,6 +166,7 @@ internal static class PipeStore
             if (d != null) cur = ReadText(tr, d, CurrentKey);
             tr.Commit();
         }
-        return all.FirstOrDefault(r => r.AlignHandle == cur) ?? all[^1];
+        // ★[중간 점검 1209] 설명대로 «하나뿐인 것»만 — 전에는 지금 노선이 지워졌으면 아무 노선(사전의 마지막)으로 바꿔 [도면화 지우기] 같은 명령이 다른 노선에 돌았다
+        return all.FirstOrDefault(r => r.AlignHandle == cur) ?? (all.Count == 1 ? all[0] : null);
     }
 }

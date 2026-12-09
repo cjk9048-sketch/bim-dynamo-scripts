@@ -56,6 +56,7 @@ internal sealed partial class HydroStudio
     private List<AssetPhysicalResult>? _jPhys;
     private IReadOnlyList<AssetBreakEvenResult>? _jBreak;
     private string _jBreakNote = "", _jBreakBad = "";      // 요약에 적을 글 · 상태 칸에 올릴 문제 글
+    private int _jLeakNoYear;      // ★[중간 점검 1209 W-G3] 점수평가의 사고 건수에서 연도를 못 읽어 기간 안으로 센 누수지점 수
 
     private readonly TextBox _jPmin = Box("15", "최소 동수압(m) — 이보다 낮으면 저수압 · 처음 값 = ⑤ 의 판정 기준(핸드북 150 kPa ≈ 15.3 m)"),
         _jPmax = Box("70", "최대 동수압(m) — 이 값 이상이면 고수압 · 처음 값 = ⑤ 의 판정 기준(핸드북은 40 m(4 kgf/㎠) 이상이면 감압밸브 검토)"),
@@ -185,24 +186,25 @@ internal sealed partial class HydroStudio
         foreach (var kv in props)
             if (words.Any(w => kv.Key.Contains(w, StringComparison.OrdinalIgnoreCase)))
             {
-                double v = NetImport.Number(kv.Value ?? "");
+                double v = Math.Abs(NetImport.Number(kv.Value ?? ""));      // ★[중간 점검 1209 독립 검토 9] 숫자 읽기가 맨 앞 «-» 를 부호로 읽게 되어 «-1.5»(심도를 음수로 적은 자료)가 버려졌다 → 크기로
                 if (v > 0 && double.IsFinite(v)) return v;
             }
         return null;
     }
 
     /// <summary>시설(사고 · 민원)의 연도 — 이름에 «일자» · «년도» · «연도» · «날짜» · DAT · YMD 가 든 열의 앞 네 자리(1900 ~ 2100). 없으면 0.</summary>
-    private static int JudgeYearIn(Dictionary<string, string> props)
+    /// <summary>
+    /// ★[중간 점검 1209 독립 검토 4] 사고 수를 세는 기간 — 끝 해 = 누수지점 연도의 가장 늦은 해(못 읽으면 올해) · 길이 = 자료 기간(년).
+    /// 전에는 «올해»로 잘라, 해가 바뀐 1월이면 자료의 마지막 해가 빠지고 빈 올해가 들어가 파손율이 낮게 나왔다. 점수평가 · 구역 점수가 같은 기간.
+    /// </summary>
+    private (int From, int To) LeakWindow()
     {
-        foreach (var kv in props)
-        {
-            string k = kv.Key;
-            if (!(k.Contains("일자") || k.Contains("년도") || k.Contains("연도") || k.Contains("날짜") || k.Contains("DAT", StringComparison.OrdinalIgnoreCase) || k.Contains("YMD", StringComparison.OrdinalIgnoreCase))) continue;
-            string v = (kv.Value ?? "").Trim();
-            if (v.Length >= 4 && int.TryParse(v.AsSpan(0, 4), NumberStyles.None, CultureInfo.InvariantCulture, out int y) && y >= 1900 && y <= 2100) return y;
-        }
-        return 0;
+        int to = Math.Min(_dset?.LeakLatestYear() ?? DateTime.Now.Year, DateTime.Now.Year);      // 올해를 넘는 연도(입력 오타)에 끌려가지 않게
+        return (to - JudgeYears() + 1, to);
     }
+
+    /// <summary>손익분기의 사고 연도 — ★[중간 점검 1209 독립 검토 1] 점수평가와 같은 규칙(DiagSet.LeakYear · 0 = 못 읽음).</summary>
+    private static int JudgeYearIn(Dictionary<string, string> props) => DiagSet.LeakYear(props) ?? 0;
 
     // ───────────────────────────────────────────────────────── 수압 · 유속(⑧ 해석 결과)
     private bool JudgeHydReady() => _res is { Ok: true } && _built != null;
@@ -651,6 +653,11 @@ internal sealed partial class HydroStudio
         var dIdx = JudgeDsetIndex();
         var netOf = JudgeHydReady() ? JudgeNetOfRaw() : new Dictionary<int, HydroPipe>();
         bool leaks = _p.Facilities.Any(f => f.Kind == DiagKind.Leak), meters = _p.Meters.Any(m => m.Layer != DemLayer);
+        // ★[중간 점검 1209 W-G3] 모든 해의 누수지점 수(LeakCount)를 넣고 파손율은 자료 기간(BreakYears)으로 나눠 사고이력이 길면 파손율이 부풀었다
+        //   → 분석 연도(점수평가와 같은 올해) − 자료 기간 + 1 ~ 분석 연도 안의 것만(관별) · 연도 없는 지점은 기간 안으로 세고 그 수를 알림에
+        var (fromY, toY) = LeakWindow();
+        _jLeakNoYear = 0;
+        int[]? leakIn = leaks && _dset != null ? _dset.LeakCountInYears(fromY, toY, out _jLeakNoYear) : null;
         var list = new List<AssetPipe>();
         foreach (int i in JudgeMainPipes())
         {
@@ -664,7 +671,7 @@ internal sealed partial class HydroStudio
             {
                 Name = RawId(i), NodeA = JudgeEndKey(q.Pts[0]), NodeB = JudgeEndKey(q.Pts[^1]), LengthM = q.Length, Material = MatOf(q), DiameterMm = q.DiaMm,
                 InstallYear = y > 0 ? y : (int?)null, Zone = JudgeZoneOfRaw(i, dIdx),
-                BreakCount = leaks && inSet ? _dset!.LeakCount[k] : (int?)null,
+                BreakCount = leakIn != null && inSet ? leakIn[k] : (int?)null,
                 BranchCount = meters && inSet ? _dset!.Conns[k] : (int?)null,
                 MaxPressureKgf = pres, DepthM = depth, WallThicknessMm = JudgePropNum(q.Props, "두께", "THK"),
             });
@@ -694,7 +701,8 @@ internal sealed partial class HydroStudio
         _jSegScores = AssetScoring.ScoreSegments(_jSegs, _jAssets, o, out var pr);
         _jPipeScores = pr;
         var ss = _jSegScores;
-        Say($"점수평가 완료 · 구간 {ss.Count:N0}개 · Ⅰ {ss.Count(s => s.Grade == 1):N0} · Ⅱ {ss.Count(s => s.Grade == 2):N0} · Ⅲ {ss.Count(s => s.Grade == 3):N0} · 미산정 {ss.Count(s => s.Grade == 0):N0}", ss.Any(s => s.Grade == 3));
+        Say($"점수평가 완료 · 구간 {ss.Count:N0}개 · Ⅰ {ss.Count(s => s.Grade == 1):N0} · Ⅱ {ss.Count(s => s.Grade == 2):N0} · Ⅲ {ss.Count(s => s.Grade == 3):N0} · 미산정 {ss.Count(s => s.Grade == 0):N0}"
+            + (_jLeakNoYear > 0 ? $" · 연도 없는 누수지점 {_jLeakNoYear:N0}개는 기간 안으로 셈" : ""), ss.Any(s => s.Grade == 3));
     }
 
     private void JudgePhysical()
@@ -772,7 +780,8 @@ internal sealed partial class HydroStudio
     {
         var a = _jAssets ?? new List<AssetPipe>();
         int n = a.Count;
-        return $"자료: 설치 연도 {a.Count(x => x.InstallYear.HasValue):N0}/{n:N0} · 관재질 {a.Count(x => x.Material.Trim().Length > 0):N0}/{n:N0} · 수압 {(a.Any(x => x.MaxPressureKgf.HasValue) ? "반영" : "미반영")} · 사고 {(a.Any(x => x.BreakCount.HasValue) ? "반영" : "미반영")} · 급수전(분기) {(a.Any(x => x.BranchCount.HasValue) ? "반영" : "미반영")}";
+        return $"자료: 설치 연도 {a.Count(x => x.InstallYear.HasValue):N0}/{n:N0} · 관재질 {a.Count(x => x.Material.Trim().Length > 0):N0}/{n:N0} · 수압 {(a.Any(x => x.MaxPressureKgf.HasValue) ? "반영" : "미반영")} · 사고 {(a.Any(x => x.BreakCount.HasValue) ? $"반영({LeakWindow().From}~{LeakWindow().To} · {JudgeYears()}년)" : "미반영")} · 급수전(분기) {(a.Any(x => x.BranchCount.HasValue) ? "반영" : "미반영")}"
+            + (_jLeakNoYear > 0 && a.Any(x => x.BreakCount.HasValue) ? $"\n연도 없는 누수지점 {_jLeakNoYear:N0}개는 기간 안으로 셈" : "");      // ★[중간 점검 1209 W-G3]
     }
 
     private void JudgeShowScore()

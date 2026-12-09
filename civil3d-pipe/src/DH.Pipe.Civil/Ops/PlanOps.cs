@@ -39,7 +39,7 @@ internal static class PlanOps
                 if (!tmp.IsErased) tr.GetObject(tmp, OpenMode.ForWrite).Erase();
                 tr.Commit();
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
     }
 
@@ -93,7 +93,7 @@ internal static class PlanOps
         }
         PlanRemap.Apply(route, oldPlan, newPlan);
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         bool hasProfile = !CivilUtil.FromHandle(db, route.PipeProfileHandle).IsNull;
         string msg = $"노선 {oldPlan.Length:0.0} → {newPlan.Length:0.0} m · 점 {pts.Count}" + (hasProfile ? " · 종단 확인(필요하면 [종단 다시 만들기])" : "");
         PipeLog.Line($"[굽은 점] «{route.Name}» {msg}");
@@ -198,7 +198,7 @@ internal static class PlanOps
             foreach (string kind in new[] { "MARK", "3D", "TRENCH" })
                 CivilUtil.EraseGroup(db, tr, CivilUtil.GroupName(kind, route.AlignHandle));
             ObjectId aid = CivilUtil.FromHandle(db, route.AlignHandle);
-            foreach (ObjectId vid in Ops.ProfileViews(db, route)) try { tr.GetObject(vid, OpenMode.ForWrite).Erase(); } catch { }
+            foreach (ObjectId vid in Ops.ProfileViews(db, route)) try { tr.GetObject(vid, OpenMode.ForWrite).Erase(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             foreach (string kind in new[] { "PMARK", "PBAND" }) CivilUtil.EraseGroup(db, tr, CivilUtil.GroupName(kind, route.AlignHandle));
             if (!aid.IsNull) tr.GetObject(aid, OpenMode.ForWrite).Erase();
             tr.Commit();

@@ -96,7 +96,7 @@ public sealed partial class PipeCommands
         }
         Ops.SetMethod(route, a.Value, e.Value, m);
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         bool level = m.IsLevel && !CivilUtil.FromHandle(db, route.PipeProfileHandle).IsNull;
         Say($"{Sta(route, Math.Min(a.Value, e.Value))} ~ {Sta(route, Math.Max(a.Value, e.Value))} = {MethodSpan.NameOf(m.Kind)} · 구간 {route.Methods.Count}개"
             + (level ? " · 종단을 이 구간 높이에 맞추려면 [처음 종단]을 다시" : ""));
@@ -124,7 +124,7 @@ public sealed partial class PipeCommands
         }
         route.Methods.Remove(hit);
         PipeStore.Save(db, route);
-        try { Ops.DrawMarks(doc, route); } catch { }
+        try { Ops.DrawMarks(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"{MethodSpan.NameOf(hit.Kind)} 구간 지움 → Open Cut · 남은 구간 {route.Methods.Count}");
     });
 
@@ -155,7 +155,7 @@ public sealed partial class PipeCommands
     {
         var route = NeedRoute(doc);
         string dir = "";
-        try { dir = Path.GetDirectoryName(doc.Name) ?? ""; } catch { }
+        try { dir = Path.GetDirectoryName(doc.Name) ?? ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) dir = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         string path = Path.Combine(dir, $"{Safe(route.Name)}_수량산출서.xlsx");
         if (!PipeLog.Headless)

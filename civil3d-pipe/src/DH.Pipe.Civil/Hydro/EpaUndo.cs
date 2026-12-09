@@ -134,7 +134,7 @@ internal static class EpaUndo
 
     private static void Say(Document doc, string text)
     {
-        try { doc.Editor.WriteMessage("\n[EPANET] " + text + "\n"); } catch { }
+        try { doc.Editor.WriteMessage("\n[EPANET] " + text + "\n"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         PipeLog.Line("[EPANET] " + text);
     }
 
@@ -148,7 +148,7 @@ internal static class EpaUndo
             var dm = AcadApp.DocumentManager;
             foreach (Document d in dm) Watch(d);
             dm.DocumentCreated += (_, e) => Watch(e.Document);
-            dm.DocumentToBeDestroyed += (_, e) => { try { var k = e.Document.Database.UnmanagedObject; _books.Remove(k); _cmd.Remove(k); DesignLink.Forget(k); } catch { } };
+            dm.DocumentToBeDestroyed += (_, e) => { try { var k = e.Document.Database.UnmanagedObject; _books.Remove(k); _cmd.Remove(k); DesignLink.Forget(k); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
             AcadApp.PreTranslateMessage += OnMessage;
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 되돌리기 걸기 — " + ex.Message); }
@@ -158,11 +158,11 @@ internal static class EpaUndo
     {
         try
         {
-            d.CommandWillStart += (_, _) => { try { _cmd[d.Database.UnmanagedObject] = (++_cmdSeq, true); } catch { } };
-            void End(object? o, CommandEventArgs e) { try { var k = d.Database.UnmanagedObject; if (_cmd.TryGetValue(k, out var c)) _cmd[k] = (c.Id, false); } catch { } }
+            d.CommandWillStart += (_, _) => { try { _cmd[d.Database.UnmanagedObject] = (++_cmdSeq, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
+            void End(object? o, CommandEventArgs e) { try { var k = d.Database.UnmanagedObject; if (_cmd.TryGetValue(k, out var c)) _cmd[k] = (c.Id, false); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
             d.CommandEnded += End; d.CommandCancelled += End; d.CommandFailed += End;
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>지금 도는 명령의 번호(명령 밖이면 −1).</summary>

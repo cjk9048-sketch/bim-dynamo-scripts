@@ -147,13 +147,13 @@ internal sealed partial class PipePanel : UserControl
             head.Margin = new Thickness(0, 0, 0, 4);
             stack.Children.Add(head);
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (fixedStage < 0)
         {
             foreach (int n in PipeStage.Shown) _stage.Items.Add(PipeStage.Names[n]);
             _stage.SelectedIndex = Math.Max(0, Array.IndexOf(PipeStage.Shown, PipeStage.Current));
             _stage.SelectionChanged += (_, _) => { _go = -1; if (_stage.SelectedIndex >= 0) PipeStage.Set(PipeStage.Shown[_stage.SelectedIndex]); ShowStage(); };
-            PipeStage.Changed += () => { try { _go = -1; _stage.SelectedIndex = Math.Max(0, Array.IndexOf(PipeStage.Shown, PipeStage.Current)); ShowStage(); } catch { } };
+            PipeStage.Changed += () => { try { _go = -1; _stage.SelectedIndex = Math.Max(0, Array.IndexOf(PipeStage.Shown, PipeStage.Current)); ShowStage(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
             stack.Children.Add(_stage);
         }
         // 도움말 애니메이션 — «도움말» 체크로 접는다(끈 채로 두면 다른 관로 창도 접힌 채)
@@ -607,9 +607,9 @@ internal sealed partial class PipePanel : UserControl
         stack.Children.Add(foot);
 
         Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = stack, Background = DhBrand.Wall };
-        try { DhBrand.Apply(this); } catch { }
+        try { DhBrand.Apply(this); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         // 큰 동작 단추 모양은 창 모양표를 입힌 뒤에(모양표가 기본 단추 모양을 덮지 않게)
-        foreach (var pb in _primary) try { if (DhBrand.Skin is { } sk) pb.Style = (Style)sk["DhAction"]; } catch { }
+        foreach (var pb in _primary) try { if (DhBrand.Skin is { } sk) pb.Style = (Style)sk["DhAction"]; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         MinWidth = 300;
         ShowStage();
     }

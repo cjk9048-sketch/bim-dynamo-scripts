@@ -26,14 +26,14 @@ internal sealed class PlanDecoWindow : Window
     {
         if (_hooked || PipeLog.Headless) return;
         _hooked = true;
-        try { AcadApp.DocumentManager.DocumentActivated += (_, _) => Check(); } catch { }
+        try { AcadApp.DocumentManager.DocumentActivated += (_, _) => Check(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         HookLayouts();
     }
 
     private static void HookLayouts()
     {
         if (_layoutHooked) return;
-        try { var lm = LayoutManager.Current; if (lm == null) return; lm.LayoutSwitched += (_, _) => Check(); _layoutHooked = true; } catch { }
+        try { var lm = LayoutManager.Current; if (lm == null) return; lm.LayoutSwitched += (_, _) => Check(); _layoutHooked = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>지금 배치가 우리 종평면도 탭이면 보이기 · 아니면 숨기기.</summary>
@@ -44,13 +44,13 @@ internal sealed class PlanDecoWindow : Window
             HookLayouts();
             var doc = AcadApp.DocumentManager.MdiActiveDocument;
             string cur = "";
-            try { cur = LayoutManager.Current.CurrentLayout ?? ""; } catch { }
+            try { cur = LayoutManager.Current.CurrentLayout ?? ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             bool ours = doc != null && cur.Length > 0 && !string.Equals(cur, "Model", StringComparison.OrdinalIgnoreCase) && PipeSheets.PlanProfRouteOf(doc.Database, cur).Length > 0;
             if (!ours) { _win?.Hide(); return; }
             if (_win == null)
             {
                 _win = new PlanDecoWindow();
-                try { new System.Windows.Interop.WindowInteropHelper(_win).Owner = AcadApp.MainWindow.Handle; } catch { }
+                try { new System.Windows.Interop.WindowInteropHelper(_win).Owner = AcadApp.MainWindow.Handle; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             _win.LoadFrom(doc!.Database);
             if (!_win.IsVisible) { _win.Show(); _win.PlaceOnCivil(); }
@@ -67,7 +67,7 @@ internal sealed class PlanDecoWindow : Window
             Left = c.Right - w - 24;
             Top = c.Top + 140;
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private PlanDecoWindow()
@@ -113,7 +113,7 @@ internal sealed class PlanDecoWindow : Window
         var doc = AcadApp.DocumentManager.MdiActiveDocument;
         if (doc == null) return;
         string busy = "";
-        try { busy = doc.CommandInProgress ?? ""; } catch { }
+        try { busy = doc.CommandInProgress ?? ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (busy.Length > 0) { _state.Text = $"{busy} 명령 중 — 끝난 뒤 다시"; LoadFrom(doc.Database); return; }
         PipeArgs.Set("DHPIPESHEETDECO2", new Dictionary<string, string> { ["img"] = _image.IsChecked == true ? "Y" : "N", ["marks"] = _marks.IsChecked == true ? "Y" : "N" });
         doc.SendStringToExecute("\u0003\u0003DHPIPESHEETDECO2 ", true, false, true);

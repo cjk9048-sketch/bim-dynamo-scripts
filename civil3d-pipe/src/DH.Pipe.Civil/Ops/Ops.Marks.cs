@@ -153,7 +153,7 @@ internal static partial class Ops
             //  모형에서 뒤집으면 배치 탭의 도면에서 거꾸로 선다.)
             var t = new DBText { TextString = text, Height = h, TextStyleId = style, Rotation = rot, Position = at, HorizontalMode = mode, VerticalMode = TextVerticalMode.TextVerticalMid, AlignmentPoint = at };
             Put(t);
-            try { t.AdjustAlignment(db); } catch { }
+            try { t.AdjustAlignment(db); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             if (key == null) return;
             var a = auto ?? at;
             using var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, LabelApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, key),

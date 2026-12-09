@@ -103,11 +103,11 @@ internal static class EpaLegend
                 PipeLog.Line("[EPANET] 범례 — 도면 창의 자리를 못 재서 큰 창 기준으로 둠");
             }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         w.MouseLeftButtonDown += (_, e) =>
         {
             if (e.ClickCount >= 2) { Edit(node); e.Handled = true; return; }
-            try { w.DragMove(); if (node) _nodeMoved = true; else _linkMoved = true; } catch { }
+            try { w.DragMove(); if (node) _nodeMoved = true; else _linkMoved = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         };
         w.Closing += (_, e) => { e.Cancel = true; w.Hide(); };
         return w;
@@ -184,7 +184,7 @@ internal static class EpaLegend
             EpaMode.Send("DHEPASOON", new() { ["what"] = (node ? "Node" : "Link") + " Legend — 켜짐. Browser 의 Map 탭에서 볼 값(Pressure · Flow …)을 고르면 범례가 뜸" });
     }
 
-    internal static void CloseAll() { try { _node?.Hide(); _link?.Hide(); } catch { } }
+    internal static void CloseAll() { try { _node?.Hide(); _link?.Hide(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
 
     /// <summary>EPANET 의 Legend Editor — 경계 값 4개.</summary>
     internal static void Edit(bool node)

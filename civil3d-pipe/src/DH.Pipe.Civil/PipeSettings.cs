@@ -6,7 +6,7 @@ namespace DH.Pipe.Civil;
 public static class PipeSettings
 {
     /// <summary>판 — 도구가 이 줄을 읽는다(형식 유지).</summary>
-    public const string Version = "v0.74.1 (2026-12-09)";
+    public const string Version = "v0.74.2 (2026-12-09)";
 
     public const string ProductName = "DH 관로";
     internal const string PrefsRegKey = @"Software\DHPipe";
@@ -28,7 +28,7 @@ public static class PipeSettings
             using var k = Registry.CurrentUser.CreateSubKey(PrefsRegKey);
             k?.SetValue(name, value, RegistryValueKind.DWord);
         }
-        catch { }
+        catch (Exception ignored) { PipeLog.Swallow(ignored); }      // 설정 저장 실패 — 다음에 옛 값이 뜬다
     }
 
     internal static string LoadText(string name, string fallback)
@@ -48,7 +48,7 @@ public static class PipeSettings
             using var k = Registry.CurrentUser.CreateSubKey(PrefsRegKey);
             k?.SetValue(name, value, RegistryValueKind.String);
         }
-        catch { }
+        catch (Exception ignored) { PipeLog.Swallow(ignored); }      // 설정 저장 실패 — 다음에 옛 값이 뜬다
     }
 }
 
@@ -98,4 +98,26 @@ public static class PipeLog
     }
 
     public static void Line(string text) => Append($"\n[{DateTime.Now:MM-dd HH:mm:ss}] {text}");
+
+    /// <summary>
+    /// ★[중간 점검 1209 «두루뭉술하게 넘어간 부분»] 빈 catch 로 말없이 삼키던 오류를 기록에 남긴다 — 동작은 그대로(계속 넘어감)이되,
+    /// 결과가 틀려도 흔적이 없던 것을 «[삼킨 오류] 파일:줄 함수 — 종류: 내용»으로 보이게. 자리마다 처음 3번만 적고 그 뒤는 세기만 한다(큰 관망의 되풀이에서 기록이 넘치지 않게).
+    /// 이 함수는 절대 던지지 않는다(기록 실패도 삼킴 — 여기서 다시 Swallow 를 부르면 끝없이 돈다).
+    /// </summary>
+    public static void Swallow(Exception ex, [System.Runtime.CompilerServices.CallerFilePath] string file = "",
+        [System.Runtime.CompilerServices.CallerLineNumber] int line = 0, [System.Runtime.CompilerServices.CallerMemberName] string member = "")
+    {
+        try
+        {
+            int n = SwallowCount.AddOrUpdate((file, line), 1, (_, c) => c + 1);
+            if (n > 3) return;
+            Line($"[삼킨 오류] {Path.GetFileName(file)}:{line} {member} — {ex.GetType().Name}: {ex.Message}" + (n == 3 ? " (이 자리는 이후 기록 생략)" : ""));
+        }
+        catch { }
+    }
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(string File, int Line), int> SwallowCount = new();
+
+    /// <summary>이번 세션에 삼킨 오류(자리 · 횟수) — 많은 자리부터.</summary>
+    public static IReadOnlyList<(string Where, int Count)> SwallowedSoFar()
+        => SwallowCount.OrderByDescending(kv => kv.Value).Select(kv => (Path.GetFileName(kv.Key.File) + ":" + kv.Key.Line, kv.Value)).ToList();
 }

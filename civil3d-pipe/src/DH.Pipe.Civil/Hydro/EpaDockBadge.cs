@@ -30,7 +30,7 @@ internal static class EpaDockBadge
             {
                 _hooked = true;
                 // 캐드가 꺼지기 시작하면 따라가기를 멈추고 창을 정말 닫는다(꺼지는 캐드의 설정 · 도면 창을 묻지 않게 — EpaBackground 1205 충돌과 같은 까닭)
-                AcadApp.BeginQuit += (_, _) => { _quitting = true; _t?.Stop(); try { _w?.Close(); _ex?.Close(); } catch { } };
+                AcadApp.BeginQuit += (_, _) => { _quitting = true; _t?.Stop(); try { _w?.Close(); _ex?.Close(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
                 AcadApp.QuitAborted += (_, _) => { _quitting = false; _w = null; if (EpaDockLink.Linked) _t?.Start(); };
             }
             if (_quitting) return;
@@ -57,9 +57,9 @@ internal static class EpaDockBadge
         if (EpaDockLink.Linked && EpaDockLink.Doc is { } doc && ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, doc))
         {
             bool model = true;
-            try { model = Convert.ToInt32(AcadApp.GetSystemVariable("TILEMODE")) == 1; } catch { }
+            try { model = Convert.ToInt32(AcadApp.GetSystemVariable("TILEMODE")) == 1; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             bool minimized = false;
-            try { minimized = AcadApp.MainWindow.WindowState == Autodesk.AutoCAD.Windows.Window.State.Minimized; } catch { }
+            try { minimized = AcadApp.MainWindow.WindowState == Autodesk.AutoCAD.Windows.Window.State.Minimized; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             if (model && !minimized) { box = EpaLegend.DocBox(); show = box != null; }
         }
         if (!EpaDockLink.Linked) _t?.Stop();

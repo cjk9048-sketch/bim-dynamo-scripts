@@ -139,7 +139,7 @@ internal sealed class DbfGrid : Grid
                        : e.Key == Key.Right && (tbx == null || (tbx.CaretIndex >= tbx.Text.Length && tbx.SelectionLength == 0)) ? 1 : 0;
                 if (dr == 0 && dc == 0) return;
                 e.Handled = true;
-                try { _grid.CommitEdit(DataGridEditingUnit.Cell, true); } catch { }
+                try { _grid.CommitEdit(DataGridEditingUnit.Cell, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 MoveCell(dr, dc);
                 return;
             }
@@ -154,13 +154,13 @@ internal sealed class DbfGrid : Grid
         {
             PlaceHandle();
             if (_grid.CurrentCell.Item is DataRowView rv || (_grid.SelectedCells.Count > 0 && (rv = (_grid.SelectedCells[0].Item as DataRowView)!) != null))
-                try { RowPicked?.Invoke(rv.Row[0] as string ?? ""); } catch { }
+                try { RowPicked?.Invoke(rv.Row[0] as string ?? ""); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             if (RowsPicked != null)
             {
                 var rows = new List<DataRowView>();
                 foreach (var cell in _grid.SelectedCells) if (cell.Item is DataRowView r && !rows.Contains(r)) rows.Add(r);
                 rows.Sort((a, b) => _grid.Items.IndexOf(a).CompareTo(_grid.Items.IndexOf(b)));
-                try { RowsPicked.Invoke(rows.Select(r => r.Row[0] as string ?? "").ToList()); } catch { }
+                try { RowsPicked.Invoke(rows.Select(r => r.Row[0] as string ?? "").ToList()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
         };
         _grid.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => PlaceHandle()));
@@ -264,7 +264,7 @@ internal sealed class DbfGrid : Grid
     private void Paint(DataGridRow row)
     {
         Brush? b = null;
-        try { if (row.Item is DataRowView rv) b = RowTint?.Invoke(rv.Row); } catch { }
+        try { if (row.Item is DataRowView rv) b = RowTint?.Invoke(rv.Row); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (b != null)
         {
             row.Background = b;
@@ -426,7 +426,7 @@ internal sealed class DbfGrid : Grid
         _filterOff.Visibility = _filters.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         MarkHeaders();
         if (_find.Text.Trim().Length > 0) FindAll();
-        try { FilterChanged?.Invoke(); } catch { }
+        try { FilterChanged?.Invoke(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (tell) Tell?.Invoke(_filters.Count == 0 ? "필터 없음" : $"필터 {_filters.Count}개 — {Table.DefaultView.Count:N0}줄", false);
         Dispatcher.BeginInvoke(new Action(PlaceHandle), System.Windows.Threading.DispatcherPriority.Loaded);
     }
@@ -461,7 +461,7 @@ internal sealed class DbfGrid : Grid
 
     private void MarkHeaders()
     {
-        try { foreach (var b in Kids<Border>(_grid)) if (b.Tag as string == "flt") MarkOne(b); } catch { }
+        try { foreach (var b in Kids<Border>(_grid)) if (b.Tag as string == "flt") MarkOne(b); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private void OpenPop(UIElement target, UIElement content, bool atMouse = false)
@@ -487,7 +487,7 @@ internal sealed class DbfGrid : Grid
 
     private void OpenFilter(UIElement target, string name)
     {
-        try { _grid.CommitEdit(DataGridEditingUnit.Row, true); } catch { }
+        try { _grid.CommitEdit(DataGridEditingUnit.Row, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         var panel = BuildFilterPanel(name);
         if (panel == null) return;
         OpenPop(target, panel);
@@ -557,7 +557,7 @@ internal sealed class DbfGrid : Grid
     {
         int ci = Heads.IndexOf(name);
         if (ci < 0 || ci >= Table.Columns.Count) return;
-        try { _grid.CommitEdit(DataGridEditingUnit.Row, true); } catch { }
+        try { _grid.CommitEdit(DataGridEditingUnit.Row, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         var rows = Table.Rows.Cast<DataRow>().Select(r => r.ItemArray).ToList();
         string V(object?[] a) => (a[ci] as string ?? "").Trim();
         var text = StringComparer.CurrentCultureIgnoreCase;
@@ -656,7 +656,7 @@ internal sealed class DbfGrid : Grid
         var m = new ContextMenu();
         string value = cell.DataContext is DataRowView rv ? (rv.Row[cell.Column.DisplayIndex] as string ?? "").Trim() : "";
         string name = cell.Column.Header as string ?? "";
-        m.Items.Add(Item("복사", () => { try { ApplicationCommands.Copy.Execute(null, _grid); } catch { } }));
+        m.Items.Add(Item("복사", () => { try { ApplicationCommands.Copy.Execute(null, _grid); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }));
         m.Items.Add(Item("붙여 넣기", Paste, Clipboard.ContainsText()));
         m.Items.Add(Item("지우기", () => { Remember(); FillSelected(""); Done(); }));
         m.Items.Add(new Separator());

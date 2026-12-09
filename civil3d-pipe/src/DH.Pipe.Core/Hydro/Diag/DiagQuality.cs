@@ -171,7 +171,7 @@ public static class WaterQualityDiag
     {
         var ok = points.Where(p => double.IsFinite(p.TempC) && double.IsFinite(p.Kb) && p.Kb != 0).ToList();
         if (ok.Count == 0) return double.NaN;
-        if (ok.Select(p => p.TempC).Distinct().Count() < 2) return -Math.Abs(ok[0].Kb);
+        if (ok.Select(p => p.TempC).Distinct().Count() < 2) return -ok.Average(p => Math.Abs(p.Kb));      // ★[중간 점검 1209] 온도가 한 가지뿐일 때 첫 점만 쓰던 것 → 같은 온도 점들의 Kb 평균
         var (a, b) = ArrheniusFit(ok);
         return -Math.Exp(a + b * 1000 / (tempC + 273.15));
     }

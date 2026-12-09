@@ -22,7 +22,7 @@ public sealed partial class PipeCommands
 
     internal static void Say(string text)
     {
-        try { Doc?.Editor.WriteMessage("\n[DH 관로] " + text + "\n"); } catch { }
+        try { Doc?.Editor.WriteMessage("\n[DH 관로] " + text + "\n"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private static readonly Dictionary<string, string> _cmdOf = new();
@@ -49,16 +49,16 @@ public sealed partial class PipeCommands
         if (doc == null) return;
         // ★[JACK 1208 작성기 = 띄운 채 쓰는 창] 작성기가 열린 동안 DH 관로 명령은 안 돈다(작성기가 쥔 자료와 엇갈림 — 닫을 때 작성기 것이 덮는다) → 작성기를 앞으로.
         //   붙여 둔 값(PipeArgs)은 건드리지 않는다 · 캐드 기본 명령(확대 · 옮기기 · 선 고치기)은 그대로
-        if (HydroStudio.IsOpen) { HydroStudio.Front(); try { doc.Editor.WriteMessage("\n[DH 관로] 관망해석 작성기가 열려 있음 → 닫고 다시"); } catch { } return; }
+        if (HydroStudio.IsOpen) { HydroStudio.Front(); try { doc.Editor.WriteMessage("\n[DH 관로] 관망해석 작성기가 열려 있음 → 닫고 다시"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } return; }
         // ★[검토 1206 칸 재검토] 이 명령에 붙인 값만(명령 함수의 CommandMethod 이름 · 지금 도는 명령 이름) — 다른 명령이 가로채지 않게
         string live = "";
-        try { live = doc.CommandInProgress ?? ""; } catch { }
+        try { live = doc.CommandInProgress ?? ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         _args = PipeArgs.Take(CommandOf(member), live);
         // ★[JACK 1130] 설치본은 원지반 · 평면 단계만 — 그 밖의 명령은 직접 쳐도 안 돈다(화면 없는 시험은 그대로)
         if (PipeStage.PlanOnly && !PipeLog.Headless)
         {
             string cmd = "";
-            try { cmd = doc.CommandInProgress ?? ""; } catch { }
+            try { cmd = doc.CommandInProgress ?? ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             if (PipeStage.Blocked.Contains(cmd)) { _args = null; Say("준비 중 — 이번 판은 원지반 · 평면 단계만"); return; }
         }
         try
@@ -81,7 +81,7 @@ public sealed partial class PipeCommands
 
     /// <summary>도킹 창 다시 읽기 — 화면 없는 Civil 에는 도킹 창 부품(AcWindows)이 없어 이 함수 자체를 안 부른다.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static void RefreshPanels() { try { PipePalette.RefreshSoon(); } catch { } try { TrenchSpanWindow.RefreshSoon(); } catch { } }
+    private static void RefreshPanels() { try { PipePalette.RefreshSoon(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } try { TrenchSpanWindow.RefreshSoon(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
 
     /// <summary>
     /// [터파기 구간 설정] 창이 고른 구간을 도면에 보인다 — 굵은 선(임시 그림) + zoom 이면 화면을 그 구간으로.
@@ -113,7 +113,7 @@ public sealed partial class PipeCommands
         => Arg(key) is string t && double.TryParse(t.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double v) ? v : null;
 
     private static RouteData NeedRoute(Document doc)
-        => PipeStore.Current(doc.Database) ?? throw new InvalidOperationException("노선 없음 → [노선 만들기]");
+        => PipeStore.Current(doc.Database) ?? throw new InvalidOperationException(PipeStore.All(doc.Database).Count > 1 ? "지금 노선을 모름(마지막으로 다룬 노선이 지워짐) → 도면에서 노선(선형)이나 종단선을 눌러 고르기" : "노선 없음 → [노선 만들기]");
 
     private static string Sta(RouteData r, double s) => "No." + StationPlan.Name(s, r.Std.StationInterval);
 
@@ -365,7 +365,7 @@ public sealed partial class PipeCommands
             int n = Ops.ProfileViews(db, route).Count;
             msg += $" · 종단도 {n}장(H 1:{route.Std.ProfileHScale:0} V 1:{route.Std.ProfileVScale:0})";
         }
-        try { ProfileMarks.Draw(doc, route); } catch { }
+        try { ProfileMarks.Draw(doc, route); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         // ★[JACK 1202 스샷 «평면도에서 폴리선을 여러 개 고르면 종단은 마지막 것만 나와 · 떨어져 있으면 각각 별도로 종단도가 나와야»]
         //   [종단 만들기]는 «지금 노선» 하나에만 돌았다 → 아직 종단이 없는 다른 노선도 같은 값(토피 · 여유 · 축척)으로 함께 만든다.
         //   자리는 노선마다 도면 아래 빈 곳에 차례로(앞에서 만든 종단도 아래). 이미 종단이 있는 노선은 건드리지 않는다.
@@ -385,14 +385,16 @@ public sealed partial class PipeCommands
                     if (other.Std.ScaleAuto) { var bo = RouteBuilder.Build(db, other, needProfile: false); other.Std.ProfileHScale = Ops.AutoHScale(other, bo.S1 - bo.S0); }
                     var log2 = new StringBuilder();
                     string m2 = Ops.MakeProfile(doc, other, other.Std.AvoidObstacles && other.Obstacles.Count > 0, Ops.AutoViewSpot(db, other), log2);
-                    try { ProfileMarks.Draw(doc, other); } catch { }
-                    try { TrenchPlan.Draw(doc, other); } catch { }
+                    try { ProfileMarks.Draw(doc, other); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                    try { TrenchPlan.Draw(doc, other); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     msg += "\n«" + other.Name + "» " + m2;
                     more++;
                 }
                 catch (System.Exception ex) { msg += "\n«" + other.Name + "» 종단 못 만듦 — " + ex.Message; }
             }
             if (more > 0) msg += "\n종단이 없던 노선 " + more + "개도 함께 만듦(자리 = 도면 아래 · [자리 옮기기]로 옮김)";
+            // ★[중간 점검 1209] 다른 노선을 저장하면(PipeStore.Save) «지금 노선»이 그 노선으로 바뀌어, 다음 명령이 엉뚱한 노선에 돌았다 → 되돌린다
+            PipeStore.SetCurrent(db, route.AlignHandle);      // ★[독립 검토 8] 저장 뒤 실패한 노선(more 가 안 오름)도 있으니 늘 되돌림
         }
         ZoomTo(doc, Ops.ProfileViewExtents(db, route));
         Say(msg + (log.Length > 0 ? "\n" + log.ToString().TrimEnd() : ""));
@@ -438,12 +440,12 @@ public sealed partial class PipeCommands
         if (Arg("marks") is string mk) inp.ShowMarks = mk == "Y";
         inp.Save(db);
         string cur = "";
-        try { cur = LayoutManager.Current.CurrentLayout ?? ""; } catch { }
+        try { cur = LayoutManager.Current.CurrentLayout ?? ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         string h = PipeSheets.PlanProfRouteOf(db, cur);
         var route = h.Length > 0 ? PipeStore.Load(db, h) : PipeStore.Current(db);
         if (route == null) { Say("노선 없음"); return; }
         int n = PipeSheets.ApplyDeco(db, route, inp);
-        try { doc.Editor.Regen(); } catch { }
+        try { doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"평면 뷰포트 {n}개 — 위성사진 {(inp.ShowImage ? "보임" : "숨김")} · 측점 라벨 {(inp.ShowMarks ? "보임" : "숨김")}");
     }, member);
 

@@ -24,7 +24,17 @@ internal static class PipeBore
 
     internal static BoreData Load(Database db)
     {
-        var d = PipeJson.Load<BoreData>(PipeStore.GetText(db, Key)) ?? new BoreData();
+        string text = PipeStore.GetText(db, Key);
+        var got = PipeJson.Load<BoreData>(text, out string? why);
+        if (got == null && !string.IsNullOrWhiteSpace(text) && Said.TryAdd(db, why ?? ""))
+        {
+            // ★[중간 점검 1209] 전에는 못 읽으면(판이 바뀜 · 깨짐) 말없이 빈 자료로 열고, 다음 저장이 원래 보링 자료를 덮어썼다
+            //   → 알리고(도면마다 한 번), 원문은 저장할 때 덮기 전에 «BORE_읽기실패» 열쇠로 옮긴다(Save — 늘 도면 잠금 안에서 불림.
+            //   이 Load 는 지층 창이 잠금 없이도 부르므로 여기서 쓰면 조용히 실패할 수 있다 — 독립 검토 2)
+            PipeLog.Line($"[지층] 보링 자료를 못 읽음({text.Length:N0}자 · {why}) — 빈 자료로 엶 · 저장할 때 원문을 «{Key}_읽기실패»에 먼저 남김");
+            try { Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager.GetDocument(db)?.Editor.WriteMessage($"\n[DH 관로] 보링 자료를 못 읽음 — 빈 자료로 엶(저장하면 원문은 도면의 «{Key}_읽기실패»에 따로 남음)\n"); } catch (System.Exception ex) { PipeLog.Swallow(ex); }
+        }
+        var d = got ?? new BoreData();
         d.Normalize();
         return d;
     }
@@ -32,8 +42,20 @@ internal static class PipeBore
     internal static void Save(Database db, BoreData d)
     {
         d.Normalize();
+        // ★[중간 점검 1209 독립 검토 2] 지금 도면의 글이 못 읽는 원문이면 덮기 전에 따로 남긴다(처음 실패한 원문을 지킴 — 보관 열쇠가 비었을 때만).
+        //   보관을 못 하면 덮지 않는다(원문을 잃느니 이번 저장을 못 하는 쪽).
+        string cur = PipeStore.GetText(db, Key);
+        if (!string.IsNullOrWhiteSpace(cur) && PipeJson.Load<BoreData>(cur, out _) == null && PipeStore.GetText(db, Key + "_읽기실패").Length == 0)
+        {
+            PipeStore.SetText(db, Key + "_읽기실패", cur);
+            PipeLog.Line($"[지층] 못 읽던 보링 원문({cur.Length:N0}자)을 «{Key}_읽기실패»에 남기고 새 자료로 저장");
+        }
         PipeStore.SetText(db, Key, PipeJson.Save(d));
     }
+
+    /// <summary>못 읽음을 알린 도면(도면마다 한 번 — 지층 창이 도면을 오갈 때마다 다시 읽음).</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Database, string> Said = new();
+
 
     /// <summary>
     /// 그 자리의 원지반 표고를 읽는 함수(원지반 = 지금 노선의 것 → 도면에 하나뿐인 것).

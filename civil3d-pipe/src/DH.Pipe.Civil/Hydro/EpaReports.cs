@@ -52,7 +52,8 @@ internal static class EpaReports
         {
             "Length" => p.Kind.Length > 0 ? null : p.Length,
             "Diameter" => p.Kind == "Pump" ? null : p.DiaMm,
-            "Roughness" => p.Kind.Length > 0 ? null : (s.P.Hydro.RoughAll > 0 ? s.P.Hydro.RoughAll : p.Rough),
+            // ★[중간 점검 1209] 일괄 조도(RoughAll)가 관별로 넣은 조도(RoughFixed)까지 덮어 보였다 — 해석(HydroNet.ToInp)과 같게 넣은 조도는 지킨다
+            "Roughness" => p.Kind.Length > 0 ? null : (s.P.Hydro.RoughAll > 0 && !p.RoughFixed ? s.P.Hydro.RoughAll : p.Rough),
             "Bulk Coeff." => p.Kind.Length > 0 ? null : Num(p.Prop("Kbulk")),
             "Wall Coeff." => p.Kind.Length > 0 ? null : Num(p.Prop("Kwall")),
             "Flow" => i < 0 ? null : o!.Link(period, EpaOutFile.LFlow, i),

@@ -850,5 +850,14 @@ public static class PipeJson
         catch (JsonException) { return null; }
     }
 
+    /// <summary>
+    /// ★[중간 점검 1209] 위 Load 는 JsonException 을 null 로 삼켜 부르는 쪽이 «깨진 파일»과 «빈 자료»를 못 가렸다 — 실패 까닭을 error 로 돌려주는 오버로드(성공이면 error = null). 기존 Load 동작은 그대로.
+    /// </summary>
+    public static T? Load<T>(string json, out string? error) where T : class
+    {
+        try { error = null; return JsonSerializer.Deserialize<T>(json, Opt); }
+        catch (JsonException ex) { error = ex.Message; return null; }
+    }
+
     public static T Clone<T>(T v) where T : class => Load<T>(Save(v))!;
 }

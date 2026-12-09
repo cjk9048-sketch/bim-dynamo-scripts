@@ -76,7 +76,7 @@ internal sealed class PipeDemoView : Border
         };
         IsVisibleChanged += (_, e) => { if (!(bool)e.NewValue) _tm.Stop(); };
         _cap.Text = _idle;
-        try { Draw("", 0); } catch { }
+        try { Draw("", 0); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>그 장면을 처음부터 한 번(같은 장면이 돌고 있으면 그대로).</summary>
@@ -93,7 +93,7 @@ internal sealed class PipeDemoView : Border
     /// <summary>마우스가 나감 — 끝 그림에서 멈춤.</summary>
     public void Idle()
     {
-        if (_tm.IsEnabled) { _tm.Stop(); try { Draw(_key, Spec[_key].Period); } catch { } }
+        if (_tm.IsEnabled) { _tm.Stop(); try { Draw(_key, Spec[_key].Period); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
     }
 
     /// <summary>시험 · 그림용 — 그 장면의 그 시각.</summary>

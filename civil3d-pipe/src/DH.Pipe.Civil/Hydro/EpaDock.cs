@@ -76,7 +76,7 @@ internal static class EpaDock
             // ★[JACK 1205 «홈으로 돌아가서 EPANET모드 눌렀는데 여전히 도킹창에 기존EPANET이 남아있어»] 도면이 바뀌면 곧바로 — 도킹 = 다른 도면에서 숨김 · 그 도면에서 다시 보임 · 분리 = 상태 글만
             AcadApp.DocumentManager.DocumentActivated += (_, _) => _host?.DocChanged();
             // 화면을 둘로 — 처음에는 캐드 창 폭의 약 45 %(그 뒤는 JACK 이 끌어 바꾼 폭을 캐드가 기억)
-            try { var r = AcadApp.MainWindow.DeviceIndependentSize; _ps.Size = new System.Drawing.Size((int)Math.Clamp(r.Width * 0.45, 600, 2200), (int)Math.Max(600, r.Height - 200)); } catch { }
+            try { var r = AcadApp.MainWindow.DeviceIndependentSize; _ps.Size = new System.Drawing.Size((int)Math.Clamp(r.Width * 0.45, 600, 2200), (int)Math.Max(600, r.Height - 200)); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         DhDock.ShowRight(_ps, "EPANET");
         _host!.OpenFile(inpPath);
@@ -484,7 +484,7 @@ internal static class EpaDock
                 handled = true;
                 // ★[EPANET 3차 재검토 Q-a] 보낸 EPANET 의 프로세스(wParam = EPANET 주 창) — 보내는 동안이라 창이 살아 있어 지금 잼(디스패처 뒤면 닫혀 없을 수 있음)
                 uint from = 0;
-                try { W.GetWindowThreadProcessId(wParam, out from); } catch { }
+                try { W.GetWindowThreadProcessId(wParam, out from); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 // 받는 일은 짧게 — 처리는 디스패처에 넘긴다(EPANET 이 SendMessageTimeout 으로 기다리고 있다)
                 Dispatcher.BeginInvoke(new Action(() => Safe("통로 " + text.Split(' ')[0], () => OnLink(text, from))));
                 return new IntPtr(1);
@@ -518,7 +518,7 @@ internal static class EpaDock
             {
                 case "HELLO":
                     _byePid = 0;      // ★[Q-a] 새로 띄움 — BYE 뒤 무시를 풂
-                    try { _helloHw = new IntPtr(Convert.ToInt64(arg, 16)); } catch { }
+                    try { _helloHw = new IntPtr(Convert.ToInt64(arg, 16)); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     PipeLog.Line($"[EPANET 도킹] 통로 HELLO — 주 창 {arg}");
                     break;
                 case "CAPS":
@@ -627,6 +627,8 @@ internal static class EpaDock
 
         private string _retryPath = "";
         private int _retryN;
+        /// <summary>★[중간 점검 1209 독립 검토 L-6] 다시 찾아 보내도 RELOAD 를 안 받은(0 답) 잇단 횟수 — 받으면(1 답) 0.</summary>
+        private int _reloadLostN;
         private DispatcherTimer? _retryT;
 
         /// <summary>
@@ -674,7 +676,7 @@ internal static class EpaDock
             }
             catch (System.Exception ex)
             {
-                try { File.Delete(outCopy); } catch { }
+                try { File.Delete(outCopy); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 return ex.Message;
             }
             File.WriteAllText(stem + ".inp", inpText, HydroRunner.InpEncoding());
@@ -682,9 +684,9 @@ internal static class EpaDock
             try
             {
                 string pre = Path.GetFileNameWithoutExtension(cur.Inp) + "_EPANET해석_";
-                foreach (string f in Directory.GetFiles(Path.GetDirectoryName(cur.Inp)!, pre + "*.out").OrderByDescending(File.GetLastWriteTimeUtc).Skip(5)) { try { File.Delete(f); File.Delete(Path.ChangeExtension(f, ".inp")); } catch { } }
+                foreach (string f in Directory.GetFiles(Path.GetDirectoryName(cur.Inp)!, pre + "*.out").OrderByDescending(File.GetLastWriteTimeUtc).Skip(5)) { try { File.Delete(f); File.Delete(Path.ChangeExtension(f, ".inp")); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             EpaDock.PutRun(new Run(cur.Token, inpText, outCopy));
             Say("EPANET 해석 받음 — 도면에 반영하는 중…");
             return null;
@@ -702,7 +704,24 @@ internal static class EpaDock
                 //   옛 판(CAPS 를 안 보냄)은 RUN 이 받아질 때까지 다시 보낸다.
                 //   켜지는 중(주 창 · HELLO 전)도 «바쁨»으로 본다 — 끄고 다시 띄우면 큰 관망을 처음부터 또 읽는다(검토 1204).
                 int r = _hw == IntPtr.Zero ? -1 : SendLinkR((run && _capReloadRun ? "RELOADRUN " : "RELOAD ") + path);
-                if (r == 1) { _retryN = 0; if (run && !_capReloadRun) RunWhenFree(); return; }
+                // ★[중간 점검 1209] 커스텀 EPANET 은 받은 글에 늘 1 로 답한다(DhLink.pas DhWndProc · 고친 것이 남았으면 따로 RELOADNO) — 0 은 «거절»이 아니라
+                //   주 창 손잡이(_hw)가 낡았거나 훅이 없는 창(라자루스가 주 창을 새로 만듦 · HELLO 전 메뉴 창)이라는 뜻이다. 전에는 0 이면 아래에서 EPANET 을 강제로 꺼
+                //   EPANET 에서 고치고 아직 안 보낸 것이 사라졌다 → HELLO 의 주 창(살아 있으면) · 메뉴 창을 다시 찾아 한 번 더 보낸다(_hw 는 그대로 — 자리 맞추기는 Heal 이 맡음)
+                if (r == 0)
+                {
+                    // ★[중간 점검 1209 독립 검토 L-6] HELLO 의 주 창이 지금 EPANET(_pr)의 창인지도 본다 — 창 손잡이는 그 창이 닫힌 뒤 다른 프로그램의 창에 다시 쓰일 수 있다
+                    //   (전: 살아 있는 창이면 누구 것이든 그리로 RELOAD 를 보냄)
+                    bool helloOurs = W.IsWindow(_helloHw) && W.GetWindowThreadProcessId(_helloHw, out uint helloPid) != 0 && helloPid == (uint)_pr!.Id;
+                    IntPtr hw2 = helloOurs ? _helloHw : W.FindMenuWindow(_pr!.Id);
+                    if (hw2 != IntPtr.Zero && hw2 != _hw)
+                    {
+                        var hw0 = _hw;
+                        _hw = hw2;
+                        try { r = SendLinkR((run && _capReloadRun ? "RELOADRUN " : "RELOAD ") + path); } finally { _hw = hw0; }
+                        PipeLog.Line($"[EPANET 도킹] 통로 RELOAD 거절 → 주 창을 다시 찾아 보냄({(r == 1 ? "받음" : r < 0 ? "바쁨" : "또 안 받음")})");
+                    }
+                }
+                if (r == 1) { _retryN = 0; _reloadLostN = 0; if (run && !_capReloadRun) RunWhenFree(); return; }
                 // 바쁨(다시 읽기 · 해석 · 그리기 중) = 죽이지 않고 1.5초 뒤 다시 — 커스텀의 다시 읽기 + 해석은 길 수 있어(관 6만 ≈ 14초) 90초까지.
                 //   그래도 바쁘면 그만(죽이지 않음 — 검토 1204: 바쁨을 죽일 까닭으로 보지 말 것)
                 if (r < 0)
@@ -717,11 +736,22 @@ internal static class EpaDock
                         return;
                     }
                     _retryN = 0;
+                    EpaDockLink.ReloadLost(soon: false);      // ★[중간 점검 1209 독립 검토 L-6] 아래 0 답과 같은 까닭 — «안 보내짐» 표시(저절로 다시 보내기는 막음 · 90초 바쁨을 또 되풀이하지 않게)
                     PipeLog.Line("[EPANET 도킹] 통로 RELOAD — 90초 넘게 바쁨 → 안 보냄(EPANET 은 그대로)");
                     Say("EPANET 이 계속 바쁨 → 도면 바뀜 못 보냄 · EPANET 이 끝나면 [다시 보내기]");
                     return;
                 }
-                PipeLog.Line("[EPANET 도킹] 통로 RELOAD 거절 → 다시 열기");
+                // ★[중간 점검 1209] 다시 찾아 보내도 안 받으면 끄지 않고 알린다(강제로 끄기는 원본 EPANET 의 다시 열기만 — 커스텀은 사용자가 저장하고 닫은 뒤 [다시 보내기])
+                // ★[중간 점검 1209 독립 검토 L-6] 여기서 그만두면 캐드는 이미 새 관망을 «보냄»으로 적어(Cur · Sent = 새 표식 · 앞섬 꺼짐) EPANET 의 해석은 옛 표식이라
+                //   «다른 관망»으로 늘 버려지고 다시 보내지도 않았다 → «안 보내짐» 표시를 켠다 — 잇달아 두 번까지는 한가할 때 곧 다시 보냄(그사이 Heal 이 주 창을 다시 찾았으면 받음) ·
+                //   그 뒤로는 저절로 보내기만 막음(캐드에서 고치거나 [다시 보내기] · [해석 돌리기]가 보냄 — 끊긴 통로로 큰 관망을 끝없이 다시 만들지 않게)
+                _retryN = 0;
+                bool again = ++_reloadLostN <= 2;
+                EpaDockLink.ReloadLost(soon: again);
+                PipeLog.Line($"[EPANET 도킹] 통로 RELOAD 거절 — 주 창을 다시 찾아 보내도 안 받음({_reloadLostN}번째) → 끄지 않음(EPANET 에서 고친 것을 지킴) · {(again ? "곧 다시 보냄" : "저절로 다시 보내기 멈춤")}");
+                Say(again ? "EPANET 이 도면 바뀜을 못 받음(통로 끊김) — EPANET 은 그대로 · 곧 다시 보내 봄"
+                    : "EPANET 이 도면 바뀜을 못 받음(통로 끊김) — EPANET 은 그대로 · EPANET 에서 저장하고 닫은 뒤 [다시 보내기]");
+                return;
             }
             _retryN = 0;
             _autoRun = run;
@@ -764,7 +794,7 @@ internal static class EpaDock
         private void KillOurs()
         {
             _killedByUs = true;
-            try { _pr!.Kill(); } catch { }
+            try { _pr!.Kill(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
 
         private static Button Btn(string text, string tip, Action run)
@@ -776,10 +806,10 @@ internal static class EpaDock
 
         private static void Send(string cmd)
         {
-            try { AcadApp.DocumentManager.MdiActiveDocument?.SendStringToExecute("\u0003\u0003" + cmd + " ", true, false, true); } catch { }
+            try { AcadApp.DocumentManager.MdiActiveDocument?.SendStringToExecute("\u0003\u0003" + cmd + " ", true, false, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
 
-        internal void Say(string text) { try { _say.Text = text; _say.ToolTip = text; } catch { } }
+        internal void Say(string text) { try { _say.Text = text; _say.ToolTip = text; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
 
         private bool Alive => _pr != null && !_pr.HasExited;
         internal bool IsAlive => Alive && _hw != IntPtr.Zero;
@@ -858,13 +888,13 @@ internal static class EpaDock
                     if (us > 0 && int.TryParse(nm[..us], out int opid) && opid != Environment.ProcessId)
                     {
                         bool live = false;
-                        try { using var op = Process.GetProcessById(opid); live = !op.HasExited; } catch { }
+                        try { using var op = Process.GetProcessById(opid); live = !op.HasExited; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                         if (live) continue;
                     }
-                    try { Directory.Delete(old, true); } catch { }
+                    try { Directory.Delete(old, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 }
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             _tmp = Path.Combine(root, Environment.ProcessId + "_" + DateTime.Now.ToString("yyMMdd_HHmmss_fff", System.Globalization.CultureInfo.InvariantCulture));
             Directory.CreateDirectory(_tmp);
             string appData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DHPipe", "EPANET-도킹설정");
@@ -1096,7 +1126,7 @@ internal static class EpaDock
                 {
                     _tbAt = DateTime.UtcNow;
                     bool idle = false;
-                    try { idle = _pr!.WaitForInputIdle(0); } catch { }
+                    try { idle = _pr!.WaitForInputIdle(0); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     if (idle && !W.Tops(_pr!.Id).Any(W.OnTaskbar))
                     {
                         _tbFixN++;
@@ -1134,7 +1164,7 @@ internal static class EpaDock
                 if (a.Length != 7 || a[2] <= 0 || a[3] <= 0) return;
                 _freeNormal = new System.Drawing.Rectangle(a[0], a[1], a[2], a[3]); _freeMax = a[4] != 0; _freeMaxAt = new System.Drawing.Point(a[5], a[6]);
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
 
         /// <summary>EPANET 의 최소화를 푼다 — 작업표시줄 단추를 누른 것처럼(SC_RESTORE · 라자루스 · 델파이는 숨은 앱 창이 최소화됨). unzoom = 최대화도 보통 크기로.</summary>
@@ -1150,7 +1180,7 @@ internal static class EpaDock
         {
             if (!IsAlive || !W.IsWindow(_hw)) { Say("EPANET 이 안 떠 있음(켜는 중이면 잠시 뒤) — 꺼졌으면 [다시 보내기]"); return; }
             if (!AsFree) return;      // 도킹 모양인 창(분리로 옮기기 전)은 Track 이 다룸
-            try { W.AllowSetForegroundWindow((uint)_pr!.Id); } catch { }      // 되살린 EPANET 이 스스로 앞으로 올 수 있게(지금 앞인 캐드가 허락)
+            try { W.AllowSetForegroundWindow((uint)_pr!.Id); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // 되살린 EPANET 이 스스로 앞으로 올 수 있게(지금 앞인 캐드가 허락)
             if (W.Tops(_pr!.Id).Any(d => W.IsIconic(d) && W.IsWindowVisible(d))) { Restore(unzoom: false); return; }      // 되살리기가 앞으로 가져옴
             if (!W.IsZoomed(_hw) && W.Rect(_hw) is { } r && !W.Shows(r, W.Monitors())) { _freeNormal = r; _freeMax = false; PlaceFree(); }
             W.SetForegroundWindow(_hw);
@@ -1224,7 +1254,7 @@ internal static class EpaDock
                     && !_killedByUs && !_closing && !_wait.IsEnabled)
                 {
                     int code = -1;
-                    try { code = _pr!.ExitCode; } catch { }
+                    try { code = _pr!.ExitCode; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     if (UseOriginal($"켜지자마자 꺼짐(끝 코드 {code})")) { Start(_startPath); return; }
                 }
                 Gone(quiet: false);
@@ -1235,7 +1265,7 @@ internal static class EpaDock
                 : _dh ? (_helloHw != IntPtr.Zero ? _helloHw : (_tries > 50 ? W.FindMenuWindow(_pr!.Id) : IntPtr.Zero)) : W.FindMain(_pr!.Id);
             if (h == IntPtr.Zero) { if (_tries > 300) { _findT.Stop(); _hint.Text = "EPANET 주 창을 못 찾음"; PipeLog.Line("[EPANET 도킹] 주 창 못 찾음"); } return; }
             // 스타일 바꾸기(SetWindowLong)는 상대 창에 메시지를 보내고 기다린다 → EPANET 이 입력을 받을 수 있을 때만(아니면 다음 번에 — 재검토 1204)
-            try { if (!_pr!.WaitForInputIdle(0)) return; } catch { }
+            try { if (!_pr!.WaitForInputIdle(0)) return; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             _findT.Stop();
             _hw = h; _everShown = true;
             bool again = _refind; _refind = false;
@@ -1331,7 +1361,7 @@ internal static class EpaDock
                 // ★[JACK 1205 창 분리] 상태를 바꿈 → EPANET 을 다시 띄우지 않고 지금 창을 그대로 옮긴다 — EPANET 이 한가할 때만(스타일 바꾸기는 상대 창을 기다림) ·
                 //   닫는 중이면 닫기가 끝나거나 취소된 뒤. 옮기기 전까지는 창의 지금 모양대로 다룬다(AsFree — 검토 1205: 고른 값으로 다루면 맨 위 · 테두리가 엇갈림)
                 bool apply = _modeDirty && !_closing;
-                if (apply) { try { apply = _pr!.WaitForInputIdle(0); } catch { } }
+                if (apply) { try { apply = _pr!.WaitForInputIdle(0); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
                 if (apply)
                 {
                     // 붙이기 전에 분리 창의 최소화 · 최대화를 먼저 푼다(다음 틱에 도킹 모양으로) — 0.5초에 한 번 · 3번까지
@@ -1417,7 +1447,7 @@ internal static class EpaDock
                 {
                     _tbAt = DateTime.UtcNow;
                     bool idle = false;
-                    try { idle = _pr!.WaitForInputIdle(0); } catch { }
+                    try { idle = _pr!.WaitForInputIdle(0); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     if (idle && W.Tops(_pr!.Id).Any(W.OnTaskbar)) HideFromTaskbar();
                 }
                 // EPANET 의 대화 · 알림 창도 맨 위로(주 창 뒤에 숨어 EPANET 을 잠그지 않게 — 시험 4 · 5판)
@@ -1492,7 +1522,7 @@ internal static class EpaDock
                     if (n >= 4 && BitConverter.ToInt32(head, 0) == EpaOutFile.Magic) outs.Add((f, info.LastWriteTimeUtc, info.Length));
                     else if (n >= 7 && Encoding.ASCII.GetString(head, 0, 7) == "[TITLE]") inps.Add((f, info.LastWriteTimeUtc));
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             if (outs.Count == 0 || inps.Count == 0) return;
             // 엔진의 수리 임시 파일도 같은 표식으로 시작한다 — 새 것부터 차례로 보고 «온전한 결과»인 첫 것을 쓴다
@@ -1607,7 +1637,7 @@ internal static class EpaDock
         /// <summary>캐드가 끝나려 함 — EPANET 은 작업 묶음이 캐드와 함께 끈다(여기서 닫으면 캐드 종료를 취소해도 EPANET 이 꺼져 버린다). 맨 위만 푼다(종료 물음을 안 가리게).</summary>
         internal void Quitting()
         {
-            try { if (_hw != IntPtr.Zero && Alive) W.SetWindowPos(_hw, W.HWND_NOTOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS); _top = false; } catch { }
+            try { if (_hw != IntPtr.Zero && Alive) W.SetWindowPos(_hw, W.HWND_NOTOPMOST, 0, 0, 0, 0, W.SWP_NOMOVE | W.SWP_NOSIZE | W.SWP_NOACTIVATE | W.SWP_ASYNCWINDOWPOS); _top = false; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
     }
 

@@ -34,7 +34,7 @@ public sealed class SelfBench
         string dir = Environment.GetEnvironmentVariable("DH_PIPE_TEST_OUT") ?? "";
         if (!PipeLog.Headless && dir.Length == 0)
         {
-            try { doc.Editor.WriteMessage("\n[DH 관로] 속도 재기는 시험 실행기(tools/headless/run_selftest.py --bench) 전용\n"); } catch { }
+            try { doc.Editor.WriteMessage("\n[DH 관로] 속도 재기는 시험 실행기(tools/headless/run_selftest.py --bench) 전용\n"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             return;
         }
         if (dir.Length == 0 || !Directory.Exists(dir)) dir = Path.GetTempPath();
@@ -60,7 +60,7 @@ public sealed class SelfBench
         }
         catch (System.Exception ex) { sb.AppendLine("실패 — " + ex.Message); PipeLog.Line("[속도 재기] " + ex); }
         File.WriteAllText(Path.Combine(dir, "bench.txt"), sb.ToString(), new UTF8Encoding(false));
-        try { doc.Editor.WriteMessage("\n" + sb + "\n"); } catch { }
+        try { doc.Editor.WriteMessage("\n" + sb + "\n"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private static (int W, int H) Grid(int pipes)
@@ -151,7 +151,7 @@ public sealed class SelfBench
         HydroResult res0 = null!;
         long tEngine = T(() => res0 = HydroRunner.Run(net, HydroOps.RunnerPath(), runDir, 300000));
         if (!res0.Ok) throw new InvalidOperationException("해석 실패 — " + res0.Error);
-        string back = EpaDockInp.WithToken(net.ToInp(), map.Token), outPath = Path.Combine(runDir, "net.out");
+        string back = EpaDockInp.WithToken(net.ToInp(), map.Token), outPath = HydroRunner.BinPath(runDir);
 
         // ── 결과 받기: 조각별 → 통째
         EpaDockInp.Data bd = null!;

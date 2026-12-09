@@ -110,7 +110,7 @@ internal static class EpaMore
                 _timeLegend = new Window { WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize, ShowInTaskbar = false, SizeToContent = SizeToContent.WidthAndHeight, Background = Brushes.White, BorderBrush = Brushes.Black, BorderThickness = new Thickness(1), Content = _timeText, WindowStartupLocation = WindowStartupLocation.Manual, ToolTip = "끌어서 옮김" };
                 // ★[JACK 1203 «시간 박스가 떠다녀 — 무조건 상단 우측에»] 처음 자리 = 도면 창의 오른쪽 위(예전에는 큰 창 안에서의 자리 값을 화면 자리로 잘못 썼다)
                 if (EpaLegend.DocBox() is { } box) { _timeLegend.Left = box.Right - 130; _timeLegend.Top = box.Top + 40; }
-                _timeLegend.MouseLeftButtonDown += (_, _) => { try { _timeLegend.DragMove(); } catch { } };
+                _timeLegend.MouseLeftButtonDown += (_, _) => { try { _timeLegend.DragMove(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
                 _timeLegend.Closing += (_, e) => { e.Cancel = true; _timeLegend.Hide(); };
             }
             _timeText!.Text = EpaOutFile.Clock(o!.TimeOf(s!.Res!.Period)) + " Hrs";
@@ -134,7 +134,7 @@ internal static class EpaMore
         if (s.P.Map.TimeLegend && !(s.Res?.Out is { Periods: > 1 })) EpaMode.Send("DHEPASOON", new() { ["what"] = "Time Legend — 켜짐. 시간 모의(Options › Times › Total Duration > 0)를 Run 하면 뜸" });
     }
 
-    internal static void CloseAll() { try { _timeLegend?.Hide(); } catch { } }
+    internal static void CloseAll() { try { _timeLegend?.Hide(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
 
     // ───────────────────────────────────────────────────────── Scenario
     /// <summary>
@@ -175,6 +175,9 @@ internal static class EpaMore
         var controls = new List<string>(); bool hasControls = false;
         HydroEdits.NodeEdit Ne(string id) { if (!s.P.Edits.Nodes.TryGetValue(id, out var e)) s.P.Edits.Nodes[id] = e = new(); return e; }
         HydroEdits.PipeEdit Pe(string id) { if (!s.P.Edits.Pipes.TryGetValue(id, out var e)) s.P.Edits.Pipes[id] = e = new(); return e; }
+        // ★[중간 점검 1209] 줄마다 이름으로 절점 · 관을 선형으로 찾아 관 3만이면 O(n²) → 시작에 색인을 한 번(같은 이름이 둘이면 첫 것 — 전의 FirstOrDefault 와 같다)
+        var nodeById = new Dictionary<string, HydroNode>(); foreach (var cn in net.Nodes) nodeById.TryAdd(cn.Id, cn);
+        var pipeById = new Dictionary<string, HydroPipe>(); foreach (var cp in net.Pipes) pipeById.TryAdd(cp.Id, cp);
         foreach (string raw in text.Replace("\r", "").Split('\n'))
         {
             string line = raw; int sc = line.IndexOf(';'); if (sc >= 0) line = line[..sc];
@@ -187,19 +190,19 @@ internal static class EpaMore
             switch (sec)
             {
                 case "DEMANDS":
-                    if (net.Node(t[0]) is { Kind: HydroNodeKind.Junction } && !double.IsNaN(V(1))) { var e = Ne(t[0]); e.Demand = V(1) / qf; if (t.Length > 2) e.Extra["Pattern"] = t[2]; done++; }
+                    if (nodeById.GetValueOrDefault(t[0]) is { Kind: HydroNodeKind.Junction } && !double.IsNaN(V(1))) { var e = Ne(t[0]); e.Demand = V(1) / qf; if (t.Length > 2) e.Extra["Pattern"] = t[2]; done++; }
                     break;
                 case "QUALITY":
-                    if (net.Node(t[0]) != null && t.Length > 1) { Ne(t[0]).Extra["InitQual"] = t[1]; done++; }
+                    if (nodeById.ContainsKey(t[0]) && t.Length > 1) { Ne(t[0]).Extra["InitQual"] = t[1]; done++; }
                     break;
                 case "DIAMETERS":
-                    if (net.Pipes.FirstOrDefault(p => p.Id == t[0]) is { Existing: true, Kind: "" } && !double.IsNaN(V(1))) { Pe(t[0]).DiaMm = V(1); done++; }
+                    if (pipeById.GetValueOrDefault(t[0]) is { Existing: true, Kind: "" } && !double.IsNaN(V(1))) { Pe(t[0]).DiaMm = V(1); done++; }
                     break;
                 case "ROUGHNESS":
-                    if (net.Pipes.Any(p => p.Id == t[0] && p.Kind.Length == 0) && !double.IsNaN(V(1))) { Pe(t[0]).Rough = V(1); done++; }
+                    if (pipeById.GetValueOrDefault(t[0]) is { Kind.Length: 0 } && !double.IsNaN(V(1))) { Pe(t[0]).Rough = V(1); done++; }
                     break;
                 case "REACTIONS":
-                    if (t.Length > 2 && net.Pipes.Any(p => p.Id == t[1])) { Pe(t[1]).Extra[t[0].Equals("WALL", StringComparison.OrdinalIgnoreCase) ? "Kwall" : "Kbulk"] = t[2]; done++; }
+                    if (t.Length > 2 && pipeById.ContainsKey(t[1])) { Pe(t[1]).Extra[t[0].Equals("WALL", StringComparison.OrdinalIgnoreCase) ? "Kwall" : "Kbulk"] = t[2]; done++; }
                     break;
             }
         }

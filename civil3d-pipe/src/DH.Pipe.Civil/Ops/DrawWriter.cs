@@ -62,7 +62,7 @@ internal static class DrawWriter
                         t.AlignmentPoint = at;
                     }
                     Add(t, it.Layer);
-                    if (it.Align != 0 || it.VAlign != 0) { try { t.AdjustAlignment(db); } catch { } }
+                    if (it.Align != 0 || it.VAlign != 0) { try { t.AdjustAlignment(db); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
                     break;
                 }
                 case DrawKind.Fill:
@@ -102,7 +102,7 @@ internal static class DrawWriter
                             hp.Add(new Point2d(hx + ox - hr, hy + oy)); hb.Add(1);
                             hp.Add(new Point2d(hx + ox + hr, hy + oy)); hb.Add(1);
                             hp.Add(new Point2d(hx + ox - hr, hy + oy)); hb.Add(0);
-                            try { h.AppendLoop(HatchLoopTypes.Polyline, hp, hb); } catch { }
+                            try { h.AppendLoop(HatchLoopTypes.Polyline, hp, hb); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                         }
                         if (pat != "SOLID") h.PatternScale = ps;
                         h.EvaluateHatch(true);
@@ -111,7 +111,7 @@ internal static class DrawWriter
                     {
                         if (hatchFail++ == 0) PipeLog.Line("[그리기] 해치 실패 — " + ex.Message);
                         // 테두리 없는 빈 해치가 도면에 남지 않게 지운다(남으면 AUDIT 오류 — 검토 보통)
-                        try { if (h != null && !h.ObjectId.IsNull) { ids.Remove(h.ObjectId); h.Erase(); } } catch { }
+                        try { if (h != null && !h.ObjectId.IsNull) { ids.Remove(h.ObjectId); h.Erase(); } } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     }
                     break;
                 }
@@ -159,7 +159,7 @@ internal static class DrawWriter
             {
                 PipeLog.Line($"[3D] {m.Key} 메시 실패 → 면 그물로 — {ex.Message}");
                 // 도면에 안 붙은 객체는 바로 버린다(그냥 두면 나중에 다른 스레드에서 치워지다 Civil 이 죽을 수 있다 — 검토 보통)
-                try { sub?.Dispose(); } catch { }
+                try { sub?.Dispose(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 ent = null;
             }
             if (ent != null)

@@ -88,7 +88,8 @@ public static class EpaNetBridge
             }
             else
             {
-                l.Data[2] = F(p.Length); l.Data[3] = F(p.DiaMm); l.Data[4] = F(o.RoughAll > 0 ? o.RoughAll : p.Rough); l.Data[5] = F(Math.Max(0, p.Loss));
+                // ★[중간 점검 1209] 일괄 조도가 관별 고정 조도(RoughFixed)를 덮었다 — HydroModel 과 같게 고정 조도는 지킨다.
+                l.Data[2] = F(p.Length); l.Data[3] = F(p.DiaMm); l.Data[4] = F(o.RoughAll > 0 && !p.RoughFixed ? o.RoughAll : p.Rough); l.Data[5] = F(Math.Max(0, p.Loss));
                 l.Data[6] = p.Status is "Closed" or "CV" ? p.Status : "Open";
                 l.Data[7] = p.Prop("Kbulk"); l.Data[8] = p.Prop("Kwall");
                 f.Pipes.Add(l);
@@ -332,6 +333,8 @@ public static class EpaNetBridge
         var f = new EpaNetFile();
         f.Options[0] = "GPM";                                   // EPANET 의 처음 값(Units 줄이 없으면)
         var nodes = new Dictionary<string, EpaNetFile.Node>();
+        // ★[중간 점검 1209] [EMITTERS] · [QUALITY] · [SOURCES] · [MIXING] 줄마다 List.Contains(선형)이던 것을 집합으로 — 절점 수만큼 곱해졌다.
+        var junctionSet = new HashSet<EpaNetFile.Node>(); var reservoirSet = new HashSet<EpaNetFile.Node>(); var tankSet = new HashSet<EpaNetFile.Node>();
         var links = new Dictionary<string, EpaNetFile.Link>();
         var curves = new Dictionary<string, EpaNetFile.Curve>();
         var pats = new Dictionary<string, EpaNetFile.Pattern>();
@@ -373,7 +376,7 @@ public static class EpaNetBridge
                     if (nodes.ContainsKey(T(0)) && T(1).Length > 0) { if (!demandLines.TryGetValue(T(0), out var dl)) demandLines[T(0)] = dl = new(); dl.Add((T(1), T(2))); }
                     break;
                 case "MIXING":
-                    if (nodes.TryGetValue(T(0), out var mxn) && f.Tanks.Contains(mxn))
+                    if (nodes.TryGetValue(T(0), out var mxn) && tankSet.Contains(mxn))
                     {
                         string mm = T(1).ToUpperInvariant();
                         mxn.Data[9] = mm == "2COMP" ? "2Comp" : mm is "FIFO" or "LIFO" ? mm : "Mixed"; mxn.Data[10] = T(2);
@@ -396,15 +399,15 @@ public static class EpaNetBridge
                     break;
                 }
                 case "QUALITY":
-                    if (nodes.TryGetValue(T(0), out var qn)) qn.Data[f.Junctions.Contains(qn) ? 7 : f.Reservoirs.Contains(qn) ? 4 : 12] = T(1);
+                    if (nodes.TryGetValue(T(0), out var qn)) qn.Data[junctionSet.Contains(qn) ? 7 : reservoirSet.Contains(qn) ? 4 : 12] = T(1);
                     break;
                 case "EMITTERS":
-                    if (nodes.TryGetValue(T(0), out var en) && f.Junctions.Contains(en)) en.Data[6] = T(1);
+                    if (nodes.TryGetValue(T(0), out var en) && junctionSet.Contains(en)) en.Data[6] = T(1);
                     break;
                 case "SOURCES":
                     if (nodes.TryGetValue(T(0), out var sn))
                     {
-                        int b0 = f.Junctions.Contains(sn) ? 8 : f.Reservoirs.Contains(sn) ? 5 : 13;
+                        int b0 = junctionSet.Contains(sn) ? 8 : reservoirSet.Contains(sn) ? 5 : 13;
                         sn.Data[b0] = T(2); sn.Data[b0 + 1] = T(3); sn.Data[b0 + 2] = T(1).ToUpperInvariant();
                     }
                     break;
@@ -428,14 +431,14 @@ public static class EpaNetBridge
                     var n = new EpaNetFile.Node { Id = T(0) };
                     n.Data[2] = T(1); n.Data[3] = T(2).Length > 0 ? T(2) : "0"; n.Data[4] = T(3); n.Data[5] = "1"; n.Data[10] = "CONCEN";
                     n.Demands.Add(n.Data[3] + "\r" + (T(3).Length > 0 ? T(3) : " ") + "\r ");
-                    nodes[n.Id] = n; f.Junctions.Add(n);
+                    nodes[n.Id] = n; f.Junctions.Add(n); junctionSet.Add(n);
                     break;
                 }
                 case "RESERVOIRS":
                 {
                     var n = new EpaNetFile.Node { Id = T(0) };
                     n.Data[2] = T(1); n.Data[3] = T(2); n.Data[7] = "CONCEN";
-                    nodes[n.Id] = n; f.Reservoirs.Add(n);
+                    nodes[n.Id] = n; f.Reservoirs.Add(n); reservoirSet.Add(n);
                     break;
                 }
                 case "TANKS":
@@ -444,7 +447,7 @@ public static class EpaNetBridge
                     for (int k = 1; k <= 7; k++) n.Data[k + 1] = T(k) == "*" ? "" : T(k);
                     if (T(8).Equals("YES", StringComparison.OrdinalIgnoreCase)) overflow.Add(n.Id);
                     n.Data[9] = "Mixed"; n.Data[15] = "CONCEN"; n.Data[16] = overflow.Contains(n.Id) ? "Yes" : "No";
-                    nodes[n.Id] = n; f.Tanks.Add(n);
+                    nodes[n.Id] = n; f.Tanks.Add(n); tankSet.Add(n);
                     break;
                 }
                 case "PIPES":

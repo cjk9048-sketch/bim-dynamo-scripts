@@ -159,7 +159,7 @@ internal sealed partial class PipePanel : UserControl
         catch (System.Exception ex) { d.SheetText = "원인: " + ex.Message; }
         if (b.Ctx.Profile.IsEmpty) { d.ProfText = "종단 없음 → [처음 종단]"; return d; }
         d.HasProfile = true;
-        try { d.ScaleOverMm = Ops.ScaleOverMm(route, b, b.Ctx.Profile); } catch { }
+        try { d.ScaleOverMm = Ops.ScaleOverMm(route, b, b.Ctx.Profile); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         try
         {
             var c = Ops.Compute(db, route, b);

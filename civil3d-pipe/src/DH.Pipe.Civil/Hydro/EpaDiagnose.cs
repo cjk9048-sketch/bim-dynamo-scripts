@@ -130,9 +130,52 @@ internal static class EpaDiagnose
             else if (w.StartsWith("EPANET 6 ", StringComparison.Ordinal) && neg.Count == 0) list.Add(new Issue(1, "압력이 음수인 절점이 있음", "물을 보낼 수두가 모자란 곳이 있음.", "View › Query 에서 «Pressure · Below · 0»으로 찾을 것", ""));
             else if (!w.StartsWith("EPANET ", StringComparison.Ordinal)) list.Add(new Issue(2, w, "", "", ""));
         }
-        // ── 관망을 만들 때의 알림(참고)
-        foreach (string n in s.Built.Notes) if (!list.Any(i => i.Title == n)) list.Add(new Issue(2, n, "", "", ""));
+        // ── ★[중간 점검 1209] 표고를 0 으로 대신한 절점 · 주인 잃은 값 — 전에는 참고(Level 2)이거나 아예 없어 «Run was successful.» 창이 떴다 → 확인할 것(Level 1)
+        var zero = ZeroElev(s);
+        if (zero.Count > 0)
+            list.Add(new Issue(1, $"표고를 못 읽어 0 으로 푼 절점 {zero.Count:N0}곳",
+                // ★[중간 점검 1209 독립 검토 L-8] 지반고를 읽을 곳이 없던 관망(NoGl)이면 까닭을 그대로 — 절점의 9할 넘게 표고가 있으면 서버에서 안 받음(EpaMode.Rebuild 의 skipFetch)
+                (s.NoGl ? "지반고를 읽을 곳이 없어(원지반 지표면 · 받아 둔 서버 등고선 · DEM 모두 없음 · 절점의 9할 넘게 표고가 있으면 서버에서 안 받음) 표고 0 으로 해석함 — 표고가 있는 다른 절점과 섞여"
+                    : "그 자리의 지반고(지표면 · 서버 등고선 · DEM)를 못 읽어 표고 0 으로 해석함 —")
+                + $" 그 절점의 압력이 실제와 크게 다를 수 있음. ({string.Join(", ", zero.Take(8))}{(zero.Count > 8 ? " …" : "")})",
+                "속성 창의 Elevation 에 표고를 넣거나, 좌표계 · 지반고를 읽을 곳(원지반 · 서버 · 해외 DEM)을 확인", "N:" + zero[0]));
+        if (s.Lost.Count > 0)
+            list.Add(new Issue(1, $"넣은 값 {s.Lost.Count:N0}개가 주인을 못 찾음 — 해석에 안 들어감",
+                $"값을 넣은 절점 · 관이 지금 관망에 없거나 다른 자리로 옮겨 감(노선을 옮김 · 지움). ({string.Join(", ", s.Lost.Take(8))}{(s.Lost.Count > 8 ? " …" : "")})",
+                "그 절점 · 관에 값을 다시 넣음(이름은 Report › Status)", ""));
+        // ── 관망을 만들 때의 알림(참고) — 표고 0 알림은 위의 확인할 것과 겹치면 뺀다
+        foreach (string n in s.Built.Notes)
+        {
+            if (zero.Count > 0 && (n.Contains("표고 0", StringComparison.Ordinal) || n.Contains("표고를 0", StringComparison.Ordinal))) continue;
+            if (!list.Any(i => i.Title == n)) list.Add(new Issue(2, n, "", "", ""));
+        }
         return list;
+    }
+
+    /// <summary>
+    /// ★[중간 점검 1209] 표고를 못 읽어 0 으로 푼 절점(보이는 이름) — 지반고를 읽을 곳은 있었는데 그 자리만 못 읽었고(NetRepair.Built.NoElev · 안쪽 이름)
+    /// 사람이 넣은 표고도 들어가지 않은 수요 절점(Junction). 지반고를 읽을 곳이 아예 없던 관망(모든 절점 0 — EPANET 의 처음 값과 같음)은 전처럼 참고로만 둔다.
+    /// ★[중간 점검 1209 독립 검토 L-8] 지반고를 읽을 곳이 없어도(NoGl) 표고가 있는 수요 절점(사람이 넣은 표고 · 종단의 관 끝 높이)이 하나라도 있으면 «섞인 관망» —
+    /// 나머지 0 은 EPANET 의 처음 값이 아니라 빠진 값이다(전: NoGl 이면 늘 빈 목록 — 절점의 9할 넘게 표고가 있어 서버에서 안 받은 길(skipFetch)에서 지표면이 없으면
+    /// 남은 절점이 표고 0 으로 경고 없이 해석됨) → 그 절점들을 알린다. 모든 수요 절점이 0 인 관망만 전처럼 참고.
+    /// </summary>
+    internal static List<string> ZeroElev(EpaMode.State s)
+    {
+        var res = new List<string>();
+        var b = s.Built;
+        if (b == null || b.NoElev.Count == 0) return res;
+        var byId = new Dictionary<string, HydroNode>();
+        foreach (var n in b.Net.Nodes) byId.TryAdd(n.Id, n);
+        foreach (string inner in b.NoElev)
+        {
+            string id = s.P.Names.Of(inner);      // 관망을 만든 뒤 보이는 이름으로 바뀌었다(HydroNames.Apply)
+            if (!byId.TryGetValue(id, out var n) || n.Kind != HydroNodeKind.Junction) continue;
+            if (s.P.Edits.Node(id)?.Elev is double z && Math.Abs(n.Elev - z) < 1e-9) continue;      // 사람이 넣은 표고가 들어감
+            res.Add(id);
+        }
+        // ★[독립 검토 L-8] 지반고를 읽을 곳이 아예 없고 수요 절점이 모두 0(표고가 있는 절점이 하나도 없음) — EPANET 의 처음 값과 같은 관망 → 전처럼 참고로만
+        if (s.NoGl && res.Count >= b.Net.Nodes.Count(n => n.Kind == HydroNodeKind.Junction)) res.Clear();
+        return res;
     }
 
     /// <summary>엔진 보고서의 «WARNING: Pump 9 open but …» 줄에서 그 종류의 이름들.</summary>
@@ -186,7 +229,7 @@ internal static class EpaDiagnose
         var issues = Find(s);
         bool failed = s.Res == null || !s.Res.Ok;
         int warn = issues.Count(i => i.Level <= 1);
-        try { _w?.Close(); } catch { }
+        try { _w?.Close(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         var ink = EpaBrowser.Ink;
         var sub = new SolidColorBrush(Color.FromRgb(0x5A, 0x62, 0x6A));
         var list = new StackPanel();
@@ -250,5 +293,5 @@ internal static class EpaDiagnose
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 위치 보기 — " + ex.Message); }
     }
 
-    internal static void Close() { try { _w?.Close(); } catch { } }
+    internal static void Close() { try { _w?.Close(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
 }

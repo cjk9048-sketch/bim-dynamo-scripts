@@ -120,7 +120,7 @@ internal sealed class PipeStrataPanel : UserControl
         foreach (var rb in new[] { _rbGl, _rbTh })
         {
             rb.Foreground = DhBrand.Ink;
-            try { DhBrand.StyleOne(rb); } catch { }
+            try { DhBrand.StyleOne(rb); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             modes.Children.Add(rb);
         }
         _rbGl.Checked += (_, _) => SetMode(false);
@@ -209,7 +209,7 @@ internal sealed class PipeStrataPanel : UserControl
         stack.Children.Add(ok);
 
         Content = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = stack, Background = DhBrand.Wall };
-        try { DhBrand.Apply(this); } catch { }
+        try { DhBrand.Apply(this); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         MinWidth = 340;
         // 창을 떠나거나(다른 창 · 리본 · 명령 줄을 누름) 창이 숨겨질 때: 치던 칸을 확정하고 곧바로 저장한다 —
         // 0.45초 미룸을 기다리지 않는다(그 사이에 누른 계산 명령이 옛 값으로 세지 않게 · 값이 사라지지 않게 — 1128 검토 보통)
@@ -224,7 +224,7 @@ internal sealed class PipeStrataPanel : UserControl
         foreach (var g in new[] { _gBore, _gLayer })
         {
             try { if (!g.CommitEdit(DataGridEditingUnit.Cell, true) || !g.CommitEdit(DataGridEditingUnit.Row, true)) g.CancelEdit(); }
-            catch { try { g.CancelEdit(); } catch { } }
+            catch { try { g.CancelEdit(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         }
         foreach (var h in _holes)
         {
@@ -275,7 +275,7 @@ internal sealed class PipeStrataPanel : UserControl
         if (icon != null)
         {
             var row = new StackPanel { Orientation = Orientation.Horizontal };
-            try { row.Children.Add(new Image { Source = PipeIcons.Glyph(icon, 16), Width = 16, Height = 16, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center }); } catch { }
+            try { row.Children.Add(new Image { Source = PipeIcons.Glyph(icon, 16), Width = 16, Height = 16, Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center }); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             row.Children.Add(new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center });
             content = row;
         }
@@ -332,7 +332,7 @@ internal sealed class PipeStrataPanel : UserControl
     {
         var doc = AcadApp.DocumentManager.MdiActiveDocument;
         doc?.SendStringToExecute("\u0003\u0003" + command + " ", true, false, true);
-        try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch { }      // Ctrl+Z 가 도면으로 가게
+        try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // Ctrl+Z 가 도면으로 가게
     }
 
     internal void Say(string s) => _status.Text = s;
@@ -402,7 +402,7 @@ internal sealed class PipeStrataPanel : UserControl
     /// <summary>보링공 표의 열: 이름 · X · Y · 지반고 · 지하수위 · 층들(방식에 따라 넷 또는 여섯).</summary>
     private void RebuildColumns()
     {
-        try { _gBore.CommitEdit(DataGridEditingUnit.Row, true); } catch { }
+        try { _gBore.CommitEdit(DataGridEditingUnit.Row, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         _gBore.Columns.Clear();
         _cols.Clear();
         void Col(DataGridColumn c, char kind, int layer = -1) { _gBore.Columns.Add(c); _cols.Add((kind, layer)); }
@@ -456,7 +456,7 @@ internal sealed class PipeStrataPanel : UserControl
             }
             _dirty = false;
             _saveFails = 0;
-            try { doc.Editor.UpdateScreen(); } catch { }
+            try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             return true;
         }
         catch (System.Exception ex)
@@ -597,7 +597,7 @@ internal sealed class PipeStrataPanel : UserControl
 
     private static void PipeCommands_Say(string text)
     {
-        try { AcadApp.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\n[DH 관로] " + text + "\n"); } catch { }
+        try { AcadApp.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\n[DH 관로] " + text + "\n"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     // ---------------------------------------------------------------- 엑셀에서 붙여넣기
@@ -705,7 +705,7 @@ internal static class PipeStrataPalette
     {
         if (PipeLog.Headless) return;
         double k = 1.0;
-        try { k = Math.Clamp(GetDpiForSystem() / 96.0, 1.0, 4.0); } catch { }
+        try { k = Math.Clamp(GetDpiForSystem() / 96.0, 1.0, 4.0); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (_ps == null)
         {
             _panel = new PipeStrataPanel();
@@ -716,15 +716,15 @@ internal static class PipeStrataPalette
                 MinimumSize = new System.Drawing.Size(360, 420),
             };
             _ps.AddVisual(Title, DockClose.Wrap(_panel, () => _ps));
-            try { _ps.Size = new System.Drawing.Size((int)(PipeStrataPanel.PanelWidth * k), (int)(780 * k)); } catch { }
+            try { _ps.Size = new System.Drawing.Size((int)(PipeStrataPanel.PanelWidth * k), (int)(780 * k)); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         if (!_hooked)
         {
             _hooked = true;
-            try { AcadApp.DocumentManager.DocumentActivated += (_, e) => { HookUndo(e.Document); Reload(); }; } catch { }
+            try { AcadApp.DocumentManager.DocumentActivated += (_, e) => { HookUndo(e.Document); Reload(); }; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             // 다른 도면으로 넘어가기 직전: 치던 칸 · 아직 안 쓴 값(0.45초 미룸)을 지금 도면에 쓴다 — 안 그러면 새 도면을 읽으면서 사라진다
-            try { AcadApp.DocumentManager.DocumentToBeDeactivated += (_, _) => _panel?.SaveNow(); } catch { }
-            try { AcadApp.DocumentManager.DocumentToBeDestroyed += (_, e) => { try { Undoable.Remove(e.Document.UnmanagedObject); } catch { } }; } catch { }
+            try { AcadApp.DocumentManager.DocumentToBeDeactivated += (_, _) => _panel?.SaveNow(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+            try { AcadApp.DocumentManager.DocumentToBeDestroyed += (_, e) => { try { Undoable.Remove(e.Document.UnmanagedObject); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         HookUndo(AcadApp.DocumentManager.MdiActiveDocument);
         DhDock.ShowRight(_ps, Title, (int)(PipeStrataPanel.PanelWidth * k));
@@ -749,7 +749,7 @@ internal static class PipeStrataPalette
                 try { if (_ps != null && _ps.Visible) _panel?.Reload(discard: true); } catch (System.Exception ex) { PipeLog.Line("[지층 창] " + ex.Message); }
             };
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>창이 떠 있으면 도면에서 다시 읽는다(도면 바꿈).</summary>

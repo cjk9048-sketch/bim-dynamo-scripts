@@ -35,7 +35,7 @@ internal static class ProfileStyles
         int off = 0;
         foreach (CivilStyles.ProfileViewDisplayStyleType t in Enum.GetValues(typeof(CivilStyles.ProfileViewDisplayStyleType)))
         {
-            try { st.GetDisplayStylePlan(t).Visible = false; off++; } catch { }
+            try { st.GetDisplayStylePlan(t).Visible = false; off++; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         tr.Commit();
         PipeLog.Line($"[스타일] 종단뷰 «{ViewName}» — 끈 것 {off} · 세로 과장 {hScale / Math.Max(1, vScale):0.##}");
@@ -59,7 +59,7 @@ internal static class ProfileStyles
                 d.Visible = !n.Contains("Extension", StringComparison.OrdinalIgnoreCase) && !n.Contains("Arrow", StringComparison.OrdinalIgnoreCase) && !n.Contains("Hatch", StringComparison.OrdinalIgnoreCase);
                 d.Color = aci < 0 ? Color.FromRgb(16, 18, 20) : Color.FromColorIndex(ColorMethod.ByAci, aci);
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         tr.Commit();
         return id;

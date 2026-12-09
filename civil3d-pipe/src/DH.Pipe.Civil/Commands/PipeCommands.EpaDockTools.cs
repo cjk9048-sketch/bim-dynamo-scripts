@@ -109,7 +109,7 @@ public sealed partial class PipeCommands
         string note = EpaDockLink.ApplyPending(doc);
         EpaDockTools.AfterApply(doc);
         EpaDockTools.Tell((noExe ? "EPANET 프로그램 없음 → 같은 엔진(EPANET 2.2)으로 해석 · " : "엔진으로 해석 · ") + note + $" · 넘는 곳 {EpaDockTools.Over.Count}" + moved);
-        if (!PipeLog.Headless) try { doc.Editor.Regen(); } catch { }
+        if (!PipeLog.Headless) try { doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     });
 
     /// <summary>
@@ -161,7 +161,7 @@ public sealed partial class PipeCommands
         string say = $"결과 그림 — {j.Time}{(fromEpa ? "(EPANET 에서 고름)" : told ? " · EPANET 도 이 시각" : "")} · 부적합 {j.Verdicts.Count(v => !v.Ok && v.Why != "결과 없음")} · 객체 {n:N0}";
         if (fromEpa) { EpaDockTools.Note(say); return; }
         EpaDockTools.Tell(say);
-        if (!PipeLog.Headless) try { doc.Editor.Regen(); } catch { }
+        if (!PipeLog.Headless) try { doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>
@@ -183,7 +183,9 @@ public sealed partial class PipeCommands
         }
         string n = Pick(Arg("node"), EpaDockTools.NodeViews, n0, "절점"), l = Pick(Arg("link"), EpaDockTools.LinkViews, l0, "관");
         p.NodeView = n; p.LinkView = l;
-        HydroOps.Save(db, p);
+        // ★[중간 점검 1209 독립 검토 L-12] 저장 실패를 삼킨 뒤 «보기 — …» 성공 알림을 냈다(못 읽은 관망 자료 · 쓰기 실패) → 실패면 올린다
+        //   (저장 거절 = InvalidOperationException → DockRun 이 칸 띠 · Run 이 명령 줄 · 그 밖의 예외 → Run 이 «원인:»으로 명령 줄 · 기록)
+        HydroOps.Save(db, p, rethrow: true);
         EpaDockTools.ViewsSaved(db, n, l);
         if (EpaDockTools.Result(doc) is { } run) { DockDraw(doc, run, EpaDockTools.Shown, fromEpa: false); EpaDockTools.Tell($"보기 — 절점 {n} · 관 {l} · {EpaDockTools.Last}"); }
         else EpaDockTools.Tell($"보기 — 절점 {n} · 관 {l}(결과를 받으면 이 항목으로 색칠)");
@@ -249,7 +251,7 @@ public sealed partial class PipeCommands
         Set("minv", "최소 유속", v => c.MinVelocity = v, 0, 100);
         Set("grad", "허용 동수경사", v => c.MaxGradient = v, 0, 100000);
         if (c.MinPressure >= c.MaxPressure) throw new InvalidOperationException($"최소 압력 {c.MinPressure} ≥ 최대 압력 {c.MaxPressure} — 고쳐서 다시");
-        if (changed) HydroOps.Save(db, p);
+        if (changed) HydroOps.Save(db, p, rethrow: true);      // ★[중간 점검 1209 독립 검토 L-12] 저장 실패를 삼키고 «기준 저장» 알림을 냈다 → 실패면 올림(DockRun · Run 이 알림)
         EpaDockTools.CritSaved(db, c);
         var run = EpaDockTools.Result(doc);
         if (run == null) { EpaDockTools.Tell($"기준 저장 — {EpaDockTools.CritText(c)} · 결과가 오면 이 기준으로 판정({EpaDockTools.NoResult(doc)})"); return; }
@@ -259,7 +261,7 @@ public sealed partial class PipeCommands
         EpaDockTools.SetOver(j);
         if (EpaDockTools.LegendOn(doc)) EpaDockTools.DrawLegend(doc, EpaDockTools.LegendPlace(), j);
         EpaDockTools.Tell($"기준 {EpaDockTools.CritText(c)} — {EpaDockTools.OverNote}");
-        if (!PipeLog.Headless) try { doc.Editor.Regen(); } catch { }
+        if (!PipeLog.Headless) try { doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     });
 
     /// <summary>[수리계산서 엑셀] — 받은 결과(지금 그린 시각)로 요약 · 절점 · 관 · 펌프 · 밸브 시트. 인자 path(없으면 저장 창 · 화면 없는 시험은 작업 폴더).</summary>
@@ -492,7 +494,9 @@ public sealed partial class PipeCommands
             if (rp.Kind.Length == 0 && "P" + rp.Uid != p.Names.InnerOf(id, false)) throw new InvalidOperationException($"관 {id} = 분기 자리에서 나뉜 토막 — 토막 하나만은 못 뒤집음");
             rp.Pts.Reverse();
             (rp.ZFrom, rp.ZTo) = (rp.ZTo, rp.ZFrom);
-            HydroOps.Save(db, p);
+            // ★[중간 점검 1209] 저장 실패를 삼키고 «뒤집음»으로 알린 뒤 다시 보내 EPANET 도 옛 방향으로 돌아갔다 — 실패면 못 함(칸 · 명령 줄에 알림 · 보내지 않음)
+            try { HydroOps.Save(db, p, rethrow: true); }
+            catch (System.Exception ex) { throw new InvalidOperationException($"관 자료 저장 실패 — 방향을 안 뒤집음({ex.Message})", ex); }
             done = rp.Kind.Length > 0 ? $"{(rp.Kind == "Pump" ? "펌프" : "밸브")} {id} 방향 뒤집음" : $"관 {id} 방향 뒤집음(불러온 관 — 관 자료)";
         }
         string tail = DockResend(doc);
@@ -538,7 +542,7 @@ public sealed partial class PipeCommands
                 if (Convert.ToInt32(AcadApp.GetSystemVariable("TILEMODE"), CultureInfo.InvariantCulture) != 1) say += " · 배치 탭이라 확대 안 함(모형 탭에서 다시)";
                 else HydroOps.ZoomTo(doc, at.X, at.Y, rad);
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         EpaDockTools.Tell(say);
     });
@@ -558,8 +562,10 @@ public sealed partial class PipeCommands
             e.Elev = null; dropped++;
             if (e.IsEmpty) p.Edits.Nodes.Remove(nid);
         }
+        // ★[중간 점검 1209 독립 검토 L-12] 받아 둔 서버 등고선을 먼저 버린 뒤 저장 실패를 삼키고 «다시 읽음» 알림을 냈다(넣은 표고는 그대로인데 등고선만 사라짐)
+        //   → 저장이 된 뒤에만 등고선을 버리고 · 실패면 올린다(DockRun · Run 이 알림 — 등고선 · 관 자료 모두 그대로)
+        HydroOps.Save(db, p, rethrow: true);
         HydroOps.ClearField(db);
-        HydroOps.Save(db, p);
         string note = $"절점 표고를 지표면에서 다시 읽음 — EPANET 에서 넣은 표고 {dropped}개 버림";
         // ★[검토 0.71 C] 다른 단추와 같은 규칙 — 연동 중(이 도면)이면 바로 · 아니면 [다시 보내기] 뒤에(연동을 끈 채 EPANET 에서 고친 것을 다시 열어 지우지 않게)
         string tail = DockResend(doc);
@@ -630,8 +636,8 @@ public sealed partial class PipeCommands
         void Off()
         {
             limit.Stop();
-            try { doc.CommandEnded -= end; doc.CommandCancelled -= end; doc.CommandFailed -= end; doc.UnknownCommand -= unknown; } catch { }
-            try { DH.Grading.Civil.BusyPopup.Close(); } catch { }
+            try { doc.CommandEnded -= end; doc.CommandCancelled -= end; doc.CommandFailed -= end; doc.UnknownCommand -= unknown; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+            try { DH.Grading.Civil.BusyPopup.Close(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         end = (_, e) => { if (string.Equals(e.GlobalCommandName, "DHMAP", StringComparison.OrdinalIgnoreCase)) Off(); };
         unknown = (_, e) => { if (string.Equals(e.GlobalCommandName, "DHMAP", StringComparison.OrdinalIgnoreCase)) { Off(); EpaDockTools.Tell("못 함 — 위성지도 명령(DHMAP) 없음 → 부지정지 설치 확인"); } };

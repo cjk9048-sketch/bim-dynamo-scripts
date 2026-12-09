@@ -36,6 +36,9 @@ internal static class DesignLink
             var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
             var present = new HashSet<string>(StringComparer.Ordinal);
             var after = new List<Action>();      // 되살리기 기록(_cut) 고침은 도면 거래가 커밋된 뒤에만(7차 검토 — 오류로 되감기면 기록만 바뀐 채 남았다)
+            // ★[중간 점검 1209] 관 자료 고침(Source · 지문 · Label · ChordKey · DesignErase)을 트랜잭션 안에서 먼저 하고 예외는 아래 catch 가 삼켜, 도면은 되감기는데
+            //   Save 는 고친 자료를 저장했다(자료에 없는 핸들 · 비워진 DesignErase → 설계 평면선이 영영 안 지워짐) → 모아 두었다가 Commit 뒤에 적용한다
+            var data = new List<Action>();
             bool newLayer = false;
             // ── 1) 원본이 있는 관
             foreach (var g in p.Pipes.Where(q => q.Source.StartsWith(Dwg, StringComparison.Ordinal) && q.Pts.Count >= 2).GroupBy(q => q.Source).ToList())
@@ -47,7 +50,8 @@ internal static class DesignLink
                     var lay = g.First().Label.Length > 0 ? g.First().Label : PlanLayer(p);
                     newLayer |= EnsureLayer(db, tr, lay);
                     ent = NewPoly(tr, ms, lay, Chains(g.ToList(), tol)[0].Pts);
-                    foreach (var q in g) q.Source = Dwg + ent.Handle.ToString();
+                    string nk = Dwg + ent.Handle.ToString();
+                    data.Add(() => { foreach (var q in g) q.Source = nk; });
                     n++;
                 }
                 else if (revived) n++;
@@ -70,18 +74,20 @@ internal static class DesignLink
                     else
                     {
                         ent = SetShape(tr, ms, ent, first, g.ToList(), tol); n++;
-                        foreach (var q in chains[0].Pieces) q.Props.Remove(HydroOps.ChordKey);
+                        var c0 = chains[0].Pieces;
+                        data.Add(() => { foreach (var q in c0) q.Props.Remove(HydroOps.ChordKey); });
                     }
                 }
-                string key = Dwg + ent.Handle.ToString(), sig = HydroOps.EntitySig(tr, ent);
-                foreach (var q in chains[0].Pieces) { q.Source = key; q.Props[HydroOps.SigKey] = sig; q.Label = ent.Layer; }
+                string key = Dwg + ent.Handle.ToString(), sig = HydroOps.EntitySig(tr, ent), lay0 = ent.Layer;
+                var p0 = chains[0].Pieces;
+                data.Add(() => { foreach (var q in p0) { q.Source = key; q.Props[HydroOps.SigKey] = sig; q.Label = lay0; } });
                 present.Add(key);
                 // 끊긴 나머지 줄 = 같은 레이어의 새 폴리선
                 foreach (var c in chains.Skip(1))
                 {
                     var e2 = NewPoly(tr, ms, ent.Layer, c.Pts);
-                    string k2 = Dwg + e2.Handle.ToString(), s2 = HydroOps.EntitySig(tr, e2);
-                    foreach (var q in c.Pieces) { q.Source = k2; q.Props[HydroOps.SigKey] = s2; q.Props.Remove(HydroOps.ChordKey); q.Label = e2.Layer; }
+                    string k2 = Dwg + e2.Handle.ToString(), s2 = HydroOps.EntitySig(tr, e2), l2 = e2.Layer;
+                    data.Add(() => { foreach (var q in c.Pieces) { q.Source = k2; q.Props[HydroOps.SigKey] = s2; q.Props.Remove(HydroOps.ChordKey); q.Label = l2; } });
                     present.Add(k2);
                     n++;
                 }
@@ -95,22 +101,24 @@ internal static class DesignLink
                 foreach (var q in added)
                 {
                     var e = NewPoly(tr, ms, lay, q.Pts);
-                    q.Source = Dwg + e.Handle.ToString(); q.Label = lay; q.Props[HydroOps.SigKey] = HydroOps.EntitySig(tr, e);
-                    present.Add(q.Source);
+                    string k3 = Dwg + e.Handle.ToString(), s3 = HydroOps.EntitySig(tr, e);
+                    data.Add(() => { q.Source = k3; q.Label = lay; q.Props[HydroOps.SigKey] = s3; });
+                    present.Add(k3);
                     n++;
                 }
             }
             // ── 3) EPANET 에서 «지운» 관(지우기 명령이 적어 둔 것)의 원본 — 그 사이 되돌리기로 토막이 돌아왔으면 안 지운다
             foreach (string key in p.DesignErase.ToList())
             {
-                p.DesignErase.Remove(key);
+                data.Add(() => p.DesignErase.Remove(key));
                 if (present.Contains(key)) continue;
                 ObjectId id = ObjectId.Null;
-                try { id = CivilUtil.FromHandle(db, key[Dwg.Length..]); } catch { }
+                try { id = CivilUtil.FromHandle(db, key[Dwg.Length..]); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 if (id.IsNull || id.IsErased) continue;
                 if (tr.GetObject(id, OpenMode.ForWrite) is Entity e) { e.Erase(); n++; }
             }
             tr.Commit();
+            foreach (var a in data) a();
             foreach (var a in after) a();
             if (newLayer && !PipeLog.Headless && EpaMode.Of(doc) != null) EpaHide.Hide(db);      // 새로 만든 평면선 레이어도 모드 동안은 가린다
         }
@@ -124,7 +132,7 @@ internal static class DesignLink
     {
         revived = false;
         ObjectId id = ObjectId.Null;
-        try { id = CivilUtil.FromHandle(db, key[Dwg.Length..]); } catch { }
+        try { id = CivilUtil.FromHandle(db, key[Dwg.Length..]); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (id.IsNull) return null;
         try
         {
@@ -369,10 +377,10 @@ internal static class DesignLink
             return ln;
         }
         var np = NewPoly(tr, ms, ent.Layer, pts);
-        try { np.Color = ent.Color; np.Linetype = ent.Linetype; np.LineWeight = ent.LineWeight; } catch { }
+        try { np.Color = ent.Color; np.Linetype = ent.Linetype; np.LineWeight = ent.LineWeight; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (!ent.IsWriteEnabled) ent.UpgradeOpen();
         ent.Erase();
-        foreach (var q in pieces) q.Source = Dwg + np.Handle.ToString();
+        // ★[중간 점검 1209] 토막의 연결(Source)은 여기서 안 바꾼다 — 부르는 Push 가 Commit 뒤에 모든 토막을 이 객체 · 나머지 줄의 새 객체로 적는다(전: 되감겨도 여기 고침이 남음)
         return np;
     }
 

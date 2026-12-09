@@ -102,7 +102,7 @@ internal static partial class Ops
             using var rb = o.GetXDataForApplication(ApptApp);
             if (rb != null) foreach (TypedValue tv in rb) if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string v) return v;
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return "";
     }
 

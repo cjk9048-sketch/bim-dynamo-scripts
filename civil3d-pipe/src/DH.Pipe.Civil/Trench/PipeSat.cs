@@ -104,7 +104,7 @@ internal static class PipeSat
                                 else
                                 {
                                     data = await Http.GetByteArrayAsync($"https://api.vworld.kr/req/wmts/1.0.0/{key}/Satellite/{zoom}/{cy}/{cx}.jpeg").ConfigureAwait(false);
-                                    if (data.Length > 1500) try { await File.WriteAllBytesAsync(file, data).ConfigureAwait(false); } catch { }
+                                    if (data.Length > 1500) try { await File.WriteAllBytesAsync(file, data).ConfigureAwait(false); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                                 }
                                 if (data.Length <= 1500) return;                      // 작은 응답 = 오류 글(열쇠 · 범위)
                                 using var ms = new MemoryStream(data);
@@ -117,7 +117,7 @@ internal static class PipeSat
                                 for (int row = 0; row < T; row++) Buffer.BlockCopy(buf, row * T * 4, pixels, (oy + row) * stride + ox * 4, T * 4);
                                 Interlocked.Increment(ref got);
                             }
-                            catch { }
+                            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                         }));
                     }
                 await Task.WhenAll(jobs).ConfigureAwait(false);

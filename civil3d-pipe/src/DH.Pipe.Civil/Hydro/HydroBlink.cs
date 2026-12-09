@@ -44,29 +44,29 @@ internal static class HydroBlink
     private static void OnMessage(object? s, PreTranslateMessageEventArgs e)
     {
         const int WM_KEYDOWN = 0x0100, VK_ESCAPE = 0x1B;
-        try { if (e.Message.message == WM_KEYDOWN && (int)e.Message.wParam == VK_ESCAPE) Stop(); } catch { }
+        try { if (e.Message.message == WM_KEYDOWN && (int)e.Message.wParam == VK_ESCAPE) Stop(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
     private static void Hook(Document doc)
     {
         Unhook();
         _hooked = doc;
-        try { doc.ImpliedSelectionChanged += OnPick; } catch { }
-        try { doc.CommandCancelled += OnCancel; } catch { }
-        try { AcadApp.PreTranslateMessage += OnMessage; } catch { }
+        try { doc.ImpliedSelectionChanged += OnPick; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        try { doc.CommandCancelled += OnCancel; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        try { AcadApp.PreTranslateMessage += OnMessage; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
     private static void Unhook()
     {
         if (_hooked is not { } d) return;
         _hooked = null;
-        try { d.ImpliedSelectionChanged -= OnPick; } catch { }
-        try { d.CommandCancelled -= OnCancel; } catch { }
-        try { AcadApp.PreTranslateMessage -= OnMessage; } catch { }
+        try { d.ImpliedSelectionChanged -= OnPick; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        try { d.CommandCancelled -= OnCancel; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        try { AcadApp.PreTranslateMessage -= OnMessage; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     internal static void Stop()
     {
         Unhook();
-        try { _timer?.Stop(); } catch { }
+        try { _timer?.Stop(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         _timer = null;
         Erase();
         _doc = null; _pipe = null;
@@ -78,9 +78,9 @@ internal static class HydroBlink
         try
         {
             var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
-            foreach (var e in _on) { try { tm.EraseTransient(e, new IntegerCollection()); } catch { } try { e.Dispose(); } catch { } }
+            foreach (var e in _on) { try { tm.EraseTransient(e, new IntegerCollection()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } try { e.Dispose(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         _on.Clear();
     }
 
@@ -96,9 +96,9 @@ internal static class HydroBlink
             bool on = _tick % 2 == 0;
             int tick = _tick++;
             if (_tick > 1000000) _tick = 6;
-            if (!here || !on) { if (here) try { doc.Editor.UpdateScreen(); } catch { } return; }
+            if (!here || !on) { if (here) try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } return; }
             double view = 100;
-            try { view = Math.Max(1e-6, Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE"), CultureInfo.InvariantCulture)); } catch { }
+            try { view = Math.Max(1e-6, Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE"), CultureInfo.InvariantCulture)); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
             void Add(Entity e) { _on.Add(e); tm.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectTopmost, 128, new IntegerCollection()); }
             // 관 = 처음 3번만(tick 0 · 2 · 4)
@@ -114,7 +114,7 @@ internal static class HydroBlink
                 }
             }
             // 문제 자리 = 노란 점(채운 원 — 두 반원 호에 폭을 준 폴리선) — 관이 다 깜박인 다음부터(관 모양이 없으면 처음부터)
-            if (_pipe != null && tick < 6) { try { doc.Editor.UpdateScreen(); } catch { } return; }
+            if (_pipe != null && tick < 6) { try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } return; }
             double r = view * 0.012;
             var dot = new Polyline();
             dot.AddVertexAt(0, new Point2d(_at.X - r / 2, _at.Y), 1, r, r);
@@ -122,7 +122,7 @@ internal static class HydroBlink
             dot.Closed = true;
             dot.Color = Color.FromColorIndex(ColorMethod.ByAci, 2);
             Add(dot);
-            try { doc.Editor.UpdateScreen(); } catch { }
+            try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         catch (System.Exception ex) { PipeLog.Line("[관망] 깜박임 — " + ex.Message); Stop(); }
     }

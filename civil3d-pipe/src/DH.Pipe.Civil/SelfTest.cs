@@ -1222,7 +1222,10 @@ public sealed partial class SelfTest
             st.P.Edits.Nodes[b] = new() { Demand = 2, Elev = 12 };
             string msg = EpaMode.Run(doc, st);
             double pa = st.Res != null && st.Res.Nodes.TryGetValue(a, out var oa) ? oa.Pressure : double.NaN, pb = st.Res != null && st.Res.Nodes.TryGetValue(b, out var ob) ? ob.Pressure : double.NaN;
-            Check("⑮ 켜기 → 넣은 값(수요 · 표고)으로 EPANET 해석", st.Status == "Run was successful." && pa > 30 && pa < 40 && pb > 30 && pb < 38,
+            // ★[중간 점검 1209 E2] 가운데 절점(값을 안 넣음)은 지반고를 못 읽어 표고 0 → 전에는 «Run was successful.» · 이제 확인할 것(경고)으로 알린다
+            bool zeroWarned = st.Status == "Warning messages were generated. See Status Report for details." && msg.Contains("표고를 못 읽어 0 으로 푼 절점 1곳", StringComparison.Ordinal);
+            Check("⑮ 표고를 못 읽어 0 으로 푼 수요 절점이 있으면 «성공»이 아니라 경고로 알림(중간 점검 1209 E2)", zeroWarned, $"{st.Status} · {msg.Replace("\n", " / ")}");
+            Check("⑮ 켜기 → 넣은 값(수요 · 표고)으로 EPANET 해석", (st.Status == "Run was successful." || zeroWarned) && pa > 30 && pa < 40 && pb > 30 && pb < 38,
                 $"{st.Status} · 압력 {a} {pa:0.00} m · {b} {pb:0.00} m · {msg.Replace("\n", " / ")}");
             // 넣은 값은 관을 더해도 제 절점에 남는다(이름이 안 흔들림)
             st.P.Pipes.Insert(0, new DH.Pipe.Core.Hydro.RawPipe { Pts = new() { Q(1200, 1000), Q(1300, 1040) }, DiaMm = 100, Rough = 100 });
@@ -1794,17 +1797,17 @@ public sealed partial class SelfTest
             var res0 = DH.Pipe.Core.Hydro.HydroRunner.Run(net, HydroOps.RunnerPath(), runDir);
             // 보낸 관망이 아닌 해석(표식 없음 — 사용자가 따로 연 관망 등)은 안 받는다
             bool refused = false;
-            try { EpaDockLink.Apply(doc, net.ToInp(), Path.Combine(runDir, "net.out")); } catch (InvalidOperationException) { refused = true; }
+            try { EpaDockLink.Apply(doc, net.ToInp(), DH.Pipe.Core.Hydro.HydroRunner.BinPath(runDir)); } catch (InvalidOperationException) { refused = true; }
             Check("㉙ 표식 없는(보낸 관망이 아닌) 해석은 안 받음 · 자료 그대로", refused && HydroOps.Load(db).Edits.Pipes.Count == 0 && CivilUtil.GroupCount(db, EpaDockLink.Group) == 0, $"거절 {refused} · 넣은 값 {HydroOps.Load(db).Edits.Pipes.Count}");
             // EPANET 이 해석 때 쓰는 INP: 꺾인 점이 없고(ExportDataBase(…, False)) [TITLE] 의 메모 줄(표식)은 그대로 다시 쓴다
             string back = DH.Pipe.Core.Hydro.EpaDockInp.WithToken(net.ToInp(), map.Token);
-            var r = EpaDockLink.Apply(doc, back, Path.Combine(runDir, "net.out"));
+            var r = EpaDockLink.Apply(doc, back, DH.Pipe.Core.Hydro.HydroRunner.BinPath(runDir));
             var p2 = HydroOps.Load(db);
             bool edited = p2.Edits.Pipes.TryGetValue(target.Id, out var pe) && pe.DiaMm == 250 && pe.At.Length > 0;
             int drawn = CivilUtil.GroupCount(db, EpaDockLink.Group);
             Check("㉙ 결과 받기 — EPANET 에서 바꾼 관경은 자료로 · 수압 · 유속 · 판정은 도면에", res0.Ok && r.Changed == 1 && edited && drawn >= 4 && r.Added == 0 && r.Removed == 0,
                 $"해석 {res0.Ok} {res0.Error} · 받은 값 {r.Changed} · 관경 {(pe?.DiaMm?.ToString() ?? "없음")} · 그린 객체 {drawn} · {r.Note}");
-            var r2 = EpaDockLink.Apply(doc, back, Path.Combine(runDir, "net.out"));
+            var r2 = EpaDockLink.Apply(doc, back, DH.Pipe.Core.Hydro.HydroRunner.BinPath(runDir));
             Check("㉙ 같은 해석을 다시 받으면 고친 값 0 · 그림은 지우고 다시(개수 같음)", r2.Changed == 0 && CivilUtil.GroupCount(db, EpaDockLink.Group) == drawn, $"받은 값 {r2.Changed} · 그린 객체 {CivilUtil.GroupCount(db, EpaDockLink.Group)}");
             int cleared = EpaDockLink.ClearResults(db);
             Check("㉙ 결과 지우기 = 0개", cleared == drawn && CivilUtil.GroupCount(db, EpaDockLink.Group) == 0, $"지운 객체 {cleared}");

@@ -114,6 +114,6 @@ internal static class PipeStage
         if (!IsShown(stage)) return;
         if (stage == _current) return;
         _current = stage;
-        try { Changed?.Invoke(); } catch { }
+        try { Changed?.Invoke(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 }

@@ -44,6 +44,51 @@ internal static class EpaOd
     private static string F(double v, string fmt = "0.####") => v.ToString(fmt, CultureInfo.InvariantCulture);
     private static double? Num(string t) => t.Trim().Length == 0 ? null : double.TryParse(t.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double v) ? v : null;
 
+    // ★[중간 점검 1209] 이름으로 절점 · 관 찾기가 선형(HydroNet.Node · Pipes.FirstOrDefault)이라 객체마다 Values 를 부르는 길(Write · Pull · 도킹 연동의 OD 적기)이
+    //   관 3만이면 O(n²)로 멈췄다 → 관망마다 색인을 한 번 만들어 다시 쓴다. 관망이 바뀌면(다른 관망 · 절점 수 · 관 수가 다름) 다시 만든다.
+    //   같은 이름이 둘 이상이면 첫 것(TryAdd — 전의 FirstOrDefault 와 같다) · 찾은 것의 이름이 다르면(제자리 이름 바꿈) 다시 만들어 한 번 더 찾는다.
+    private static HydroNet? _ixNet;
+    private static int _ixNodes = -1, _ixPipes = -1;
+    private static readonly Dictionary<string, HydroNode> _nodeIx = new();
+    private static readonly Dictionary<string, HydroPipe> _pipeIx = new();
+
+    private static void Index(HydroNet net, bool force)
+    {
+        if (!force && ReferenceEquals(net, _ixNet) && net.Nodes.Count == _ixNodes && net.Pipes.Count == _ixPipes) return;
+        _nodeIx.Clear(); _pipeIx.Clear();
+        foreach (var n in net.Nodes) _nodeIx.TryAdd(n.Id, n);
+        foreach (var p in net.Pipes) _pipeIx.TryAdd(p.Id, p);
+        _ixNet = net; _ixNodes = net.Nodes.Count; _ixPipes = net.Pipes.Count;
+    }
+
+    /// <summary>
+    /// ★[중간 점검 1209 독립 검토 L-10] 색인을 놓는다 — 정적 _ixNet · 색인이 모드를 끈 뒤 · 닫힌 도면의 관망(절점 · 관 전부)을 붙잡고 있었다.
+    /// 모드 끔 · 관망 다시 만들기(Rebuild) · 도면 닫기 때 부른다(다음 찾기가 다시 만듦).
+    /// </summary>
+    internal static void Forget()
+    {
+        _ixNet = null; _ixNodes = -1; _ixPipes = -1;
+        _nodeIx.Clear(); _nodeIx.TrimExcess(); _pipeIx.Clear(); _pipeIx.TrimExcess();
+    }
+
+    // ★[중간 점검 1209 독립 검토 L-10] 전에는 못 찾으면 곧바로 null — 같은 관망 · 같은 절점 · 관 수에서 제자리로 이름을 바꾸면 새 이름이 색인에 없어 영영 못 찾았다
+    //   (옛 이름으로 찾을 때만 다시 만듦) → 못 찾거나 이름이 다르면 한 번 다시 만들어 다시 찾는다(못 찾는 일은 드묾 — 관에 안 붙은 절점은 Values 가 먼저 거름)
+    private static HydroNode? NodeOf(HydroNet net, string id)
+    {
+        Index(net, false);
+        if (_nodeIx.TryGetValue(id, out var n) && n.Id == id) return n;
+        Index(net, true);
+        return _nodeIx.TryGetValue(id, out n) ? n : null;
+    }
+
+    private static HydroPipe? PipeOf(HydroNet net, string id)
+    {
+        Index(net, false);
+        if (_pipeIx.TryGetValue(id, out var p) && p.Id == id) return p;
+        Index(net, true);
+        return _pipeIx.TryGetValue(id, out p) ? p : null;
+    }
+
     /// <summary>이 객체의 칸 값(칸 차례대로). 없는 객체면 null.</summary>
     internal static string[]? Values(EpaMode.State s, string tag)
     {
@@ -55,7 +100,9 @@ internal static class EpaOd
         bool ok = s.Res != null && s.Res.Ok;
         if (tag.StartsWith("N:", StringComparison.Ordinal))
         {
-            var n = s.Built.Net.Node(id);
+            // ★[중간 점검 1209] 색인(선형 찾기였음) · ★[독립 검토 L-10] 관에 안 붙은 절점(LooseIds — 관망에 없음 · Rebuild 가 이름이 안 겹치게 줌)은 찾지 않는다
+            //   (못 찾으면 색인을 다시 만들므로 그런 절점마다 관망 전체를 다시 훑지 않게)
+            var n = s.LooseIds.ContainsKey(id) ? null : NodeOf(s.Built.Net, id);
             if (n == null && !s.LooseIds.ContainsKey(id)) return null;
             s.LooseRes.TryGetValue(id, out var free);
             bool res = n?.Kind == HydroNodeKind.Reservoir || free != null;
@@ -69,13 +116,13 @@ internal static class EpaOd
             return v;
         }
         if (!tag.StartsWith("L:", StringComparison.Ordinal)) return null;
-        var p = s.Built.Net.Pipes.FirstOrDefault(q => q.Id == id);
+        var p = PipeOf(s.Built.Net, id);      // ★[중간 점검 1209] 색인(선형 찾기였음)
         if (p == null) return null;
         var pe = s.P.Edits.Pipe(id);
         v[0] = p.Kind.Length > 0 ? p.Kind : "Pipe"; v[1] = id; v[FDesc] = pe?.Description ?? (p.Existing ? "" : p.Label); v[FTag] = pe?.Tag ?? "";
         v[10] = p.From; v[11] = p.To; v[FLen] = p.Kind.Length > 0 ? "" : F(p.Length, "0.##"); v[FDia] = F(p.DiaMm, "0.##"); v[FRough] = F(p.Rough); v[FLoss] = F(p.Loss); v[FStatus] = p.Status;
         // 양 끝 절점의 표고(배수지 · 탱크는 수두) · 결과(수두 · 압력)
-        var na = s.Built.Net.Node(p.From); var nb = s.Built.Net.Node(p.To);
+        var na = NodeOf(s.Built.Net, p.From); var nb = NodeOf(s.Built.Net, p.To);
         if (na != null) v[20] = F(na.Kind == HydroNodeKind.Reservoir ? na.Head : na.Elev, "0.###");
         if (nb != null) v[21] = F(nb.Kind == HydroNodeKind.Reservoir ? nb.Head : nb.Elev, "0.###");
         if (ok && s.Res!.Nodes.TryGetValue(p.From, out var oa)) { v[22] = F(oa.Head, "0.00"); v[24] = F(oa.Pressure, "0.00"); }
@@ -179,10 +226,46 @@ internal static class EpaOd
                     if (oid.IsNull || oid.IsErased) continue;
                     var vals = Values(s, "L:" + s.Built.Net.Pipes[k].Id);
                     if (vals == null) continue;
-                    try { Put(table, tr.GetObject(oid, OpenMode.ForWrite, false, true), vals); } catch { }
+                    try { Put(table, tr.GetObject(oid, OpenMode.ForWrite, false, true), vals); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체 자료(OD) 쓰기 — " + ex.Message); }
+        return n;
+    }
+
+    /// <summary>해석 결과 칸(수요 · 수두 · 압력 · 유량 · 유속 · 단위 손실 · 양 끝 수두 · 압력).</summary>
+    private static readonly int[] ResultCols = { 7, 8, 9, 17, 18, 19, 22, 23, 24, 25 };
+
+    /// <summary>
+    /// ★[중간 점검 1209] 색만 고치는 길(EpaMode.Recolor)에서는 OD 의 결과 칸이 옛 값으로 남아 특성 창에 옛 값이 보였다
+    /// → OD 를 적어 둔 객체(OdWritten)의 결과 칸만 다시 쓴다. 넣은 값 칸은 그대로(아직 안 받은 사람의 OD 고침을 덮지 않게). 반환 = 고친 객체 수.
+    /// </summary>
+    internal static int WriteResults(Database db, Transaction tr, EpaMode.State s)
+    {
+        if (s.Built == null || s.OdWritten.Count == 0) return 0;
+        using var table = Open(db);
+        if (table == null) return 0;
+        int n = 0;
+        try
+        {
+            foreach (var (tag, was) in s.OdWritten.ToList())
+            {
+                if (!s.Ent.TryGetValue(tag, out var id) || id.IsNull || id.IsErased) continue;
+                var vals = Values(s, tag);
+                if (vals == null || ResultCols.All(f => vals[f] == was[f])) continue;      // 결과가 그대로면 안 연다
+                var ent = tr.GetObject(id, OpenMode.ForWrite, false, true);
+                using var recs = table.GetObjectTableRecords(0, ent, MapConst.OpenMode.OpenForWrite, false);
+                foreach (Od.Record rec in recs)
+                {
+                    foreach (int f in ResultCols) if (f < rec.Count) rec[f].Assign(vals[f]);
+                    recs.UpdateRecord(rec);
+                    break;
+                }
+                foreach (int f in ResultCols) was[f] = vals[f];
+                n++;
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체 자료(OD) 결과 칸 쓰기 — " + ex.Message); }
         return n;
     }
 
@@ -285,7 +368,7 @@ internal static class EpaOd
         double? num = Num(text);
         if (tag.StartsWith("N:", StringComparison.Ordinal))
         {
-            var n = s.Built!.Net.Node(id);
+            var n = NodeOf(s.Built!.Net, id);      // ★[중간 점검 1209] 색인(선형 찾기였음 — Pull 이 칸마다 부름)
             s.LooseRes.TryGetValue(id, out var free);
             HydroEdits.NodeEdit Ed() { if (!s.P.Edits.Nodes.TryGetValue(id, out var e)) s.P.Edits.Nodes[id] = e = new(); return e; }
             switch (field)
@@ -304,7 +387,7 @@ internal static class EpaOd
             }
             return false;
         }
-        var p = s.Built!.Net.Pipes.FirstOrDefault(q => q.Id == id);
+        var p = PipeOf(s.Built!.Net, id);      // ★[중간 점검 1209] 색인(선형 찾기였음)
         if (p == null) return false;
         HydroEdits.PipeEdit Pe() { if (!s.P.Edits.Pipes.TryGetValue(id, out var e)) s.P.Edits.Pipes[id] = e = new(); return e; }
         switch (field)

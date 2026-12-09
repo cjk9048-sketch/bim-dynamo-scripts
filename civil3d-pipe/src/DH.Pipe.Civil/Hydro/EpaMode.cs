@@ -73,6 +73,10 @@ internal static class EpaMode
         public Dictionary<string, (P2 At, bool Res)> NodeAt = new();
         /// <summary>관의 자리(이름표 → 굽은 점들) — 마우스로 누른 자리의 관을 찾는다.</summary>
         public List<(string Tag, List<P2> Pts)> LinkAt = new();
+        /// <summary>★[중간 점검 1209] LinkAt 의 색인(이름표 → 굽은 점들 · 같은 이름표면 첫 것) — 관마다 LinkAt 을 선형으로 훑어 관 3만이면 O(n²)였다(OnModified · DHEPATOCAD).</summary>
+        public Dictionary<string, List<P2>> LinkPts = new();
+        /// <summary>★[중간 점검 1209] 마지막 Rebuild 때 지반고를 읽을 곳이 하나도 없었는가(지표면 · 서버 등고선 · DEM 모두 없음 — 모든 절점 표고 0).</summary>
+        public bool NoGl;
         /// <summary>밸브 · 펌프 기호의 자리(이름표 → 자리) — 겹친 절점보다 먼저 잡는다.</summary>
         public List<(string Tag, P2 At)> SpecialAt = new();
         /// <summary>객체 자료(OD)에 적어 둔 값(이름표 → 칸 값) · 팝업에서 고쳐 OD 를 다시 적어야 할 객체.</summary>
@@ -122,7 +126,7 @@ internal static class EpaMode
         Watch(doc, true);
         _checked.Add(doc);
         PipeStore.SetText(doc.Database, FlagKey, "1");
-        try { using var trL = doc.Database.TransactionManager.StartTransaction(); ShowCadLayers(doc.Database, trL, false); trL.Commit(); } catch { }
+        try { using var trL = doc.Database.TransactionManager.StartTransaction(); ShowCadLayers(doc.Database, trL, false); trL.Commit(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         // ★[JACK 1204 «EPANET 모드일 때는 처음에 모형 탭에 아무것도 없어야»] 도면의 원래 것(관망이 아닌 레이어)을 끈다 — 모드를 끄면 다시 켠다
         if (!PipeLog.Headless) EpaHide.Hide(doc.Database);
         EpaBackground.Apply(s.P.Map.Background);      // ★[JACK 1204] 바탕색 = Map Options › Background(기본 흰색) · 모드를 끄면 쓰던 색으로
@@ -166,13 +170,13 @@ internal static class EpaMode
             if (on)
             {
                 _drawWatched.Add(doc);
-                doc.CommandWillStart += OnCmdStart; doc.CommandEnded += OnCmdEnd; doc.CommandCancelled += OnCmdEnd;
+                doc.CommandWillStart += OnCmdStart; doc.CommandEnded += OnCmdEnd; doc.CommandCancelled += OnCmdEnd; doc.CommandFailed += OnCmdFail;
                 doc.Database.ObjectAppended += OnAppended; doc.Database.ObjectModified += OnModified; doc.Database.ObjectErased += OnErased;
             }
             else
             {
                 _drawWatched.Remove(doc);
-                doc.CommandWillStart -= OnCmdStart; doc.CommandEnded -= OnCmdEnd; doc.CommandCancelled -= OnCmdEnd;
+                doc.CommandWillStart -= OnCmdStart; doc.CommandEnded -= OnCmdEnd; doc.CommandCancelled -= OnCmdEnd; doc.CommandFailed -= OnCmdFail;
                 doc.Database.ObjectAppended -= OnAppended; doc.Database.ObjectModified -= OnModified; doc.Database.ObjectErased -= OnErased;
             }
         }
@@ -180,6 +184,22 @@ internal static class EpaMode
     }
 
     private static void OnCmdStart(object? sender, CommandEventArgs e) { if (Of(sender as Document) is { } s) s.Cmd = e.GlobalCommandName ?? ""; }
+
+    /// <summary>
+    /// ★[중간 점검 1209] 실패한 명령(CommandFailed)을 안 받아 그 명령이 모은 «지운 것 · 새로 그린 것»이 다음 명령 끝에 처리됐다(EpaUndo 는 받음)
+    /// → 실패면 모은 것을 비운다(지운 것 · 새 객체 — 모형은 다음 다시 그리기에서 관망 자료대로 돌아온다).
+    /// </summary>
+    private static void OnCmdFail(object? sender, CommandEventArgs e)
+    {
+        if (Of(sender as Document) is not { } s) return;
+        s.Cmd = "";
+        // ★[중간 점검 1209 독립 검토 L-9] 옮긴 절점(Moved) · 끈 관(Reverted · LinkTouched)은 안 비워 실패한 명령의 끌기가 다음 명령 끝(DHEPAMOVE)에 관망으로 들어갔다 → 모두 비운다.
+        //   모은 것이 있었으면 모형을 관망 자료대로 다시 그린다(DrawDirty — 한가할 때) · 지문(DrawSig)을 지워 «색만 고치기»가 아니라 전부 다시 그리게(끌린 객체가 제자리로)
+        bool any = s.Erased.Count > 0 || s.Moved.Count > 0 || s.Reverted || s.LinkTouched.Count > 0;
+        s.Erased.Clear(); s.NewEnts.Clear();
+        s.Moved.Clear(); s.Reverted = false; s.LinkTouched.Clear();
+        if (any) { s.DrawSig = ""; s.DrawDirty = true; }
+    }
 
     private static void OnCmdEnd(object? sender, CommandEventArgs e)
     {
@@ -230,8 +250,8 @@ internal static class EpaMode
                 else if (tag.StartsWith("L:", StringComparison.Ordinal) && e.DBObject is Autodesk.AutoCAD.DatabaseServices.Polyline lp)
                 {
                     // 관 = 평면 폴리선(1204). 꼴이 바뀌었을 때만(색만 바꾼 것은 아님) — 캐드 명령이 바꾼 것은 꺾인 점 고침으로 받아 본다(DHEPAMOVE · 양 끝은 절점으로만)
-                    var pts = s.LinkAt.FirstOrDefault(x => x.Tag == tag).Pts;
-                    if (pts == null) return;
+                    // ★[중간 점검 1209] 관마다 LinkAt 을 선형으로 훑었다(관 3만 × 색 바꾸기 = O(n²)) → 색인(LinkPts)으로
+                    if (!s.LinkPts.TryGetValue(tag, out var pts)) return;
                     bool same = lp.NumberOfVertices == pts.Count;
                     for (int k = 0; same && k < pts.Count; k++) { var v = lp.GetPoint2dAt(k); if (Math.Abs(v.X - pts[k].X) > 1e-4 || Math.Abs(v.Y - pts[k].Y) > 1e-4) same = false; }
                     if (!same)
@@ -253,7 +273,7 @@ internal static class EpaMode
                 return;
             }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>
@@ -273,7 +293,7 @@ internal static class EpaMode
                 return;
             }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private static void OnAppended(object? sender, ObjectEventArgs e)
@@ -292,13 +312,14 @@ internal static class EpaMode
                 return;
             }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     internal static void Off(Document doc)
     {
         Watch(doc, false);
         if (_on.TryGetValue(doc, out var s)) { ClearFills(s); EpaOd.Pull(doc.Database, s); HydroOps.Save(doc.Database, s.P); _on.Remove(doc); }
+        EpaOd.Forget();      // ★[중간 점검 1209 독립 검토 L-10] 모드를 끄면 OD 찾기 색인이 그 관망을 붙잡지 않게
         PipeStore.SetText(doc.Database, FlagKey, "");
         // 점 모양을 켜기 전 값으로
         try
@@ -307,14 +328,14 @@ internal static class EpaMode
             if (pd.Length == 2 && int.TryParse(pd[0], out int pm) && double.TryParse(pd[1], NumberStyles.Float, CultureInfo.InvariantCulture, out double ps)) { doc.Database.Pdmode = pm; doc.Database.Pdsize = ps; }
             PipeStore.SetText(doc.Database, PdKey, "");
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (!PipeLog.Headless) { EpaProps.Close(); EpaLegend.CloseAll(); EpaMore.CloseAll(); EpaDiagnose.Close(); }
         Sweep(doc.Database);
-        try { using var trL = doc.Database.TransactionManager.StartTransaction(); ShowCadLayers(doc.Database, trL, true); trL.Commit(); } catch { }
+        try { using var trL = doc.Database.TransactionManager.StartTransaction(); ShowCadLayers(doc.Database, trL, true); trL.Commit(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         EpaHide.Show(doc.Database, forget: true);
         EpaBackground.Restore();
-        if (!PipeLog.Headless) try { doc.Editor.Regen(); } catch { }
-        if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
+        if (!PipeLog.Headless) try { doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (!PipeLog.Headless) ShowUi(false);
         PipeLog.Line("[EPANET] 모드 끔");
     }
@@ -337,7 +358,7 @@ internal static class EpaMode
                 var w = tr.GetObject(id, OpenMode.ForWrite, false, true);
                 w.Erase();
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         tr.Commit();
     }
@@ -355,6 +376,7 @@ internal static class EpaMode
         var sw = System.Diagnostics.Stopwatch.StartNew();
         // 객체 자료(OD)에서 고친 값이 있으면 먼저 받아들인다(모형의 객체가 아직 있을 때)
         EpaOd.Pull(db, s);
+        EpaOd.Forget();      // ★[중간 점검 1209 독립 검토 L-10] 옛 관망(s.Built)은 아래에서 새것으로 바뀜 — OD 찾기 색인이 옛 관망을 붙잡지 않게(받기 뒤에 놓음 — 받기는 옛 관망으로 찾음)
         long tPull = sw.ElapsedMilliseconds; sw.Restart();
         var stored = s.P.ToRaw();
         var routes = s.P.IncludeRoutes ? HydroOps.RoutePipes(db) : new List<RawPipe>();
@@ -376,9 +398,36 @@ internal static class EpaMode
             // ★[JACK 1204 «EPANET 은 객체가 많아도 금방 열리는데 우리는 엄청 오래 걸림» · 잰 값(절점 13,746): 서버 지반고 받기 21초 + 넣어 두기 3초]
             //   INP 에서 온 관망은 절점마다 표고가 이미 있다(넣은 값) → 서버에서 지반고를 받을 까닭이 없다. 절점의 9할 넘게 표고가 있으면 받지 않는다
             //   (도면의 지표면 · 이미 받아 둔 등고선은 그대로 쓴다).
-            int withElev = s.P.Edits.Nodes.Values.Count(e => e.Elev != null);
-            bool skipFetch = withElev > 0 && withElev >= 0.9 * (need.Count / 2.0 + 1) * 0.5;
-            var elev = HydroOps.ElevFunc(db, tr, s.P, skipFetch ? null : need, glNotes);
+            // ★[중간 점검 1209] 전의 식(withElev >= 0.9 × (need/2 + 1) × 0.5)은 «절점의 9할»이 아니라 «관 수의 0.45배»였다(표고가 반도 없는데 안 받음) →
+            //   ① 넣은 표고의 자리(값을 넣을 때의 자리 At · INP 불러오기는 늘 적음)를 아는 절점은 받기에서 빼고, 표고가 없는 자리만 받는다
+            //   ② 자리를 모르는 표고 값(At 없음 — .net 파일 · 속성 창 · 옛 자료)이 있으면 주석의 뜻대로 «절점의 9할 넘게 표고가 있으면» 받지 않는다
+            var have = new Dictionary<(long, long), List<P2>>();      // 1 m 칸 → 표고를 넣은 자리들
+            int withElev = 0, unplaced = 0;
+            foreach (var ne in s.P.Edits.Nodes.Values)
+            {
+                if (ne.Elev == null) continue;
+                withElev++;
+                if (ne.At.Length > 0 && HydroEdits.ParseAt(ne.At) is { Count: 1 } na)
+                {
+                    var cell = ((long)Math.Floor(na[0].X), (long)Math.Floor(na[0].Y));
+                    if (!have.TryGetValue(cell, out var hl)) have[cell] = hl = new();
+                    hl.Add(new P2(na[0].X, na[0].Y));
+                }
+                else unplaced++;
+            }
+            bool Has(P2 q)      // 넣은 값을 붙이는 규칙(HydroEdits.Apply — 0.5 m 안)과 같게
+            {
+                long cx = (long)Math.Floor(q.X), cy = (long)Math.Floor(q.Y);
+                for (long i = cx - 1; i <= cx + 1; i++)
+                    for (long j = cy - 1; j <= cy + 1; j++)
+                        if (have.TryGetValue((i, j), out var hl) && hl.Any(h => Math.Abs(h.X - q.X) <= 0.5 && Math.Abs(h.Y - q.Y) <= 0.5)) return true;
+                return false;
+            }
+            int nodeCount = need.Select(q => ((long)Math.Round(q.X * 1000), (long)Math.Round(q.Y * 1000))).Distinct().Count();
+            bool skipFetch = unplaced > 0 && withElev >= 0.9 * nodeCount;
+            var fetch = have.Count == 0 ? need : need.Where(q => !Has(q)).ToList();
+            var elev = HydroOps.ElevFunc(db, tr, s.P, skipFetch ? null : fetch, glNotes);
+            s.NoGl = elev == null;      // ★[중간 점검 1209 독립 검토 L-8] skipFetch 에서 지표면이 없어도 참 — 그래도 표고가 있는 절점과 섞이면 0 인 절점을 알린다(EpaDiagnose.ZeroElev)
             s.Built = NetRepair.Build(s.Raw, s.P.Options, elev, s.P.EffDepth, s.P.Book, keepCut);
             s.Built.Notes.AddRange(glNotes);
             // 관에 안 붙은 절점(먼저 찍어 둔 것) — 관이 붙으면 같은 자리라 같은 이름을 받는다
@@ -486,7 +535,8 @@ internal static class EpaMode
         {
             "Length" => p.Length,
             "Diameter" => p.DiaMm,
-            "Roughness" => s.P.Hydro.RoughAll > 0 ? s.P.Hydro.RoughAll : p.Rough,
+            // ★[중간 점검 1209] 일괄 조도(RoughAll)가 관별로 넣은 조도(RoughFixed)까지 덮어 보였다 — 해석(HydroNet.ToInp)과 같게 넣은 조도는 지킨다
+            "Roughness" => s.P.Hydro.RoughAll > 0 && !p.RoughFixed ? s.P.Hydro.RoughAll : p.Rough,
             "Flow" => o == null ? null : Math.Abs(o.Flow),
             "Velocity" => o == null ? null : Math.Abs(o.Velocity),
             "Unit Headloss" => o == null ? null : (p.Length > 0 ? Math.Abs(o.Headloss) / p.Length * 1000 : 0),
@@ -575,7 +625,7 @@ internal static class EpaMode
                 if (kind is 'O' or 'W' || !at.TryGetValue(((long)Math.Round(p.X * 1000), (long)Math.Round(p.Y * 1000)), out short c)) continue;
                 if (e.ColorIndex == c) continue;
                 e.ColorIndex = c; changed++;
-                try { tm.UpdateTransient(e, none); } catch { }
+                try { tm.UpdateTransient(e, none); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
         }
         PipeLog.Line($"[EPANET] 색만 고침 — 바뀐 것 {changed:N0} · {sw.ElapsedMilliseconds} ms");
@@ -590,11 +640,27 @@ internal static class EpaMode
         try
         {
             string sig = DrawSigOf(s);
-            if (sig.Length > 0 && sig == s.DrawSig && s.Ent.Count > 0 && s.Moved.Count == 0 && !s.Reverted && Recolor(doc, s))
+            if (sig.Length > 0 && sig == s.DrawSig && s.Ent.Count > 0 && s.Moved.Count == 0 && !s.Reverted)
             {
-                s.DrawDirty = false; s.LinkTouched.Clear();
-                if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
-                return;
+                // ★[중간 점검 1209] 색만 고칠 때도 «우리가 그리는 중»을 켠다 — 꺼 둔 채라 관마다 변경 이벤트(OnModified)가 사용자 고침으로 돌았다
+                //   (그 안의 관 찾기가 선형이라 관 3만이면 O(n²) · Run · 시간 넘기기마다 수 초 멈춤)
+                bool recolored;
+                s.Drawing = true;
+                try
+                {
+                    recolored = Recolor(doc, s);
+                    // ★[중간 점검 1209] 색만 고치는 길에서는 객체 자료(OD)의 결과 칸(Pressure · Flow …)이 옛 값으로 남아 특성 창에 옛 값이 보였다
+                    //   → OD 를 적어 둔 객체의 결과 칸만 다시 쓴다(OD 한도 OdMaxObjects 는 그대로 — 큰 관망은 적어 둔 것이 없다)
+                    if (recolored && s.OdWritten.Count > 0)
+                        using (var trO = db.TransactionManager.StartTransaction()) { EpaOd.WriteResults(db, trO, s); trO.Commit(); }
+                }
+                finally { s.Drawing = false; }
+                if (recolored)
+                {
+                    s.DrawDirty = false; s.LinkTouched.Clear();
+                    if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                    return;
+                }
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 색만 고치기 — " + ex.Message + " → 전부 다시 그림"); }
@@ -650,7 +716,7 @@ internal static class EpaMode
         double basis = view > 0 ? view : r / NodeRatio;       // 글 · 화살표 · 관 굵기의 기준(화면 높이)
         double lw = LinkWidth(mo, basis), th = TextHeight(mo, basis), ah = ArrowLen(mo, basis);
         ObjectId lt = CivilUtil.EnsureLayer(db, tr, LLabel, 7);
-        s.NodeR = r; s.DrawnView = view; s.NodeAt.Clear(); s.LinkAt.Clear(); s.Scaled.Clear(); s.SpecialAt.Clear(); s.DecoOf.Clear();
+        s.NodeR = r; s.DrawnView = view; s.NodeAt.Clear(); s.LinkAt.Clear(); s.LinkPts.Clear(); s.Scaled.Clear(); s.SpecialAt.Clear(); s.DecoOf.Clear();
         ClearFills(s);
         // ★[JACK 1203 스샷 «노드 위치마다 작은 폴리선과 점이 같이 잡혀 — 폴리선은 없애»] 절점의 채움은 도면 객체가 아니라 화면에만 그리는 그림으로:
         //   절점을 고르면 점 하나만 잡힌다(특성 창 «전체 (2)» → 점 1개). 채움은 그대로 보이고 화면 배율에 맞춰 크기를 따라간다.
@@ -668,7 +734,7 @@ internal static class EpaMode
                 Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager.AddTransient(e, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectTopmost, kind is 'R' or 'K' or 'W' ? 200 : 128, new IntegerCollection());
                 s.Fills.Add((e, kind, at));
             }
-            catch (System.Exception ex) { PipeLog.Line("[EPANET] 절점 채움 — " + ex.Message); try { e.Dispose(); } catch { } }
+            catch (System.Exception ex) { PipeLog.Line("[EPANET] 절점 채움 — " + ex.Message); try { e.Dispose(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         }
         void Extra(Entity e, char kind, P2 at, double a, double b, short color = 256, string tag = "")
         {
@@ -714,6 +780,7 @@ internal static class EpaMode
                 if (mo.LinkSize > 1) pl.LineWeight = LinkWeight(mo.LinkSize);      // 3D 폴리선에는 폭이 없다 → 선 굵기(캐드의 «선가중치 표시»가 켜져 있어야 보인다)
                 Put(pl, ll, c, "L:" + hp.Id);
                 s.LinkAt.Add(("L:" + hp.Id, p.Pts));
+                s.LinkPts.TryAdd("L:" + hp.Id, p.Pts);      // ★[중간 점검 1209] 색인 — 같은 이름표면 첫 것(전의 FirstOrDefault 와 같다)
                 // 밸브 · 펌프: 그 자리에 기호(양쪽 절점은 겹쳐 보인다 — 선의 길이는 «보이기 위한 것»일 뿐)
                 if (hp.Kind.Length > 0)
                 {
@@ -877,9 +944,9 @@ internal static class EpaMode
         tr.Commit();
         PipeLog.Line(ids.Count > OdMaxObjects ? $"[EPANET] 객체 자료(OD) 건너뜀 — 객체 {ids.Count:N0}개(한도 {OdMaxObjects:N0})" : $"[EPANET] 객체 자료(OD) {odN}개 적음 — {tOd} ms");
         s.HiddenPts = new();      // 새로 만든 점은 모두 보이는 상태
-        try { ResizeFills(s, r, db); } catch { }      // 처음 그릴 때도 기호에 가려질 절점(동그라미 + 점)을 숨긴다
+        try { ResizeFills(s, r, db); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // 처음 그릴 때도 기호에 가려질 절점(동그라미 + 점)을 숨긴다
         PipeLog.Line($"[EPANET] 모형에 그림 — 객체 {ids.Count} · {swDraw.ElapsedMilliseconds} ms");
-        if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch { }
+        if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private const double NodeRatio = 0.0042;
@@ -1049,7 +1116,7 @@ internal static class EpaMode
     {
         if (PipeLog.Headless || x1 <= x0 && y1 <= y0) return 0;
         double aspect = 2;
-        try { var sz = (Point2d)AcadApp.GetSystemVariable("SCREENSIZE"); if (sz.Y > 1) aspect = sz.X / sz.Y; } catch { }
+        try { var sz = (Point2d)AcadApp.GetSystemVariable("SCREENSIZE"); if (sz.Y > 1) aspect = sz.X / sz.Y; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return Math.Max(y1 - y0, (x1 - x0) / aspect) * 1.02;
     }
 
@@ -1057,7 +1124,7 @@ internal static class EpaMode
     internal static void FitSymbols(Document doc, State s)
     {
         if (PipeLog.Headless) return;
-        try { ResizeNodes(doc, s); doc.Editor.UpdateScreen(); } catch { }
+        try { ResizeNodes(doc, s); doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>화면에만 그린 절점 채움을 지운다(다시 그리기 전 · 모드를 끌 때 · 다른 도면으로 갈 때).</summary>
@@ -1065,14 +1132,44 @@ internal static class EpaMode
     {
         s.FillK.Clear();
         if (s.Fills.Count == 0) return;
+        // ★[중간 점검 1209] 화면 그림은 그린 도면의 관리자로만 지운다 — 전에는 다른 도면의 채움(수만 개)을 «지금 앞 도면»의 관리자로 지운 뒤 바로 버려(Dispose)
+        //   그 도면의 관리자에 버린 객체가 남았고, 그 도면으로 돌아와 다시 그릴 때 Civil 이 죽을 수 있었다 → 앞에 없는 도면의 채움은 그 도면이 앞에 올 때 지운다
+        //   (EpaDockLink 의 _stale 과 같은 원리)
+        var owner = _on.FirstOrDefault(kv => ReferenceEquals(kv.Value, s)).Key;
+        if (owner != null && !ReferenceEquals(owner, AcadApp.DocumentManager.MdiActiveDocument))
+        {
+            _staleFills.Add((owner, s.Fills.Select(f => f.Ent).ToList()));
+            s.Fills.Clear();
+            s.DrawSig = "";      // 돌아오면 «전부 다시 그리기»로 — 색만 고치기(Recolor)는 채움을 새로 만들지 않아 절점 채움이 빈 채로 남는다
+            return;
+        }
+        EraseFills(s.Fills.Select(f => f.Ent).ToList());
+        s.Fills.Clear();
+    }
+
+    /// <summary>★[중간 점검 1209] 앞에 없는 도면에 그려 둔 채 남은 채움 — 그 도면이 앞에 올 때(한가할 때) 그 도면의 관리자로 지운다.</summary>
+    private static readonly List<(Document D, List<Autodesk.AutoCAD.DatabaseServices.Polyline> E)> _staleFills = new();
+    /// <summary>★[중간 점검 1209] 닫힌 도면에 그렸던 채움 — 닫히는 동안은 지우지도 버리지도 않고 붙들어 둔다(놓아 두면 GC 가 다른 스레드에서 지운다 · EpaDockLink 의 _orphans).
+    /// ★[중간 점검 1209 독립 검토 L-7] 그 뒤 처음 한가할 때 UI 스레드에서 버리고 비운다(OnIdle — 전: 영영 붙들어 메모리가 늘었다).</summary>
+    private static readonly List<Autodesk.AutoCAD.DatabaseServices.Polyline> _orphanFills = new();
+
+    /// <summary>지금 앞 도면의 관리자에서 채움을 지우고 버린다(그 채움을 그린 도면이 앞에 있을 때만 부른다).</summary>
+    private static void EraseFills(List<Autodesk.AutoCAD.DatabaseServices.Polyline> list)
+    {
         try
         {
             var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
             var none = new IntegerCollection();
-            foreach (var (e, _, _) in s.Fills) { try { tm.EraseTransient(e, none); } catch { } try { e.Dispose(); } catch { } }
+            foreach (var e in list) { try { tm.EraseTransient(e, none); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } try { e.Dispose(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 절점 채움 지우기 — " + ex.Message); }
-        s.Fills.Clear();
+    }
+
+    /// <summary>앞 도면에 남은 옛 채움을 지운다(한가할 때).</summary>
+    private static void EraseStaleFills(Document act)
+    {
+        for (int i = _staleFills.Count - 1; i >= 0; i--)
+            if (ReferenceEquals(_staleFills[i].D, act)) { EraseFills(_staleFills[i].E); _staleFills.RemoveAt(i); }
     }
 
     /// <summary>절점 채움의 크기를 지금 반지름에 맞춘다.</summary>
@@ -1171,7 +1268,7 @@ internal static class EpaMode
         double lw = LinkWidth(mo, view), th = TextHeight(mo, view), ah = ArrowLen(mo, view);
         var db = doc.Database;
         bool undoOff = false;
-        try { db.DisableUndoRecording(true); undoOff = true; } catch { }
+        try { db.DisableUndoRecording(true); undoOff = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         try
         {
             db.Pdsize = 2 * r;
@@ -1211,7 +1308,7 @@ internal static class EpaMode
             s.NodeR = r; s.DrawnView = view;
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 기호 크기 맞추기 — " + ex.Message); s.DrawnView = view; }
-        finally { if (undoOff) try { db.DisableUndoRecording(false); } catch { } }
+        finally { if (undoOff) try { db.DisableUndoRecording(false); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
     }
 
     // ───────────────────────────────────────────────────────── 해석
@@ -1223,6 +1320,8 @@ internal static class EpaMode
         var report = new List<string>();
         foreach (string n in s.Built.Notes) report.Add(n);
         if (s.Lost.Count > 0) report.Add($"주인을 못 찾은 값 {s.Lost.Count}개: {string.Join(", ", s.Lost.Take(8))}{(s.Lost.Count > 8 ? " …" : "")}");
+        var zero = EpaDiagnose.ZeroElev(s);
+        if (zero.Count > 0) report.Add($"표고를 못 읽어 0 으로 푼 절점 {zero.Count}곳: {string.Join(", ", zero.Take(8))}{(zero.Count > 8 ? " …" : "")}");
         var bad = net.Validate().Where(i => i.Fatal).ToList();
         if (bad.Count > 0)
         {
@@ -1236,6 +1335,8 @@ internal static class EpaMode
             PipeLog.Line($"[EPANET] 엔진 해석 {swRun.ElapsedMilliseconds} ms");
             if (!s.Res.Ok) { report.Add(s.Res.Error); s.Status = File.Exists(HydroOps.RunnerPath()) ? "Run was unsuccessful. See Status Report for reasons." : "Unable to run simulator."; }
             else if (s.Res.Warnings.Count > 0) { report.AddRange(s.Res.Warnings.Take(12)); s.Status = "Warning messages were generated. See Status Report for details."; }
+            // ★[중간 점검 1209] 표고를 0 으로 대신한 절점 · 주인 잃은 값이 있어도 «Run was successful.»이었다 → EPANET 의 경고 문구로(까닭은 Status Report · 알림 창 — EpaDiagnose)
+            else if (zero.Count > 0 || s.Lost.Count > 0) s.Status = "Warning messages were generated. See Status Report for details.";
             else s.Status = "Run was successful.";
         }
         // Status Report = 우리 알림 + 엔진이 쓴 보고서 글(EPANET 의 Report › Status 와 같은 글)
@@ -1293,7 +1394,7 @@ internal static class EpaMode
                         MinimumSize = new System.Drawing.Size(120, 300),
                     };
                     _ps.AddVisual("Browser", _browser);
-                    try { _ps.Size = new System.Drawing.Size(135, 780); } catch { }
+                    try { _ps.Size = new System.Drawing.Size(135, 780); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 }
                 DhDock.ShowRight(_ps, "Browser", 135);
             }
@@ -1333,7 +1434,7 @@ internal static class EpaMode
         try
         {
             bool dark = true;
-            try { dark = Convert.ToInt32(AcadApp.GetSystemVariable("COLORTHEME")) == 0; } catch { }
+            try { dark = Convert.ToInt32(AcadApp.GetSystemVariable("COLORTHEME")) == 0; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             return EpaIcons.Get(name, dark, 1.62);     // JACK 1203: 1.5 배에서 다시 20 % 더(1.8) → JACK 1204 «전체적으로 10 % 만 줄여»
         }
         catch { return null; }
@@ -1376,7 +1477,7 @@ internal static class EpaMode
     {
         public event EventHandler? CanExecuteChanged { add { } remove { } }
         public bool CanExecute(object? parameter) => true;
-        public void Execute(object? parameter) { try { run(); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 메뉴 — " + ex); try { System.Windows.MessageBox.Show("못 엶 — " + ex.Message, "EPANET"); } catch { } } }
+        public void Execute(object? parameter) { try { run(); } catch (System.Exception ex) { PipeLog.Line("[EPANET] 메뉴 — " + ex); try { System.Windows.MessageBox.Show("못 엶 — " + ex.Message, "EPANET"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } } }
     }
 
     private sealed class Pop(List<(string? Text, Action? Run)> items) : ICommand
@@ -1401,7 +1502,7 @@ internal static class EpaMode
             double w = Math.Max(0, (ribbon.ActualWidth - content) / 2 - 12);
             if (Math.Abs(_spacer.Width - w) > 4) { _spacer.Width = w; _spacer.MinWidth = w; }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     // ★[JACK 1204 «리본에 옵션 단추 — 클릭 시는 자동 분할(노드 합성) · 체크 해제는 캐드처럼 자유롭게»] 켜고 끄는 단추(도면마다 HydroProject.AutoJoin)
@@ -1426,7 +1527,7 @@ internal static class EpaMode
     /// <summary>지금 도면의 «자동 분할»을 단추에 보인다(모드에 들어갈 때 · 도면을 바꿀 때).</summary>
     private static void SyncJoinButton()
     {
-        try { if (_joinBtn != null && Current is { } s && _joinBtn.IsChecked != s.P.AutoJoin) _joinBtn.IsChecked = s.P.AutoJoin; } catch { }
+        try { if (_joinBtn != null && Current is { } s && _joinBtn.IsChecked != s.P.AutoJoin) _joinBtn.IsChecked = s.P.AutoJoin; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     private sealed class JoinCmd : ICommand
@@ -1440,7 +1541,7 @@ internal static class EpaMode
             s.P.AutoJoin = !s.P.AutoJoin;
             s.SaveDirty = true;
             if (_joinBtn != null) _joinBtn.IsChecked = s.P.AutoJoin;
-            try { AcadApp.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\n[EPANET] 자동 분할 " + (s.P.AutoJoin ? "켬 — 닿은 절점 · 관에 붙임" : "끔 — 캐드처럼 자유롭게") + "\n"); } catch { }
+            try { AcadApp.DocumentManager.MdiActiveDocument?.Editor.WriteMessage("\n[EPANET] 자동 분할 " + (s.P.AutoJoin ? "켬 — 닿은 절점 · 관에 붙임" : "끔 — 캐드처럼 자유롭게") + "\n"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
     }
 
@@ -1579,7 +1680,7 @@ internal static class EpaMode
         if (!_sizeHooked)
         {
             _sizeHooked = true;
-            try { ComponentManager.Ribbon.SizeChanged += (_, _) => Center(); } catch { }
+            try { ComponentManager.Ribbon.SizeChanged += (_, _) => Center(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         Center();
         return tab;
@@ -1592,7 +1693,19 @@ internal static class EpaMode
         _hooked = true;
         var dm = AcadApp.DocumentManager;
         dm.DocumentActivated += (_, _) => { _selDirty = true; };
-        dm.DocumentToBeDestroyed += (_, e) => { if (_on.TryGetValue(e.Document, out var gone)) ClearFills(gone); _on.Remove(e.Document); _checked.Remove(e.Document); };
+        dm.DocumentToBeDestroyed += (_, e) =>
+        {
+            // ★[중간 점검 1209] 닫히는 도면의 채움은 지우지도 버리지도 않는다(지금 앞 도면의 관리자로 지우면 엉뚱한 관리자) — 붙들어 둔다(EpaDockLink 와 같음)
+            if (_on.TryGetValue(e.Document, out var gone)) { _orphanFills.AddRange(gone.Fills.Select(f => f.Ent)); gone.Fills.Clear(); gone.FillK.Clear(); }
+            foreach (var x in _staleFills.Where(x => ReferenceEquals(x.D, e.Document))) _orphanFills.AddRange(x.E);
+            _staleFills.RemoveAll(x => ReferenceEquals(x.D, e.Document));
+            _on.Remove(e.Document); _checked.Remove(e.Document);
+            // ★[중간 점검 1209 독립 검토 L-7] 그린 선 지켜보기(_drawWatched) · 고르기 지켜보기(_watched)가 닫힌 Document 를 붙잡아 도면을 여닫을수록 메모리가 늘었다 →
+            //   도면 자료가 아직 살아 있는 지금 처리기를 풀고 목록에서 뺀다(EpaDockLink 의 UnwatchDb 와 같은 때)
+            Watch(e.Document, false);
+            _watched.Remove(e.Document);
+            EpaOd.Forget();      // ★[중간 점검 1209 독립 검토 L-10] 객체 자료(OD) 찾기 색인이 닫힌 도면의 관망을 붙잡지 않게
+        };
         dm.DocumentCreated += (_, e) => Watch(e.Document);
         foreach (Document d in dm) Watch(d);
         AcadApp.Idle += OnIdle;
@@ -1602,7 +1715,7 @@ internal static class EpaMode
     private static void Watch(Document d)
     {
         if (!_watched.Add(d)) return;
-        try { d.ImpliedSelectionChanged += (_, _) => _selDirty = true; } catch { }
+        try { d.ImpliedSelectionChanged += (_, _) => _selDirty = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>애드인이 올라올 때 부른다 — 모드를 켠 채 저장한 도면을 열면 이어 간다.</summary>
@@ -1617,6 +1730,12 @@ internal static class EpaMode
         {
             var doc = AcadApp.DocumentManager.MdiActiveDocument;
             if (doc == null) return;
+            if (_staleFills.Count > 0) try { EraseStaleFills(doc); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // ★[중간 점검 1209] 이 도면에 남은 옛 채움 — 이 도면의 관리자로
+            // ★[중간 점검 1209 독립 검토 L-7] 닫힌 도면의 채움(_orphanFills)을 붙들기만 해(Dispose 안 함) 도면을 여닫을수록 메모리가 늘었다 → 닫힌 뒤 처음 한가할 때(UI 스레드) 버린다.
+            //   우리 코드는 닫힐 때 화면 그림 관리자에서 빼지 않았다(DocumentToBeDestroyed — 붙들기만). 그 관리자는 도면마다라(그래서 _staleFills 는 그 도면이 앞에 올 때 지움)
+            //   도면과 함께 사라졌지만, 혹시 남아 있어도 버린 객체를 가리키지 않게 지금 관리자에서 한 번 빼 보고(없으면 그냥 넘어감) 버린다(EraseFills — 둘 다 예외를 삼킴).
+            //   GC 의 다른 스레드가 아니라 여기서 버리므로 «놓아 두면 다른 스레드에서 지운다»는 걱정도 없음
+            if (_orphanFills.Count > 0) { var orphans = _orphanFills.ToList(); _orphanFills.Clear(); EraseFills(orphans); }
             bool quiet;
             try { quiet = doc.Editor.IsQuiescent; } catch { return; }
             if (!quiet) return;
@@ -1624,7 +1743,7 @@ internal static class EpaMode
             if (_checked.Add(doc))
             {
                 string flag = "";
-                try { flag = PipeStore.GetText(doc.Database, FlagKey); } catch { }
+                try { flag = PipeStore.GetText(doc.Database, FlagKey); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 if (flag == "1") { Send("DHEPANET", new() { ["on"] = "1" }); return; }
             }
             var s = Of(doc);
@@ -1635,7 +1754,7 @@ internal static class EpaMode
             if (!ReferenceEquals(_shownFor, doc) || (ribbon != null && (s != null) != tabThere))
             {
                 _shownFor = doc;
-                foreach (var other in _on.Values) if (!ReferenceEquals(other, s)) ClearFills(other);
+                foreach (var other in _on.Values) if (!ReferenceEquals(other, s)) ClearFills(other);      // 다른 도면의 채움은 그 도면이 앞에 올 때 지운다(ClearFills)
                 if (s != null && s.Fills.Count == 0 && s.NodeAt.Count > 0) s.DrawDirty = true;
                 ShowUi(s != null);
                 if (s != null) _browser?.Reload();
@@ -1727,9 +1846,9 @@ internal static class EpaMode
                     HydroOps.ZoomTo(doc, c.X, c.Y, 80);
                     // ★[JACK 1203 스샷 «위치 보기 누르니 거대하게 떠 — 닫기 누르면 작아짐»] 화면을 옮긴 뒤 기호 크기를 바로 맞춘다(알림 창이 떠 있으면 한가할 때가 안 온다)
                     ResizeNodes(doc, s);
-                    try { doc.Editor.UpdateScreen(); } catch { }
+                    try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 }
-                try { doc.Editor.SetImpliedSelection(new[] { id }); } catch { }
+                try { doc.Editor.SetImpliedSelection(new[] { id }); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체로 가기 — " + ex.Message); }
@@ -1755,7 +1874,7 @@ internal static class EpaMode
         {
             using (doc.LockDocument()) doc.Editor.SetImpliedSelection(new[] { id });
             _selDirty = true;
-            try { doc.Editor.UpdateScreen(); } catch { }
+            try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 객체 고르기 — " + ex.Message); }
     }
@@ -1777,7 +1896,7 @@ internal static class EpaMode
             if (r.Status != PromptStatus.OK || r.Value == null) return res;
             foreach (ObjectId id in r.Value.GetObjectIds()) if (s.TagOf.TryGetValue(id, out string? tag) && !res.Contains(tag)) res.Add(tag);
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return res;
     }
 
@@ -1791,7 +1910,7 @@ internal static class EpaMode
         {
             var ids = tags.Select(t => s.Ent.TryGetValue(t, out var id) ? id : ObjectId.Null).Where(id => !id.IsNull && !id.IsErased).ToArray();
             using (doc.LockDocument()) doc.Editor.SetImpliedSelection(ids);
-            try { doc.Editor.UpdateScreen(); } catch { }
+            try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 여러 객체 고르기 — " + ex.Message); }
     }

@@ -31,7 +31,7 @@ internal static class BasemapClip
                     var lp = new List<Point2d>();
                     if (ent is Polyline3d p3) { foreach (ObjectId v in p3) if (tr.GetObject(v, OpenMode.ForRead) is PolylineVertex3d pv) lp.Add(new Point2d(pv.Position.X, pv.Position.Y)); }
                     else if (ent is Polyline p2) for (int k = 0; k < p2.NumberOfVertices; k++) { var q = p2.GetPoint3dAt(k); lp.Add(new Point2d(q.X, q.Y)); }
-                    try { ent.Erase(); } catch { }
+                    try { ent.Erase(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     if (lp.Count >= 3 && Math.Abs(Area(lp)) >= 25) loops.Add(lp);
                 }
             }
@@ -50,7 +50,7 @@ internal static class BasemapClip
             if (tr.GetObject(id, OpenMode.ForRead) is not RasterImage ri || !string.Equals(ri.Layer, Layer, StringComparison.OrdinalIgnoreCase)) continue;
             if (keep.ContainsKey(ri.ImageDefId)) extra.Add(id); else keep[ri.ImageDefId] = id;
         }
-        foreach (ObjectId id in extra) { try { tr.GetObject(id, OpenMode.ForWrite).Erase(); } catch { } }
+        foreach (ObjectId id in extra) { try { tr.GetObject(id, OpenMode.ForWrite).Erase(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         int made = 0;
         var bottom = new ObjectIdCollection();
         foreach (var (defId, firstId) in keep)
@@ -99,7 +99,7 @@ internal static class BasemapClip
             }
         }
         // 그림은 늘 맨 아래(선 · 글을 가리지 않게)
-        if (bottom.Count > 0) try { ((DrawOrderTable)tr.GetObject(ms.DrawOrderTableId, OpenMode.ForWrite)).MoveToBottom(bottom); } catch { }
+        if (bottom.Count > 0) try { ((DrawOrderTable)tr.GetObject(ms.DrawOrderTableId, OpenMode.ForWrite)).MoveToBottom(bottom); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         tr.Commit();
         PipeLog.Line($"[위성지도 오리기] 원지반 덩어리 {loops.Count} · 그림 {keep.Count} · 오린 것 {made}");
         return made;

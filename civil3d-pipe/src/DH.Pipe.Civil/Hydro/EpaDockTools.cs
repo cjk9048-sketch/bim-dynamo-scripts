@@ -86,7 +86,7 @@ internal static class EpaDockTools
                 fs.Seek(-12, SeekOrigin.End); periods = r.ReadInt32();
             }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (periods > 0) _times = (outPath, periods, start, step, stat);      // 못 읽었으면(쓰는 중 · 잠김) 다음에 다시(검토 1206)
         return (periods, start, step);
     }
@@ -449,7 +449,7 @@ internal static class EpaDockTools
     {
         if (SameDb(_views.Db, db)) return (_views.Node, _views.Link);
         var v = ("Pressure", "Velocity");
-        try { v = ViewsOf(HydroOps.Peek(db)); } catch { }
+        try { v = ViewsOf(HydroOps.Peek(db)); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         _views = (db, v.Item1, v.Item2);
         return v;
     }
@@ -528,7 +528,7 @@ internal static class EpaDockTools
             var gd = (DBDictionary)tr.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
             on = gd.Contains(LegendGroup) && ((Group)tr.GetObject(gd.GetAt(LegendGroup), OpenMode.ForRead)).GetAllEntityIds().Any(id => !id.IsErased);
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         _legendSeen = (db, on);
         return on;
     }
@@ -650,14 +650,14 @@ internal static class EpaDockTools
         if (!File.Exists(exe)) throw new InvalidOperationException("해석 도우미 없음 — 설치 확인(" + Path.GetFileName(exe) + ")");
         Directory.CreateDirectory(dir);
         string inp = Path.Combine(dir, "dock.inp"), txt = Path.Combine(dir, "dock.out.txt"), bin = Path.Combine(dir, "dock.out");
-        foreach (string old in new[] { txt, bin, Path.ChangeExtension(txt, ".rpt") }) try { if (File.Exists(old)) File.Delete(old); } catch { }
+        foreach (string old in new[] { txt, bin, Path.ChangeExtension(txt, ".rpt") }) try { if (File.Exists(old)) File.Delete(old); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         File.WriteAllText(inp, inpText, HydroRunner.InpEncoding());
         var psi = new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exe)! };
         psi.ArgumentList.Add(inp); psi.ArgumentList.Add(txt); psi.ArgumentList.Add(bin);
         var sw = Stopwatch.StartNew();
         using (var proc = Process.Start(psi) ?? throw new InvalidOperationException("해석 도우미를 못 띄움"))
         {
-            if (!proc.WaitForExit(120000)) { try { proc.Kill(); } catch { } throw new InvalidOperationException("해석이 2분 안에 안 끝남"); }
+            if (!proc.WaitForExit(120000)) { try { proc.Kill(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } throw new InvalidOperationException("해석이 2분 안에 안 끝남"); }
             if (!File.Exists(txt)) throw new InvalidOperationException($"해석 도우미가 결과를 안 씀(끝 값 {proc.ExitCode})");
         }
         var r = HydroResult.Parse(File.ReadAllText(txt));
@@ -665,8 +665,8 @@ internal static class EpaDockTools
         if (!File.Exists(bin)) throw new InvalidOperationException("해석 결과 파일(.out)이 없음");
         string keep = Path.Combine(dir, "엔진해석_" + DateTime.Now.ToString("HHmmss_fff", CultureInfo.InvariantCulture) + ".out");
         File.Copy(bin, keep, true);
-        try { foreach (string f in Directory.GetFiles(dir, "엔진해석_*.out").OrderByDescending(File.GetLastWriteTimeUtc).Skip(5)) try { File.Delete(f); } catch { } }
-        catch { }
+        try { foreach (string f in Directory.GetFiles(dir, "엔진해석_*.out").OrderByDescending(File.GetLastWriteTimeUtc).Skip(5)) try { File.Delete(f); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         PipeLog.Line($"[EPANET 도킹] 엔진 해석 {sw.ElapsedMilliseconds} ms — {keep}");
         return keep;
     }

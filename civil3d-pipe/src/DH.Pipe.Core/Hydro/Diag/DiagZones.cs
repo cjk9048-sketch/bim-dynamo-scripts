@@ -95,6 +95,90 @@ public sealed class DiagSet
     public int[] Conns { get; }
     public double[] ServiceM { get; }
     public int[] LeakCount { get; }
+
+    /// <summary>
+    /// ★[중간 점검 1209] <see cref="LeakCount"/> 는 모든 해의 누수지점을 세는데 파손율은 «최근 BreakYears 년»으로 나눠 사고이력이 길면 파손율이 부풀었다 →
+    /// 누수지점 속성의 연도(칸 이름에 연도 · 년도 · YEAR · 일자 · 날짜 · DATE 가 든 것의 첫 4자리 연도)가 fromYear ~ toYear 안인 것만 배수관마다 센다.
+    /// 연도를 못 읽는 지점은 «그 기간 것으로 봄»(센다) — 그 수를 noYear 로 돌려주니 부르는 쪽이 알림에 남길 것(부르는 쪽: 분석 연도 − BreakYears + 1 ~ 분석 연도).
+    /// </summary>
+    public int[] LeakCountInYears(int fromYear, int toYear, out int noYear)
+    {
+        var res = new int[Pipes.Count];
+        noYear = 0;
+        for (int k = 0; k < Points.Count; k++)
+        {
+            if (Points[k].Kind != DiagKind.Leak || PointPipe[k] < 0) continue;
+            int? y = LeakYear(Points[k].Props);
+            if (y is null) noYear++;
+            else if (y < fromYear || y > toYear) continue;
+            res[PointPipe[k]]++;
+        }
+        return res;
+    }
+
+    /// <summary>기간 안 누수지점 수를 구역마다(PointZone 번호) — 연도 없는 지점은 기간 안으로 셈(<see cref="LeakCountInYears"/> 와 같은 규칙).</summary>
+    public int[] LeakZoneCountInYears(int fromYear, int toYear, int zoneCount)
+    {
+        var res = new int[Math.Max(0, zoneCount)];
+        for (int k = 0; k < Points.Count; k++)
+        {
+            if (Points[k].Kind != DiagKind.Leak || PointZone[k] < 0 || PointZone[k] >= res.Length) continue;
+            int? y = LeakYear(Points[k].Props);
+            if (y is int yy && (yy < fromYear || yy > toYear)) continue;
+            res[PointZone[k]]++;
+        }
+        return res;
+    }
+
+    /// <summary>누수지점 연도 가운데 가장 늦은 해(못 읽으면 null) — 기간의 끝 해(«올해»로 자르면 해가 바뀐 1월에 자료의 마지막 해가 빠졌다 · 독립 검토 4).</summary>
+    public int? LeakLatestYear()
+    {
+        int? best = null;
+        for (int k = 0; k < Points.Count; k++)
+            if (Points[k].Kind == DiagKind.Leak && LeakYear(Points[k].Props) is int y && (best is null || y > best)) best = y;
+        return best;
+    }
+
+    /// <summary>
+    /// ★[중간 점검 1209 독립 검토 1 · 2 · 3] 누수지점의 사고 연도 — 점수평가 · 구역 점수 · 손익분기가 모두 이 규칙(전에는 둘이 서로 달랐다).
+    /// 칸: 이름에 연도 · 년도 · YEAR · 일자 · 날짜 · DATE · DAT · YMD 가 든 것. 발생 · 누수 · 사고 · 파손 · 보수 · LEK · LEAK · ACC · BRK 가 든 칸을 먼저 보고,
+    ///     설치 · 부설 · 준공 · 등록 · 입력 · 수정 · 갱신 · 변경 · UPD · REG · INST · CRT 가 든 칸(사고 날이 아님)은 뺀다.
+    /// 값: 처음 나오는 숫자 덩어리(4자리 이상)의 앞 4자리 — «2015» · «2015-04-02» · «20150402»(DBF 날짜 칸) · «２０１５년»(전각). 1900 ~ 2200 만.
+    /// </summary>
+    public static int? LeakYear(Dictionary<string, string>? props)
+    {
+        if (props == null) return null;
+        static bool Has(string k, params string[] w) => w.Any(x => k.Contains(x, StringComparison.Ordinal));
+        int? first = null, other = null;
+        foreach (var (k0, v) in props)
+        {
+            string k = k0.ToUpperInvariant();
+            if (!Has(k, "연도", "년도", "YEAR", "일자", "날짜", "DATE", "DAT", "YMD")) continue;
+            if (Has(k, "설치", "부설", "준공", "등록", "입력", "수정", "갱신", "변경", "UPD", "REG", "INST", "CRT")) continue;
+            if (YearIn(v) is not int y) continue;
+            if (Has(k, "발생", "누수", "사고", "파손", "보수", "LEK", "LEAK", "ACC", "BRK")) { first ??= y; }
+            else other ??= y;
+        }
+        return first ?? other;
+    }
+
+    private static int? YearIn(string? v)
+    {
+        if (string.IsNullOrEmpty(v)) return null;
+        string t = v.Normalize(System.Text.NormalizationForm.FormKC);      // 전각 숫자 → 반각
+        for (int i = 0; i < t.Length; i++)
+        {
+            if (t[i] is < '0' or > '9') continue;
+            int j = i; while (j < t.Length && t[j] is >= '0' and <= '9') j++;
+            if (j - i >= 4)
+            {
+                int y = (t[i] - '0') * 1000 + (t[i + 1] - '0') * 100 + (t[i + 2] - '0') * 10 + (t[i + 3] - '0');
+                if (y is >= 1900 and <= 2200) return y;
+            }
+            i = j;
+        }
+        return null;
+    }
     public List<DiagIssue> Issues { get; } = new();
 
     /// <summary>그 자리가 든 첫 구역 번호(−1 = 구역 밖).</summary>
@@ -165,6 +249,8 @@ public sealed class DiagScoreInput
     public int? StagnantSpots { get; set; }
     /// <summary>누수지점 자료가 덮는 기간(년) — 5.3 «누수 발생»(년 · 10 km 당 건수).</summary>
     public double? LeakYears { get; set; }
+    /// <summary>★[중간 점검 1209] 그 기간 안의 누수지점 수(없으면 모든 해의 수 — 옛 동작).</summary>
+    public int? LeakCount { get; set; }
     public Dictionary<string, int> Manual { get; } = new(StringComparer.Ordinal);
 }
 
@@ -491,10 +577,12 @@ public static class DiagZones
         sc[4] = (null, "자료 없음(직접 넣을 것)", H53);
         sc[5] = (null, "자료 없음(직접 넣을 것)", H53);
         // 7 누수 발생 — 년 · 10 km 당 건수
+        // ★[중간 점검 1209 독립 검토 5] 모든 해의 누수지점(s.Leaks)을 기간으로 나눠 사고이력이 길면 누수율이 부풀었다 → 기간 안 건수(부르는 쪽이 넣음)
+        int leaksIn = input.LeakCount ?? s.Leaks;
         if (input.LeakYears is double yrs && yrs > 0 && s.MainM > 0)
         {
-            double rate = s.Leaks / yrs / (s.MainM / 10000);
-            sc[6] = (rate <= 8 ? 10 : rate <= 10 ? 9 : rate <= 12 ? 8 : rate <= 15 ? 7 : 5, $"년 {N(rate, "0.0")}회/10 km(누수지점 {s.Leaks}건 · {N(yrs, "0.#")}년)", H53);
+            double rate = leaksIn / yrs / (s.MainM / 10000);
+            sc[6] = (rate <= 8 ? 10 : rate <= 10 ? 9 : rate <= 12 ? 8 : rate <= 15 ? 7 : 5, $"년 {N(rate, "0.0")}회/10 km(누수지점 {leaksIn}건 · {N(yrs, "0.#")}년)", H53);
         }
         else sc[6] = (null, s.MainM > 0 ? $"자료 없음(누수지점 {s.Leaks}건 — 기간(년) 필요)" : "자료 없음(배수관)", H53);
         // 8 · 9 녹물 · 스케일 — 숫자 경계가 원문에 없음 → 사람이 넣음

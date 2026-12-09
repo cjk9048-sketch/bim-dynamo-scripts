@@ -33,7 +33,7 @@ internal static class ApptWatch
                     if (!_erased.TryGetValue(key, out var set)) _erased[key] = set = new HashSet<string>();
                     set.Add(id);
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             };
             void End(object? s, CommandEventArgs e)
             {

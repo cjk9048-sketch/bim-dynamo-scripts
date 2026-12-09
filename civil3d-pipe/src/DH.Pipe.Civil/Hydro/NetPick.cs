@@ -82,10 +82,10 @@ internal static class NetPick
         {
             using var tr = db.TransactionManager.StartOpenCloseTransaction();
             foreach (ObjectId id in ids)
-                try { if (!id.IsErased && tr.GetObject(id, OpenMode.ForRead) is Entity e) { if (on) e.Highlight(); else e.Unhighlight(); } } catch { }
+                try { if (!id.IsErased && tr.GetObject(id, OpenMode.ForRead) is Entity e) { if (on) e.Highlight(); else e.Unhighlight(); } } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             tr.Commit();
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>
@@ -98,15 +98,17 @@ internal static class NetPick
         var lines = ids.Where(i => i.ObjectClass.DxfName == "LINE").ToList();
         if (lines.Count == 0 || lines.Count == ids.Count) return ids;
         var map = new Dictionary<ObjectId, ObjectId>();
-        var od = new List<(ObjectId Neo, string Table, Dictionary<string, string> Vals)>();
+        var od = new List<(ObjectId Old, ObjectId Neo, string Table, Dictionary<string, string> Vals)>();
+        // ★[중간 점검 1209 W11] 옛 선을 먼저 지운 뒤 객체 자료(OD)를 옮겨, 못 옮기면(MapOd.Write 는 던지지 않고 0 을 돌려줘 catch 도 안 걸림) GIS 속성이 사라지고 관경 0 이 됐다
+        //   → 폴리선만 먼저 만들고 · OD 를 쓴 뒤 · 쓴 것만 옛 선을 지운다(못 쓴 것은 새 폴리선을 지우고 옛 선을 그대로 둠)
         using (var tr = db.TransactionManager.StartTransaction())
         {
             var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
             foreach (ObjectId id in lines)
             {
-                if (tr.GetObject(id, OpenMode.ForWrite) is not Line ln) continue;
+                if (tr.GetObject(id, OpenMode.ForRead) is not Line ln) continue;
                 string table = ""; Dictionary<string, string> vals = new();
-                try { table = MapOd.TableOf(id); if (table.Length > 0) vals = MapOd.Read(id); } catch { }
+                try { table = MapOd.TableOf(id); if (table.Length > 0) vals = MapOd.Read(id); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 var pl = new Polyline();
                 pl.AddVertexAt(0, new Point2d(ln.StartPoint.X, ln.StartPoint.Y), 0, 0, 0);
                 pl.AddVertexAt(1, new Point2d(ln.EndPoint.X, ln.EndPoint.Y), 0, 0, 0);
@@ -114,21 +116,42 @@ internal static class NetPick
                 pl.SetPropertiesFrom(ln);
                 ObjectId neo = ms.AppendEntity(pl);
                 tr.AddNewlyCreatedDBObject(pl, true);
-                try { using var xd = ln.XData; if (xd != null) pl.XData = xd; } catch { }
-                ln.Erase();
-                map[id] = neo; turned++;
-                if (table.Length > 0 && vals.Count > 0) od.Add((neo, table, vals));
+                try { using var xd = ln.XData; if (xd != null) pl.XData = xd; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                map[id] = neo;
+                if (table.Length > 0 && vals.Count > 0) od.Add((id, neo, table, vals));
             }
             tr.Commit();
         }
-        // 객체 자료(OD)는 표마다 한 번에 옮긴다
+        // 객체 자료(OD)는 표마다 한 번에 옮긴다 — 다 못 쓴 표의 선은 «못 옮김»
+        var failed = new HashSet<ObjectId>();
+        string why = "";
         foreach (var g in od.GroupBy(o => o.Table))
+        {
+            var rows = new List<(ObjectId, string[])>();
+            int done = 0;
             try
             {
                 var fields = g.SelectMany(o => o.Vals.Keys).Distinct().ToList();
-                MapOd.Write(db, g.Key, fields, g.Select(o => (o.Neo, fields.Select(f => o.Vals.TryGetValue(f, out string? v) ? v : "").ToArray())).ToList());
+                rows = g.Select(o => (o.Neo, fields.Select(f => o.Vals.TryGetValue(f, out string? v) ? v : "").ToArray())).ToList();
+                (done, why) = MapOd.Write(db, g.Key, fields, rows);
             }
-            catch (System.Exception ex) { PipeLog.Line("[도면에서 고르기] 객체 자료 옮기기 — " + ex.Message); }
+            catch (System.Exception ex) { why = ex.Message; }
+            if (done < rows.Count || rows.Count == 0) foreach (var o in g) failed.Add(o.Old);
+        }
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            foreach (var (old, neo) in map)
+                try { if (tr.GetObject(failed.Contains(old) ? neo : old, OpenMode.ForWrite) is Entity e) e.Erase(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+            tr.Commit();
+        }
+        foreach (var old in failed) map.Remove(old);
+        turned = map.Count;
+        if (failed.Count > 0)
+        {
+            string note = $"선 {failed.Count:N0}개는 객체 자료(OD)를 못 옮겨 폴리선으로 안 바꿈(원래 선 그대로) — {why}";
+            PipeLog.Line("[도면에서 고르기] " + note);
+            try { foreach (Document d in AcadApp.DocumentManager) if (d.Database.UnmanagedObject == db.UnmanagedObject) { d.Editor.WriteMessage("\n[DH 관로] " + note + "\n"); break; } } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        }
         return ids.Select(i => map.TryGetValue(i, out ObjectId n) ? n : i).ToList();
     }
 
@@ -175,7 +198,7 @@ internal static class NetPick
                         case Polyline2d p2: foreach (ObjectId v in p2) if (tr.GetObject(v, OpenMode.ForRead) is Vertex2d pv) pts.Add(p2.VertexPosition(pv)); break;
                     }
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 if (pts.Count < 2) continue;
                 var verts = pts.Select(Key).Distinct().ToList();
                 var ends = new List<(long, long)> { Key(pts[0]), Key(pts[^1]) };
@@ -226,11 +249,11 @@ internal static class NetPick
         internal LabelJig(Editor ed, string message)
         {
             _opt = new JigPromptPointOptions(message) { UserInputControls = UserInputControls.Accept3dCoordinates | UserInputControls.NullResponseAccepted };
-            try { _opt.Cursor = CursorType.EntitySelect; } catch { }
+            try { _opt.Cursor = CursorType.EntitySelect; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             if (_style == null)
             {
                 _style = new TextStyle();
-                try { _style.Font = new FontDescriptor("Malgun Gothic", true, false, 129, 34); } catch { }
+                try { _style.Font = new FontDescriptor("Malgun Gothic", true, false, 129, 34); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             _ts = _style;
             try
@@ -240,7 +263,7 @@ internal static class NetPick
                 var m = Matrix3d.Rotation(-v.ViewTwist, n, Point3d.Origin) * Matrix3d.PlaneToWorld(n);
                 _right = Vector3d.XAxis.TransformBy(m).GetNormal(); _up = Vector3d.YAxis.TransformBy(m).GetNormal(); _normal = n;
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             Px = PixelSize();
         }
 
@@ -252,7 +275,7 @@ internal static class NetPick
                 var sc = (Point2d)AcadApp.GetSystemVariable("SCREENSIZE");
                 if (vs > 0 && sc.Y > 1) return vs / sc.Y * _dpi;
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             return 1.0;
         }
 
@@ -271,7 +294,7 @@ internal static class NetPick
 
         private double Width(string s)
         {
-            try { var e = _ts.ExtentsBox(s, true, true, null); if (e.MaxPoint.X > e.MinPoint.X) return e.MaxPoint.X - e.MinPoint.X; } catch { }
+            try { var e = _ts.ExtentsBox(s, true, true, null); if (e.MaxPoint.X > e.MinPoint.X) return e.MaxPoint.X - e.MinPoint.X; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             return s.Length * _ts.TextSize * 0.8;
         }
 
@@ -286,7 +309,7 @@ internal static class NetPick
                 double w = Math.Max(Width(Line1), Width(Line2));
                 double x0 = OffPx * u, yB = UpPx * u, x1 = x0 + PadX * 2 * u + w, pitch = h * 1.75, yT = yB + PadY * 2 * u + pitch * 2, rad = RadPx * u;
                 var tr = draw.SubEntityTraits;
-                try { tr.Transparency = new Autodesk.AutoCAD.Colors.Transparency(255); } catch { }
+                try { tr.Transparency = new Autodesk.AutoCAD.Colors.Transparency(255); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 tr.FillType = FillType.FillNever;
                 // 바탕 = 화면 1 화소마다 가로선(지그의 면 채우기는 반투명으로 나온다 — 부지정지에서 잰 것) · 모서리는 둥글게
                 tr.TrueColor = new Autodesk.AutoCAD.Colors.EntityColor(0x0A, 0x62, 0x69);
@@ -305,7 +328,7 @@ internal static class NetPick
                 draw.Geometry.Text(P(xT, yB + PadY * u + pitch + h * 0.4), _normal, _right, Line1, true, _ts);
                 draw.Geometry.Text(P(xT, yB + PadY * u + h * 0.4), _normal, _right, Line2, true, _ts);
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             return true;
         }
     }

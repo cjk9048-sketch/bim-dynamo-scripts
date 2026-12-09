@@ -86,7 +86,7 @@ public sealed partial class PipeCommands
             var pts = PlanOps.Vertices(db, route);
             if (vtx < pts.Count) PipePreview.Mark(pts[vtx].X, pts[vtx].Y, 5 * Math.Max(1, route.Std.ProfileHScale) / 1000.0);
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     });
 
     [CommandMethod("DH_PIPE", "DHPIPECHECK", CommandFlags.Modal)]

@@ -55,7 +55,7 @@ internal sealed class HydroLayerAsk : Window
     {
         if (PipeLog.Headless) return null;
         var w = new HydroLayerAsk(title, name, use, fields, valuesOf, lockUse);
-        try { if (owner != null && owner.IsVisible) w.Owner = owner; } catch { }
+        try { if (owner != null && owner.IsVisible) w.Owner = owner; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return w.ShowDialog() == true ? w._result : null;
     }
 

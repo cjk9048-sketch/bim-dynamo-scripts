@@ -194,13 +194,15 @@ public sealed class HydroEdits
         //   (값을 넣을 때의 양 끝이 토막들의 끝 가운데 둘 다 있음) 그 값은 «통째의 관»에 넣은 것 → 토막 모두에(길이는 빼고).
         //   양 끝까지 옮겨지고 나뉜 것은 어느 관인지 모름 → 전처럼 안 붙임(주인 잃은 값).
         var splitOf = new Dictionary<string, (string Id, PipeEdit E)>();
+        // ★[중간 점검 1209] 고친 값마다 전체 관을 훑었다(편집 3천 × 관 3만) — 원본 이름별로 한 번만 묶어 둔다.
+        var bySrc = net.Pipes.ToLookup(q => q.Source);
         foreach (var (id, e0) in Pipes)
         {
             if (e0.Src.Length == 0 || !srcCount.TryGetValue(e0.Src, out int n0) || n0 < 2 || ParseAt(e0.At) is not { Count: 2 } at0) continue;
             var ends = new List<(double X, double Y)>();
             bool piece = false;
-            foreach (var q in net.Pipes)
-                if (q.Source == e0.Src && nodes.TryGetValue(q.From, out var qa) && nodes.TryGetValue(q.To, out var qb))
+            foreach (var q in bySrc[e0.Src])
+                if (nodes.TryGetValue(q.From, out var qa) && nodes.TryGetValue(q.To, out var qb))
                 {
                     ends.Add((qa.X, qa.Y)); ends.Add((qb.X, qb.Y));
                     // ★[검토 1205 높음 — EPANET 에서 관 위에 펌프 · 밸브(ADDON)] 값의 양 끝이 토막 하나의 양 끝과 같으면 그 토막 제 값이지 «통째의 관» 값이 아니다
@@ -578,6 +580,8 @@ public sealed class HydroResult
             {
                 switch (p[0])
                 {
+                    // ★[중간 점검 1209] 끊긴 줄(«N	J1	12.3»)이면 p[3] 에서 IndexOutOfRange 로 죽었다(FormatException 만 잡음) — 칸이 모자란 줄은 알리고 건너뛴다.
+                    case "N" or "L" when p.Length < 5: r.Warnings.Add("결과 줄의 칸이 모자람: " + line.Trim()); break;
                     case "N": r.Nodes[p[1]] = new NodeOut(double.Parse(p[2], inv), double.Parse(p[3], inv), double.Parse(p[4], inv)); break;
                     case "L": r.Pipes[p[1]] = new PipeOut(double.Parse(p[2], inv), double.Parse(p[3], inv), double.Parse(p[4], inv)); break;
                     case "E": r.Error = p[1]; break;
@@ -648,30 +652,77 @@ public static class HydroRunner
         catch { try { return System.Text.Encoding.GetEncoding(949); } catch { return new System.Text.UTF8Encoding(false); } }
     }
 
+    /// <summary>Run 이 그 작업 폴더에 남기는 이진 결과 파일(EPANET .out) — 파일 이름에 프로세스 번호가 붙으므로 부르는 쪽은 이름을 짐작하지 말고 이것을 쓴다.</summary>
+    public static string BinPath(string workDir) => Path.Combine(workDir, "net_" + Environment.ProcessId.ToString(CultureInfo.InvariantCulture) + ".out");
+
+    /// <summary>
+    /// ★[독립 검토 11] 파일 이름에 프로세스 번호가 붙어 Civil 을 켤 때마다 한 벌씩(시간 모의 bin 은 수십 MB) 쌓였다 →
+    /// 그 폴더를 이 프로세스에서 처음 쓸 때 «끝난 프로세스»의 net_번호.* 를 지운다(살아 있거나 알 수 없으면 둠).
+    /// </summary>
+    private static void SweepDead(string workDir)
+    {
+        lock (Swept) if (!Swept.Add(Path.GetFullPath(workDir))) return;
+        try
+        {
+            foreach (string f in Directory.GetFiles(workDir, "net_*"))
+            {
+                string name = Path.GetFileName(f);
+                int dot = name.IndexOf('.', 4);
+                if (dot <= 4 || !int.TryParse(name.AsSpan(4, dot - 4), NumberStyles.None, CultureInfo.InvariantCulture, out int id) || id == Environment.ProcessId || Alive(id)) continue;
+                try { File.Delete(f); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+    private static readonly HashSet<string> Swept = new(StringComparer.OrdinalIgnoreCase);
+    private static bool Alive(int id)
+    {
+        try { using var p = System.Diagnostics.Process.GetProcessById(id); return !p.HasExited; }
+        catch (ArgumentException) { return false; }                  // 그 번호의 프로세스 없음
+        catch (Exception) { return true; }                           // 권한 없음 등 — 알 수 없으면 지우지 않음
+    }
+
     public static HydroResult Run(HydroNet net, string exePath, string workDir, int timeoutMs = 60000)
     {
         var issues = net.Validate();
         if (issues.Any(i => i.Fatal)) return new HydroResult { Error = "입력 오류 — " + string.Join(" · ", issues.Where(i => i.Fatal).Take(3).Select(i => (i.Where.Length > 0 ? i.Where + " " : "") + i.Text)) };
         if (!File.Exists(exePath)) return new HydroResult { Error = "해석 도우미 없음 — " + exePath };
         Directory.CreateDirectory(workDir);
-        string inp = Path.Combine(workDir, "net.inp"), outp = Path.Combine(workDir, "net.out.txt");
+        SweepDead(workDir);
+        // ★[중간 점검 1209] 작업 폴더가 고정 이름이라 Civil 두 개가 동시에 풀면 서로의 INP · 결과를 덮었다 → 파일 이름에 프로세스 번호를 붙인다(이 파일 이름을 따로 가정해 읽는 곳 없음 — 확인함).
+        string pid = Environment.ProcessId.ToString(CultureInfo.InvariantCulture);
+        string inp = Path.Combine(workDir, "net_" + pid + ".inp"), outp = Path.Combine(workDir, "net_" + pid + ".out.txt");
         // ★[JACK 1204 «똑같은 INP 인데 EPANET 은 Run Successful · 우리는 해석 못 함» · 원인(그 실행의 INP 와 보고서로 확인): Error 252 invalid ID name]
         //   EPANET 의 이름 한도는 31 «바이트». EPANET 프로그램은 INP 를 윈도우의 글자표(한국어 = CP949 · 한글 2바이트)로 읽고 쓰는데,
         //   우리는 엔진에 넘기는 INP 를 UTF-8(한글 3바이트)로 적었다 → 한글 11자짜리 패턴 이름이 22바이트 → 33바이트가 돼 한도를 넘었다.
         //   → EPANET 과 같은 글자표로 적는다.
-        File.WriteAllText(inp, net.ToInp(), InpEncoding());
-        if (File.Exists(outp)) File.Delete(outp);
+        // ★[중간 점검 1209 독립 검토 11] 시간 초과로 죽인 도우미가 5초 안에 안 끝나면 다음 해석의 INP 쓰기 · 결과 지우기가 IOException 을 그대로 던졌다 → 알림으로
+        try
+        {
+            File.WriteAllText(inp, net.ToInp(), InpEncoding());
+            if (File.Exists(outp)) File.Delete(outp);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new HydroResult { Error = "해석 파일을 못 씀(앞 해석이 아직 끝나지 않았거나 다른 프로그램이 열고 있음) — " + ex.Message }; }
         var psi = new System.Diagnostics.ProcessStartInfo(exePath) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = Path.GetDirectoryName(exePath)! };
         // EPANET 과 같은 차례(수리 → 수질 → 보고)로 풀고 이진 결과 파일을 남기게 한다 — 시간 모의 · 수질 · 에너지까지 그 파일에서 읽는다
-        string bin = Path.Combine(workDir, "net.out"), rpt = Path.ChangeExtension(outp, ".rpt");
-        foreach (string old in new[] { bin, rpt }) try { if (File.Exists(old)) File.Delete(old); } catch { }
+        string bin = BinPath(workDir), rpt = Path.ChangeExtension(outp, ".rpt");
+        // ★[중간 점검 1209] 지난 결과 파일을 못 지운 채(다른 창이 열고 있음 등) 해석이 그 파일을 못 덮으면, 지난 결과를 이번 결과로 읽었다(말없이 틀린 값)
+        //   → 결과 파일을 못 지우면 해석하지 않고 알린다 · 보고서는 이번에 새로 쓴 것만 읽는다
+        try { if (File.Exists(bin)) File.Delete(bin); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return new HydroResult { Error = "지난 해석 결과 파일을 못 지움(다른 프로그램이 열고 있음) — " + ex.Message }; }
+        // ★[독립 검토 10] 보고서를 못 지우면 이번 회차는 보고서를 읽지 않는다(시각 비교의 2초 여유 안에 끝난 앞 회차 보고서를 이번 것으로 읽을 수 있었다)
+        bool rptOld = false;
+        try { if (File.Exists(rpt)) File.Delete(rpt); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { rptOld = true; }
+        var started = DateTime.UtcNow.AddSeconds(-2);
         psi.ArgumentList.Add(inp); psi.ArgumentList.Add(outp); psi.ArgumentList.Add(bin);
         using var proc = System.Diagnostics.Process.Start(psi);
         if (proc == null) return new HydroResult { Error = "해석 도우미를 못 띄움" };
-        if (!proc.WaitForExit(timeoutMs)) { try { proc.Kill(); } catch { } return new HydroResult { Error = $"해석이 {timeoutMs / 1000}초 안에 안 끝남" }; }
+        if (!proc.WaitForExit(timeoutMs)) { /* ★[중간 점검 1209] Kill 뒤 끝나기를 안 기다려 다음 실행의 File.Delete 가 IOException → 자식까지 죽이고 5초 기다린다 */ try { proc.Kill(true); proc.WaitForExit(5000); } catch { } return new HydroResult { Error = $"해석이 {timeoutMs / 1000}초 안에 안 끝남" }; }
         if (!File.Exists(outp)) return new HydroResult { Error = $"해석 도우미가 결과를 안 씀(끝 값 {proc.ExitCode})" };
         var res = HydroResult.Parse(File.ReadAllText(outp));
-        try { if (File.Exists(rpt)) res.Report = File.ReadAllText(rpt); } catch { }
+        if (rptOld) res.Warnings.Add("보고서(.rpt) — 지난 회차 것을 못 지워 이번 보고서는 안 읽음");
+        else try { if (File.Exists(rpt) && File.GetLastWriteTimeUtc(rpt) >= started) res.Report = File.ReadAllText(rpt); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { res.Warnings.Add("보고서(.rpt)를 못 읽음 — " + ex.Message); }
         if (res.Ok)
         {
             try

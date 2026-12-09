@@ -63,7 +63,7 @@ internal static class GroundTrim
         {
             var old = (CivilDb.TinSurface)tr.GetObject(surfaceId, OpenMode.ForRead);
             name = old.Name; styleId = old.StyleId; layerId = old.LayerId;
-            try { trisBefore = (int)old.GetTinProperties().NumberOfTriangles; } catch { }
+            try { trisBefore = (int)old.GetTinProperties().NumberOfTriangles; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             foreach (CivilDb.TinSurfaceVertex v in old.Vertices)
             {
                 before++;
@@ -109,15 +109,15 @@ internal static class GroundTrim
             using (var tr = db.TransactionManager.StartTransaction())
             {
                 var s = (CivilDb.TinSurface)tr.GetObject(neo, OpenMode.ForWrite);
-                try { s.StyleId = styleId; } catch { }
-                try { s.LayerId = layerId; } catch { }
+                try { s.StyleId = styleId; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                try { s.LayerId = layerId; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 // 가장자리에서 띠의 오목한 쪽을 가로지르는 긴 삼각형은 뺀다
-                try { s.BuildOptions.UseMaximumTriangleLength = true; s.BuildOptions.MaximumTriangleLength = step * 3; } catch { }
+                try { s.BuildOptions.UseMaximumTriangleLength = true; s.BuildOptions.MaximumTriangleLength = step * 3; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 const int chunk = 50000;
                 for (int i = 0; i < keep.Count; i += chunk)
                     using (var pc = new Point3dCollection(keep.Skip(i).Take(chunk).ToArray())) s.AddVertices(pc);
-                try { s.Rebuild(); } catch { }
-                try { trisAfter = (int)s.GetTinProperties().NumberOfTriangles; } catch { }
+                try { s.Rebuild(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                try { trisAfter = (int)s.GetTinProperties().NumberOfTriangles; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 tr.Commit();
             }
             if (trisAfter < 1) throw new InvalidOperationException("새 원지반에 삼각형이 안 생김");
@@ -125,7 +125,7 @@ internal static class GroundTrim
         catch
         {
             // 새 면이 제대로 안 섰으면 그것만 치우고 옛 면은 그대로 둔다
-            try { using var trX = db.TransactionManager.StartTransaction(); trX.GetObject(neo, OpenMode.ForWrite).Erase(); trX.Commit(); } catch { }
+            try { using var trX = db.TransactionManager.StartTransaction(); trX.GetObject(neo, OpenMode.ForWrite).Erase(); trX.Commit(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             throw;
         }
 
@@ -156,11 +156,11 @@ internal static class GroundTrim
                     if (tr.GetObject(id, OpenMode.ForRead) is Entity e && layerIds.Contains(e.LayerId)) doomed.Add(id);
                 }
             }
-            foreach (ObjectId id in doomed) { try { tr.GetObject(id, OpenMode.ForWrite).Erase(); sources++; } catch { } }
+            foreach (ObjectId id in doomed) { try { tr.GetObject(id, OpenMode.ForWrite).Erase(); sources++; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
             tr.Commit();
         }
         // 관로가 «이 도면의 원지반»으로 적어 둔 것을 새 면으로
-        try { PipeStore.SetText(db, "SURFACE", neo.Handle.ToString()); } catch { }
+        try { PipeStore.SetText(db, "SURFACE", neo.Handle.ToString()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         PipeLog.Line($"[노선으로 자르기] «{name}» 점 {before:N0} → {keep.Count:N0}(옛 점 {kept:N0} + 높이 읽은 점 {sampled:N0} · 간격 {step:0.#} m) · 삼각형 {trisBefore:N0} → {trisAfter:N0} · 폭 {width:0.#} m · 선 {lines.Count} · 원본 객체 {sources:N0}개 지움");
         // 위성지도가 깔려 있으면 새 테두리대로 다시 오린다
         try { if (Commands.PipeCommands.HasBasemap(db)) BasemapClip.Apply(db); } catch (System.Exception ex) { PipeLog.Line("[노선으로 자르기] 위성지도 오리기 — " + ex.Message); }

@@ -125,7 +125,7 @@ public sealed partial class PipeCommands
                     var e = ((Entity)tr.GetObject(id, OpenMode.ForRead)).GeometricExtents;
                     if (e.MaxPoint.X - e.MinPoint.X >= 1 && e.MaxPoint.Y - e.MinPoint.Y >= 1) boxes.Add((e.MinPoint.X, e.MinPoint.Y, e.MaxPoint.X, e.MaxPoint.Y));
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             tr.Commit();
         }
         if (boxes.Count == 0) throw new InvalidOperationException("원지반의 범위를 못 읽음");
@@ -152,11 +152,11 @@ public sealed partial class PipeCommands
         DH.Grading.Civil.BusyPopup.Show(boxes.Count == 1 ? "원지반 경계로 위성지도 다운로드 중…" : $"원지반 경계로 위성지도 다운로드 중… ({boxes.Count}곳)");
         CommandEventHandler? done = null;
         int left = boxes.Count;
-        void Off() { try { doc.CommandEnded -= done; doc.CommandCancelled -= done; doc.CommandFailed -= done; } catch { } try { DH.Grading.Civil.BusyPopup.Close(); } catch { } }
+        void Off() { try { doc.CommandEnded -= done; doc.CommandCancelled -= done; doc.CommandFailed -= done; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } try { DH.Grading.Civil.BusyPopup.Close(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         // ★[JACK 1203 «위성지도도 안 잘려»] 깔린 뒤에 원지반의 테두리 모양대로 오려 낸다(네모로 깔고 → 오림)
         void Clip()
         {
-            try { using (doc.LockDocument()) { int n = BasemapClip.Apply(db); if (n > 0) { try { doc.Editor.Regen(); } catch { } } } }
+            try { using (doc.LockDocument()) { int n = BasemapClip.Apply(db); if (n > 0) { try { doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } } } }
             catch (System.Exception ex) { PipeLog.Line("[위성지도] 오리기 — " + ex.Message); }
         }
         done = (_, e) =>
@@ -201,7 +201,7 @@ public sealed partial class PipeCommands
         if (sel.Status != PromptStatus.OK || sel.Value == null || sel.Value.Count == 0)
             sel = ed.GetSelection(new PromptSelectionOptions { MessageForAdding = "\n남길 자리의 선 고르기(폴리선 · 선 · 선형 — 여러 개 · Enter 로 끝): " });
         if (sel.Status != PromptStatus.OK || sel.Value == null) return;
-        try { ed.SetImpliedSelection(Array.Empty<ObjectId>()); } catch { }
+        try { ed.SetImpliedSelection(Array.Empty<ObjectId>()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         var lines = new List<List<Point2d>>();
         using (var tr = db.TransactionManager.StartTransaction())
         {
@@ -245,7 +245,7 @@ public sealed partial class PipeCommands
         if (width < 2) throw new InvalidOperationException("폭 2 m 미만 → 다시");
         _trimWidth = width;
         var r = GroundTrim.Run(doc, surf, lines, width);
-        try { ed.Regen(); } catch { }
+        try { ed.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say($"노선으로 자르기 — «{r.Name}» 점 {r.Before:N0} → {r.After:N0}개 · 삼각형 {r.TrisBefore:N0} → {r.TrisAfter:N0}개" + (r.Sources > 0 ? $" · 원본 등고선 · 표고점 {r.Sources:N0}개 지움" : "") + $" · 선 {lines.Count}개 · 폭 {width:0.#} m");
     });
     private static double _trimWidth = 200;

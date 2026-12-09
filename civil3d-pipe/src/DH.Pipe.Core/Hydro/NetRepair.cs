@@ -924,7 +924,12 @@ public static class NetRepair
 
     // ───────────────────────────────────────── 자동 보정
     /// <summary>고른 종류를 고친다. 돌려줌 = 종류마다 고친 수.</summary>
-    public static Dictionary<NetCheck, int> Fix(RawNet net, RepairOptions o, IEnumerable<NetCheck>? kinds = null)
+    public static Dictionary<NetCheck, int> Fix(RawNet net, RepairOptions o, IEnumerable<NetCheck>? kinds = null) => Fix(net, o, kinds, null);
+
+    /// <summary>
+    /// 위와 같되, 다 못 고친 것(못 나눈 엇갈림 · 상한에 걸려 남은 엇갈림)을 notes 에 한 줄씩 남긴다.
+    /// </summary>
+    public static Dictionary<NetCheck, int> Fix(RawNet net, RepairOptions o, IEnumerable<NetCheck>? kinds, List<string>? notes)
     {
         var want = new HashSet<NetCheck>(kinds ?? new[] { NetCheck.Duplicate, NetCheck.ShortPipe, NetCheck.Gap, NetCheck.Unsplit, NetCheck.Cross, NetCheck.Isolated });
         var done = new Dictionary<NetCheck, int>();
@@ -976,17 +981,31 @@ public static class NetRepair
         }
         if (want.Contains(NetCheck.Cross) && o.JoinCross)
         {
+            // ★[중간 점검 1209] 맨 앞 엇갈림을 못 나누면 break 로 전부 멈췄다 — 못 나눈 건은 기억해 건너뛰고 다음 건을 계속하며, 남은 수(못 나눔 · 상한 50 에 걸림)는 notes 에 남긴다.
             int n = 0;
-            for (int pass = 0; pass < 50; pass++)
+            var skipped = new HashSet<(int, long, long)>();
+            (int, long, long) Key(NetIssue i) => (i.Pipe, (long)Math.Round(i.At.X * 1000), (long)Math.Round(i.At.Y * 1000));
+            int guard = 0;
+            for (; guard < 1000 && n < 50; guard++)
             {
-                var list = Check(net, o).Where(i => i.Kind == NetCheck.Cross).ToList();
+                var list = Check(net, o).Where(i => i.Kind == NetCheck.Cross && !skipped.Contains(Key(i))).ToList();
                 if (list.Count == 0) break;
                 var first = list[0];
                 int other = -1;
                 for (int j = 0; j < net.Pipes.Count; j++) if (j != first.Pipe && net.Pipes[j].Pts.Count >= 2 && Project(net.Pipes[j], first.At).D <= o.Tol) { other = j; break; }
                 bool a = Split(net, first.Pipe, first.At, o.Tol), b = other >= 0 && Split(net, other, first.At, o.Tol);
-                if (!a && !b) break;
+                if (!a && !b) { skipped.Add(Key(first)); continue; }
                 n++;
+            }
+            if (notes != null)
+            {
+                var rest = Check(net, o).Where(i => i.Kind == NetCheck.Cross).ToList();
+                int stuck = rest.Count(i => skipped.Contains(Key(i))), capped = rest.Count - stuck;
+                if (stuck > 0) notes.Add($"엇갈린 관 {stuck:N0}건은 나누지 못해 그대로 둠(끝 곁이거나 너무 짧음)");
+                // ★[독립 검토 16] 반복 상한(1000회)에 걸려 멈춘 때도 «50건 상한» 이라고 알렸다 → 멈춘 까닭을 따로
+                if (capped > 0) notes.Add(n >= 50 ? $"엇갈린 관 보정은 한 번에 50건까지 — 상한에 걸려 남은 {capped:N0}건(다시 자동 보정하면 이어서 고침)"
+                    : guard >= 1000 ? $"엇갈린 관 보정이 반복 상한(1,000회)에 걸려 멈춤 — 남은 {capped:N0}건(다시 자동 보정하면 이어서 고침)"
+                    : $"엇갈린 관 {capped:N0}건이 남음(나누면서 새로 생긴 것 — 다시 자동 보정하면 이어서 고침)");
             }
             Count(NetCheck.Cross, n);
         }
@@ -1457,15 +1476,22 @@ public static class NetRepair
         int noUse = raw.Meters.Count(m => m.NoUsage);
         if (noUse > 0) b.Notes.Add($"사용량 표에 없는 계량기 {noUse}개(수요 0)");
         // 공급 점
+        // ★[중간 점검 1209] 공급 점을 거리 제한 없이 가장 가까운 절점에 붙이면서 말이 없었다 — 임계값은 두지 않고, 붙인 거리(가장 먼 것)와 «두 공급 점이 같은 절점에 붙음»을 알린다.
+        double farD = 0; string farLabel = ""; var srcOnNode = new Dictionary<int, string>(); var sameNode = new List<string>();
         foreach (var s in raw.Sources)
         {
             if (nodes.Count == 0) break;
             int best = 0; double bd = double.MaxValue;
             for (int i = 0; i < nodes.Count; i++) { double d = RawPipe.Dist(nodes[i], s.At); if (d < bd) { bd = d; best = i; } }
+            if (bd > farD) { farD = bd; farLabel = s.Label; }
+            if (srcOnNode.TryGetValue(best, out string? prevLabel)) sameNode.Add($"{prevLabel} · {s.Label}"); else srcOnNode[best] = s.Label;
             var n = b.Net.Nodes[best];
             n.Kind = HydroNodeKind.Reservoir; n.Head = s.Level; n.Label = s.Label; n.Tank = s.Tank; n.Props = s.Tank ? s.Props : new Dictionary<string, string>(s.Props);
             if (n.Demand > 0) { b.Notes.Add($"공급 점 {s.Label} 의 수요 {n.Demand:0.###} L/s 는 뺌"); b.DemandTotal -= n.Demand; n.Demand = 0; }
         }
+        // ★[중간 점검 1209 독립 검토 14] 거리가 0 만 넘어도(3 cm) 알림이 붙어 «관망 구성 완료» 가 매번 경고색이었다 → 이음 허용 거리(Gap)를 넘을 때만
+        if (farD > Math.Max(o.Gap, o.Tol)) b.Notes.Add($"공급 점을 가장 가까운 절점에 붙임 — 가장 먼 것 {farLabel} 은 {farD:0.#} m 떨어짐");
+        if (sameNode.Count > 0) b.Notes.Add($"두 공급 점이 같은 절점에 붙음({string.Join(" / ", sameNode)}) — 뒤의 것이 앞의 것을 덮음");
         // ★[JACK 1202 스샷 «해석을 눌러도 결과를 볼 수 없어» — 끊긴 관이 몇 개만 있어도 해석 전체가 거절됐다]
         //   공급 점과 이어지지 않은 덩어리는 빼고 나머지를 해석한다(뺀 관 · 빠진 수요는 알림 — 고치려면 [검증] · [자동 보정]).
         // keepCut = 파일(.net)로 쓸 관망 — 끊긴 덩어리도 빼지 않는다(★검토 1203 높음: 저장하면 끊긴 부분이 파일에서 사라졌다)
@@ -1496,7 +1522,15 @@ public static class NetRepair
         }
         // 관이 하나도 안 붙은 절점은 뺀다
         var used = new HashSet<string>(b.Net.Pipes.SelectMany(p => new[] { p.From, p.To }));
+        // ★[중간 점검 1209] 해석에서 빠지는 관(자기 고리 · 길이 0)에만 붙은 계량기 수요가 그 절점이 지워질 때 말없이 사라지는데 DemandTotal 에는 남았다 — 지우고 남은 절점 수요로 합계를 다시 맞추고 차이를 알린다.
         b.Net.Nodes.RemoveAll(n => !used.Contains(n.Id));
+        double kept = b.Net.Nodes.Sum(n => n.Demand);
+        if (Math.Abs(b.DemandTotal - kept) > 1e-9 * Math.Max(1, Math.Abs(b.DemandTotal)))      // ★[독립 검토 15] 큰 관망의 덧셈 순서 오차로 «빠진 수요 0 L/s» 헛알림이 나지 않게 상대 허용치
+        {
+            double gone = b.DemandTotal - kept;
+            b.Notes.Add($"해석에서 빠진 절점의 수요 {gone:0.###} L/s — 합계에서 뺌");
+            b.DemandTotal = kept; b.DemandLost += gone;
+        }
         return b;
     }
 }

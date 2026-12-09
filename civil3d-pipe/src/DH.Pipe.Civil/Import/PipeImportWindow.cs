@@ -38,7 +38,7 @@ internal static class MapOd
             using var recs = tables.GetObjectRecords(0, id, Autodesk.Gis.Map.Constants.OpenMode.OpenForRead, false);
             foreach (Autodesk.Gis.Map.ObjectData.Record rec in recs) return rec.TableName ?? "";
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return "";
     }
 
@@ -455,7 +455,7 @@ internal sealed class PipeImportWindow : Window
                        : e.Key == System.Windows.Input.Key.Right && (tbx == null || (tbx.CaretIndex >= tbx.Text.Length && tbx.SelectionLength == 0)) ? 1 : 0;
                 if (dr == 0 && dc == 0) return;
                 e.Handled = true;
-                try { _grid.CommitEdit(DataGridEditingUnit.Cell, true); } catch { }
+                try { _grid.CommitEdit(DataGridEditingUnit.Cell, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 MoveCell(dr, dc);
                 return;
             }
@@ -501,7 +501,7 @@ internal sealed class PipeImportWindow : Window
         var routes = PipeUi.Btn("노선으로 만들기", "속성을 저장하고 관 전부를 실시설계 노선으로(줄을 둘 이상 골랐으면 그 줄들만) — 맞닿은 선은 한 노선으로 이음", () => Safe(() => Apply(true)));
         var close = PipeUi.Btn("닫기", "창 닫기", Close);
         PipeUi.Shell(this, "노선 가져오기", "SHP 또는 도면의 기존 관 → 표에서 바로 고치기 → 저장(객체 자료 OD)", root, _state, routes, _apply, close);
-        try { System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(7), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false }); } catch { }
+        try { System.Windows.Shell.WindowChrome.SetWindowChrome(this, new System.Windows.Shell.WindowChrome { CaptionHeight = 0, ResizeBorderThickness = new Thickness(7), GlassFrameThickness = new Thickness(0), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false }); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         Say("[SHP 가져오기] 또는 [기존관 고르기]");
     }
 
@@ -1035,7 +1035,7 @@ internal sealed class PipeImportWindow : Window
     private void Apply(bool toRoutes)
     {
         if (_rows.Count == 0) { Say("먼저 [SHP 가져오기] 또는 [기존관 고르기]", true); return; }
-        try { _grid.CommitEdit(DataGridEditingUnit.Row, true); } catch { }
+        try { _grid.CommitEdit(DataGridEditingUnit.Row, true); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         FromTable();
         var db = _doc.Database;
         int n = 0;
@@ -1075,7 +1075,7 @@ internal sealed class PipeImportWindow : Window
             var (odDone, note) = MapOd.Write(db, _odName.Text, fields, odRows);
             odNote = " · " + note + (odDone > 0 ? $" {odDone:N0}개" : "");
         }
-        try { _doc.Editor.UpdateScreen(); } catch { }
+        try { _doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         int none = _rows.Count(r => r.Dia < 1);
         Say($"{n:N0}개 객체에 속성(구경 · 관재질 · 연장) 넣음" + odNote + (none > 0 ? $" · 구경 없음 {none:N0}개" : ""), none > 0);
         if (!toRoutes) return;

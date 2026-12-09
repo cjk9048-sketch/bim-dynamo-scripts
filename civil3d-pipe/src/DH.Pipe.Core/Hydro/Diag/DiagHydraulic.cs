@@ -327,9 +327,11 @@ public static class HydDiag
             warn.Add("조도 묶음이 없음 — 바꿀 것이 없음");
             return new HydCalibResult(cur, before, before, evals, hist, true, warn);
         }
-        double step = Math.Max(o.InitialStep, o.MinStep);
-        int failed = 0;
-        while (step >= o.MinStep - 1e-12 && evals < o.MaxEvaluations)
+        // ★[중간 점검 1209] MinStep 이 0 · 아주 작으면 후보가 모두 continue 로 건너뛰어도 step 이 끝없이 반으로 줄어 무한 루프 · hist 가 끝없이 늘었다 → 바닥 1e-6 · 바퀴 수 상한을 둔다.
+        double minStep = Math.Max(o.MinStep, 1e-6);
+        double step = Math.Max(o.InitialStep, minStep);
+        int failed = 0, rounds = 0;
+        while (step >= minStep - 1e-12 && evals < o.MaxEvaluations && rounds++ < 10000)
         {
             bool improved = false;
             foreach (string k in keys)
@@ -349,7 +351,7 @@ public static class HydDiag
             hist.Add(best);
             if (!improved) step /= 2;
         }
-        bool converged = step < o.MinStep - 1e-12;
+        bool converged = step < minStep - 1e-12;
         if (!converged) warn.Add($"해석 횟수 한도({o.MaxEvaluations}회)에 닿아 멈춤 — 더 줄일 수 있을 수 있음");
         if (failed > 0) warn.Add($"해석이 실패한 후보 {failed}개 — 버림");
         return new HydCalibResult(cur, before, bestErr, evals, hist, converged, warn);

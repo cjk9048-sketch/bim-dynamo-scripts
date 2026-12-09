@@ -135,7 +135,7 @@ internal static class HydroGeo
                 bmp.Freeze();
                 imgs[k] = bmp;
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         });
         for (int k = 0; k < list.Count; k++)
         {

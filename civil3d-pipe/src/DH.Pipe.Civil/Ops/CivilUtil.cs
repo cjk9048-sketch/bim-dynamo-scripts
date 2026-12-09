@@ -43,7 +43,7 @@ internal static class CivilUtil
                 lt = (LinetypeTable)tr.GetObject(db.LinetypeTableId, OpenMode.ForRead);
                 if (lt.Has(name)) return lt[name];
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         return db.ContinuousLinetype;
     }
@@ -80,7 +80,7 @@ internal static class CivilUtil
         tbl.UpgradeOpen();
         var rec = new TextStyleTableRecord { Name = TextStyleName };
         try { rec.Font = new Autodesk.AutoCAD.GraphicsInterface.FontDescriptor("맑은 고딕", false, false, 129, 0); }
-        catch { try { rec.FileName = "malgun.ttf"; } catch { } }
+        catch { try { rec.FileName = "malgun.ttf"; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         var id = tbl.Add(rec);
         tr.AddNewlyCreatedDBObject(rec, true);
         return id;
@@ -97,11 +97,11 @@ internal static class CivilUtil
             foreach (ObjectId id in styleIds)
             {
                 if (first.IsNull) first = id;
-                try { if (tr.GetObject(id, OpenMode.ForRead) is CivilStyles.StyleBase sb) all.Add((id, sb.Name ?? "")); } catch { }
+                try { if (tr.GetObject(id, OpenMode.ForRead) is CivilStyles.StyleBase sb) all.Add((id, sb.Name ?? "")); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             tr.Commit();
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         foreach (string want in prefer)
             foreach (var (id, nm) in all)
                 if (nm.IndexOf(want, StringComparison.OrdinalIgnoreCase) >= 0) return id;
@@ -119,7 +119,7 @@ internal static class CivilUtil
                 if (tr.GetObject(aid, OpenMode.ForRead) is CivilDb.Alignment al) used.Add(al.Name);
             tr.Commit();
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return Unique(used, baseName);
     }
 
@@ -135,7 +135,7 @@ internal static class CivilUtil
                 if (tr.GetObject(pid, OpenMode.ForRead) is CivilDb.Profile pr) used.Add(pr.Name);
             tr.Commit();
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return Unique(used, baseName);
     }
 
@@ -175,7 +175,7 @@ internal static class CivilUtil
                     bool last = i == n - 1;
                     if (last && !lw.Closed) break;
                     double bulge = 0;
-                    try { bulge = lw.GetBulgeAt(i); } catch { }
+                    try { bulge = lw.GetBulgeAt(i); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     if (Math.Abs(bulge) < 1e-9) continue;
                     double sweep = 4 * Math.Atan(Math.Abs(bulge));
                     int parts = Math.Max(2, (int)Math.Ceiling(sweep / (2 * Math.PI / 180)));
@@ -198,7 +198,7 @@ internal static class CivilUtil
                             var q = lw.GetPointAtParameter(i + (double)k / parts);
                             pts.Add(new P2(q.X, q.Y));
                         }
-                        catch { }
+                        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     }
                 }
                 break;
@@ -233,7 +233,7 @@ internal static class CivilUtil
                     for (int k = 1; k < parts; k++)
                     {
                         try { var q = p2.GetPointAtParameter(i + (double)k / parts); pts.Add(new P2(q.X, q.Y)); }
-                        catch { }
+                        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     }
                 }
                 break;
@@ -277,7 +277,7 @@ internal static class CivilUtil
                 for (int i = 0; i < lw.NumberOfVertices; i++)
                 {
                     double b = 0;
-                    try { b = lw.GetBulgeAt(i); } catch { }
+                    try { b = lw.GetBulgeAt(i); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     var w = lw.GetPoint3dAt(i);
                     pts.Add((new Point2d(w.X, w.Y), b * sign));
                 }
@@ -351,8 +351,9 @@ internal static class CivilUtil
                 using var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, TagApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, name));
                 ent.XData = rb;
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
+        if (Scanned.TryGetValue(db, out var clean)) lock (clean) clean.Remove(name);      // 묶음이 생김 — 다음에 묶음이 풀려 있으면 다시 훑을 대상
         var gd = (DBDictionary)tr.GetObject(db.GroupDictionaryId, OpenMode.ForWrite);
         var grp = new Group(description, false);
         gd.SetAt(name, grp);
@@ -389,7 +390,7 @@ internal static class CivilUtil
                 w.Erase();
                 n++;
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         var gd = (DBDictionary)tr.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
         if (gd.Contains(name))
@@ -397,16 +398,26 @@ internal static class CivilUtil
             var grp = (Group)tr.GetObject(gd.GetAt(name), OpenMode.ForWrite);
             foreach (ObjectId id in grp.GetAllEntityIds()) TryErase(id);
             grp.Erase();
+            // (묶음으로 지운 뒤에는 기억하지 않는다 — 되감기면 묶음째 되살아나 다음에 묶음으로 찾고, 안 되감기면 다음 훑기가 비어 그때 기억한다)
             return n;
         }
+        // ★[중간 점검 1209] 종단 없는 노선처럼 묶음이 아예 안 생기는 경우에 이 «훑기»가 평소 길이 되어, 평면 표시 명령마다 모형 공간 전체(수십만 객체)를 열었다
+        //   → 이 도면에서 훑어 «하나도 없던» 이름은 다시 훑지 않는다(그 이름으로 묶음을 다시 만들면 MakeGroup 이 풀어 줌).
+        //   ★[중간 점검 1209 독립 검토 7] 훑어서 지운 것이 있으면 기억하지 않는다 — 같은 트랜잭션이 되감기거나 U 로 되살아나면 남은 그림이 있으니
+        //   다음에 다시 훑는다(비싼 것은 «빈 훑기»의 되풀이뿐 — 그것만 아낀다).
+        var clean1 = Scanned.GetOrCreateValue(db);
+        lock (clean1) if (clean1.Contains(name)) return n;
         // 묶음이 없다 = 처음 그리거나 사용자가 묶음을 풀었다. 뒤의 경우에만 남은 그림이 있으므로 표식으로 찾는다.
         // 모형 공간 전체를 훑는 일이라 표식 앱이 도면에 있을 때만 한다(큰 도면에서 명령마다 훑지 않게 — 2차 검토 권장).
         RegAppTable rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
         if (!rat.Has(TagApp)) return n;
         var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
         foreach (ObjectId id in ms) TryErase(id);
+        if (n == 0) lock (clean1) clean1.Add(name);
         return n;
     }
+    /// <summary>도면마다 «훑어서 깨끗했던» 묶음 이름(도면이 닫히면 함께 사라짐).</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Database, HashSet<string>> Scanned = new();
 
     /// <summary>묶음에 든(살아 있는) 객체 수 — 시험용.</summary>
     internal static int GroupCount(Database db, string name, string? dxfName = null)

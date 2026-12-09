@@ -130,7 +130,7 @@ internal static class PipeSheets
         {
             string dxf = id.ObjectClass.DxfName ?? "";
             if (dxf == "IMAGE" || dxf.Contains("RASTER", StringComparison.OrdinalIgnoreCase) || dxf == "GEOMAPIMAGE")
-                try { img.Add(((Entity)tr.GetObject(id, OpenMode.ForRead)).LayerId); } catch { }
+                try { img.Add(((Entity)tr.GetObject(id, OpenMode.ForRead)).LayerId); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         var marks = new HashSet<ObjectId>();
         var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
@@ -150,7 +150,7 @@ internal static class PipeSheets
                 {
                     if (ids.Count == 0) return;
                     var c = new ObjectIdCollection(ids.ToArray());
-                    try { vp.ThawLayersInViewport(c.GetEnumerator()); } catch { }
+                    try { vp.ThawLayersInViewport(c.GetEnumerator()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     if (!show) try { vp.FreezeLayersInViewport(c.GetEnumerator()); } catch (System.Exception ex) { log?.AppendLine("  레이어 얼리기 — " + ex.Message); }
                 }
                 Set(img, inp.ShowImage);
@@ -182,7 +182,7 @@ internal static class PipeSheets
             }
             tr.Commit();
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return l;
     }
 
@@ -220,7 +220,7 @@ internal static class PipeSheets
                     var t = ReadXr(tr, tr.GetObject(de.Value, OpenMode.ForRead), TabTag);
                     if (t.Length >= 2 && t[1] == routeHandle && FromCode(t[0]) is Kind k && which(k)) kill.Add(de.Value);
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             foreach (var id in kill)
             {
@@ -287,7 +287,7 @@ internal static class PipeSheets
         int n = 0;
         foreach (var t in OurTabs(db).Where(t => t.Route == route.AlignHandle)) if (DeleteLayout(t.Name, log)) n++;
         int ns = EraseSetups(db, route.AlignHandle, _ => true, log);
-        try { FrameLibrary.PurgeUnused(db, log); } catch { }
+        try { FrameLibrary.PurgeUnused(db, log); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         PipeLog.Line($"[도면화] «{route.Name}» 탭 {n} · 페이지 설정 {ns} 지움");
         return n;
     }
@@ -354,7 +354,7 @@ internal static class PipeSheets
     private static ObjectId EnsureLayer(Database db, Transaction tr, string name, bool plot = true)
     {
         var id = CivilUtil.EnsureLayer(db, tr, name, 7);
-        if (!plot) try { var l = (LayerTableRecord)tr.GetObject(id, OpenMode.ForWrite); if (l.IsPlottable) l.IsPlottable = false; } catch { }
+        if (!plot) try { var l = (LayerTableRecord)tr.GetObject(id, OpenMode.ForWrite); if (l.IsPlottable) l.IsPlottable = false; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return id;
     }
 
@@ -402,8 +402,8 @@ internal static class PipeSheets
             step = "회전"; psv.SetPlotRotation(pset, pset.PlotPaperSize.Y > pset.PlotPaperSize.X ? PlotRotation.Degrees090 : PlotRotation.Degrees000);
             step = "종류=배치"; psv.SetPlotType(pset, Autodesk.AutoCAD.DatabaseServices.PlotType.Layout);
             step = "축척 1:1"; psv.SetUseStandardScale(pset, true); psv.SetStdScaleType(pset, StdScaleType.StdScale1To1);
-            if (ctb != null) { step = "CTB"; try { psv.SetCurrentStyleSheet(pset, ctb); } catch { } }
-            step = "투명도 출력"; try { pset.PlotTransparency = true; } catch { }
+            if (ctb != null) { step = "CTB"; try { psv.SetCurrentStyleSheet(pset, ctb); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
+            step = "투명도 출력"; try { pset.PlotTransparency = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             step = "배치에 반영"; lo.CopyFrom(pset);
             var mg = lo.PlotPaperMargins;
             ox = 0.0 - mg.MinPoint.X + 0.0; oy = 0.0 - mg.MinPoint.Y + 0.0;
@@ -447,8 +447,8 @@ internal static class PipeSheets
                     step = "종류=창"; psv.SetPlotType(pset, Autodesk.AutoCAD.DatabaseServices.PlotType.Window);
                     step = "축척"; psv.SetUseStandardScale(pset, true); psv.SetStdScaleType(pset, paper == "A1" ? StdScaleType.StdScale1To1 : StdScaleType.ScaleToFit);
                     step = "가운데"; psv.SetPlotCentered(pset, true);
-                    step = "투명도 출력"; try { pset.PlotTransparency = true; } catch { }
-                    if (ctb != null) { step = "CTB"; try { psv.SetCurrentStyleSheet(pset, ctb); } catch { } }
+                    step = "투명도 출력"; try { pset.PlotTransparency = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                    if (ctb != null) { step = "CTB"; try { psv.SetCurrentStyleSheet(pset, ctb); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
                     WriteXr(tr, pset, TabTag, Code(kind), routeHandle, (i + 1).ToString(CultureInfo.InvariantCulture), paper);
                     tr.Commit();
                     made++;
@@ -477,7 +477,7 @@ internal static class PipeSheets
             double room = (x1 - x0) - 60;
             if (tw > room && room > 20) { t.WidthFactor = room / tw; t.AdjustAlignment(db); tw = room; }
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         double left = cx + 5 - tw / 2, right = cx + 5 + tw / 2, uy = cy - 2.5;
         var ul = new Polyline(2); ul.AddVertexAt(0, new Point2d(left - 17, uy), 0, 0, 0); ul.AddVertexAt(1, new Point2d(right + 6, uy), 0, 0, 0); ul.ConstantWidth = 0.7;
         Add(ul);
@@ -500,13 +500,13 @@ internal static class PipeSheets
             h.EvaluateHatch(true);
             hb.Erase();
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         string st = scale.StartsWith("1:", StringComparison.Ordinal) ? "S = " + scale : scale;
         var s = new DBText { TextString = st, Height = 4.0, HorizontalMode = TextHorizontalMode.TextRight, VerticalMode = TextVerticalMode.TextTop };
         s.Position = s.AlignmentPoint = new Point3d(right + 6, uy - 2.0, 0);
         if (!textStyle.IsNull) s.TextStyleId = textStyle;
         Add(s);
-        try { s.AdjustAlignment(db); } catch { }
+        try { s.AdjustAlignment(db); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>표제란 글 — 칸 가운데 · 폭이 넘치면 줄임 · 속성 도곽이면 속성 참조.</summary>
@@ -544,7 +544,7 @@ internal static class PipeSheets
                 var (hh, wf) = FitText(tw, cell.H, r[2] - r[0], r[3] - r[1]);
                 if (Math.Abs(hh - cell.H) > 1e-9 || Math.Abs(wf - 1) > 1e-9) { tx.Height = hh; tx.WidthFactor = wf; tx.AdjustAlignment(db); }
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
     }
 
@@ -608,7 +608,7 @@ internal static class PipeSheets
                     if (x.MaxPoint.X > maxX) maxX = x.MaxPoint.X;
                     if (x.MinPoint.Y < minY) minY = x.MinPoint.Y;
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             tr.Commit();
         }
@@ -684,7 +684,7 @@ internal static class PipeSheets
         bool hasPP = jobs.Any(j => j.Kind == Kind.PlanProf);
         bool Replaces(Kind k) => jobs.Any(j => j.Kind == k) || (hasPP && (k == Kind.OldPlan || k == Kind.OldProf));
         var old = OurTabs(db).Where(t => !t.Temp && t.Route == h && Replaces(t.Kind)).ToList();
-        try { if (old.Any(t => string.Equals(t.Name, lm.CurrentLayout, StringComparison.OrdinalIgnoreCase))) lm.CurrentLayout = "Model"; } catch { }
+        try { if (old.Any(t => string.Equals(t.Name, lm.CurrentLayout, StringComparison.OrdinalIgnoreCase))) lm.CurrentLayout = "Model"; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
 
         // ④ 도곽 · 출력 스타일 · 주석 축척
         var frame = FrameLibrary.Resolve();
@@ -787,7 +787,7 @@ internal static class PipeSheets
                             if (needP && !ownP && (!known || Hit(ext, profRects)) && inProf.Add(e.LayerId)) freezeInProf.Add(e.LayerId);
                             if (needX && !ownX && (!known || Hit(ext, xsecRects)) && inXsec.Add(e.LayerId)) freezeInXsec.Add(e.LayerId);
                         }
-                        catch { }
+                        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     }
                 }
                 tr.Commit();
@@ -846,7 +846,7 @@ internal static class PipeSheets
                     }
                     void FinishVp(Viewport vp, double cs, List<ObjectId> freeze)
                     {
-                        if (!wire2d.IsNull) try { vp.VisualStyleId = wire2d; } catch { }
+                        if (!wire2d.IsNull) try { vp.VisualStyleId = wire2d; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                         vp.CustomScale = cs;
                         vp.Locked = true;
                         if (freeze.Count > 0)
@@ -869,7 +869,7 @@ internal static class PipeSheets
                         if (right) { t.HorizontalMode = TextHorizontalMode.TextRight; t.AlignmentPoint = new Point3d(x, y, 0); }
                         else t.Position = new Point3d(x, y, 0);
                         Put(t, layTitle);
-                        if (right) try { t.AdjustAlignment(db); } catch { }
+                        if (right) try { t.AdjustAlignment(db); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     }
 
                     for (int i = 0; i < n; i++)
@@ -1079,9 +1079,9 @@ internal static class PipeSheets
         }
         catch (System.Exception ex)
         {
-            try { if (temps.Any(t => t.Name == lm.CurrentLayout)) lm.CurrentLayout = "Model"; } catch { }
+            try { if (temps.Any(t => t.Name == lm.CurrentLayout)) lm.CurrentLayout = "Model"; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             foreach (var (_, t) in temps) DeleteLayout(t, log);
-            if (frameNew) try { FrameLibrary.PurgeUnused(db, log); } catch { }
+            if (frameNew) try { FrameLibrary.PurgeUnused(db, log); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             R.Line = $"도면화 실패 — {building}: {ex.Message} · 옛 탭 그대로" + (hasPP ? " · 모형의 종단 장은 다시 그려짐 → 다시 [작성하기]" : "");
             log.AppendLine("  " + R.Line + "\n  " + ex);
             PipeLog.Append(log.ToString());
@@ -1123,12 +1123,12 @@ internal static class PipeSheets
                 ox = 0.0 - lo.PlotPaperMargins.MinPoint.X + 0.0; oy = 0.0 - lo.PlotPaperMargins.MinPoint.Y + 0.0;
                 tr.Commit();
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             nSetups += PageSetups(db, h, label, job.Kind, job.Count, ox, oy, ctb, R.Warns);
         }
         Reorder(db, log);
-        try { FrameLibrary.PurgeUnused(db, log); } catch { }
-        if (!PipeLog.Headless && finals.Count > 0) try { lm.CurrentLayout = finals[0].Name; } catch { }
+        try { FrameLibrary.PurgeUnused(db, log); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        if (!PipeLog.Headless && finals.Count > 0) try { lm.CurrentLayout = finals[0].Name; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
 
         R.Ok = true; R.Tabs = finals.Count;
         R.Line = $"도면화 — 탭 {R.Tabs} · 장 {R.Sheets}"

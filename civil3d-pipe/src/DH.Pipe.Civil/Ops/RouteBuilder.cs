@@ -100,8 +100,8 @@ internal static class RouteBuilder
     {
         if (Hooked.Add(db.UnmanagedObject))
         {
-            db.ObjectModified += (_, e) => { try { if (TinCache.Count > 0) TinCache.Remove(e.DBObject.ObjectId); } catch { } };
-            db.ObjectErased += (_, e) => { try { if (TinCache.Count > 0) TinCache.Remove(e.DBObject.ObjectId); } catch { } };
+            db.ObjectModified += (_, e) => { try { if (TinCache.Count > 0) TinCache.Remove(e.DBObject.ObjectId); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
+            db.ObjectErased += (_, e) => { try { if (TinCache.Count > 0) TinCache.Remove(e.DBObject.ObjectId); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } };
         }
         if (_docHooked) return;
         _docHooked = true;
@@ -115,10 +115,10 @@ internal static class RouteBuilder
                     foreach (var id in TinCache.Keys.Where(k => k.Database == null || k.Database.UnmanagedObject == gone).ToList()) TinCache.Remove(id);
                     Hooked.Remove(gone);
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             };
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>도면의 TIN 지표면들(체적 면은 TinSurface 가 아니라서 들어오지 않는다).</summary>
@@ -137,7 +137,7 @@ internal static class RouteBuilder
                 if (nm.StartsWith(StrataPrefix, StringComparison.Ordinal) || nm == WaterSurface) continue;
                 res.Add((sid, nm));
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         tr.Commit();
         return res;
@@ -168,7 +168,7 @@ internal static class RouteBuilder
             minZ = gp.MinimumElevation;
             maxZ = gp.MaximumElevation;
         }
-        catch { }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         if (TinCache.TryGetValue(surfId, out var hit) && hit.Tris == n && n > 0 && Math.Abs(hit.MinZ - minZ) < 1e-9 && Math.Abs(hit.MaxZ - maxZ) < 1e-9)
         {
             tr.Commit();
@@ -248,7 +248,7 @@ internal static class RouteBuilder
                 foreach (CivilDb.ProfileEntity e in pr.Entities)
                     if (e.EntityType != CivilDb.ProfileEntityType.Tangent) { curved = true; break; }
             }
-            catch { }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         }
         tr.Commit();
         return list.Count >= 2 ? new ProfileLine(list) : new ProfileLine();
@@ -303,7 +303,7 @@ internal static class RouteBuilder
                     var v = rb?.AsArray();
                     if (v != null && v.Length >= 3) { fh = Convert.ToDouble(v[1].Value); fw = Convert.ToDouble(v[2].Value); }
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 c.Features.Add(new FeatureLine { Kind = fkind, Pts = pts, H = fh, W = fw });
             }
         }
@@ -341,7 +341,7 @@ internal static class RouteBuilder
                     string name = rest.Substring(us + 1);
                     int rock = -1;
                     string desc = "";
-                    try { desc = t.Description ?? ""; } catch { }
+                    try { desc = t.Description ?? ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                     int at = desc.IndexOf("DH_ROCK=", StringComparison.Ordinal);
                     if (at >= 0)
                     {
@@ -361,7 +361,7 @@ internal static class RouteBuilder
                     if (ver < 2) oldBase = true; else newBase = true;
                     found.Add((ord, name, rock, show, sid));
                 }
-                catch { }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
             tr.Commit();
         }

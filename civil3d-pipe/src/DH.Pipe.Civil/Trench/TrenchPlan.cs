@@ -109,7 +109,7 @@ internal static class TrenchPlan
                     if (ang > Math.PI / 2 + 1e-6 || ang < -Math.PI / 2 - 1e-6) ang += Math.PI;
                     var t = new DBText { TextString = text, Height = 2.5 * f, TextStyleId = style, Rotation = ang, Position = new Point3d(x, y, 0), HorizontalMode = TextHorizontalMode.TextCenter, VerticalMode = TextVerticalMode.TextBottom, AlignmentPoint = new Point3d(x, y, 0) };
                     PutE(t, color, LineWeight.ByLayer);
-                    try { t.AdjustAlignment(db); } catch { }
+                    try { t.AdjustAlignment(db); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                 }
                 Autodesk.AutoCAD.DatabaseServices.Polyline Poly(IEnumerable<DH.Pipe.Core.Geom.P2> pts, bool closed)
                 {

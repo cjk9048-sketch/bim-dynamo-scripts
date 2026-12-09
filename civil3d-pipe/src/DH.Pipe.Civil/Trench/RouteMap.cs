@@ -183,7 +183,7 @@ internal sealed class RouteMap : FrameworkElement
     private FormattedText Ft(string text, double size, Brush br, bool bold = false)
     {
         double dpi = 1.0;
-        try { dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip; } catch { }
+        try { dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, bold ? PipeUi.FaceBold : PipeUi.Face, size, br, dpi);
     }
 

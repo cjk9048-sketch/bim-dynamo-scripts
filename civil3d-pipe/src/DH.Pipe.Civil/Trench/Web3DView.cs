@@ -110,7 +110,7 @@ internal sealed class Web3DView : Grid
             // 붙이고 나서 띄운다 — 순서를 바꾸면 검은 네모가 된다(부지정지 지도 창에서 겪음)
             var web = new WebView2();
             _web = web;
-            try { web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(14, 19, 25); } catch { }
+            try { web.DefaultBackgroundColor = System.Drawing.Color.FromArgb(14, 19, 25); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             Children.Insert(0, web);
             await web.EnsureCoreWebView2Async(_env);
             var core = web.CoreWebView2;
@@ -169,16 +169,16 @@ internal sealed class Web3DView : Grid
         if (_dead) return;
         _dead = true;
         PipeLog.Line("[웹 3D] 못 띄움 — " + why);
-        try { if (_web != null) { Children.Remove(_web); _web.Dispose(); _web = null; } } catch { }
+        try { if (_web != null) { Children.Remove(_web); _web.Dispose(); _web = null; } } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         _wait.Text = "웹 3D 를 못 띄움";
         _wait.Visibility = Visibility.Visible;
-        try { Failed?.Invoke(why); } catch { }
+        try { Failed?.Invoke(why); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>창을 닫을 때 — 웹 보기를 내려놓는다.</summary>
     internal void Close()
     {
         _dead = true;
-        try { if (_web != null) { Children.Remove(_web); _web.Dispose(); _web = null; } } catch { }
+        try { if (_web != null) { Children.Remove(_web); _web.Dispose(); _web = null; } } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 }
