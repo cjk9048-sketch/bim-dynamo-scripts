@@ -2965,7 +2965,9 @@
     const FILE = location.protocol === 'file:';
     const vworldBase = (key) => { const k = encodeURIComponent(key); return { layers: [{ id: 'vs', vw: true, tpl: 'https://api.vworld.kr/req/wmts/1.0.0/' + k + '/Satellite/{z}/{y}/{x}.jpeg', min: 6, max: 19 }], attrib: '© VWorld', vworld: true }; };
     const osmBase = () => (FILE ? { layers: [], attrib: '', blank: true } : { layers: [{ id: 'o', tpl: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', min: 0, max: 19 }], attrib: '© OpenStreetMap', link: 'https://www.openstreetmap.org/copyright' });
-    const pickBase = () => { const k = lsK(); return k ? vworldBase(k) : osmBase(); };
+    // 결과 폴더에 든 키 (data/basemap.js · JACK 1209 «웹으로 올린 3D 매핑도 위성지도» · 360 의 project.basemap 과 같은 뜻)
+    const projK = () => { const b = window.RV_BASEMAP; return (b && b.type === 'vworld' && b.key) ? String(b.key).trim() : ''; };
+    const pickBase = () => { const k = lsK() || projK(); return k ? vworldBase(k) : osmBase(); };
     let BASE = pickBase(), vwStat = { ok: 0, bad: 0 };
     const tiles = new Map();
     let dirtyM = true;
@@ -7400,7 +7402,13 @@
     $('load').style.display = 'none';
     infoUpd();
     redraw();
-  }).catch((e) => { $('load').textContent = '못 불러옴 · ' + e; window.__err = String(e); });
+  }).catch((e) => {
+    // 탐색기에서 index.html 을 크롬 · 엣지로 바로 열면 브라우저가 폴더 안 자료 읽기를 막음 (1209 다른 PC «Failed to fetch») → 여는 법을 알림
+    const blocked = location.protocol === 'file:' && !HOST() && /fetch|NetworkError|Load failed/i.test(String(e));
+    $('load').style.whiteSpace = 'pre-line'; $('load').style.textAlign = 'center'; $('load').style.lineHeight = '1.7';
+    $('load').textContent = blocked ? '이 파일은 브라우저로 바로 열 수 없음\n같은 폴더의 «3D_보기.cmd» 를 두 번 눌러 열기\n(또는 DH 에어로사이트 → 폴더 열기)' : '못 불러옴 · ' + e;
+    window.__err = String(e);
+  });
   window.__map3d = {
     V, redraw, pickAt, S, ED, TR, SH, SHOW, CK, DC, LOD, PB, HM, hmMax,
     tr: () => TR, lines: () => lines, obst: () => obst, view: vwNow, camc, toScr, gAt, zcAt, groundAt, demAt: demP,

@@ -22,14 +22,18 @@ NGII_LAYERS = re.compile(r'^F00171[12][0-4]$|^F0027217$')
 # ---------------------------------------------------------------- 사내 DB
 
 def _keys():
-    p = os.path.join(os.environ.get('APPDATA', ''), 'Autodesk', 'ApplicationPlugins', 'DH.Grading.bundle',
-                     'Contents', 'dh.keys.json')
-    if not os.path.exists(p):
-        return None
-    try:
-        return json.load(open(p, encoding='utf-8-sig')).get('gisdb')
-    except Exception:
-        return None
+    """사내 GIS DB 접속 정보 — 부지정지 설치 폴더 → 에어로사이트 설치 폴더 (keys.install_key_files · 1209)."""
+    from .keys import install_key_files
+    for p, _ in install_key_files():
+        if not os.path.exists(p):
+            continue
+        try:
+            g = json.load(open(p, encoding='utf-8-sig')).get('gisdb')
+            if g:
+                return g
+        except Exception:
+            pass
+    return None
 
 
 def db_available():

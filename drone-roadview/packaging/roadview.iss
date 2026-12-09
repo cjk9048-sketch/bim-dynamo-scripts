@@ -4,7 +4,7 @@
 ; 관리자 권한 없이 현재 사용자에게 설치 (회사 PC 에서 바로 깔리게).
 
 #define AppName "DH 에어로사이트"
-#define AppVersion "1.0.25"
+#define AppVersion "1.0.26"
 #define Publisher "DHEC Water and Sewage"
 #define ExeName "드론로드뷰.exe"
 
@@ -44,6 +44,8 @@ Type: files; Name: "{userdesktop}\드론 로드뷰.lnk"
 
 [Files]
 Source: "dist\드론로드뷰\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 지도 키 · 사내 지형 DB · 공유 계정 (저장소엔 안 올림 · drone-roadview\dh.keys.json · 부지정지 애드인을 안 깐 PC 에서도 위성지도가 나오게 · 1209)
+Source: "..\dh.keys.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 ; 튜토리얼 (다 만든 3D 매핑 · 360 로드뷰 결과 · 저장소엔 안 올림 · drone-roadview\tutorial 에 만들어 둠)
 Source: "..\tutorial\*"; DestDir: "{app}\tutorial"; Excludes: ".gitignore"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
 

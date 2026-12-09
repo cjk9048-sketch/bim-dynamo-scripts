@@ -25,12 +25,17 @@ def main():
         from roadview.mapping import main as m
     elif cmd == 'helper':
         from roadview.cluster import helper_main as m
+    elif cmd == 'check':                      # 연결 점검 (위성지도 · 지형 DB · 엔진 · NAS 가 이 PC 에서 되는지 · --deep = NAS 에 실제로 올려 봄)
+        from roadview.check import main as m
     elif cmd == 'ai':
         from roadview.ai_budae import main as m
     else:
         print(__doc__)
         return 2
-    return m(rest)
+    if cmd in ('pipes', 'helper', 'ai'):      # 전 과정 기록을 따로 안 여는 명령도 잡히지 않은 오류는 화면에 한 줄로
+        from roadview import trace
+        return trace.guard(m, rest)
+    return m(rest)                            # build · share · map = 저마다 trace.guard 로 감쌈 (사진 폴더에 기록 파일)
 
 
 if __name__ == '__main__':

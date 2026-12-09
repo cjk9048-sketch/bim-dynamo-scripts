@@ -106,15 +106,64 @@ def unprotect(b64):
         kernel32.LocalFree(ctypes.cast(out.pbData, ctypes.c_void_p))
 
 
+# ---------- 설치본 공유 계정 (JACK 1209 «배포본 받은 사람도 내 NAS 에 올라가게 · 공유용 게스트 계정 · 설치한 사람은 모르게»)
+# 설치 폴더 dh.keys.json 의 «nas» = {Dsm, Web, Folder, User(가림), Pass(가림)} — 저장소에는 없음 (설치 파일에만).
+# 가림 = 그냥 열어서는 안 보이게 섞은 것 (암호화가 아님 · 프로그램이 풀어 써야 하므로 작정하고 뜯으면 알아낼 수 있음 → 권한 좁은 공유 전용 계정만).
+_OBF = b"DH.Roadview.SharedNas.v1"
+
+
+def _stream(n):
+    import hashlib
+    out, i = b"", 0
+    while len(out) < n:
+        out += hashlib.sha256(_OBF + i.to_bytes(4, "little")).digest()
+        i += 1
+    return out[:n]
+
+
+def obscure(text):
+    raw = text.encode("utf-8")
+    return "o1:" + base64.b64encode(bytes(a ^ b for a, b in zip(raw, _stream(len(raw))))).decode("ascii")
+
+
+def reveal(val):
+    raw = base64.b64decode(val[3:])
+    return bytes(a ^ b for a, b in zip(raw, _stream(len(raw)))).decode("utf-8")
+
+
+def _valid(c):
+    return bool(c and c.get("Dsm") and c.get("Web") and c.get("User") and c.get("Pass") and str(c.get("Folder", "")).startswith("/"))
+
+
+def password(cfg):
+    p = cfg.get("Pass", "")
+    return reveal(p) if p.startswith("o1:") else unprotect(p)
+
+
+def account(cfg):
+    u = cfg.get("User", "")
+    return reveal(u) if u.startswith("o1:") else u
+
+
 def load_config():
+    """내 설정 (%APPDATA%\\DH.Grading\\share3d.json · Civil 3D 공유 설정) → 없으면 설치본 공유 계정. cfg['_src'] = 어느 것인지."""
     try:
         with open(CFG_PATH, "r", encoding="utf-8-sig") as f:
             c = json.load(f)
+        if _valid(c):
+            c["_src"] = "내 설정"
+            return c
     except (OSError, ValueError):
-        return None
-    if not (c.get("Dsm") and c.get("Web") and c.get("User") and c.get("Pass") and str(c.get("Folder", "")).startswith("/")):
-        return None
-    return c
+        pass
+    try:
+        from .keys import install_keys
+        c = dict(install_keys()[0].get("nas") or {})
+        if _valid(c):
+            c["_src"] = "설치본 공유 계정"
+            return c
+    except Exception:
+        pass
+    return None
 
 
 # ---------- DSM ----------
@@ -170,7 +219,7 @@ class Session:
     def login(self):
         form = urllib.parse.urlencode({
             "api": "SYNO.API.Auth", "version": "6", "method": "login", "session": "FileStation", "format": "sid",
-            "account": self.cfg["User"], "passwd": unprotect(self.cfg["Pass"])}).encode()
+            "account": account(self.cfg), "passwd": password(self.cfg)}).encode()
         data = _call(_http(f"{self.base}/webapi/{self.auth_path}", form,
                            {"Content-Type": "application/x-www-form-urlencoded"}), "NAS 로그인", auth=True)
         self.sid = data.get("sid", "")
@@ -420,6 +469,9 @@ def do_upload(cfg, folder, name, new):
         print("올릴 것 0개 — 이미 다 올라가 있습니다")
     for r, e in failed[:10]:
         print(f"실패: {r} — {e}")
+    from . import trace
+    for r, e in failed[10:]:
+        trace.write(f"실패: {r} — {e}", "✖ ")
     if failed:
         print("다시 실행하면 실패한 것만 이어서 올립니다")
         return 1
@@ -470,7 +522,99 @@ def do_upload(cfg, folder, name, new):
     return 0
 
 
+def _photo_dir(folder):
+    """이 프로젝트의 사진을 부른 폴더 (3D 매핑 = work/args.json 의 photos) · 모르면 프로젝트 폴더."""
+    try:
+        with open(os.path.join(folder, "work", "args.json"), "r", encoding="utf-8") as f:
+            p = json.load(f).get("photos")
+        if p and os.path.isdir(p):
+            return p
+    except (OSError, ValueError, AttributeError):
+        pass
+    return folder
+
+
+def probe(cfg):
+    """올릴 수 있는지 끝까지 시험: 로그인 → 작은 파일 올리기 → 웹 주소로 읽기 → 지우기. → (됨?, [글 줄])"""
+    out, ok = [], True
+    name = "rv_probe_" + secrets.token_hex(6)
+    root = cfg["Folder"].rstrip("/") + "/" + name
+    try:
+        s = Session(cfg)
+    except NasError as e:
+        return False, ["로그인 실패 · " + str(e)]
+    out.append("로그인 됨")
+    try:
+        try:
+            s.upload(root, "index.html", b"<!doctype html><title>probe</title>ok")
+            out.append("올리기 됨")
+            bad = check_web(cfg["Web"].rstrip("/") + "/" + name + "/index.html")
+            out.append("웹 주소로 읽기 " + ("됨" if not bad else "실패 · " + bad))
+            ok = ok and not bad
+        except (NasError, OSError) as e:
+            ok = False
+            out.append("올리기 실패 · %s" % e)
+        try:
+            s.delete(root)
+            out.append("지우기 됨")
+        except (NasError, OSError) as e:
+            out.append("지우기 실패 · %s (다시 올리기 · 지운 사진 반영에 필요)" % e)
+            ok = False
+    finally:
+        s.logout()
+    return ok, out
+
+
+def set_shared(argv=None):
+    """JACK PC 에서 한 번: 설치본에 넣을 공유 계정을 물어 dh.keys.json «nas» 에 가려서 저장 (주소 · 폴더는 내 설정에서 · 저장 전에 끝까지 시험)."""
+    import getpass
+    from .keys import install_key_files
+    mine = None
+    try:
+        with open(CFG_PATH, "r", encoding="utf-8-sig") as f:
+            mine = json.load(f)
+    except (OSError, ValueError):
+        pass
+    if not _valid(mine):
+        print("이 PC 에 NAS 공유 설정이 없습니다 (주소 · 폴더를 가져올 곳이 없음)")
+        return 2
+    print("NAS %s · 올릴 곳 %s · 웹 주소 %s" % (mine["Dsm"], mine["Folder"], mine["Web"]))
+    user = input("설치본에 넣을 공유 계정 이름: ").strip()
+    pw = getpass.getpass("그 계정 비밀번호 (화면에 안 보임): ")
+    if not user or not pw:
+        print("비어 있음 → 그만둠")
+        return 2
+    cfg = {"Dsm": mine["Dsm"], "Web": mine["Web"], "Folder": mine["Folder"], "User": obscure(user), "Pass": obscure(pw)}
+    ok, lines = probe(cfg)
+    for ln in lines:
+        print("  " + ln)
+    if not ok:
+        print("이 계정으로는 안 됨 → 저장 안 함 (DSM 에서 이 계정에 File Station 허용 · «%s» 폴더 읽기/쓰기 권한 · 2단계 인증 끔 확인)" % mine["Folder"])
+        return 1
+    dst = install_key_files()[-1][0]
+    try:
+        with open(dst, "r", encoding="utf-8-sig") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = {}
+    d["nas"] = cfg
+    with open(dst, "w", encoding="utf-8") as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    print("저장됨 → %s (다음 설치 파일부터 들어감)" % dst)
+    return 0
+
+
 def main(argv=None):
+    from . import trace
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv and argv[0] == "--set-shared":
+        return set_shared(argv[1:])
+    return trace.guard(_main, argv)
+
+
+def _main(argv=None):
+    from . import trace
     for s in (sys.stdout, sys.stderr):
         try:
             s.reconfigure(encoding="utf-8", errors="replace")
@@ -483,10 +627,16 @@ def main(argv=None):
     ap.add_argument("--remove", action="store_true", help="NAS에서 지우고 기록도 지움")
     ap.add_argument("--test", action="store_true", help="로그인 · 웹 응답만 확인")
     a = ap.parse_args(argv)
+    if not a.test and os.path.isdir(a.folder):
+        key = os.path.abspath(a.folder)
+        trace.start("웹공유", _photo_dir(key), key, argv)
     cfg = load_config()
+    trace.write("NAS 설정 파일 = %s (%s)" % (CFG_PATH, "있음" if os.path.exists(CFG_PATH) else "없음"))
     if cfg is None:
-        print("NAS 공유 설정이 없습니다 — Civil 3D에서 3D 웹 공유 «공유 설정»을 한 번 하세요")
+        print("NAS 공유 설정이 없습니다 — 이 PC 설정도 · 설치본 공유 계정도 없음")
+        print("다른 사람에게 보내려면: 결과물 «폴더로 내보내기» → 받은 사람은 폴더 안 «3D_보기.cmd» 를 실행")
         return 2
+    trace.write("NAS 설정 = %s · 올릴 곳 %s · 웹 주소 %s" % (cfg.get("_src"), cfg.get("Folder"), cfg.get("Web")))
     try:
         if a.test:
             return do_test(cfg)
@@ -498,6 +648,7 @@ def main(argv=None):
         return do_upload(cfg, a.folder, a.name, a.new)
     except NasError as e:
         print("실패: " + str(e))
+        trace.write("NAS 오류 코드 %s" % e.code, "✖ ")
         return 1
 
 

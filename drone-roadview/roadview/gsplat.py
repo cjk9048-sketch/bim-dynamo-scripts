@@ -481,6 +481,9 @@ def train(exe, dense, wd, quality, res_cap=0, log=print, progress=None, extra=()
         cwd = os.path.dirname(exe) if os.access(os.path.dirname(exe), os.W_OK) else wd     # 자동 조정 캐시 (target/autotune) 를 프로젝트끼리 함께
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=cwd, env=env, creationflags=NO_WINDOW,
                              text=True, encoding='utf-8', errors='replace', bufsize=1)
+        from . import trace
+        trace.engine_start('brush (가우시안)', cmd, cwd)
+        trace.watch(p, 'brush', [os.path.join(wd, 'brush.log')])
         tail = []
         for line in p.stdout:
             lf.write(line); lf.flush()
@@ -492,6 +495,8 @@ def train(exe, dense, wd, quality, res_cap=0, log=print, progress=None, extra=()
                     progress(min(1.0, it / steps), '가우시안 학습 %d / %d걸음 · %s개' % (it, steps, format(nspl, ',')))
             last = line.strip() or last
         rc = p.wait()
+        trace.unwatch()
+        trace.engine_end('brush (가우시안)', rc, time.time() - t0, [os.path.join(wd, 'brush.log')])
     shutil.rmtree(d, ignore_errors=True)                # 사진 연결은 바로 지움 (왜곡 편 사진을 지워도 디스크가 안 비는 일 없게)
     src = os.path.join(wd, 'brush_train.ply')
     if rc != 0 or not os.path.exists(src):

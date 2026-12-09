@@ -28,6 +28,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import trace
+
 NO_WINDOW = 0x08000000 if os.name == 'nt' else 0
 CRS = 'EPSG:5186'
 PIPELINE_VERSION = '4'      # 2 = 3D 면 세모 한도 · 3 = 사진 많으면 전역 카메라 풀기 · 4 = 조각 질감      # 차례 · 옵션을 바꾸면 올림 → 지난번 중간 자료를 다시 쓰지 않음
@@ -111,8 +113,22 @@ def install_engines(progress=print):
         tmp = dst / (name + '.tmp')
         shutil.rmtree(tmp, ignore_errors=True)
         progress('엔진 내려받기 · %s' % name)
-        with urllib.request.urlopen(url, timeout=60) as r, open(z, 'wb') as fp:
-            shutil.copyfileobj(r, fp, 1 << 20)
+        progress('  주소 = %s' % url)
+        try:
+            with urllib.request.urlopen(url, timeout=60) as r, open(z, 'wb') as fp:
+                tot = int(r.headers.get('Content-Length') or 0); got = 0; tl = time.time()
+                while True:
+                    b = r.read(1 << 20)
+                    if not b:
+                        break
+                    fp.write(b); got += len(b)
+                    if time.time() - tl >= 5:                  # 5초마다 (1209: 다른 PC 에서 «멈춤» 으로 보임 · 수백 MB)
+                        tl = time.time()
+                        progress('  엔진 내려받는 중 · %s %d MB%s' % (name, got >> 20, (' / %d MB' % (tot >> 20)) if tot else ''))
+        except Exception as ex:
+            progress('엔진 내려받기 실패 · %s · %s: %s → 인터넷 · 회사 보안(github.com 막힘) 확인' % (name, type(ex).__name__, ex))
+            raise
+        progress('  내려받음 · %s %d MB' % (name, got >> 20))
         progress('엔진 풀기 · %s' % name)
         with zipfile.ZipFile(z) as zf:
             zf.extractall(tmp)
@@ -1586,6 +1602,7 @@ class Eta:
         self.total = float(sum(self.W.values()))
 
     def start(self, name):
+        trace.write('── %s ── (지금까지 %d초)' % (STAGE_LABEL.get(name, name), time.time() - self.t0), '▶▶')
         el = time.time() - self.t0
         frac = min(1.0, self.done / max(1e-6, self.total))
         pct = max(getattr(self, 'last', 0.0), min(99.0, 100.0 * frac))     # 다시 계획해도 뒤로 안 감
@@ -1702,12 +1719,23 @@ def engine_frac(logpath, cwd, t0, n_img=0):
 def run(cmd, logpath, cwd=None, prog=None, n_img=0):
     """엔진 돌리기 · prog(0~1) = 엔진 기록에서 읽은 단계 안 진행 (2초마다 · 바뀔 때만)."""
     t0 = time.time()
+    ename = ' '.join(os.path.basename(str(x)) for x in cmd[:2] if not str(x).startswith('-'))
+    trace.engine_start(ename, cmd, cwd)
     with open(logpath, 'w', encoding='utf-8', errors='replace') as fp:
-        pr = subprocess.Popen(cmd, stdout=fp, stderr=subprocess.STDOUT, cwd=cwd, creationflags=NO_WINDOW)
+        try:
+            pr = subprocess.Popen(cmd, stdout=fp, stderr=subprocess.STDOUT, cwd=cwd, creationflags=NO_WINDOW)
+        except OSError as ex:                              # 실행 파일 없음 · 보안 프로그램이 막음 등
+            trace.write('엔진을 못 띄움 · %s · %s: %s' % (ename, type(ex).__name__, ex), '✖ ')
+            raise
+        trace.watch(pr, ename, [logpath], cwd)
         last = -1.0
         while True:
             try:
-                return pr.wait(timeout=2)
+                rc = pr.wait(timeout=2)
+                trace.unwatch()
+                fp.flush()
+                trace.engine_end(ename, rc, time.time() - t0, [logpath], cwd, t0)
+                return rc
             except subprocess.TimeoutExpired:
                 pass
             if prog:
@@ -1722,6 +1750,60 @@ def run(cmd, logpath, cwd=None, prog=None, n_img=0):
 
 
 def main(argv=None):
+    """전 과정 기록(trace)으로 감싸 돌림 — 잡히지 않은 오류 · 종료 코드까지 사진 폴더의 기록 파일에."""
+    return trace.guard(_main, argv)
+
+
+def localize_photos(src, names, ws, say):
+    """사진이 NAS · USB 에 있으면 PC 로 먼저 복사 (work/사진) → 엔진은 복사본을 읽음. 돌려주는 값 = 엔진이 읽을 폴더.
+    JACK 1209: 다른 PC 에서 «NAS · USB 에서 바로 부르면 매핑이 멈춤» — 엔진이 단계마다 원본을 여러 번 읽는데 네트워크 · USB 는 느리고 끊김.
+    결과 폴더도 NAS · USB 이거나 자리가 모자라면 복사하지 않고 알리기만. 이미 복사된 사진(크기 같음)은 다시 안 함."""
+    kind, ktxt = trace.drive_kind(src)
+    if kind not in ('net', 'usb'):
+        return src
+    okind, otxt = trace.drive_kind(ws)
+    if okind in ('net', 'usb'):
+        say('⚠ 사진 = %s · 결과 폴더도 %s → 느리거나 멈출 수 있음 · 사진과 결과 폴더를 PC 안 디스크로 옮겨 다시 하기 권장' % (ktxt, otxt))
+        return src
+    dst = os.path.join(ws, '사진')
+    os.makedirs(dst, exist_ok=True)
+    todo, total = [], 0
+    for n in names:
+        s, d = os.path.join(src, n), os.path.join(dst, n)
+        try:
+            sz = os.path.getsize(s)
+        except OSError as ex:
+            say('⚠ 사진을 못 읽음 · %s · %s → 원본 폴더 그대로 씀' % (n, ex))
+            return src
+        if not (os.path.exists(d) and os.path.getsize(d) == sz):
+            todo.append((s, d, sz)); total += sz
+    free = shutil.disk_usage(dst).free
+    if total > free - 5 * 2 ** 30:
+        say('⚠ 사진 = %s · PC 로 복사할 자리 부족 (필요 %.1f GB · 여유 %.1f GB) → 원본 폴더 그대로 씀 (느리거나 멈출 수 있음)' % (ktxt, total / 2 ** 30, free / 2 ** 30))
+        return src
+    if todo:
+        say('사진 = %s → PC 로 먼저 복사 (%d장 · %.1f GB · %s)' % (ktxt, len(todo), total / 2 ** 30, dst))
+        t0 = tl = time.time(); done = 0
+        for i, (s, d, sz) in enumerate(todo):
+            try:
+                tmp = d + '.tmp'
+                shutil.copyfile(s, tmp)
+                os.replace(tmp, d)
+            except OSError as ex:
+                say('⚠ 사진 복사 실패 · %s · %s → 원본 폴더 그대로 씀 (연결이 끊겼는지 확인)' % (os.path.basename(s), ex))
+                return src
+            done += sz
+            if time.time() - tl >= 5 or i == len(todo) - 1:
+                tl = time.time()
+                el = max(0.1, time.time() - t0)
+                say('  사진 복사 %d / %d장 · %.1f GB · %.0f MB/초' % (i + 1, len(todo), done / 2 ** 30, done / 1048576.0 / el))
+                print('@진행 %.1f -1 사진을 PC 로 복사' % (1.0 * (i + 1) / len(todo)), flush=True)
+    else:
+        say('사진 = %s → 지난번 PC 복사본 씀 (%s)' % (ktxt, dst))
+    return dst
+
+
+def _main(argv=None):
     ap = argparse.ArgumentParser(description='경사촬영 사진 → 3D 매핑')
     ap.add_argument('photos', help='사진 폴더')
     ap.add_argument('--out', required=True, help='결과 폴더')
@@ -1759,6 +1841,11 @@ def main(argv=None):
     ap.add_argument('--gs-dom', type=int, choices=[0, 1], default=None,
                     help='가우시안으로 위에서 본 정사영상 (결과물/가우시안_정사.tif · 안 주면 지난번 그대로 · 처음은 0)')
     a = ap.parse_args(argv)
+    try:
+        sys.stdout.reconfigure(encoding='utf-8')
+    except Exception:
+        pass
+    trace.start('매핑', os.path.abspath(a.photos), os.path.abspath(a.out), argv)
     if not (0.05 <= a.contour <= 100):
         print('등고선 간격은 0.05 ~ 100 m (%s)' % a.contour); return 2
     if not (1 <= a.mesh_ratio <= 100):
@@ -1784,10 +1871,13 @@ def main(argv=None):
     fp = open(os.path.join(out, '매핑_기록.txt'), 'a', encoding='utf-8')
     colmap, mvs = find_engines()
     if not colmap:
-        log('엔진 없음 → 내려받기', fp)
+        log('엔진 없음 → 내려받기 (%s)' % ENGINE_DIRS[0], fp)
         colmap, mvs = install_engines(lambda s: log(s, fp))
         if not colmap:
             log('엔진 설치 실패', fp); return 2
+    trace.write('엔진 = %s · %s' % (colmap, mvs))
+    trace.write('사진 폴더 파일 %d개 · 만들 결과물 %s · 좌표계 %s' % (
+        len(os.listdir(a.photos)) if os.path.isdir(a.photos) else -1, ','.join(sorted(outs_sel)), a.crs))
     env_path = os.pathsep.join([os.path.dirname(colmap), os.path.join(os.path.dirname(os.path.dirname(colmap)), 'lib'), mvs])
     os.environ['PATH'] = env_path + os.pathsep + os.environ.get('PATH', '')
     photos = [p for p in scan_folder(a.photos)]
@@ -1804,8 +1894,10 @@ def main(argv=None):
     if len(photos) < 3:
         log('매핑 사진 부족 (%d장) → 위치(XMP) 있는 사진 3장 이상' % len(photos), fp); return 2
     names = [p['name'] for p in photos]
+    a.photos_src = os.path.abspath(a.photos)        # 사용자가 고른 폴더 (기록 · 다듬기는 이 경로) · a.photos = 엔진이 읽을 폴더 (NAS · USB 면 PC 복사본 · 1209)
+    a.photos = localize_photos(a.photos_src, names, ws, lambda s_: log(s_, fp))
     with open(os.path.join(ws, 'args.json'), 'w', encoding='utf-8') as f2:    # 결과물 다듬기(잘라내기 · DEM 더하기)에서 같은 설정으로 다시
-        json.dump({'photos': os.path.abspath(a.photos), 'quality': a.quality, 'names': a.names, 'title': a.title, 'crs': a.crs,
+        json.dump({'photos': a.photos_src, 'quality': a.quality, 'names': a.names, 'title': a.title, 'crs': a.crs,
                    'outputs': sorted(outs_sel), 'contour': a.contour, 'cell': a.cell,
                    # 세부 설정 (매핑 화면 Terra 꼴 · 결과물 다듬기 _map_args · _rerun 이 그대로 다시 씀)
                    'feat': a.feat, 'ortho_res': a.ortho_res, 'ortho_fill': a.ortho_fill, 'mesh_ratio': a.mesh_ratio, 'mesh_formats': mesh_fmt,
@@ -1875,9 +1967,22 @@ def main(argv=None):
         save_stages()
         eta.start(name)
         t = time.time()
+        trace.write('단계 시작 · %s' % STAGE_LABEL.get(name, name), '▶▶')
         rc = run(cmd, os.path.join(ws, logname), cwd, prog=lambda f: eta.inside(name, f, STAGE_LABEL.get(name, name)), n_img=len(photos))
         good = rc == 0 and (check is None or check())
         log('%s %d초%s' % (STAGE_LABEL.get(name, name), time.time() - t, '' if good else ' · 실패 (종료코드 %d · %s)' % (rc, logname)), fp)
+        if not good:                             # 엔진이 남긴 마지막 줄을 매핑 기록에 (1207: OpenMVS 는 화면에 안 쓰고 실행 폴더 *.log 에 씀
+            #   → 5a_넘기기.log 는 늘 0바이트 · 다른 PC 에서 «work 폴더에 아무것도 없음» · 원인을 못 봄)
+            if rc > 0x7fffffff or rc < 0:
+                log('  엔진이 갑자기 죽음 (0x%08X%s)' % (rc & 0xffffffff, {0xC0000409: ' · 엔진 안 오류로 스스로 멈춤', 0xC0000135: ' · DLL 없음',
+                    0xC000001D: ' · CPU 가 못 읽는 명령', 0xC0000005: ' · 메모리 접근 오류', 0xC0000017: ' · 메모리 부족'}.get(rc & 0xffffffff, '')), fp)
+            own = [f for f in glob.glob(os.path.join(cwd, '*.log')) if os.path.getmtime(f) >= t - 2] if cwd else []
+            src = max(own, key=os.path.getmtime) if own else os.path.join(ws, logname)
+            tail = [l.rstrip() for l in _tail(src, 8192).splitlines() if l.strip()]
+            cut = next((i for i, l in enumerate(tail) if 'MEMORYINFO' in l), len(tail))   # 끝의 메모리 표는 뺌
+            log('  엔진 기록 = %s' % src, fp)
+            for l in tail[:cut][-8:] or ['(엔진이 아무것도 안 남김)']:
+                log('    ' + l[:300], fp)
         eta.finish(name)
         if good:
             stages['done'].append(name); save_stages()
@@ -2112,7 +2217,7 @@ def main(argv=None):
             eta.finish('질감')
     save_stages()
     if not ok:
-        log('매핑 실패 → work 폴더 기록(*.log) 확인', fp); return 4
+        log('매핑 실패 → 위 «엔진 기록» 줄 · 결과 폴더의 매핑_기록.txt 확인', fp); return 4
     eta.start('결과물')
     t1 = time.time()
     outs = os.path.join(out, '결과물'); os.makedirs(outs, exist_ok=True)
@@ -2423,18 +2528,44 @@ def write_info(outs, proj, photos, a, cam, rms, scale, npt, ntri, colmap, mvs, d
         '3D 세모 한도 %d (모델 축소 비율 %g %%)' % (max(20000, int(TARGET_FACES[a.quality] * proj.get('mesh_ratio', 100.0) / 100.0)),
                                                 proj.get('mesh_ratio', 100.0)),
         '엔진: %s · %s (점구름 · 면) · 차례 판 %s' % (ver([colmap, '--version']), _openmvs_ver(os.path.join(os.path.dirname(outs), 'work', 'dense')), PIPELINE_VERSION),
-        '사진 폴더: %s' % os.path.abspath(a.photos),
+        '사진 폴더: %s' % getattr(a, 'photos_src', os.path.abspath(a.photos)),
     ]
     with open(os.path.join(outs, '정보.txt'), 'w', encoding='utf-8') as fp:
         fp.write('\n'.join(lines) + '\n')
 
 
+def write_basemap_js(out):
+    """위성지도 키를 결과 폴더에 (data/basemap.js) — 웹으로 올린 3D 매핑 화면의 작은 지도도 위성으로 (JACK 1209 · 360 의 project.basemap 과 같음).
+    키가 없으면 안 만듦 (있던 파일은 그대로) · 키는 기록에 안 찍음."""
+    try:
+        from .keys import vworld_key
+        k = vworld_key()[0]
+        if not k:
+            return False
+        p = os.path.join(out, 'data', 'basemap.js')
+        txt = 'window.RV_BASEMAP = %s;\n' % json.dumps({'type': 'vworld', 'key': k})
+        try:
+            if open(p, encoding='utf-8').read() == txt:
+                return True
+        except OSError:
+            pass
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, 'w', encoding='utf-8') as f:
+            f.write(txt)
+        return True
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
 def copy_viewer(out):
     """3D 보기 화면 (viewer/map3d.html → index.html · map3d.js) 을 결과 폴더에."""
+    write_basemap_js(out)
     base = Path(getattr(sys, '_MEIPASS', '')) / 'viewer' if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent.parent / 'viewer'
     os.makedirs(os.path.join(out, 'viewer'), exist_ok=True)
     shutil.copy2(base / 'map3d.html', os.path.join(out, 'index.html'))
     shutil.copy2(base / 'map3d.js', os.path.join(out, 'viewer', 'map3d.js'))
+    if (base / 'open3d.cmd').exists():               # 프로그램 없는 PC 에서 폴더째 받아 여는 파일 (index.html 을 브라우저로 바로 열면 자료 읽기가 막힘 · 1209)
+        shutil.copy2(base / 'open3d.cmd', os.path.join(out, '3D_보기.cmd'))
     if (base / 'river.js').exists():                 # 하천 추진 · 횡단 (JACK 1126 · 없으면 그 카테고리만 숨음)
         shutil.copy2(base / 'river.js', os.path.join(out, 'viewer', 'river.js'))
     if (base / 'cost.js').exists():                  # 개략공사비 셈 (JACK 1127 · 없으면 수량만)

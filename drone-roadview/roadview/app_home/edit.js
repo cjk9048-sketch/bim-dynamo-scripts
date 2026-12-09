@@ -1143,7 +1143,8 @@
     if (!S.job) return;
     const j = (await call('job', S.job)) || { state: 'fail', line: '작업 상태를 못 읽음' };
     $('bar').style.width = (j.pct || 0) + '%';
-    $('status').textContent = j.line || '';
+    $('status').textContent = (j.line || '') + (j.state === 'fail' && j.trace ? ' · 기록 파일 보기 ▸' : '');
+    { const jid = S.job, on = j.state === 'fail' && j.trace; $('status').style.cursor = on ? 'pointer' : ''; $('status').onclick = on ? () => call('show_trace', jid) : null; }   // 전 과정 기록 (1209)
     $('jobPillText').textContent = Math.round(j.pct || 0) + '% · ' + (j.pill || j.line || '만드는 중').slice(0, 40);
     const log = $('log');
     log.classList.remove('hide');

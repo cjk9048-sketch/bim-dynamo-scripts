@@ -349,6 +349,23 @@
     document.addEventListener('visibilitychange', heroKick);
     heroKick();
   }
+  // 연결 점검 (JACK 1209 «API 들이 다른 배포본에서도 되는지») — 하나씩 실제로 불러 본 결과 · 기록 파일
+  function checkInit() {
+    const esc = (s) => String(s == null ? '' : s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    let file = '';
+    $('chkClose').addEventListener('click', () => $('chk').classList.add('hide'));
+    $('chkFile').addEventListener('click', () => { if (file) call('show_file', file); });
+    $('bCheck').addEventListener('click', async () => {
+      $('chk').classList.remove('hide'); $('chkSum').textContent = '시험 중 · 30초쯤'; $('chkList').innerHTML = ''; $('chkFile').disabled = true;
+      const r = await call('self_check', false);
+      if (!r || !r.ok) { $('chkSum').textContent = '점검 못 함 · ' + ((r && r.msg) || ''); return; }
+      file = r.path || ''; $('chkFile').disabled = !file;
+      $('chkSum').textContent = '안 됨 ' + r.bad + ' · 확인 ' + r.warn + ' · 됨 ' + (r.items.length - r.bad - r.warn);
+      const nm = { ok: '됨', warn: '확인', bad: '안 됨' };
+      $('chkList').innerHTML = r.items.map((it) => '<div class="chkRow"><i class="' + it.state + '">' + nm[it.state] + '</i><b>' + esc(it.name) + '<small>' + esc(it.use) + '</small></b><p>' + esc(it.msg) + '</p></div>').join('');
+    });
+  }
+  ready(checkInit);
   ready(async () => {
     api = window.pywebview.api;
     const info = (await call('app_info')) || {};

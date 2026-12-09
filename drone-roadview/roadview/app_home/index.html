@@ -47,7 +47,7 @@
     </div>
     <div class="bar">
       <div class="h">최근 프로젝트 <span id="cnt"></span></div>
-      <div class="tools"><button id="bHelper" class="tog" title="이 PC 가 옆 PC 의 3D 매핑을 나눠 처리 (병렬 처리 · 공유 폴더 = 왼쪽 «함께 처리»)">병렬 처리 참여</button><button id="bOpen" class="mini">폴더 열기</button></div>
+      <div class="tools"><button id="bHelper" class="tog" title="이 PC 가 옆 PC 의 3D 매핑을 나눠 처리 (병렬 처리 · 공유 폴더 = 왼쪽 «함께 처리»)">병렬 처리 참여</button><button id="bCheck" class="mini" title="위성지도 · 지형 DB · 엔진 · 웹 공유가 이 PC 에서 되는지 시험">연결 점검</button><button id="bOpen" class="mini">폴더 열기</button></div>
     </div>
     <div id="grid" class="grid"></div>
     <div id="empty" class="empty hide">아직 없음 · 위 카드를 눌러 시작</div>
@@ -71,6 +71,10 @@
 </main>
 
 <!-- 작업 표시 (만드는 중) -->
+<div id="chk" class="chk hide"><div class="chkBox">
+  <div class="chkHead"><b>연결 점검</b><span id="chkSum"></span><button id="chkFile" class="mini" disabled>기록 파일</button><button id="chkClose" class="mini">닫기</button></div>
+  <div id="chkList" class="chkList"></div>
+</div></div>
 <button id="jobPill" class="pill hide"><span class="spin"></span><span id="jobPillText">만드는 중</span></button>
 
 <!-- 프로젝트 생성 = 편집 화면 (JACK 1125 · DJI Studio 처럼: 가져오기 → 타임라인에 끌어 놓기 → 프레임 단위로 잘라 지우기) -->

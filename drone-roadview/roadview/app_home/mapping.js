@@ -382,8 +382,12 @@
       $('mGone').textContent = (j.elapsed || 0) < 60 ? Math.max(0, j.elapsed || 0) + '초' : fmtDur(j.elapsed || 0);
       clock('만드는 중', '', '지금 <b>' + esc(j.label || '준비') + '</b>' + (j.eta ? ' · <b>' + esc(j.eta) + '</b> 쯤 끝' : '') + '<br>창을 닫아도 계속 · 처음 화면 알약에서 다시 보기', 'run');
       $('mStatus').textContent = '';
-    } else $('mStatus').textContent = j.line || '';
+    } else $('mStatus').textContent = (j.line || '') + (j.state === 'fail' && j.trace ? ' · 기록 파일 보기 ▸' : '');
     $('mStatus').title = $('mStatus').textContent;
+    if (j.state === 'fail') {                                            // 실패 = 실행 기록을 펴고 · 상태 글을 누르면 전 과정 기록 파일 (JACK 1209)
+      logShow(true);
+      const jid = S.job; $('mStatus').style.cursor = j.trace ? 'pointer' : ''; $('mStatus').onclick = j.trace ? () => call('show_trace', jid) : null;
+    } else { $('mStatus').style.cursor = ''; $('mStatus').onclick = null; }
     const lg = $('mLog'); lg.textContent = (j.log || []).join('\n'); lg.scrollTop = lg.scrollHeight;
     if (j.state === 'run') { setTimeout(poll, 1000); return; }
     if (j.state === 'done' && S.run) { const R = S.run, now = Date.now(); R.te[R.idx] = now; R.idx = R.plan.length - 1; R.ts[R.idx] = now; timeline(); }

@@ -339,6 +339,10 @@ def run_chunk(mvs, scene, wd, imgs, refs, real, img_src, res_args, sizes=None, t
     lp = os.path.join(wd, 'engine.log')
     with open(lp, 'wb') as fp:
         p = subprocess.Popen(cmd, cwd=wd, stdout=fp, stderr=subprocess.STDOUT, creationflags=NO_WINDOW | (BELOW_NORMAL if low else 0))
+        from . import trace
+        trace.engine_start('DensifyPointCloud (함께 처리 조각)', cmd, wd)
+        trace.watch(p, 'DensifyPointCloud', [lp], wd)
+        _t_eng = time.time()
         n_est = 0
         while p.poll() is None:
             time.sleep(3)
@@ -354,6 +358,8 @@ def run_chunk(mvs, scene, wd, imgs, refs, real, img_src, res_args, sizes=None, t
                 pass
             if progress:
                 progress(min(0.99, n_est / max(1.0, 3.0 * len(refs))))
+    trace.unwatch()
+    trace.engine_end('DensifyPointCloud (함께 처리 조각)', p.returncode, time.time() - _t_eng, [lp], wd, _t_eng)
     if p.returncode != 0:
         try:
             tail = open(lp, encoding='utf-8', errors='replace').read()[-400:]

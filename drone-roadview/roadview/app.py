@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 
 APP_NAME = 'DH 에어로사이트'   # JACK 1127 (드론 로드뷰 → 360 · 3D 매핑 · 노선검토 · 실행 파일 · 설정 폴더 이름은 그대로)
-APP_VERSION = '1.0.25'
+APP_VERSION = '1.0.26'
 FROZEN = getattr(sys, 'frozen', False)
 BASE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent      # noqa: SLF001
 HOME_HTML = (BASE / 'roadview' / 'app_home' / 'index.html') if not FROZEN else (BASE / 'app_home' / 'index.html')
@@ -128,8 +128,13 @@ def _page_url(folder):
     return None
 
 
+JOB_NAME = {'map': '매핑', 'build': '360만들기', 'share': '웹공유', 'ai': 'AI인식'}
+
+
 class Job:
-    def __init__(self, kind, args, cwd, out=None):
+    def __init__(self, kind, args, cwd, out=None, src=None):
+        """src = 사진(영상)을 부른 폴더 — 명령 프로그램을 띄우지도 못했을 때 그 까닭을 적을 곳 (1209 전 과정 기록)."""
+        self.trace = ''          # 전 과정 기록 파일 (명령 프로그램이 «전 과정 기록 = …» 줄로 알려 줌 · roadview/trace.py)
         self.id = uuid.uuid4().hex[:10]
         self.kind = kind
         self.out = out
@@ -145,13 +150,46 @@ class Job:
         self.stage = None        # «@단계 <시작 %> <끝 %> <어림 초>» — 엔진 진행 글이 없는 동안 막대를 시간으로 밀어 줌 (JACK 1126 «한꺼번에 쑥쑥»)
         self.inner = False       # 이 단계 안에서 엔진 진행(@진행)을 받았으면 그 값을 씀
         env = dict(os.environ, PYTHONIOENCODING='utf-8')
-        self.proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     creationflags=NO_WINDOW, env=env)
+        env.pop('RV_TRACE', None)
+        try:
+            self.proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                         creationflags=NO_WINDOW, env=env)
+        except OSError as ex:                        # rv_cli.exe 없음 (보안 프로그램이 지움 · 격리) · 실행 막힘 → 조용히 멈추지 않고 까닭을 남김
+            self.proc = None
+            self.state = 'fail'
+            gone = not os.path.exists(str(args[0]))
+            self.line = ('실패 · 작업 프로그램(%s) 없음 → 보안 프로그램이 지웠는지 확인 · 다시 설치' % Path(str(args[0])).name) if gone \
+                else '실패 · 작업 프로그램을 못 띄움 · %s' % str(ex)[:120]
+            self.lines = [self.line, str(ex)]
+            for d in (src, out, str(CFG_DIR / 'logs')):
+                try:
+                    if not d:
+                        continue
+                    Path(d).mkdir(parents=True, exist_ok=True)
+                    f = Path(d) / ('에어로사이트_로그_%s_%s.txt' % (JOB_NAME.get(kind, kind), time.strftime('%Y%m%d_%H%M%S')))
+                    f.write_text('%s\nDH 에어로사이트 %s · 작업 프로그램을 띄우지 못함\n명령 = %s\n오류 = %r\n파일 있음 = %s\n' % (
+                        time.strftime('%Y-%m-%d %H:%M:%S'), APP_VERSION, ' '.join(map(str, args)), ex, not gone), encoding='utf-8')
+                    self.trace = str(f)
+                    self.lines.append('전 과정 기록 = ' + self.trace)
+                    break
+                except OSError:
+                    continue
+            return
         threading.Thread(target=self._read, daemon=True).start()
+
+    def _note(self, msg):
+        if self.trace:
+            try:
+                from .trace import append
+                append(self.trace, msg, '앱')
+            except Exception:                        # noqa: BLE001
+                pass
 
     def _read(self):
         for raw in iter(self.proc.stdout.readline, b''):
             s = raw.decode('utf-8', errors='replace').rstrip()
+            if s.startswith('전 과정 기록 = '):
+                self.trace = s.split('=', 1)[1].strip()
             if s.startswith('@진행 '):
                 self._progress(s)
                 continue
@@ -168,12 +206,15 @@ class Job:
                 self.lines = self.lines[-300:]
             self._parse(s)
         code = self.proc.wait()
+        self._note('작업 프로그램 끝 · 종료 코드 %d (0x%08X) · %d초%s' % (code, code & 0xffffffff, time.time() - self.t0,
+                                                                '' if self.state == 'run' else ' · 사용자가 [멈춤] 누름'))
         if self.state == 'run':
             self.state = 'done' if code == 0 else 'fail'
             if code == 0:
                 self.pct = 100.0
             elif not self.line.startswith('멈춤'):
-                self.line = '실패 · ' + (self.lines[-1] if self.lines else '')
+                last = next((x for x in reversed(self.lines) if x.strip() and not x.startswith(('전 과정 기록', '자세한 내용'))), '')
+                self.line = '실패 · ' + (last.split(' ', 1)[-1] if re.match(r'^\d\d:\d\d:\d\d ', last) else last)[:160]
 
     def _progress(self, s):
         """«@진행 <퍼센트> <남은 초 | -1> <글>» — 만들기가 단계마다 잰 빠르기로 셈한 값."""
@@ -244,7 +285,8 @@ class Job:
             self.line = s.split(' ', 1)[1][:80]
 
     def stop(self):
-        if self.proc.poll() is None:
+        if self.proc is not None and self.proc.poll() is None:
+            self._note('사용자가 [멈춤] 누름 · 지금 단계 = %s · %.0f %%' % (self.label or self.line, self.pct))
             subprocess.run(['taskkill', '/PID', str(self.proc.pid), '/T', '/F'], capture_output=True,
                            creationflags=NO_WINDOW)
             self.state = 'fail'
@@ -258,7 +300,8 @@ class Job:
             line = self.label + ' · ' + pill
         left = int(max(0, self.eta_at - time.time())) if (self.state == 'run' and self.eta_at) else -1
         return {'id': self.id, 'state': self.state, 'pct': round(self._shown_pct(), 1), 'line': line, 'pill': pill,
-                'url': self.url, 'out': self.out, 'log': self.lines[-12:],
+                'url': self.url, 'out': self.out, 'trace': self.trace,
+                'log': self.lines[-12:] + (['전 과정 기록 = ' + self.trace] if (self.trace and self.state == 'fail') else []),
                 'label': self.label, 'left': left, 'elapsed': int(time.time() - self.t0),
                 'eta': time.strftime('%H:%M', time.localtime(self.eta_at)) if left >= 0 else ''}
 
@@ -332,6 +375,33 @@ class Api:
     def job(self, jid):
         j = self._jobs.get(jid)
         return j.info() if j else {'state': 'fail', 'line': '작업 없음'}
+
+    def show_trace(self, jid=None):
+        """전 과정 기록 파일을 탐색기에서 보여 줌 (고른 채로) — 실패했을 때 그 파일을 보내 달라고 하기 쉽게."""
+        j = self._jobs.get(jid) if jid else None
+        p = j.trace if j else ''
+        if not p or not os.path.exists(p):
+            return {'ok': False, 'msg': '기록 파일 없음'}
+        try:
+            subprocess.Popen(['explorer', '/select,', os.path.normpath(p)])
+        except OSError as ex:
+            return {'ok': False, 'msg': str(ex)[:120]}
+        return {'ok': True, 'path': p}
+
+    def self_check(self, deep=False):
+        """연결 점검 (check.py) — 위성지도 · 지형 DB · 엔진 · NAS 가 이 PC 에서 되는지 실제로 불러 봄 · 기록 파일 경로도."""
+        try:
+            from . import check
+            return dict(check.run(deep=bool(deep), progress=lambda s: None), ok=True)
+        except Exception as ex:                              # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:200]}
+
+    def show_file(self, path):
+        p = str(path or '')
+        if not p or not os.path.exists(p):
+            return {'ok': False, 'msg': '파일 없음'}
+        subprocess.Popen(['explorer', '/select,', os.path.normpath(p)])
+        return {'ok': True}
 
     def stop_job(self, jid):
         j = self._jobs.get(jid)
@@ -585,8 +655,13 @@ class Api:
         if (dst / 'data' / 'mapping.js').exists():      # 3D 매핑 프로젝트 = 3D 보기 화면
             pairs = [(src / 'map3d.js', dst / 'viewer' / 'map3d.js'), (src / 'river.js', dst / 'viewer' / 'river.js'),   # river.js = 하천 추진 · 횡단 셈 (1126)
                      (src / 'cost.js', dst / 'viewer' / 'cost.js'),   # 개략공사비 셈 (1127)
-                     (src / 'map3d.html', dst / 'index.html')]
+                     (src / 'map3d.html', dst / 'index.html'), (src / 'open3d.cmd', dst / '3D_보기.cmd')]   # 3D_보기.cmd = 프로그램 없는 PC 에서 여는 파일 (1209)
             pairs += [(src / 'textures' / fn, dst / 'viewer' / 'textures' / fn) for fn in ('gd_color.jpg', 'gd_normal.jpg', 'LICENSE.txt')]   # 부지정지 질감 (1127)
+            try:                                        # 위성지도 키 (data/basemap.js · 웹으로 올려도 위성 · 옛 프로젝트도 열 때 넣음 · 1209)
+                from .mapping import write_basemap_js
+                write_basemap_js(str(dst))
+            except Exception:                           # noqa: BLE001
+                pass
             if not (dst / 'data' / 'dem.js').exists():  # 1.0.15 까지 만든 프로젝트: 관로 땅 높이(매끈한 땅) 를 지금 만듦 (몇 초)
                 try:
                     from .mapping import write_dem_js
@@ -791,7 +866,7 @@ class Api:
         if not p.get('sat', True):
             args += ['--no-vworld']
         cmd, cwd = _cli('build', args)
-        j = Job('build', cmd, cwd, out=out)
+        j = Job('build', cmd, cwd, out=out, src=str(Path(files[0]).parent))
         self._jobs[j.id] = j
         return {'ok': True, 'job': j.id}
 
@@ -1328,7 +1403,7 @@ class Api:
         args += ['--contour', str(min(50.0, max(0.1, ct)))]
         args += self._opt_args(p) + (self._gs_args(p) if 'gs' in outs else [])     # 세부 설정 (Terra 꼴 칸 · JACK 1126)
         cmd, cwd = _cli('map', args + self._cluster_args())
-        j = Job('map', cmd, cwd, out=out)
+        j = Job('map', cmd, cwd, out=out, src=folder)
         self._jobs[j.id] = j
         return {'ok': True, 'job': j.id}
 

@@ -376,6 +376,12 @@ def _pano_job(args):
 # ---------------------------------------------------------------- 본 흐름
 
 def main(argv=None):
+    """전 과정 기록(trace)으로 감싸 돌림 — 잡히지 않은 오류 · 종료 코드까지 영상 폴더의 기록 파일에."""
+    from . import trace
+    return trace.guard(_main, argv)
+
+
+def _main(argv=None):
     ap = argparse.ArgumentParser(description='드론 360 영상(OSV) → 로드뷰')
     ap.add_argument('inputs', nargs='+', help='OSV 파일 또는 폴더')
     ap.add_argument('--out', required=True, help='만들 폴더')
@@ -452,6 +458,14 @@ def main(argv=None):
         return 2
 
     out = os.path.abspath(a.out)
+    from . import trace
+    trace.start('360만들기', os.path.dirname((osvs or jpgs)[0]), out, argv)
+    trace.write('영상 %d개 · 360 사진 %d장' % (len(osvs), len(jpgs)))
+    _dk = trace.drive_kind(os.path.dirname((osvs or jpgs)[0]))
+    if _dk[0] in ('net', 'usb'):                      # 1209: NAS · USB 에서 바로 부르면 멈춘다는 말 → 알림 (영상은 수십 GB 라 저절로 복사하지 않음)
+        print('⚠ 영상 = %s → 느리거나 멈출 수 있음 · 영상을 PC 안 디스크로 복사해서 다시 하기 권장' % _dk[1], flush=True)
+    for p in osvs:
+        trace.write('  %s · %.1f MB' % (p, os.path.getsize(p) / 1048576.0))
     # 다른 영상으로 만든 로드뷰 폴더면 덮지 않는다 (옛 사진을 지우게 되므로 · 1123)
     try:
         oldp = json.loads(open(os.path.join(out, 'data', 'project.js'), encoding='utf-8').read()
