@@ -42,9 +42,9 @@ internal static class HydroNeeds
         new("PIPE", "관(배수 · 송수 · 도수)", "SAA004", true, 3, 3, "관망의 뼈대 — 구경 · 관재질 · 연장", "해석을 할 수 없음"),
         new("METER", "계량기(급수전)", "SA122", false, 2, 3, "수요량을 절점에 싣는 자리 · 블록의 규모", "일반: ④ 에서 수요점을 찍어 넣으면 됨 · 진단: 사용량 · 누수량 분석을 못 함"),
         new("SERVICE", "급수관", "SAA005", true, 1, 2, "계량기를 배수관에 정확히 붙이는 길 · 배경누수(연장)", "계량기를 가장 가까운 관에 곧은 선으로 붙임 · 배경누수의 급수관 몫이 빠짐"),
-        new("RESV", "배수지", "SA114", false, 1, 3, "물이 들어오는 자리(표고 + 수위)", "⑤ 에서 공급 점을 손으로 찍어야 함"),
-        new("BLOCK", "블록경계", "WTL_BLSM_AS", true, 0, 3, "블록마다 묶는 틀 — 모든 진단의 단위", "구역분할 · 블록별 진단을 못 함"),
-        new("FLOW", "유량계", "SA117", false, 0, 3, "블록 유입량 — 무수수량 · 누수량 분석", "유입유량을 표에 직접 넣어야 함"),
+        new("RESV", "배수지", "SA114", false, 1, 1, "물이 들어오는 자리(표고 + 수위)", "⑤ 에서 공급 점을 손으로 찍어야 함"),
+        new("BLOCK", "블록경계", "WTL_BLSM_AS", true, 0, 1, "블록마다 묶는 틀 — 모든 진단의 단위", "구역분할 · 블록별 진단을 못 함"),
+        new("FLOW", "유량계", "SA117", false, 0, 0, "블록 유입량 — 무수수량 · 누수량 분석", "유입유량을 표에 직접 넣어야 함"),
         new("LEAK", "사고이력(누수지점)", "SA300", false, 0, 2, "파열누수를 관에 나누는 근거 · 시설진단", "파열누수를 관 길이로만 나눔 · 시설진단의 사고 빈도가 빠짐"),
         new("VALVE", "제수밸브", "SA200", false, 0, 1, "블록 경계밸브 · 관 나누기", "밸브 없이 해석(경계는 블록경계 선으로만 봄)"),
         new("CP", "수압민원", "C_Pressure", false, 0, 1, "출수불량 구역 — 정비 우선순위 1순위", "우선순위에서 수압민원 항목이 빠짐"),
@@ -62,6 +62,14 @@ internal static class HydroNeeds
     internal static bool Keep(string field) => KeepWords.Any(w => field.Contains(w, StringComparison.OrdinalIgnoreCase));
 
     internal static Need? Of(string key) => All.FirstOrDefault(n => n.Key == key);
+    /// <summary>★[JACK 1209 «SAA004 이런 식으로 하고 아래 회색 작은 글씨로 배수관 이런 식으로 간략하게»] 코드 아래에 적는 짧은 이름.</summary>
+    internal static string Short(string key) => key switch
+    {
+        "PIPE" => "송·배수관로", "METER" => "계량기", "SERVICE" => "급수관", "RESV" => "배수지", "BLOCK" => "블록경계", "FLOW" => "유량계",
+        "LEAK" => "누수지점", "VALVE" => "제수밸브", "CP" => "수압민원", "CQ" => "수질민원", _ => "",
+    };
+    /// <summary>★[JACK 1209 «필수 · 권장 · 선택을 필수 · 진단용 이렇게 나눠»] 일반 해석에도 쓰는 것 = 필수 · 진단에서만 쓰는 것 = 진단용.</summary>
+    internal static string GroupName(Need n) => n.GenLevel > 0 ? "필수" : "진단용";
     internal static int LevelOf(Need n, string mode) => mode == Diag ? n.DiagLevel : n.GenLevel;
     internal static string LevelName(int level) => level switch { 3 => "필수", 2 => "권장", 1 => "선택", _ => "" };
 
@@ -70,7 +78,7 @@ internal static class HydroNeeds
     {
         string f = (fileName ?? "").ToUpperInvariant();
         // [검토 1208] 세 번 훑는다 — ① 코드 ② 구체적인 시설 말 ③ 넓은 말(«배수지_유량계» 가 배수지로 · «급수관_계량기» 가 급수관으로 잘못 걸리지 않게)
-        if (f.Contains("SAA004")) return "PIPE";
+        if (f.Contains("SAA004") || f.Contains("SAA003") || f.Contains("SAA002")) return "PIPE";
         if (f.Contains("SAA005")) return "SERVICE";
         if (f.Contains("SA122")) return "METER";
         if (f.Contains("SA114")) return "RESV";
@@ -121,19 +129,16 @@ internal sealed class HydroModeAsk : Window
 
     private HydroModeAsk(string now)
     {
-        Title = "관망해석"; Width = 720; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
+        Title = "관망해석"; Width = 520; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var body = new Grid { Margin = new Thickness(18, 14, 18, 8) };
         body.ColumnDefinitions.Add(new ColumnDefinition()); body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) }); body.ColumnDefinitions.Add(new ColumnDefinition());
-        Border Card(string mode, string title, string what, string[] needs, string steps)
+        // ★[JACK 1209 «너무 장황해 — 이름 둘과 아래 간략하게»] 이름 + 한 줄만(준비물 · 차례는 작성기 안 준비물 칸에 이미 있음)
+        Border Card(string mode, string title, string what)
         {
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = title, Foreground = PipeUi.Accent, FontSize = 17, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 6) });
-            sp.Children.Add(new TextBlock { Text = what, Foreground = PipeUi.Ink, FontSize = 12.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
-            sp.Children.Add(new TextBlock { Text = "준비물", Foreground = PipeUi.Sub, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 3) });
-            foreach (string n in needs) sp.Children.Add(new TextBlock { Text = "·  " + n, Foreground = PipeUi.Ink, FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 1) });
-            sp.Children.Add(new TextBlock { Text = "차례", Foreground = PipeUi.Sub, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 10, 0, 3) });
-            sp.Children.Add(new TextBlock { Text = steps, Foreground = PipeUi.Sub, FontSize = 11.5, TextWrapping = TextWrapping.Wrap });
+            sp.Children.Add(new TextBlock { Text = title, Foreground = PipeUi.Accent, FontSize = 17, FontWeight = FontWeights.Bold, Margin = new Thickness(0, 0, 0, 5) });
+            sp.Children.Add(new TextBlock { Text = what, Foreground = PipeUi.Sub, FontSize = 12, TextWrapping = TextWrapping.Wrap });
             var b = new Border { Child = sp, Padding = new Thickness(16, 14, 16, 14), CornerRadius = new CornerRadius(10), Background = PipeUi.Field, Cursor = System.Windows.Input.Cursors.Hand,
                 BorderBrush = mode == now ? PipeUi.Accent : PipeUi.Line, BorderThickness = new Thickness(mode == now ? 2 : 1) };
             b.MouseEnter += (_, _) => b.BorderBrush = PipeUi.Accent;
@@ -141,17 +146,13 @@ internal sealed class HydroModeAsk : Window
             b.MouseLeftButtonUp += (_, _) => { _picked = mode; DialogResult = true; };
             return b;
         }
-        var gen = Card(HydroNeeds.Gen, "일반 관망해석", "관망 모델을 만들어 수압 · 유속을 봅니다. 신설 관로 설계와 기존 관망 검토에 씁니다.",
-            new[] { "관(배수 · 송수 · 도수) — 필수", "계량기 — 있으면 사용량을 붙이고, 없으면(신설) 수요점을 찍어 넣음", "급수관 · 배수지 — 있으면 더 정확" },
-            "불러오기 → 검증 · 보정 → 지반고 → 사용량 → INP · 해석");
-        var diag = Card(HydroNeeds.Diag, "진단용 관망해석", "수자원공사 기준의 관망 진단까지 갑니다. 블록마다 누수량을 나눠 싣고 수압 · 수질 · 시설을 진단합니다.",
-            new[] { "관 · 계량기 · 배수지 — 필수", "블록경계 · 유량계 — 필수(블록별 누수량)", "급수관 · 사고이력 — 권장", "제수밸브 · 수압민원 · 수질민원 — 있으면 좋음" },
-            "불러오기 → 검증 · 보정 → 지반고 → 구역분할 → 사용량 · 누수량 → 해석 → 진단 → 종합");
+        var gen = Card(HydroNeeds.Gen, "일반 관망해석", "수압 · 유속 검토");
+        var diag = Card(HydroNeeds.Diag, "진단용 관망해석", "누수 · 수압 · 수질 · 시설 진단");
         Grid.SetColumn(diag, 2);
         body.Children.Add(gen); body.Children.Add(diag);
-        var state = new TextBlock { Text = "하나를 누르면 시작 — 나중에 위쪽 단추로 바꿀 수 있고, 만든 관망은 그대로 이어 씀", Foreground = PipeUi.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
+        var state = new TextBlock { Text = "", Foreground = PipeUi.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center };
         var cancel = PipeUi.Btn("취소", "창 닫기", () => { DialogResult = false; });
-        PipeUi.Shell(this, "관망해석", "무엇을 할지 먼저 고르기", body, state, cancel);
+        PipeUi.Shell(this, "관망해석", "해석 종류 선택", body, state, cancel);
         PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) { e.Handled = true; DialogResult = false; } };
     }
 }

@@ -67,6 +67,8 @@ internal sealed class DbfGrid : Grid
     internal Func<DataRow, Brush?>? RowTint;
     internal Action<string, bool>? Tell;
     internal bool HasFilter => _filters.Count > 0;
+    /// <summary>보기만 하는 표(칸을 못 고침).</summary>
+    internal bool ViewOnly { get => _grid.IsReadOnly; set => _grid.IsReadOnly = value; }
 
     internal DbfGrid()
     {

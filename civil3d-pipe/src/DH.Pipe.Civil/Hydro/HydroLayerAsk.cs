@@ -18,7 +18,7 @@ internal sealed class HydroLayerAsk : Window
     /// <summary>관의 종류와 관리번호 앞 글자. 해석에는 배수관 · 송수관 · 도수관이 들어가고 급수관은 [급수관 포함]을 켰을 때만.</summary>
     internal static readonly (string Use, string Code, string Layer)[] Uses =
     {
-        ("배수관", "P", "SAA004"), ("급수관", "S", "SAA005"), ("송수관", "N", "SAA004"), ("도수관", "C", "SAA004"),
+        ("배수관", "P", "SAA004"), ("송수관", "N", "SAA003"), ("도수관", "C", "SAA002"), ("급수관", "S", "SAA005"),
     };
     internal static string CodeOf(string use) => Uses.FirstOrDefault(u => u.Use == use).Code ?? "P";
 
@@ -79,16 +79,19 @@ internal sealed class HydroLayerAsk : Window
 
         var tbName = new TextBox { Text = name, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, ToolTip = "레이어 이름 — 목록에 «이름(종류)»로 뜸(예: SAA004(배수관))" };
         var cbUse = new ComboBox { Height = 26, IsEnabled = !lockUse, ToolTip = "관의 종류 — 배수관 · 송수관 · 도수관은 관망해석에 들어가고 급수관은 [급수관 포함]을 켰을 때만" };
-        foreach (var u in Uses) cbUse.Items.Add(u.Use);
-        cbUse.SelectedItem = Uses.Any(u => u.Use == use) ? use : "배수관";
+        // ★[JACK 1209 «SAA004 배수관 · SAA003 · SAA002 등 선택할 수 있게»] 고르는 글 = «코드 종류»
+        string Show(string u0) => Uses.First(u => u.Use == u0).Layer + " " + u0;
+        string UseNow() => (cbUse.SelectedItem as string ?? "").Split(' ').LastOrDefault() is { Length: > 0 } u1 && Uses.Any(u => u.Use == u1) ? u1 : "배수관";
+        foreach (var u in Uses) cbUse.Items.Add(Show(u.Use));
+        cbUse.SelectedItem = Show(Uses.Any(u => u.Use == use) ? use : "배수관");
         // 종류를 바꾸면 이름이 표준 이름 그대로일 때만 따라 바꾼다(사람이 적은 이름은 안 건드림)
         cbUse.SelectionChanged += (_, _) =>
         {
-            string now = cbUse.SelectedItem as string ?? "";
+            string now = UseNow();
             if (Uses.Any(u => u.Layer == tbName.Text.Trim())) tbName.Text = Uses.First(u => u.Use == now).Layer;
         };
         body.Children.Add(Row("레이어 이름", tbName));
-        body.Children.Add(Row("관의 종류", cbUse));
+        body.Children.Add(Row("관로 종류", cbUse));
 
         ComboBox? cbDia = null, cbMat = null, cbId = null, cbUseCol = null; CheckBox? chkNew = null; TextBlock? idNote = null;
         if (fields != null)
@@ -97,7 +100,7 @@ internal sealed class HydroLayerAsk : Window
             var list = new StackPanel();
             var head = new Grid(); head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) }); head.ColumnDefinitions.Add(new ColumnDefinition());
             head.Children.Add(new TextBlock { Text = "속성(열 이름)", Foreground = PipeUi.Sub, FontSize = 11.5, FontWeight = FontWeights.SemiBold });
-            var h2 = new TextBlock { Text = "값 보기", Foreground = PipeUi.Sub, FontSize = 11.5, FontWeight = FontWeights.SemiBold }; Grid.SetColumn(h2, 1); head.Children.Add(h2);
+            var h2 = new TextBlock { Text = "값 예시", Foreground = PipeUi.Sub, FontSize = 11.5, FontWeight = FontWeights.SemiBold }; Grid.SetColumn(h2, 1); head.Children.Add(h2);
             list.Children.Add(new Border { Child = head, Padding = new Thickness(8, 4, 8, 5), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(0, 0, 0, 1) });
             foreach (string f in fields)
             {
@@ -105,17 +108,17 @@ internal sealed class HydroLayerAsk : Window
                 string show = string.Join("  ·  ", vals.Select(v => (v ?? "").Trim()).Where(v => v.Length > 0).Distinct().Take(4));
                 var g = new Grid(); g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) }); g.ColumnDefinitions.Add(new ColumnDefinition());
                 g.Children.Add(new TextBlock { Text = f, Foreground = PipeUi.Ink, FontSize = 12, TextTrimming = TextTrimming.CharacterEllipsis });
-                var v2 = new TextBlock { Text = show.Length > 0 ? show : "(빈칸)", Foreground = PipeUi.Sub, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis }; Grid.SetColumn(v2, 1); g.Children.Add(v2);
+                var v2 = new TextBlock { Text = show.Length > 0 ? show : "(공란)", Foreground = PipeUi.Sub, FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis }; Grid.SetColumn(v2, 1); g.Children.Add(v2);
                 list.Children.Add(new Border { Child = g, Padding = new Thickness(8, 3, 8, 3), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(0, 0, 0, 0.5) });
             }
-            if (fields.Count == 0) list.Children.Add(PipeUi.Note("  속성이 없음 — 구경은 레이어 이름의 숫자 · 기본값으로, 관리번호는 새로 작성"));
-            body.Children.Add(new TextBlock { Text = $"자료의 속성 — {fields.Count}개", Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 6, 0, 5) });
+            if (fields.Count == 0) list.Children.Add(PipeUi.Note("  해당 없음"));
+            body.Children.Add(new TextBlock { Text = $"자료 속성 · {fields.Count}개", Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 6, 0, 5) });
             body.Children.Add(new Border { Child = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 220 }, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Background = PipeUi.Field, Margin = new Thickness(0, 0, 0, 10) });
 
             ComboBox Pick(string found)
             {
                 var c = new ComboBox { Height = 26 };
-                c.Items.Add("(없음)");
+                c.Items.Add("(미지정)");
                 foreach (string f in fields) c.Items.Add(f);
                 c.SelectedIndex = Math.Max(0, c.Items.IndexOf(found));
                 return c;
@@ -123,24 +126,26 @@ internal sealed class HydroLayerAsk : Window
             cbDia = Pick(DH.Pipe.Core.Model.PipeWords.FindDia(fields));
             cbMat = Pick(DH.Pipe.Core.Model.PipeWords.FindMat(fields));
             cbId = Pick(fields.FirstOrDefault(f => f.Contains("관리번호")) ?? fields.FirstOrDefault(f => f.Contains("관리") && f.Contains("번호")) ?? fields.FirstOrDefault(f => f.Equals("FTR_IDN", StringComparison.OrdinalIgnoreCase)) ?? "");
-            body.Children.Add(new TextBlock { Text = "속성 짝짓기 — 이 자료의 어느 열이 무엇인지", Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
+            body.Children.Add(new TextBlock { Text = "속성 짝짓기",Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
             body.Children.Add(Row("구경", cbDia));
             body.Children.Add(Row("관재질", cbMat));
             body.Children.Add(Row("관리번호", cbId));
             cbUseCol = Pick(fields.FirstOrDefault(f => f.Contains("관용도")) ?? fields.FirstOrDefault(f => f.Contains("용도")) ?? "");
             cbUseCol.ToolTip = "관의 용도(도수 · 송수 · 배수 · 급수)를 적은 열 — 고르면 관마다 그 값으로 종류와 관리번호 앞 글자가 정해짐(못 알아보는 값은 위의 «관의 종류»)";
-            body.Children.Add(Row("관 용도", cbUseCol));
-            chkNew = new CheckBox { Content = "관리번호 새로 작성", Foreground = PipeUi.Ink, Margin = new Thickness(86, 0, 0, 4), VerticalAlignment = VerticalAlignment.Center };
+            body.Children.Add(Row("관로 용도", cbUseCol));
+            chkNew = new CheckBox { Content = "관리번호 신규 작성", Foreground = PipeUi.Ink, Margin = new Thickness(86, 0, 0, 4), VerticalAlignment = VerticalAlignment.Center };
             idNote = new TextBlock { Foreground = PipeUi.Sub, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(86, 0, 0, 8) };
             body.Children.Add(chkNew); body.Children.Add(idNote);
+            // 기존 번호를 쓸 수 있는데 손으로 «신규 작성»을 켜면 «기존 관리번호 사용» 글은 내린다
+            chkNew.Click += (_, _) => { if (chkNew!.IsEnabled) { idNote!.Text = chkNew.IsChecked == true ? "" : "기존 관리번호 사용"; idNote.Visibility = chkNew.IsChecked == true ? Visibility.Collapsed : Visibility.Visible; } };
             void IdCheck()
             {
                 string col = cbId!.SelectedIndex > 0 ? (string)cbId.SelectedItem : "";
-                string code = CodeOf(cbUse.SelectedItem as string ?? "배수관");
-                if (col.Length == 0) { chkNew!.IsChecked = true; chkNew.IsEnabled = false; idNote!.Text = $"관리번호 열 없음 → 새로 작성({code}00001 …)"; idNote.Foreground = PipeUi.Sub; return; }
+                string code = CodeOf(UseNow());
+                if (col.Length == 0) { chkNew!.IsChecked = true; chkNew.IsEnabled = false; idNote!.Text = ""; idNote.Visibility = Visibility.Collapsed; return; }
                 var (blank, dup) = IdState(valuesOf?.Invoke(col) ?? Array.Empty<string>());
-                if (blank + dup > 0) { chkNew!.IsChecked = true; chkNew.IsEnabled = false; idNote!.Text = $"«{col}» 열에 빈칸 {blank:N0} · 중복 {dup:N0} → 새로 작성({code}00001 …)"; idNote.Foreground = PipeUi.Warn; }
-                else { chkNew!.IsEnabled = true; chkNew.IsChecked = false; idNote!.Text = $"«{col}» 열을 그대로 씀(빈칸 · 중복 없음) — 새로 적으려면 위를 체크({code}00001 …)"; idNote.Foreground = PipeUi.Sub; }
+                if (blank + dup > 0) { chkNew!.IsChecked = true; chkNew.IsEnabled = false; idNote!.Text = "공란 또는 중복값이 존재하므로 신규로 부여함."; idNote.Foreground = PipeUi.Warn; idNote.Visibility = Visibility.Visible; }
+                else { chkNew!.IsEnabled = true; chkNew.IsChecked = false; idNote!.Text = "기존 관리번호 사용"; idNote.Foreground = PipeUi.Sub; idNote.Visibility = Visibility.Visible; }
             }
             cbId.SelectionChanged += (_, _) => IdCheck();
             cbUse.SelectionChanged += (_, _) => IdCheck();
@@ -148,12 +153,12 @@ internal sealed class HydroLayerAsk : Window
         }
 
         var state = new TextBlock { Foreground = PipeUi.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
-            Text = fields == null ? "레이어 이름과 종류를 정하고 [객체 선택]" : "열을 확인하고 [적용] — 구경이 없는 관은 해석에서 빨갛게 표시됨" };
+            Text = "" };
         void Ok()
         {
             string nm = tbName.Text.Trim();
-            if (nm.Length == 0) { state.Text = "레이어 이름 없음 → 이름을 적기"; state.Foreground = PipeUi.Warn; return; }
-            _result.Name = nm; _result.Use = cbUse.SelectedItem as string ?? "배수관";
+            if (nm.Length == 0) { state.Text = "레이어 이름 입력 필요"; state.Foreground = PipeUi.Warn; return; }
+            _result.Name = nm; _result.Use = UseNow();
             if (cbDia != null) _result.DiaCol = cbDia.SelectedIndex > 0 ? (string)cbDia.SelectedItem : "";
             if (cbMat != null) _result.MatCol = cbMat.SelectedIndex > 0 ? (string)cbMat.SelectedItem : "";
             if (cbId != null) _result.IdCol = cbId.SelectedIndex > 0 ? (string)cbId.SelectedItem : "";
@@ -163,7 +168,7 @@ internal sealed class HydroLayerAsk : Window
         }
         var ok = PipeUi.Btn(fields == null ? "객체 선택 ▶" : "적용", fields == null ? "이 레이어로 부를 선을 도면에서 고름" : "이 짝짓기로 불러옴", Ok, true);
         var cancel = PipeUi.Btn("취소", "불러오지 않음", () => { DialogResult = false; });
-        PipeUi.Shell(this, fields == null ? "레이어 설정" : "속성 짝짓기", fields == null ? "부를 관이 어느 레이어 · 어떤 관인지" : "구경 · 관재질 · 관리번호가 든 열 고르기", body, state, ok, cancel);
+        PipeUi.Shell(this, fields == null ? "레이어 설정" : "속성 짝짓기", null, body, state, ok, cancel);
         PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) { e.Handled = true; DialogResult = false; } else if (e.Key == System.Windows.Input.Key.Enter && !(System.Windows.Input.Keyboard.FocusedElement is ComboBox)) { e.Handled = true; Ok(); } };
     }
 }

@@ -55,7 +55,7 @@ internal sealed partial class HydroStudio
     private IReadOnlyList<AssetScoreResult>? _jPipeScores;
     private List<AssetPhysicalResult>? _jPhys;
     private IReadOnlyList<AssetBreakEvenResult>? _jBreak;
-    private string _jBreakNote = "";
+    private string _jBreakNote = "", _jBreakBad = "";      // 요약에 적을 글 · 상태 칸에 올릴 문제 글
 
     private readonly TextBox _jPmin = Box("15", "최소 동수압(m) — 이보다 낮으면 저수압 · 처음 값 = ⑤ 의 판정 기준(핸드북 150 kPa ≈ 15.3 m)"),
         _jPmax = Box("70", "최대 동수압(m) — 이 값 이상이면 고수압 · 처음 값 = ⑤ 의 판정 기준(핸드북은 40 m(4 kgf/㎠) 이상이면 감압밸브 검토)"),
@@ -63,7 +63,7 @@ internal sealed partial class HydroStudio
         _jTemp = Box("13", "수온(℃) — 잔류염소 수체반응계수 Kb 를 이 온도로 보정(아레니우스 식)");
     private readonly TextBox _jKb = new() { Width = 210, Height = 26, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 6),
         ToolTip = "병 시험으로 낸 Kb(1/시간) — «온도:Kb» 를 쉼표로(예 5:-0.0020, 18:-0.0062) · 둘 이상이면 온도 보정 · 처음 값 = 설명서 62쪽 등록 값" };
-    private readonly CheckBox _jLoose = Chk("자료 모자라도 셈", "켜면 자료가 있는 항목만으로 점수를 냄(처음 값 켬) · 끄면 2021 매뉴얼(98쪽)대로 있는 항목의 가중치 합이 0.8 아래면 «자료 부족» — 관망 자료에는 수질부식성 · 토양 · 도로형태 · 전기방식이 없어 끄면 거의 다 «자료 부족»");
+    private readonly CheckBox _jLoose = Chk("자료 부족 시에도 산정", "켜면 자료가 있는 항목만으로 점수를 냄(처음 값 켬) · 끄면 2021 매뉴얼(98쪽)대로 있는 항목의 가중치 합이 0.8 아래면 «자료 부족» — 관망 자료에는 수질부식성 · 토양 · 도로형태 · 전기방식이 없어 끄면 거의 다 «자료 부족»");
 
     private Dictionary<string, string> JudgeExtra => _p.Diag.Extra ??= new();
     private string JudgeEx(string key, string fallback) => JudgeExtra.TryGetValue(key, out var v) && v != null && v.Trim().Length > 0 ? v.Trim() : fallback;
@@ -74,8 +74,15 @@ internal sealed partial class HydroStudio
     private int JudgeYears() => (int)Math.Clamp(Math.Round(JudgeExNum(ExYears, 3)), 1, 50);
     private void JudgeTakeYears() => JudgeExtra[ExYears] = Math.Clamp(Math.Round(Num(_jYears, JudgeYears())), 1, 50).ToString("0", CultureInfo.InvariantCulture);
 
+    /// <summary>⑨ ⑩ 이 상태 칸에 올린 문제 줄을 모두 내린다 — 화면을 다시 그릴 때마다 먼저 내리고, 아직 걸리는 것만 다시 올림.</summary>
+    private void JudgeProblemsOff()
+    {
+        foreach (string k in new[] { "d9구역", "d9해석", "d9수량", "d9수질", "d9자리", "d9Kb", "d9시설", "d10", "kp", "kpWarn", "cal", "calHw", "calWarn", "calEdge", "judgeDir", "judgeDirCol", "judgeDirPipe" }) Problem(k, null);
+    }
+
     private void DiagStepJudge(StackPanel p)
     {
+        JudgeProblemsOff();
         if (!JudgeEnsureSet(p)) return;
         var tabs = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
         for (int i = 0; i < JudgeTabs.Length; i++)
@@ -102,8 +109,8 @@ internal sealed partial class HydroStudio
         try { DiagBuildSet(); return true; }
         catch (System.Exception ex)
         {
-            if (p != null) { p.Children.Add(PipeUi.Note("구역을 못 묶음 — " + ex.Message)); ClearList(""); }
-            else Say("구역을 못 묶음 — " + ex.Message, true);
+            if (p != null) { Problem("d9구역", "구역분할 불가 — 사유: " + ex.Message); ClearList(""); }
+            else Say("구역분할 불가 — 사유: " + ex.Message, true);
             return false;
         }
     }
@@ -158,8 +165,8 @@ internal sealed partial class HydroStudio
     private void JudgeGoZone(string name)
     {
         int i = JudgeZoneIndex(name);
-        if (i < 0) { Say($"«{name}» — 구역 경계 없음", true); return; }
-        _dzonePick = i; FocusZone(i); Say($"«{name}» 구역");
+        if (i < 0) { Say($"구역 이동 불가 — 사유: «{name}» 경계 미확인", true); return; }
+        _dzonePick = i; FocusZone(i); Say($"구역 이동 완료 · «{name}»");
     }
 
     /// <summary>진단구간의 첫 관 가운데 자리(목록 줄의 자리).</summary>
@@ -260,18 +267,18 @@ internal sealed partial class HydroStudio
 
     private void JudgeRunHydAndSay()
     {
-        if (!JudgeHydReady()) { Say("해석 결과 없음 → ⑧ 진단 해석에서 [해석 실행] 먼저", true); return; }
+        if (!JudgeHydReady()) { Say("수리 진단 불가 — 사유: ⑧ 해석 미수행", true); return; }
         JudgeRunHyd();
         var t = _jHyd!.PressureTotal; var v = _jHyd.VelocityTotal;
         int bad = (t?.Low ?? 0) + (t?.High ?? 0) + (v?.High ?? 0);
-        Say($"수리 진단 — 저수압 {t?.Low ?? 0:N0} · 고수압 {t?.High ?? 0:N0} / 절점 {t?.Nodes ?? 0:N0}곳 · 저유속 {v?.Low ?? 0:N0} · 과유속 {v?.High ?? 0:N0} / 관 {v?.Pipes ?? 0:N0}개", bad > 0);
+        Say($"수리 진단 완료 · 저수압 {t?.Low ?? 0:N0} · 고수압 {t?.High ?? 0:N0} / 절점 {t?.Nodes ?? 0:N0}개소 · 저유속 {v?.Low ?? 0:N0} · 과유속 {v?.High ?? 0:N0} / 관로 {v?.Pipes ?? 0:N0}개", bad > 0);
     }
 
     private void JudgeNoRun(string what)
     {
-        _dsum.Text = "해석 결과 없음 → ⑧ 진단 해석에서 [해석 실행] 먼저";
-        _dsum.Foreground = PipeUi.Warn;
-        ClearList(what + " — ⑧ 해석 뒤에 나옴");
+        _dsum.Text = "";
+        Problem("d9해석", "해석 미수행");
+        ClearList(what);
     }
 
     private void JudgePressure(StackPanel p)
@@ -287,20 +294,20 @@ internal sealed partial class HydroStudio
         if (r == null) { JudgeNoRun("수압"); return; }
         var t = r.PressureTotal;
         var sb = new StringBuilder();
-        if (t == null) sb.Append("수압 값이 있는 절점 없음");
-        else sb.Append($"절점 {t.Nodes:N0}곳 · 저수압 {t.Low:N0} · 고수압 {t.High:N0} · 수압 {N(t.MinM, "0.0")} ~ {N(t.MaxM, "0.0")} m(평균 {N(t.MeanM, "0.0")}) · 기준 {N(lo, "0.#")} ~ {N(hi, "0.#")} m");
+        if (t == null) sb.Append("수압 산정 절점 해당 없음");
+        else sb.Append($"절점 {t.Nodes:N0}개소 · 저수압 {t.Low:N0} · 고수압 {t.High:N0} · 수압 {N(t.MinM, "0.0")} ~ {N(t.MaxM, "0.0")} m(평균 {N(t.MeanM, "0.0")}) · 기준 {N(lo, "0.#")} ~ {N(hi, "0.#")} m");
         if (r.PressureZones.Count > 1)
         {
             foreach (var z in r.PressureZones.OrderByDescending(q => q.Low + q.High).Take(6))
-                sb.Append($"\n{z.Zone} — 미달 {z.Low:N0} · 초과 {z.High:N0} / {z.Nodes:N0}곳 · 최저 {N(z.MinM, "0.0")} · 최고 {N(z.MaxM, "0.0")} · 평균 {N(z.MeanM, "0.0")} m");
-            if (r.PressureZones.Count > 6) sb.Append($"\n… 구역 {r.PressureZones.Count - 6:N0}개 더");
+                sb.Append($"\n{z.Zone} — 미달 {z.Low:N0} · 초과 {z.High:N0} / {z.Nodes:N0}개소 · 최저 {N(z.MinM, "0.0")} · 최고 {N(z.MaxM, "0.0")} · 평균 {N(z.MeanM, "0.0")} m");
+            if (r.PressureZones.Count > 6) sb.Append($"\n… 외 구역 {r.PressureZones.Count - 6:N0}개");
         }
         foreach (string w in r.Warnings.Where(x => x.Contains("절점"))) sb.Append("\n알림: " + w);
         _dsum.Text = sb.ToString();
         if (t != null && t.Low + t.High > 0) _dsum.Foreground = PipeUi.Warn;
         var bad = r.Nodes.Where(x => x.Grade != HydPressureGrade.Ok)
             .OrderBy(x => x.Grade == HydPressureGrade.Low ? 0 : 1).ThenBy(x => x.Grade == HydPressureGrade.Low ? x.PressureM : -x.PressureM).ToList();
-        ListRows(bad.Count == 0 ? "기준을 벗어난 절점 — 없음(모두 적합)" : $"기준을 벗어난 절점 — {bad.Count:N0}곳(저수압 먼저 · 줄을 누르면 그 절점으로)",
+        ListRows(bad.Count == 0 ? "부적합 절점 — 해당 없음" : $"부적합 절점 — {bad.Count:N0}개소",
             new[] { "절점", "구역", "수압 m", "판정", "급수전" }, new[] { 96.0, 120, 70, 70, 60 },
             bad.Select(x => (new[] { _p.Names.Of(x.Name), x.Zone, N(x.PressureM, "0.0"), HydDiag.Text(x.Grade), x.Taps > 0 ? x.Taps.ToString("N0") : "-" }, _jNodeAt.GetValueOrDefault(x.Name), true)),
             bad.Count, span: 60);
@@ -317,13 +324,13 @@ internal sealed partial class HydroStudio
         if (r == null) { JudgeNoRun("유속"); return; }
         var t = r.VelocityTotal;
         var sb = new StringBuilder();
-        if (t == null) sb.Append("유속 값이 있는 관 없음");
-        else sb.Append($"관 {t.Pipes:N0}개 · {N(t.LengthM / 1000, "N1")} km · 저유속 {t.Low:N0}(연장 {Nf(t.LowLengthPct, "0.0")} %) · 과유속 {t.High:N0}({Nf(t.HighLengthPct, "0.0")} %) · 유속 {N(t.MinMs, "0.00")} ~ {N(t.MaxMs, "0.00")} m/s · 단위 손실 평균 {Nf(t.MeanUnitHeadloss, "0.0")} · 최대 {Nf(t.MaxUnitHeadloss, "0.0")} m/km");
+        if (t == null) sb.Append("유속 산정 관로 해당 없음");
+        else sb.Append($"관로 {t.Pipes:N0}개 · {N(t.LengthM / 1000, "N1")} km · 저유속 {t.Low:N0}(연장 {Nf(t.LowLengthPct, "0.0")} %) · 과유속 {t.High:N0}({Nf(t.HighLengthPct, "0.0")} %) · 유속 {N(t.MinMs, "0.00")} ~ {N(t.MaxMs, "0.00")} m/s · 단위 손실 평균 {Nf(t.MeanUnitHeadloss, "0.0")} · 최대 {Nf(t.MaxUnitHeadloss, "0.0")} m/km");
         if (r.VelocityZones.Count > 1)
         {
             foreach (var z in r.VelocityZones.OrderByDescending(q => q.High).ThenByDescending(q => q.Low).Take(6))
                 sb.Append($"\n{z.Zone} — 과유속 {z.High:N0} · 저유속 {z.Low:N0} / {z.Pipes:N0}개 · 유속 {N(z.MinMs, "0.00")} ~ {N(z.MaxMs, "0.00")} m/s · 손실 평균 {Nf(z.MeanUnitHeadloss, "0.0")} m/km");
-            if (r.VelocityZones.Count > 6) sb.Append($"\n… 구역 {r.VelocityZones.Count - 6:N0}개 더");
+            if (r.VelocityZones.Count > 6) sb.Append($"\n… 외 구역 {r.VelocityZones.Count - 6:N0}개");
         }
         foreach (string w in r.Warnings.Where(x => x.Contains("관"))) sb.Append("\n알림: " + w);
         _dsum.Text = sb.ToString();
@@ -331,8 +338,8 @@ internal sealed partial class HydroStudio
         var bad = r.Pipes.Where(x => x.Grade != HydVelocityGrade.Ok)
             .OrderBy(x => x.Grade == HydVelocityGrade.High ? 0 : 1).ThenBy(x => x.Grade == HydVelocityGrade.High ? -x.VelocityMs : x.VelocityMs).ToList();
         var raw = bad.Select(x => _jPipeRaw.TryGetValue(x.Name, out int ri) ? ri : -1).ToList();
-        ListRows(bad.Count == 0 ? "기준을 벗어난 관 — 없음(모두 적정)" : $"기준을 벗어난 관 — {bad.Count:N0}개(과유속 먼저 · 줄을 누르면 그 관으로)",
-            new[] { "관", "구역", "구경", "유속 m/s", "적정 m/s", "손실 m/km", "판정" }, new[] { 60.0, 110, 50, 66, 80, 70, 60 },
+        ListRows(bad.Count == 0 ? "부적합 관로 — 해당 없음" : $"부적합 관로 — {bad.Count:N0}개",
+            new[] { "관로", "구역", "구경", "유속 m/s", "적정 m/s", "손실 m/km", "판정" }, new[] { 60.0, 110, 50, 66, 80, 70, 60 },
             bad.Select((x, k) => (new[] { raw[k] >= 0 ? (raw[k] + 1).ToString(CultureInfo.InvariantCulture) : _p.Names.Of(x.Name), x.Zone, N(x.DiaMm, "0"), N(x.VelocityMs, "0.00"),
                 $"{N(x.MinMs, "0.0#")}~{N(x.MaxMs, "0.0#")}", Nf(x.UnitHeadlossMPerKm, "0.0"), HydDiag.Text(x.Grade) }, raw[k] >= 0 ? MidOf(raw[k]) : new P2(0, 0), x.Grade == HydVelocityGrade.High)),
             bad.Count, span: 60, pipe: DiagPipe(k => k >= 0 && k < raw.Count && raw[k] >= 0 && raw[k] < _raw.Pipes.Count ? _raw.Pipes[raw[k]].Pts.ToList() : null));
@@ -352,7 +359,7 @@ internal sealed partial class HydroStudio
                 var s = _dstats.FirstOrDefault(q => q.Index == z.Index);
                 zones.Add(new HydQuantityZone(z.Name, s?.MainM ?? 0, s?.Meters ?? 0, z.AvgPressureM, z.InflowM3PerDay * days, z.UseM3PerDay * days, days));
             }
-            _jQtyFrom = "⑦ 누수량 분석 값";
+            _jQtyFrom = "⑦ 누수량 분석";
         }
         else
         {
@@ -362,7 +369,7 @@ internal sealed partial class HydroStudio
                 double use = zin.UseMonth > 0 ? zin.UseMonth : ZoneUseMonth(s.Index);
                 zones.Add(new HydQuantityZone(s.Name, s.MainM, s.Meters, zin.Pressure > 0 ? zin.Pressure : _p.Diag.DefaultPressure, zin.InflowMonth, use, days));
             }
-            _jQtyFrom = "⑦ 에 넣은 유입 · 사용량(누수량 분석 전)";
+            _jQtyFrom = "⑦ 유입 · 사용량 입력값";
         }
         return zones.Count == 0 ? null : HydDiag.Quantity(zones);
     }
@@ -372,26 +379,26 @@ internal sealed partial class HydroStudio
         p.Children.Add(Row(B("수량 진단", "구역마다 유수율 = 사용 ÷ 유입 · 무수수량 = 유입 − 사용 · 급수전당 · 배수관 km 당 무수수량 → 판정(유수율 85 % 미만 = 나쁨)", () =>
         {
             _jQty = JudgeQtyNow();
-            Say(_jQty == null ? "유입유량 없음 → ⑦ 에서 구역마다 유입유량을 넣고 다시" : $"수량 진단 — 구역 {_jQty.Count:N0}개 · 나쁨 {_jQty.Count(x => x.Verdict == "나쁨"):N0}곳", _jQty == null);
+            Say(_jQty == null ? "수량 진단 불가 — 사유: ⑦ 유입유량 미입력" : $"수량 진단 완료 · 구역 {_jQty.Count:N0}개 · 불량 {_jQty.Count(x => x.Verdict == "나쁨"):N0}개소", _jQty == null);
             Go(_step);
         }, true)));
         p.Children.Add(_dsum);
         _jQty = JudgeQtyNow();      // 값이 적어 늘 새로 셈(⑦ 을 고치면 바로 따라옴)
         if (_jQty == null)
         {
-            _dsum.Text = "유입유량 없음 → ⑦ 사용량 · 누수량에서 구역마다 유입유량(㎥/월)을 넣으면 됨";
-            _dsum.Foreground = PipeUi.Warn;
-            ClearList("수량 — ⑦ 의 유입유량이 있어야 나옴");
+            _dsum.Text = "";
+            Problem("d9수량", "유입유량 미입력");
+            ClearList("수량");
             return;
         }
         var q = _jQty;
         double nrw = q.Where(x => double.IsFinite(x.NonRevenueM3d)).Sum(x => x.NonRevenueM3d);
         int badN = q.Count(x => x.Verdict == "나쁨");
-        _dsum.Text = $"구역 {q.Count:N0}개 · 무수수량 합 {N(nrw, "N1")} ㎥/일 · 나쁨 {badN:N0}곳(유수율 85 % 미만) · 값: {_jQtyFrom}"
-            + (_dstats!.Count > q.Count ? $"\n유입유량이 없는 구역 {_dstats.Count - q.Count:N0}개는 뺌 → ⑦ 에서 넣으면 함께" : "");
+        _dsum.Text = $"구역 {q.Count:N0}개 · 무수수량 합계 {N(nrw, "N1")} ㎥/일 · 불량 {badN:N0}개소 · 자료: {_jQtyFrom}";
+        Problem("d9수량", _dstats!.Count > q.Count ? $"유입유량 누락 구역 {_dstats.Count - q.Count:N0}개" : null);
         if (badN > 0) _dsum.Foreground = PipeUi.Warn;
         var rows = q.OrderBy(x => x.Verdict == "나쁨" ? 0 : x.Verdict == "좋음" ? 1 : 2).ThenBy(x => double.IsFinite(x.RevenuePct) ? x.RevenuePct : 999).ToList();
-        ListRows($"수량 진단 — 구역 {rows.Count:N0}개(나쁜 구역 먼저 · 줄을 누르면 그 구역으로)",
+        ListRows($"수량 진단 — 구역 {rows.Count:N0}개",
             new[] { "구역", "유수율 %", "무수율 %", "무수 ㎥/일", "급수전당", "km 당", "급수전/km", "판정" }, new[] { 100.0, 62, 62, 74, 64, 64, 64, 50 },
             rows.Select(x => (new[] { x.Zone, Nf(x.RevenuePct, "0.0"), Nf(x.NonRevenuePct, "0.0"), Nf(x.NonRevenueM3d, "N1"), Nf(x.NrwPerTapM3d, "0.000"), Nf(x.NrwPerKmM3d, "N1"), Nf(x.TapDensityPerKm, "N0"), x.Verdict.Length > 0 ? x.Verdict : "-" },
                 JudgeZoneAt(x.Zone), x.Verdict == "나쁨")),
@@ -437,7 +444,7 @@ internal sealed partial class HydroStudio
     {
         _jWq = null; _jWqBasic = null; _jWqSafety = null; _jWqAt.Clear(); _jWqCols = ""; _jWqMiss = "";
         var lines = (text ?? "").Replace("\r", "").Split('\n').Where(l => l.Trim().Length > 0).ToList();
-        if (lines.Count < 2) { _jWqMiss = "줄이 둘 미만(제목 + 값)"; return; }
+        if (lines.Count < 2) { _jWqMiss = "자료 2줄 미만(제목 + 값)"; return; }
         char sep = lines[0].Contains('\t') ? '\t' : ',';
         var head = lines[0].Split(sep).Select(h => h.Trim()).ToArray();
         int pc = -1, dc = -1, xc = -1, yc = -1;
@@ -465,8 +472,8 @@ internal sealed partial class HydroStudio
             if (first.Head != null) { pc = first.Col; miss.Remove(first); }
         }
         _jWqMiss = string.Join(" · ", miss.Select(m => m.Head));
-        if (pc < 0) { _jWqMiss = "지점 열 없음" + (_jWqMiss.Length > 0 ? " · " + _jWqMiss : ""); return; }
-        if (items.Count == 0) { _jWqMiss = "맞는 항목 열 없음" + (_jWqMiss.Length > 0 ? " · " + _jWqMiss : ""); return; }
+        if (pc < 0) { _jWqMiss = "지점 열 미확인" + (_jWqMiss.Length > 0 ? " · " + _jWqMiss : ""); return; }
+        if (items.Count == 0) { _jWqMiss = "항목 열 불일치" + (_jWqMiss.Length > 0 ? " · " + _jWqMiss : ""); return; }
         var samples = new List<WqSample>();
         var ko = CultureInfo.GetCultureInfo("ko-KR");
         for (int r = 1; r < lines.Count; r++)
@@ -492,7 +499,7 @@ internal sealed partial class HydroStudio
                 if (double.IsFinite(x) && double.IsFinite(y) && x != 0 && y != 0) _jWqAt[pt] = new P2(x, y);
             }
         }
-        if (samples.Count == 0) { _jWqMiss = "값이 있는 줄 없음" + (_jWqMiss.Length > 0 ? " · " + _jWqMiss : ""); return; }
+        if (samples.Count == 0) { _jWqMiss = "검사 값 판독 불가" + (_jWqMiss.Length > 0 ? " · " + _jWqMiss : ""); return; }
         // 자리를 안 준 지점 — 이름이 절점(안쪽 이름 N12 · EPANET 이름)이면 그 절점 자리
         if (_built != null)
             foreach (string pt in samples.Select(s => s.Point).Distinct().Where(pt => !_jWqAt.ContainsKey(pt)).ToList())
@@ -511,12 +518,12 @@ internal sealed partial class HydroStudio
     private void JudgePasteWq()
     {
         string text = Clipboard.ContainsText() ? Clipboard.GetText() : "";
-        if (text.Trim().Length == 0) { Say("붙여 넣을 것 없음 — 엑셀에서 «지점 · 항목들» 표를 복사하고 다시", true); return; }
+        if (text.Trim().Length == 0) { Say("수질 입력 불가 — 사유: 복사한 표 미확인", true); return; }
         JudgeParseWq(text);
-        if (_jWq == null) { Say("수질 값을 못 읽음 — 첫 줄 = 제목(지점 · 항목 이름) · 다음 줄부터 값" + (_jWqMiss.Length > 0 ? " · " + _jWqMiss : ""), true); return; }
+        if (_jWq == null) { Say("수질 판독 불가 — 사유: " + (_jWqMiss.Length > 0 ? _jWqMiss : "제목 줄 · 값 줄 미확인"), true); return; }
         _p.Diag.WqText = text;
         int pts = _jWq.Select(s => s.Point).Distinct().Count();
-        Say($"수질 — 지점 {pts:N0}곳 · {_jWq.Count:N0}줄 · 맞춘 항목 {_jWqCols.Split(" · ").Length:N0}개" + (_jWqMiss.Length > 0 ? " · 못 맞춘 열: " + _jWqMiss : ""), _jWqMiss.Length > 0);
+        Say($"수질 입력 완료 · 지점 {pts:N0}개소 · 검사 {_jWq.Count:N0}건 · 항목 {_jWqCols.Split(" · ").Length:N0}개" + (_jWqMiss.Length > 0 ? " · 불일치 열: " + _jWqMiss : ""), _jWqMiss.Length > 0);
     }
 
     /// <summary>수질 지점이 든 구역 이름 — 자리를 모르면 구역이 하나일 때만 그 구역(아니면 빈 글).</summary>
@@ -555,14 +562,15 @@ internal sealed partial class HydroStudio
         return pts;
     }
 
-    private string JudgeKbLine()
+    /// <summary>Kb 한 줄 — screen = 화면 요약에 적을 글(Kb 점이 없으면 빈 글 — 그 알림은 상태 칸으로).</summary>
+    private string JudgeKbLine(bool screen = false)
     {
         var pts = JudgeKbPoints(JudgeEx(ExKb, KbDefault));
         double t = JudgeExNum(ExTemp, 13);
         double kb = WaterQualityDiag.KbAt(pts, t);
         return double.IsFinite(kb)
-            ? $"잔류염소 Kb — 수온 {N(t, "0.#")} ℃ → {N(kb, "0.0000")} /시간(/일로 {N(WaterQualityDiag.PerDay(kb), "0.000")})" + (pts.Select(q => q.TempC).Distinct().Count() < 2 ? " · 점이 하나라 온도 보정 못 함" : "")
-            : "Kb 점 없음 → «온도:Kb» 꼴로 넣기(예 5:-0.0020, 18:-0.0062)";
+            ? $"잔류염소 Kb · 수온 {N(t, "0.#")} ℃ · {N(kb, "0.0000")} /시간({N(WaterQualityDiag.PerDay(kb), "0.000")} /일)" + (pts.Select(q => q.TempC).Distinct().Count() < 2 ? " · 온도 보정 불가(Kb 점 1개)" : "")
+            : screen ? "" : "Kb 산정 불가 — 사유: Kb 점 미입력(예 5:-0.0020, 18:-0.0062)";
     }
 
     private void JudgeQuality(StackPanel p)
@@ -574,47 +582,47 @@ internal sealed partial class HydroStudio
             B("기초진단", "지점 × 항목마다 평균 · 최소 · 최대 · 기준 위반 수 · 위반율(위반 많은 것 먼저)", () => { _jWqView = 0; Go(_step); }, has && _jWqView == 0),
             B("일반진단", "지점마다 수질안전성 점수(100점) · 등급(Ⅰ 양호 ~ Ⅳ 부족) — 항목마다 그 지점의 가장 큰 값으로 · 점수 낮은 지점 먼저", () => { _jWqView = 1; Go(_step); }, has && _jWqView == 1)));
         p.Children.Add(Row(PipeUi.Lab("수온 ℃"), _jTemp, PipeUi.Lab("Kb 점"), _jKb,
-            B("Kb 보기", "그 수온의 잔류염소 수체반응계수 Kb(1/시간 · 감쇄라 음수)를 요약에 — 점이 둘 이상이면 아레니우스 식으로 온도 보정(설명서 58 ~ 62쪽)", () =>
+            B("Kb 산정", "그 수온의 잔류염소 수체반응계수 Kb(1/시간 · 감쇄라 음수)를 요약에 — 점이 둘 이상이면 아레니우스 식으로 온도 보정(설명서 58 ~ 62쪽)", () =>
             {
                 JudgeExtra[ExTemp] = N(Num(_jTemp, 13), "0.##"); JudgeExtra[ExKb] = _jKb.Text.Trim();
                 Say(JudgeKbLine()); Go(_step);
             })));
         p.Children.Add(_dsum);
-        string kbLine = JudgeKbLine();
+        string kbLine = JudgeKbLine(true);
+        Problem("d9Kb", kbLine.Length == 0 ? "Kb 점 미입력" : null);
         if (!has)
         {
-            _dsum.Text = (_jWqMiss.Length > 0 ? "붙여 넣은 값을 못 읽음 — " + _jWqMiss + "\n" : "")
-                + "수질 값 없음 → 엑셀에서 «지점 · 항목들» 표를 복사하고 [붙여 넣기](양식은 단추에 마우스를 올리면 나옴)\n" + kbLine;
-            if (_jWqMiss.Length > 0) _dsum.Foreground = PipeUi.Warn;
-            ClearList("수질 — [붙여 넣기] 뒤에 나옴");
+            _dsum.Text = kbLine;
+            Problem("d9수질", _jWqMiss.Length > 0 ? "수질 판독 불가 — 사유: " + _jWqMiss : null);
+            ClearList("수질");
             return;
         }
         var wq = _jWq!;
         var points = wq.Select(s => s.Point).Distinct().ToList();
         int noAt = points.Count(pt => !_jWqAt.ContainsKey(pt));
-        var sb = new StringBuilder($"지점 {points.Count:N0}곳 · 검사 {wq.Count:N0}줄 · 항목: {_jWqCols}");
-        if (_jWqMiss.Length > 0) sb.Append("\n못 맞춘 열: " + _jWqMiss);
+        var sb = new StringBuilder($"지점 {points.Count:N0}개소 · 검사 {wq.Count:N0}건 · 항목: {_jWqCols}");
+        Problem("d9수질", _jWqMiss.Length > 0 ? "불일치 열: " + _jWqMiss : null);
         if (_jWqView == 0)
         {
             var whole = WaterQualityDiag.Basic(wq.Select(s => s with { Point = "" }));
             var viol = whole.Where(x => x.Violations > 0).OrderByDescending(x => x.ViolationPct).ToList();
-            sb.Append("\n" + (viol.Count == 0 ? "기준 위반 없음" : "위반: " + string.Join(" · ", viol.Select(x => $"{WaterQualityDiag.Name(x.Item)} {x.Violations}/{x.Count}({Nf(x.ViolationPct, "0.#")} %)"))));
+            sb.Append("\n" + (viol.Count == 0 ? "기준 위반 해당 없음" : "위반: " + string.Join(" · ", viol.Select(x => $"{WaterQualityDiag.Name(x.Item)} {x.Violations}/{x.Count}({Nf(x.ViolationPct, "0.#")} %)"))));
             if (viol.Count > 0) _dsum.Foreground = PipeUi.Warn;
         }
         else if (_jWqSafety != null)
         {
             var g = _jWqSafety.GroupBy(s => s.Grade).ToDictionary(x => x.Key, x => x.Count());
-            sb.Append($"\n등급: Ⅰ 양호 {g.GetValueOrDefault(1)} · Ⅱ 적정 {g.GetValueOrDefault(2)} · Ⅲ 미흡 {g.GetValueOrDefault(3)} · Ⅳ 부족 {g.GetValueOrDefault(4)}" + (g.GetValueOrDefault(0) > 0 ? $" · 평가 못 함 {g[0]}" : "") + "곳");
+            sb.Append($"\n등급: Ⅰ 양호 {g.GetValueOrDefault(1)} · Ⅱ 적정 {g.GetValueOrDefault(2)} · Ⅲ 미흡 {g.GetValueOrDefault(3)} · Ⅳ 부족 {g.GetValueOrDefault(4)}" + (g.GetValueOrDefault(0) > 0 ? $" · 평가 불가 {g[0]}" : "") + "개소");
             if (g.GetValueOrDefault(3) + g.GetValueOrDefault(4) > 0) _dsum.Foreground = PipeUi.Warn;
         }
-        if (noAt > 0) sb.Append($"\n자리를 모르는 지점 {noAt:N0}곳 → 지점 이름을 절점 이름으로 하거나 X · Y 열을 넣으면 줄을 눌러 그 자리로");
-        sb.Append("\n" + kbLine);
+        Problem("d9자리", noAt > 0 ? $"수질 지점 위치 미확인 {noAt:N0}개소" : null);
+        if (kbLine.Length > 0) sb.Append("\n" + kbLine);
         _dsum.Text = sb.ToString();
-        Action? NoAt(string pt) => _jWqAt.ContainsKey(pt) ? null : new Action(() => Say($"«{pt}» — 자리를 모름 → 붙여 넣기에 X · Y 열이나 절점 이름", true));
+        Action? NoAt(string pt) => _jWqAt.ContainsKey(pt) ? null : new Action(() => Say($"지점 이동 불가 — 사유: «{pt}» 위치 미확인", true));
         if (_jWqView == 0)
         {
             var rows = (_jWqBasic ?? new List<WqItemStats>()).OrderByDescending(x => x.Violations).ThenByDescending(x => x.ViolationPct).ThenBy(x => x.Point, StringComparer.Ordinal).ThenBy(x => x.Item).ToList();
-            ListRows($"기초진단 — 지점 × 항목 {rows.Count:N0}줄(위반 많은 것 먼저)", new[] { "지점", "항목", "횟수", "평균", "최소", "최대", "위반", "위반율 %", "기준" }, new[] { 100.0, 100, 40, 60, 60, 60, 40, 60, 120 },
+            ListRows($"기초진단 — 지점 × 항목 {rows.Count:N0}건",new[] { "지점", "항목", "횟수", "평균", "최소", "최대", "위반", "위반율 %", "기준" }, new[] { 100.0, 100, 40, 60, 60, 60, 40, 60, 120 },
                 rows.Select(x => (new[] { x.Point, WaterQualityDiag.Name(x.Item), x.Count.ToString("N0"), Nf(x.Mean, "0.###"), Nf(x.Min, "0.###"), Nf(x.Max, "0.###"), x.Violations.ToString("N0"), Nf(x.ViolationPct, "0.#"), x.Standard },
                     _jWqAt.GetValueOrDefault(x.Point), x.Violations > 0)),
                 rows.Count, span: 80, click: DiagClick(k => k >= 0 && k < rows.Count ? NoAt(rows[k].Point) : null));
@@ -622,11 +630,11 @@ internal sealed partial class HydroStudio
         else
         {
             var rows = (_jWqSafety ?? new List<WqSafety>()).OrderBy(x => x.Grade == 0 ? 1 : 0).ThenBy(x => double.IsFinite(x.Score) ? x.Score : 999).ThenBy(x => x.Point, StringComparer.Ordinal).ToList();
-            ListRows($"일반진단(수질안전성) — 지점 {rows.Count:N0}곳(점수 낮은 지점 먼저)", new[] { "지점", "구역", "점수", "등급", "낮은 항목", "빠진 항목" }, new[] { 110.0, 96, 56, 80, 170, 64 },
+            ListRows($"일반진단(수질안전성) — 지점 {rows.Count:N0}개소",new[] { "지점", "구역", "점수", "등급", "저조 항목", "누락 항목" }, new[] { 110.0, 96, 56, 80, 170, 64 },
                 rows.Select(x =>
                 {
                     string low = x.Conditions.Count == 0 ? "-" : string.Join(" · ", x.Conditions.Where(c => c.Value < 1).OrderBy(c => c.Value).Take(3).Select(c => $"{WaterQualityDiag.Name(c.Key)} {N(c.Value, "0.##")}"));
-                    return (new[] { x.Point, JudgeWqZone(x.Point), Nf(x.Score, "0.0"), x.GradeText, low.Length > 0 ? low : "없음", x.Missing.Count.ToString("N0") }, _jWqAt.GetValueOrDefault(x.Point), x.Grade >= 3);
+                    return (new[] { x.Point, JudgeWqZone(x.Point), Nf(x.Score, "0.0"), x.GradeText, low.Length > 0 ? low : "해당 없음", x.Missing.Count.ToString("N0") }, _jWqAt.GetValueOrDefault(x.Point), x.Grade >= 3);
                 }),
                 rows.Count, span: 80, click: DiagClick(k => k >= 0 && k < rows.Count ? NoAt(rows[k].Point) : null));
         }
@@ -678,7 +686,7 @@ internal sealed partial class HydroStudio
         if (!JudgeEnsureSet(null)) return;
         _jAssets = JudgeAssetPipes();
         _jBreak = null;
-        if (_jAssets.Count == 0) { _jSegs = null; _jSegScores = null; _jPipeScores = null; Say("진단할 관 없음 → ① 불러오기", true); return; }
+        if (_jAssets.Count == 0) { _jSegs = null; _jSegScores = null; _jPipeScores = null; Say("점수평가 불가 — 사유: 진단 대상 관로 미입력", true); return; }
         int year = DateTime.Now.Year;
         _jSegs = AssetSegmenter.Split(_jAssets, new AssetSegmentOptions { AnalysisYear = year });
         var o = new AssetScoreOptions { AnalysisYear = year, BreakYears = JudgeYears() };
@@ -686,7 +694,7 @@ internal sealed partial class HydroStudio
         _jSegScores = AssetScoring.ScoreSegments(_jSegs, _jAssets, o, out var pr);
         _jPipeScores = pr;
         var ss = _jSegScores;
-        Say($"점수평가 — 구간 {ss.Count:N0}개 · Ⅰ {ss.Count(s => s.Grade == 1):N0} · Ⅱ {ss.Count(s => s.Grade == 2):N0} · Ⅲ {ss.Count(s => s.Grade == 3):N0} · 점수 없음 {ss.Count(s => s.Grade == 0):N0}", ss.Any(s => s.Grade == 3));
+        Say($"점수평가 완료 · 구간 {ss.Count:N0}개 · Ⅰ {ss.Count(s => s.Grade == 1):N0} · Ⅱ {ss.Count(s => s.Grade == 2):N0} · Ⅲ {ss.Count(s => s.Grade == 3):N0} · 미산정 {ss.Count(s => s.Grade == 0):N0}", ss.Any(s => s.Grade == 3));
     }
 
     private void JudgePhysical()
@@ -696,7 +704,7 @@ internal sealed partial class HydroStudio
         var o = new AssetPhysicalOptions { AnalysisYear = DateTime.Now.Year };
         _jPhys = _jAssets.Select(q => AssetPhysical.Run(q, o)).ToList();
         int done = _jPhys.Count(r => r.Grade > 0);
-        Say(done == 0 ? "물리적 모델 — 셀 수 있는 관 없음(요약의 «못 셈» 참고)" : $"물리적 모델 — 관 {done:N0}개 · Ⅲ 교체 {_jPhys.Count(r => r.Grade == 3):N0}개", done == 0 || _jPhys.Any(r => r.Grade == 3));
+        Say(done == 0 ? "물리적 모델 산정 불가 — 사유: 요약의 «산정 불가» 참조" : $"물리적 모델 산정 완료 · 관로 {done:N0}개 · Ⅲ 교체 {_jPhys.Count(r => r.Grade == 3):N0}개", done == 0 || _jPhys.Any(r => r.Grade == 3));
     }
 
     /// <summary>사고이력(누수지점) 가운데 관에 붙고 연도가 있는 것 — 손익분기의 파손 기록.</summary>
@@ -724,11 +732,13 @@ internal sealed partial class HydroStudio
         var breaks = JudgeBreaks(out int noYear, out int noPipe);
         int leaks = _p.Facilities.Count(f => f.Kind == DiagKind.Leak);
         _jBreak = AssetBreakEven.Run(_jSegs, breaks, new AssetBreakEvenOptions { AnalysisYear = DateTime.Now.Year });
-        _jBreakNote = leaks == 0 ? "사고이력 없음 → ① 준비물에 사고이력(SA300)을 넣으면 셈"
-            : breaks.Count == 0 ? $"사고 {leaks:N0}건에 연도가 없음 → 사고 자료에 일자 · 연도 열이 있어야 셈" + (noPipe > 0 ? $" · 관에 못 붙인 사고 {noPipe:N0}건" : "")
-            : $"사고 {breaks.Count:N0}건(연도 있음)" + (noYear > 0 ? $" · 연도 없음 {noYear:N0}건 뺌" : "") + (noPipe > 0 ? $" · 관에 못 붙임 {noPipe:N0}건 뺌" : "");
+        _jBreakBad = leaks == 0 ? "사고이력 미입력"
+            : breaks.Count == 0 ? $"사고 {leaks:N0}건 연도 미입력" + (noPipe > 0 ? $" · 관로 미연결 사고 {noPipe:N0}건" : "")
+            : "";
+        _jBreakNote = breaks.Count == 0 ? ""
+            : $"사고 {breaks.Count:N0}건(연도 확인)" + (noYear > 0 ? $" · 연도 미입력 {noYear:N0}건 제외" : "") + (noPipe > 0 ? $" · 관로 미연결 {noPipe:N0}건 제외" : "");
         int done = _jBreak.Count(r => r.Grade > 0);
-        Say($"손익분기 — 구간 {_jBreak.Count:N0}개 가운데 셈 {done:N0}개 · Ⅲ 빨리 교체 {_jBreak.Count(r => r.Grade == 3):N0}개", done == 0);
+        Say($"손익분기 산정 완료 · 구간 {_jBreak.Count:N0}개 중 산정 {done:N0}개 · Ⅲ 빨리 교체 {_jBreak.Count(r => r.Grade == 3):N0}개", done == 0);
     }
 
     private void JudgeFacility(StackPanel p)
@@ -738,7 +748,7 @@ internal sealed partial class HydroStudio
         _jLoose.Margin = new Thickness(6, 4, 12, 6);
         p.Children.Add(Row(PipeUi.Lab("자료 기간(년)"), _jYears, _jLoose));
         p.Children.Add(Row(
-            B("구간 나누기 + 점수평가", "관재질 · 구경 · 매설연수 · 구역이 같고 이어진 관을 진단구간(1 km 기준)으로 묶고 → 관 상태 점수(100점) · 등급(2021 매뉴얼 표 2-75 · 2-76) — 나쁜 등급 먼저 · 줄을 누르면 그 구간의 관들",
+            B("구간 분할 + 점수평가", "관재질 · 구경 · 매설연수 · 구역이 같고 이어진 관을 진단구간(1 km 기준)으로 묶고 → 관 상태 점수(100점) · 등급(2021 매뉴얼 표 2-75 · 2-76) — 나쁜 등급 먼저 · 줄을 누르면 그 구간의 관들",
                 () => { JudgeTakeAsset(); JudgeAssetScore(); _jAssetView = 0; Go(_step); }, _jAssetView == 0),
             B("물리적 모델", "관마다 부식이 자라는 만큼 남은 두께 · 강도로 안전계수를 해마다 셈 → 지금 안전계수 · 등급 · 잔존수명(설명서 110 ~ 114쪽) — 관 두께(속성 «관두께» mm)와 ⑧ 해석 수압이 있어야 셈",
                 () => { JudgeTakeAsset(); JudgePhysical(); _jAssetView = 1; Go(_step); }, _jAssetView == 1),
@@ -762,15 +772,15 @@ internal sealed partial class HydroStudio
     {
         var a = _jAssets ?? new List<AssetPipe>();
         int n = a.Count;
-        return $"자료: 설치 연도 {a.Count(x => x.InstallYear.HasValue):N0}/{n:N0} · 관재질 {a.Count(x => x.Material.Trim().Length > 0):N0}/{n:N0} · 수압 {(a.Any(x => x.MaxPressureKgf.HasValue) ? "있음" : "없음 → ⑧ 해석")} · 사고 {(a.Any(x => x.BreakCount.HasValue) ? "있음" : "없음")} · 급수전(분기) {(a.Any(x => x.BranchCount.HasValue) ? "있음" : "없음")} · 수질부식성 · 토양 · 도로형태 · 전기방식은 관망 자료에 없어 빼고 셈";
+        return $"자료: 설치 연도 {a.Count(x => x.InstallYear.HasValue):N0}/{n:N0} · 관재질 {a.Count(x => x.Material.Trim().Length > 0):N0}/{n:N0} · 수압 {(a.Any(x => x.MaxPressureKgf.HasValue) ? "반영" : "미반영")} · 사고 {(a.Any(x => x.BreakCount.HasValue) ? "반영" : "미반영")} · 급수전(분기) {(a.Any(x => x.BranchCount.HasValue) ? "반영" : "미반영")}";
     }
 
     private void JudgeShowScore()
     {
         if (_jSegs == null || _jSegScores == null)
         {
-            _dsum.Text = "[구간 나누기 + 점수평가]를 누르면 관을 진단구간으로 나눠 점수를 냄";
-            ClearList("진단구간 — [구간 나누기 + 점수평가]를 누르면 나옴");
+            _dsum.Text = "";
+            ClearList("진단구간");
             return;
         }
         var segs = _jSegs.ToDictionary(s => s.Id);
@@ -785,12 +795,11 @@ internal sealed partial class HydroStudio
         }
         int g1 = ss.Count(s => s.Grade == 1), g2 = ss.Count(s => s.Grade == 2), g3 = ss.Count(s => s.Grade == 3), g0 = ss.Count(s => s.Grade == 0);
         var why0 = ss.Where(s => s.Grade == 0 && s.Note.Length > 0).GroupBy(s => s.Note.Split('(')[0].Split(" — ")[0].Trim()).OrderByDescending(g => g.Count()).Take(3).Select(g => $"{g.Key} {g.Count():N0}");
-        _dsum.Text = $"구간 {ss.Count:N0}개 · 관 {ss.Sum(s => s.Pipes):N0}개 · {N(ss.Sum(s => s.LengthM) / 1000, "N1")} km · Ⅰ 양호 {g1:N0} · Ⅱ 노후 진행 {g2:N0} · Ⅲ 노후 심함 {g3:N0} · 점수 없음 {g0:N0}"
-            + (g0 > 0 ? "(" + string.Join(" · ", why0) + ")" : "") + "\n" + JudgeAssetData()
-            + (JudgeEx(ExLoose, "1") == "1" ? "" : "\n«자료 모자라도 셈»이 꺼져 있음 → 가중치 합 0.8 미만은 «자료 부족»");
+        _dsum.Text = $"구간 {ss.Count:N0}개 · 관로 {ss.Sum(s => s.Pipes):N0}개 · {N(ss.Sum(s => s.LengthM) / 1000, "N1")} km · Ⅰ 양호 {g1:N0} · Ⅱ 노후 진행 {g2:N0} · Ⅲ 노후 심함 {g3:N0} · 미산정 {g0:N0}"
+            + (g0 > 0 ? "(" + string.Join(" · ", why0) + ")" : "") + "\n" + JudgeAssetData();
         if (g3 > 0) _dsum.Foreground = PipeUi.Warn;
         var rows = ss.OrderBy(s => s.Grade == 0 ? 9 : -s.Grade).ThenBy(s => s.Score ?? 999).ToList();
-        ListRows($"진단구간 점수평가 — {rows.Count:N0}개(나쁜 등급 먼저 · 줄을 누르면 그 구간의 관들)",
+        ListRows($"진단구간 점수평가 — {rows.Count:N0}개",
             new[] { "구간", "관종", "구경", "설치", "연장 m", "점수", "등급", "조치", "자료" }, new[] { 50.0, 70, 54, 50, 64, 50, 100, 110, 46 },
             rows.Select(s =>
             {
@@ -807,7 +816,7 @@ internal sealed partial class HydroStudio
                 {
                     var shapes = JudgeShapes(g.PipeNames);
                     if (shapes.Count > 0) GoGroup(shapes);
-                    Say($"{g.Id} — {g.Label} · 관 {g.PipeNames.Count:N0}개 · {N(g.LengthM, "N0")} m" + (s.WorstPipe.Length > 0 && RawIndexOf(s.WorstPipe) >= 0 ? $" · 가장 낮은 관 {RawIndexOf(s.WorstPipe) + 1}" : "") + (s.Note.Length > 0 ? " · " + s.Note : ""), s.Grade == 3);
+                    Say($"{g.Id} 선택 · {g.Label} · 관로 {g.PipeNames.Count:N0}개 · {N(g.LengthM, "N0")} m" + (s.WorstPipe.Length > 0 && RawIndexOf(s.WorstPipe) >= 0 ? $" · 최저 점수 관로 {RawIndexOf(s.WorstPipe) + 1}" : "") + (s.Note.Length > 0 ? " · " + s.Note : ""), s.Grade == 3);
                 };
             }));
     }
@@ -816,30 +825,32 @@ internal sealed partial class HydroStudio
     {
         if (_jPhys == null)
         {
-            _dsum.Text = "[물리적 모델]을 누르면 관마다 안전계수 · 잔존수명을 셈 — 관 두께(속성 «관두께» mm)와 ⑧ 해석 수압이 있어야 함";
-            ClearList("물리적 모델 — [물리적 모델]을 누르면 나옴");
+            _dsum.Text = "";
+            ClearList("물리적 모델");
             return;
         }
         var ph = _jPhys;
         var pipes = (_jAssets ?? new List<AssetPipe>()).GroupBy(a => a.Name).ToDictionary(g => g.Key, g => g.First());
         int done = ph.Count(r => r.Grade > 0);
-        var fail = ph.Where(r => r.Grade == 0).GroupBy(r => r.Note.Length > 0 ? r.Note.Split(" · ")[0] : "못 셈").OrderByDescending(g => g.Count()).Take(4).ToList();
-        var sb = new StringBuilder($"관 {ph.Count:N0}개 가운데 셈 {done:N0} · Ⅰ 구조 양호 {ph.Count(r => r.Grade == 1):N0} · Ⅱ 보강 필요 {ph.Count(r => r.Grade == 2):N0} · Ⅲ 교체 {ph.Count(r => r.Grade == 3):N0}");
-        if (fail.Count > 0) sb.Append("\n못 셈: " + string.Join(" · ", fail.Select(g => $"{g.Key} {g.Count():N0}")));
-        if (fail.Any(g => g.Key.Contains("두께"))) sb.Append("\n관 두께 없음 → ① DBF 속성편집기에 «관두께» 열(mm)을 넣으면 셈");
-        if (fail.Any(g => g.Key.Contains("수압"))) sb.Append("\n수압 없음 → ⑧ 진단 해석에서 [해석 실행]");
-        if (ph.Any(r => r.Grade > 0 && r.Note.Contains("매설깊이"))) sb.Append($"\n매설깊이 없는 관은 {N(new AssetPhysicalOptions().DefaultDepthM, "0.0#")} m 로 셈(엔진 처음 값)");
+        var fail = ph.Where(r => r.Grade == 0).GroupBy(r => r.Note.Length > 0 ? r.Note.Split(" · ")[0] : "산정 불가").OrderByDescending(g => g.Count()).Take(4).ToList();
+        var sb = new StringBuilder($"관로 {ph.Count:N0}개 중 산정 {done:N0} · Ⅰ 구조 양호 {ph.Count(r => r.Grade == 1):N0} · Ⅱ 보강 필요 {ph.Count(r => r.Grade == 2):N0} · Ⅲ 교체 {ph.Count(r => r.Grade == 3):N0}");
+        if (fail.Count > 0) sb.Append("\n산정 불가: " + string.Join(" · ", fail.Select(g => $"{g.Key} {g.Count():N0}")));
+        var lack = new List<string>();
+        if (fail.Any(g => g.Key.Contains("두께"))) lack.Add("관 두께 미입력");
+        if (fail.Any(g => g.Key.Contains("수압"))) lack.Add("수압 해석 미수행");
+        Problem("d9시설", lack.Count > 0 ? string.Join(" · ", lack) : null);
+        if (ph.Any(r => r.Grade > 0 && r.Note.Contains("매설깊이"))) sb.Append($"\n매설깊이 미입력 관로 — {N(new AssetPhysicalOptions().DefaultDepthM, "0.0#")} m 적용");
         _dsum.Text = sb.ToString();
         if (ph.Any(r => r.Grade == 3) || done == 0) _dsum.Foreground = PipeUi.Warn;
         var rows = ph.OrderBy(r => r.Grade == 0 ? 9 : -r.Grade).ThenBy(r => r.SfNow ?? 999).ToList();
         int horizon = new AssetPhysicalOptions().HorizonYears;
-        ListRows($"물리적 모델 — 관 {rows.Count:N0}개(나쁜 등급 먼저 · 줄을 누르면 그 관으로)",
-            new[] { "관", "관종", "구경", "설치", "안전계수", "등급", "잔존수명", "조치", "메모" }, new[] { 54.0, 64, 50, 50, 64, 96, 64, 100, 150 },
+        ListRows($"물리적 모델 — 관로 {rows.Count:N0}개",
+            new[] { "관로", "관종", "구경", "설치", "안전계수", "등급", "잔존수명", "조치", "비고" }, new[] { 54.0, 64, 50, 50, 64, 96, 64, 100, 150 },
             rows.Select(r =>
             {
                 int ri = RawIndexOf(r.PipeName);
                 pipes.TryGetValue(r.PipeName, out var a);
-                string remain = r.Grade == 0 ? "-" : r.RemainingYears is int ry ? ry.ToString("N0") + "년" : horizon + "년 넘음";
+                string remain = r.Grade == 0 ? "-" : r.RemainingYears is int ry ? ry.ToString("N0") + "년" : horizon + "년 초과";
                 return (new[] { (ri + 1).ToString(CultureInfo.InvariantCulture), a != null && a.Material.Trim().Length > 0 ? a.Material.Trim() : "-", a != null ? N(a.DiameterMm, "0") : "-",
                     a?.InstallYear?.ToString(CultureInfo.InvariantCulture) ?? "-", r.SfNow is double sf ? N(sf, "0.00") : "-", r.GradeText.Length > 0 ? r.GradeText : "-", remain,
                     r.Action.Length > 0 ? r.Action : "-", r.Note }, ri >= 0 && ri < _raw.Pipes.Count ? MidOf(ri) : new P2(0, 0), r.Grade == 3);
@@ -855,8 +866,8 @@ internal sealed partial class HydroStudio
     {
         if (_jBreak == null || _jSegs == null)
         {
-            _dsum.Text = "[손익분기]를 누르면 구간마다 경제적 교체 시기를 셈 — 사고이력의 연도가 있어야 함";
-            ClearList("손익분기 — [손익분기]를 누르면 나옴");
+            _dsum.Text = "";
+            ClearList("손익분기");
             return;
         }
         var segs = _jSegs.ToDictionary(s => s.Id);
@@ -864,13 +875,14 @@ internal sealed partial class HydroStudio
         var bo = new AssetBreakEvenOptions();
         int done = be.Count(r => r.Grade > 0);
         var why = be.Where(r => r.Grade == 0 && r.Note.Length > 0).GroupBy(r => r.Note.StartsWith("파손", StringComparison.Ordinal) ? $"파손 {bo.MinBreaks}건 미만" : r.Note).OrderByDescending(g => g.Count()).Take(3);
-        _dsum.Text = $"구간 {be.Count:N0}개 가운데 셈 {done:N0} · Ⅰ 계속 사용 {be.Count(r => r.Grade == 1):N0} · Ⅱ 다시 진단 {be.Count(r => r.Grade == 2):N0} · Ⅲ 빨리 교체 {be.Count(r => r.Grade == 3):N0}"
-            + (be.Count - done > 0 ? $"\n못 셈 {be.Count - done:N0}: " + string.Join(" · ", why.Select(g => $"{g.Key} {g.Count():N0}")) : "")
-            + "\n" + _jBreakNote + $"\n비용: 설명서 119쪽 추세식(도로구간 · 직접비 + 간접비) · 할인율 {N(bo.DiscountRate * 100, "0.0#")} %";
+        _dsum.Text = $"구간 {be.Count:N0}개 중 산정 {done:N0} · Ⅰ 계속 사용 {be.Count(r => r.Grade == 1):N0} · Ⅱ 다시 진단 {be.Count(r => r.Grade == 2):N0} · Ⅲ 빨리 교체 {be.Count(r => r.Grade == 3):N0}"
+            + (be.Count - done > 0 ? $"\n산정 불가 {be.Count - done:N0}: " + string.Join(" · ", why.Select(g => $"{g.Key} {g.Count():N0}")) : "")
+            + (_jBreakNote.Length > 0 ? "\n" + _jBreakNote : "") + $"\n할인율 {N(bo.DiscountRate * 100, "0.0#")} %";
+        Problem("d9시설", _jBreakBad.Length > 0 ? _jBreakBad : null);
         if (done == 0 || be.Any(r => r.Grade == 3)) _dsum.Foreground = PipeUi.Warn;
         var rows = be.OrderBy(r => r.Grade == 0 ? 9 : -r.Grade).ThenBy(r => r.RemainingYears ?? 9999).ThenByDescending(r => r.Breaks).ToList();
-        ListRows($"손익분기 — 구간 {rows.Count:N0}개(빨리 교체할 구간 먼저 · 줄을 누르면 그 구간의 관들)",
-            new[] { "구간", "연장 m", "파손", "한계 건/년", "교체 나이", "잔존수명", "등급", "조치", "메모" }, new[] { 50.0, 64, 44, 70, 64, 64, 96, 96, 150 },
+        ListRows($"손익분기 — 구간 {rows.Count:N0}개",
+            new[] { "구간", "연장 m", "파손", "한계 건/년", "교체 연수", "잔존수명", "등급", "조치", "비고" }, new[] { 50.0, 64, 44, 70, 64, 64, 96, 96, 150 },
             rows.Select(r => (new[] { r.SegmentId, N(r.LengthM, "N0"), r.Breaks.ToString("N0"), Nf(r.ThresholdRate, "0.00"), r.OptimalAge is double oa ? N(oa, "0") + "년" : "-",
                 r.RemainingYears is double ry ? N(ry, "0") + "년" : "-", r.GradeText.Length > 0 ? r.GradeText : "-", r.Action.Length > 0 ? r.Action : "-", r.Note },
                 JudgeSegAt(segs.GetValueOrDefault(r.SegmentId)), r.Grade == 3)),
@@ -882,7 +894,7 @@ internal sealed partial class HydroStudio
                 {
                     var shapes = JudgeShapes(g.PipeNames);
                     if (shapes.Count > 0) GoGroup(shapes);
-                    Say($"{g.Id} — {g.Label} · 파손 {r.Breaks:N0}건" + (r.Fit != null ? $" · 맞춤 R² {N(r.Fit.R2, "0.00")}" : "") + (r.Note.Length > 0 ? " · " + r.Note : ""), r.Grade == 3);
+                    Say($"{g.Id} 선택 · {g.Label} · 파손 {r.Breaks:N0}건" + (r.Fit != null ? $" · 적합도 R² {N(r.Fit.R2, "0.00")}" : "") + (r.Note.Length > 0 ? " · " + r.Note : ""), r.Grade == 3);
                 };
             }));
     }
@@ -902,7 +914,9 @@ internal sealed partial class HydroStudio
 
     private void DiagStepTotal(StackPanel p)
     {
+        JudgeProblemsOff();
         if (!JudgeEnsureSet(p)) return;
+        TotalReady();
         _jYears.Text = JudgeYears().ToString(CultureInfo.InvariantCulture);
         p.Children.Add(Row(
             B("면적 개량 우선순위", "구역마다 여섯 항목(급수전당 무수수량 · 관 상태 점수 · 불량관종 비율 · 누수 빈도 · 수질 위반율 · 수질민원)을 등급 × 가중치로 더해 먼저 할 구역부터(설명서 130 ~ 132쪽) — 자료 없는 항목은 Ⅰ 로 봄",
@@ -921,16 +935,16 @@ internal sealed partial class HydroStudio
         }
     }
 
-    /// <summary>⑩ 에 들어갈 것 가운데 빠진 것.</summary>
-    private string TotalReady()
+    /// <summary>⑩ 에 들어갈 것 가운데 빠진 것 — 상태 칸에 한 줄(다 있으면 내림).</summary>
+    private void TotalReady()
     {
         var miss = new List<string>();
-        if (_dleak == null && !_p.Diag.Zones.Values.Any(z => z.InflowMonth > 0)) miss.Add("유입유량 없음 → ⑦");
-        if (!JudgeHydReady()) miss.Add("해석 결과 없음 → ⑧");
-        if (_jWq == null && (_p.Diag.WqText ?? "").Trim().Length == 0) miss.Add("수질 값 없음 → ⑨ 수질 [붙여 넣기]");
-        if (!_p.Facilities.Any(f => f.Kind == DiagKind.Leak)) miss.Add("사고이력 없음");
-        if (!_p.Facilities.Any(f => f.Kind is DiagKind.Cp or DiagKind.Cq)) miss.Add("민원 없음");
-        return miss.Count == 0 ? "준비 다 됨 → 단추를 누르면 셈" : "빠진 것: " + string.Join(" · ", miss) + "\n→ 그래도 단추를 누르면 있는 것만으로 셈(⑨ 시설 점수는 저절로 냄)";
+        if (_dleak == null && !_p.Diag.Zones.Values.Any(z => z.InflowMonth > 0)) miss.Add("유입유량");
+        if (!JudgeHydReady()) miss.Add("해석 결과");
+        if (_jWq == null && (_p.Diag.WqText ?? "").Trim().Length == 0) miss.Add("수질 값");
+        if (!_p.Facilities.Any(f => f.Kind == DiagKind.Leak)) miss.Add("사고이력");
+        if (!_p.Facilities.Any(f => f.Kind is DiagKind.Cp or DiagKind.Cq)) miss.Add("민원");
+        Problem("d10", miss.Count > 0 ? "미입력: " + string.Join(" · ", miss) : null);
     }
 
     /// <summary>구역마다 ⑦ ⑨ 의 값을 모은다 — 안 한 것은 할 수 있는 만큼 저절로(수량 · 수질 읽기 · 시설 점수).</summary>
@@ -1025,24 +1039,24 @@ internal sealed partial class HydroStudio
         if (double.IsFinite(rev)) o.WeightSet = RenewPriority.WeightSetFor(rev);
         _tArea = RenewPriority.Area(inputs, o);
         var miss = new List<string>();
-        if (zs.All(z => !double.IsFinite(z.NrwPerTap))) miss.Add(_jQty == null ? "무수수량(유입유량 없음 → ⑦)" : "무수수량(급수전 없음)");
-        if (zs.All(z => !double.IsFinite(z.Cond))) miss.Add("관상태(점수 못 냄 → ⑨ 시설)");
-        if (zs.All(z => !double.IsFinite(z.PoorPct))) miss.Add("불량관종(관재질 없음)");
-        if (zs.All(z => !double.IsFinite(z.LeakRate))) miss.Add("누수사고빈도(사고이력 없음)");
-        if (zs.All(z => !double.IsFinite(z.WqViol))) miss.Add(_jWq == null ? "수질기준위반율(수질 값 없음 → ⑨ 수질)" : "수질기준위반율(수질 지점 자리 모름 → X · Y 열)");
-        if (zs.All(z => !double.IsFinite(z.WqComplaint))) miss.Add("수질민원빈도(수질민원 없음)");
-        _tAreaNote = $"가중치: 유수율 85 % {(o.WeightSet == AreaWeightSet.Below85 ? "미만" : "이상")} 벌" + (double.IsFinite(rev) ? $"(전체 유수율 {N(rev, "0.0")} %)" : "(유수율 모름 → 85 % 미만 벌)")
-            + (miss.Count > 0 ? "\n자료 없음(Ⅰ 로 봄): " + string.Join(" · ", miss) : "");
-        Say("면적 개량 우선순위 — " + RenewPriority.Opinion(_tArea), miss.Count > 0);
+        if (zs.All(z => !double.IsFinite(z.NrwPerTap))) miss.Add(_jQty == null ? "무수수량(유입유량 미입력)" : "무수수량(급수전 미입력)");
+        if (zs.All(z => !double.IsFinite(z.Cond))) miss.Add("관상태(점수 미산정)");
+        if (zs.All(z => !double.IsFinite(z.PoorPct))) miss.Add("불량관종(관재질 미입력)");
+        if (zs.All(z => !double.IsFinite(z.LeakRate))) miss.Add("누수사고빈도(사고이력 미입력)");
+        if (zs.All(z => !double.IsFinite(z.WqViol))) miss.Add(_jWq == null ? "수질기준위반율(수질 값 미입력)" : "수질기준위반율(지점 위치 미확인)");
+        if (zs.All(z => !double.IsFinite(z.WqComplaint))) miss.Add("수질민원빈도(수질민원 미입력)");
+        _tAreaNote = $"가중치: 유수율 85 % {(o.WeightSet == AreaWeightSet.Below85 ? "미만" : "이상")} 기준" + (double.IsFinite(rev) ? $"(전체 유수율 {N(rev, "0.0")} %)" : "(유수율 산정 불가)")
+            + (miss.Count > 0 ? "\n자료 미입력(Ⅰ 등급 적용): " + string.Join(" · ", miss) : "");
+        Say("면적 개량 우선순위 산정 완료 · " + RenewPriority.Opinion(_tArea), miss.Count > 0);
     }
 
     private void TotalShowArea()
     {
-        if (_tArea == null) { _dsum.Text = TotalReady(); ClearList("면적 개량 우선순위 — 단추를 누르면 나옴"); return; }
+        if (_tArea == null) { _dsum.Text = ""; ClearList("면적 개량 우선순위"); return; }
         var rs = _tArea;
         _dsum.Text = RenewPriority.Opinion(rs) + "\n" + _tAreaNote;
-        string G(AreaZoneResult r, AreaItem i) => r.Missing.Contains(i) ? "없음" : r.Grades.TryGetValue(i, out int g) ? RenewPriority.Roman(g) : "-";
-        ListRows($"면적 개량 우선순위 — 구역 {rs.Count:N0}개(먼저 할 구역부터 · 줄을 누르면 그 구역으로)",
+        string G(AreaZoneResult r, AreaItem i) => r.Missing.Contains(i) ? "미입력" : r.Grades.TryGetValue(i, out int g) ? RenewPriority.Roman(g) : "-";
+        ListRows($"면적 개량 우선순위 — 구역 {rs.Count:N0}개",
             new[] { "순위", "구역", "평가", "무수", "관상태", "불량관", "누수", "수질위반", "수질민원" }, new[] { 40.0, 100, 54, 44, 50, 50, 44, 60, 60 },
             rs.Select(r => (new[] { r.Rank.ToString(CultureInfo.InvariantCulture), r.Zone, N(r.Result, "0.000"), G(r, AreaItem.NonRevenue), G(r, AreaItem.PipeCondition), G(r, AreaItem.PoorPipe),
                 G(r, AreaItem.LeakFrequency), G(r, AreaItem.WqViolation), G(r, AreaItem.WqComplaint) }, JudgeZoneAt(r.Zone), r.Result >= 0.6 - 1e-9)),
@@ -1115,10 +1129,10 @@ internal sealed partial class HydroStudio
         _tLineSum = RenewPriority.LineSummary(_tLine);
         int ev = _tLine.Count(r => r.Final != null);
         int dirN = indirectOf.Count;
-        _tLineNote = $"관 {_tLine.Count:N0}개 · 방안 나옴 {ev:N0} · 미실시 {_tLine.Count - ev:N0}"
-            + $" · 반영: 시설 {(segGrade.Count + physGrade.Count + dirN > 0 ? "있음" : "없음 → ⑨ 시설")}" + (dirN > 0 ? $"(직접평가 {dirN:N0}개 관 — 실측 우선)" : "")
-            + $" · 수리 {(hyd != null ? "있음" : "없음 → ⑧ 해석")} · 수질 {(wqGrade.Count > 0 ? "있음" : _jWq == null ? "없음 → ⑨ 수질" : "없음(지점 자리 모름)")}";
-        Say($"선적 개량 우선순위 — 교체 {_tLine.Count(r => r.Final is RenewAction.ReplaceSame or RenewAction.ReplaceUpsize or RenewAction.ReplaceUpsizeParallel):N0}개 · 미실시 {_tLine.Count - ev:N0}개", ev == 0);
+        _tLineNote = $"관로 {_tLine.Count:N0}개 · 방안 산정 {ev:N0} · 미실시 {_tLine.Count - ev:N0}"
+            + $" · 자료: 시설 {(segGrade.Count + physGrade.Count + dirN > 0 ? "반영" : "미반영")}" + (dirN > 0 ? $"(직접평가 관로 {dirN:N0}개)" : "")
+            + $" · 수리 {(hyd != null ? "반영" : "미반영")} · 수질 {(wqGrade.Count > 0 ? "반영" : _jWq == null ? "미반영" : "미반영(지점 위치 미확인)")}";
+        Say($"선적 개량 우선순위 산정 완료 · 교체 {_tLine.Count(r => r.Final is RenewAction.ReplaceSame or RenewAction.ReplaceUpsize or RenewAction.ReplaceUpsizeParallel):N0}개 · 미실시 {_tLine.Count - ev:N0}개", ev == 0);
     }
 
     /// <summary>관 양 끝 절점의 수압 등급 가운데 나쁜 것(저수압 먼저) — 둘 다 모르면 null.</summary>
@@ -1133,20 +1147,20 @@ internal sealed partial class HydroStudio
 
     private void TotalShowLine()
     {
-        if (_tLine == null || _tLineSum == null) { _dsum.Text = TotalReady(); ClearList("선적 개량 우선순위 — 단추를 누르면 나옴"); return; }
+        if (_tLine == null || _tLineSum == null) { _dsum.Text = ""; ClearList("선적 개량 우선순위"); return; }
         var sb = new StringBuilder(_tLineNote);
         foreach (var z in _tLineSum.OrderByDescending(q => double.IsFinite(q.ReplacePct) ? q.ReplacePct : -1).Take(6))
         {
             var acts = z.LengthByAction.Where(kv => kv.Value > 0).OrderByDescending(kv => kv.Key).Select(kv => $"{RenewPriority.Name(kv.Key)} {N(kv.Value / 1000, "0.00")}");
-            sb.Append($"\n{(z.Zone.Length > 0 ? z.Zone : "(구역 밖)")} — {N(z.TotalLengthM / 1000, "0.00")} km · 교체 {Nf(z.ReplacePct, "0.0")} % · " + string.Join(" · ", acts) + (z.NotEvaluatedM > 0 ? $" · 미실시 {N(z.NotEvaluatedM / 1000, "0.00")}" : "") + " km");
+            sb.Append($"\n{(z.Zone.Length > 0 ? z.Zone : "(구역 외)")} — {N(z.TotalLengthM / 1000, "0.00")} km · 교체 {Nf(z.ReplacePct, "0.0")} % · " + string.Join(" · ", acts) + (z.NotEvaluatedM > 0 ? $" · 미실시 {N(z.NotEvaluatedM / 1000, "0.00")}" : "") + " km");
         }
-        if (_tLineSum.Count > 6) sb.Append($"\n… 구역 {_tLineSum.Count - 6:N0}개 더");
+        if (_tLineSum.Count > 6) sb.Append($"\n… 외 구역 {_tLineSum.Count - 6:N0}개");
         _dsum.Text = sb.ToString();
         if (_tLine.Any(r => r.Final is RenewAction.ReplaceSame or RenewAction.ReplaceUpsize or RenewAction.ReplaceUpsizeParallel)) _dsum.Foreground = PipeUi.Warn;
         var rows = _tLine.OrderBy(r => r.Final is RenewAction a ? -(int)a : 99).ThenByDescending(r => r.Input.LengthM).ToList();
         static string R(int? g) => g is int x ? RenewPriority.Roman(x) : "-";
-        ListRows($"선적 개량 우선순위 — 관 {rows.Count:N0}개(무거운 방안 먼저 · 줄을 누르면 그 관으로)",
-            new[] { "관", "구역", "관종", "구경", "길이 m", "시설", "수리", "수질", "개량 방안", "까닭" }, new[] { 54.0, 90, 60, 46, 60, 40, 40, 40, 120, 150 },
+        ListRows($"선적 개량 우선순위 — 관로 {rows.Count:N0}개",
+            new[] { "관로", "구역", "관종", "구경", "연장 m", "시설", "수리", "수질", "개량 방안", "사유" }, new[] { 54.0, 90, 60, 46, 60, 40, 40, 40, 120, 150 },
             rows.Select(r =>
             {
                 int ri = RawIndexOf(r.Input.Id);
@@ -1167,29 +1181,29 @@ internal sealed partial class HydroStudio
         var zs = TotalZones();
         _tRank = RenewPriority.HandbookRank(zs.Select(z => new ZoneRankInput(z.Name, z.Complaints, z.PoorPct, z.LeakRate, z.ProblemPct, z.NrwM3d, z.RevPct, 0)));
         var miss = new List<string>();
-        if (!_p.Facilities.Any(f => f.Kind is DiagKind.Cp or DiagKind.Cq)) miss.Add("출수불량 · 적수(민원 없음)");
-        if (zs.All(z => !double.IsFinite(z.PoorPct))) miss.Add("불량관종(관재질 없음)");
-        if (zs.All(z => !double.IsFinite(z.LeakRate))) miss.Add("누수다발(사고이력 없음)");
-        if (zs.All(z => !double.IsFinite(z.ProblemPct))) miss.Add("문제관(점수 못 냄 → ⑨ 시설)");
-        if (zs.All(z => !double.IsFinite(z.NrwM3d))) miss.Add("누수량 · 유수율(유입유량 없음 → ⑦)");
-        miss.Add("미확인관 연결(자료 없음)");
-        _tRankNote = "자료 없어 안 걸리는 항목: " + string.Join(" · ", miss) + "\n불량관종 = 회주철 · 아연도강관 · 석면관 · 문제관 = 점수 Ⅲ 구간 · 누수량 큰 구역 = 구역들 평균 넘음";
-        Say("정비 순위 — " + string.Join(" ⇒ ", _tRank.Take(8).Select(r => r.Zone)) + (_tRank.Count > 8 ? " …" : ""));
+        if (!_p.Facilities.Any(f => f.Kind is DiagKind.Cp or DiagKind.Cq)) miss.Add("출수불량 · 적수(민원 미입력)");
+        if (zs.All(z => !double.IsFinite(z.PoorPct))) miss.Add("불량관종(관재질 미입력)");
+        if (zs.All(z => !double.IsFinite(z.LeakRate))) miss.Add("누수다발(사고이력 미입력)");
+        if (zs.All(z => !double.IsFinite(z.ProblemPct))) miss.Add("문제관(점수 미산정)");
+        if (zs.All(z => !double.IsFinite(z.NrwM3d))) miss.Add("누수량 · 유수율(유입유량 미입력)");
+        miss.Add("미확인관 연결(자료 미입력)");
+        _tRankNote = "자료 미입력: " + string.Join(" · ", miss);
+        Say("정비 순위 산정 완료 · " + string.Join(" ⇒ ", _tRank.Take(8).Select(r => r.Zone)) + (_tRank.Count > 8 ? " …" : ""));
     }
 
     private void TotalShowRank()
     {
-        if (_tRank == null) { _dsum.Text = TotalReady(); ClearList("정비 순위(핸드북) — 단추를 누르면 나옴"); return; }
+        if (_tRank == null) { _dsum.Text = ""; ClearList("정비 순위(핸드북)"); return; }
         var rs = _tRank;
         var zv = new Dictionary<string, TotalZone>();
         foreach (var z in _tZones ?? new List<TotalZone>()) zv.TryAdd(z.Name, z);
         _dsum.Text = "정비 순위 : " + string.Join(" ⇒ ", rs.Select(r => r.Zone)) + "\n" + _tRankNote;
-        ListRows($"정비 순위(핸드북 표 6.14) — 구역 {rs.Count:N0}개(줄을 누르면 그 구역으로)",
-            new[] { "순위", "구역", "걸린 항목", "민원", "불량관 %", "누수", "문제관 %", "유수율 %" }, new[] { 40.0, 96, 220, 40, 60, 50, 60, 60 },
+        ListRows($"정비 순위(핸드북 표 6.14) — 구역 {rs.Count:N0}개",
+            new[] { "순위", "구역", "해당 항목", "민원", "불량관 %", "누수", "문제관 %", "유수율 %" }, new[] { 40.0, 96, 220, 40, 60, 50, 60, 60 },
             rs.Select(r =>
             {
                 zv.TryGetValue(r.Zone, out var z);
-                return (new[] { r.Rank.ToString(CultureInfo.InvariantCulture), r.Zone, r.Reasons.Count > 0 ? string.Join(" · ", r.Reasons) : "걸린 것 없음", z != null ? z.Complaints.ToString("N0") : "-",
+                return (new[] { r.Rank.ToString(CultureInfo.InvariantCulture), r.Zone, r.Reasons.Count > 0 ? string.Join(" · ", r.Reasons) : "해당 없음", z != null ? z.Complaints.ToString("N0") : "-",
                     Nf(z?.PoorPct ?? double.NaN, "0.0"), Nf(z?.LeakRate ?? double.NaN, "0.00"), Nf(z?.ProblemPct ?? double.NaN, "0.0"), Nf(z?.RevPct ?? double.NaN, "0.0") },
                     JudgeZoneAt(r.Zone), r.Flags.Take(3).Any(f => f));
             }),
