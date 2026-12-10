@@ -91,7 +91,8 @@ public static class DbfWriter
                     intLen = Math.Max(intLen, dot < 0 ? v.Length : dot);
                 }
             }
-            if (any && num && intLen + (dec > 0 ? dec + 1 : 0) <= 19 && dec <= 15)
+            // [검토 1210 높음 3] 숫자 열은 double 을 거쳐 쓴다 → 유효 숫자 15자리를 넘는 값(필지고유번호 19자리 등)은 끝자리가 바뀐다 → 그런 열은 글로 둔다
+            if (any && num && intLen + dec <= 15)
                 fields.Add(new Field(name, 'N', intLen + (dec > 0 ? dec + 1 : 0), dec));
             else fields.Add(new Field(name, 'C', Math.Min(width, 254), 0));
         }

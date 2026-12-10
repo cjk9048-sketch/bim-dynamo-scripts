@@ -192,6 +192,8 @@ public sealed class KpValveTable
     /// <summary>적정 제어개도(%) — 처음 값 20 ~ 70. 근거: 설명서 87쪽 «밸브 적정 제어개도 20 ~ 70 % 범위».</summary>
     public double OpenMinPct { get; set; } = 20;
     public double OpenMaxPct { get; set; } = 70;
+    /// <summary>사용유속 한도(m/s) — 처음 값 3. 근거: 유수율제고 관리 핸드북 7.4.6(6) «감압밸브 사용유속은 일반적으로 3 m/s 이내». 0 이하면 유속을 안 봄.</summary>
+    public double MaxVelocityMs { get; set; } = 3;
 
     private static readonly double[] Dia = { 50, 100, 150, 200, 250, 300, 350, 400, 450, 500, 600 };
     private static readonly double[] Open = { 10, 15, 20, 30, 40, 50, 60, 65, 70, 80, 90 };
@@ -511,6 +513,8 @@ public static class KPressure
     /// 감압밸브 최적규격검토(설명서 87 ~ 88쪽) — 감압하는 시간(차압 &gt; 0 · 유량 &gt; 0)의 유량계수 최소 · 최대가
     /// 그 구경의 적정 제어개도(20 ~ 70 %) 유량계수 사이(양 끝 포함)에 드는 가장 작은 구경을 고름.
     /// 개도 = 표의 비율을 곧게 보간해 거꾸로 셈(내 판단). 유속 = 유량 ÷ 그 구경의 단면적.
+    /// ★[JACK 1210 남은 일 ③] 개도에 맞는 구경 가운데 최대 유속이 사용유속 한도(3 m/s) 안인 가장 작은 것을 고른다.
+    ///   개도에는 맞는데 유속이 넘는 구경뿐이면 그 가운데 가장 큰 것(유속이 가장 낮음)을 고르고 알림에 «유속 초과»를 적는다(구경은 주되 그대로 쓰면 안 됨을 밝힘).
     /// </summary>
     public static KpValveSizing SizeValve(KpState scenario, KpValveTable table)
     {
@@ -535,8 +539,9 @@ public static class KPressure
                 oMin = table.OpeningAt(100 * cMin / c100); oMax = table.OpeningAt(100 * cMax / c100);
                 double area = Math.PI * dia.Value * dia.Value / 4 / 1e6;
                 vMin = qMin / 3600 / area; vMax = qMax / 3600 / area;
-                note = "";
-                break;
+                bool fast = table.MaxVelocityMs > 0 && vMax > table.MaxVelocityMs + 1e-9;
+                note = fast ? $"유속 {vMax:0.0} m/s — 사용유속 {table.MaxVelocityMs:0.#} m/s 초과(개도에 맞는 구경 가운데 유속 기준에 드는 것 없음)" : "";
+                if (!fast) break;      // 유속이 넘으면 더 큰 구경을 본다(개도에 맞는 것이 더 없으면 이 가운데 가장 큰 것으로 남음)
             }
         }
         return new KpValveSizing(qMin, qMax, hs.Min(h => h.InletPressureM), hs.Max(h => h.InletPressureM), hs.Min(h => h.OutletPressureM), hs.Max(h => h.OutletPressureM),

@@ -657,7 +657,7 @@ internal static class EpaDockTools
         var sw = Stopwatch.StartNew();
         using (var proc = Process.Start(psi) ?? throw new InvalidOperationException("해석 도우미를 못 띄움"))
         {
-            if (!proc.WaitForExit(120000)) { try { proc.Kill(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } throw new InvalidOperationException("해석이 2분 안에 안 끝남"); }
+            if (!proc.WaitForExit(DH.Pipe.Core.Hydro.HydroRunner.TimeoutMs)) { try { proc.Kill(true); proc.WaitForExit(5000); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } throw new InvalidOperationException("해석이 2분 안에 안 끝남"); }
             if (!File.Exists(txt)) throw new InvalidOperationException($"해석 도우미가 결과를 안 씀(끝 값 {proc.ExitCode})");
         }
         var r = HydroResult.Parse(File.ReadAllText(txt));
@@ -725,6 +725,7 @@ internal static class EpaDockTools
         }
         if (raw.Sources.Count == 0 && raw.Pipes.Count > 0) Add("공급 점(배수지 · 탱크) 없음", "해석 못 함 → [절점에 배수지 놓기]", raw.Pipes[0].Pts.FirstOrDefault(), "");
         var isolated = new HashSet<int>();
+        var joinGroups = new HashSet<int>();
         foreach (var iss in NetRepair.Check(raw, o))
         {
             string? what = iss.Kind switch
@@ -738,6 +739,12 @@ internal static class EpaDockTools
                 _ => null,      // 엇갈림(상월 · 하월) · 나눠 읽은 도형 · 계량기는 안 알림
             };
             if (what == null) continue;
+            // ★[JACK 1210 · 독립 검토] 떨어진 덩어리를 크기와 관계없이 올리게 되어 — 멀리 떨어진 큰 덩어리(별도 계통일 수 있음)는 안 알리고 · 이을 덩어리는 한 건으로
+            if (iss.Kind == NetCheck.Isolated && !iss.Fixable)
+            {
+                if (iss.LinkD < 0 || iss.LinkD > NetRepair.LinkNear(o)) { if (!iss.Text.Contains("엇갈림")) continue; }
+                else { isolated.Add(iss.Pipe); if (!joinGroups.Add(iss.Group)) continue; }
+            }
             if (iss.Kind == NetCheck.Isolated) isolated.Add(iss.Pipe);
             Add(what, iss.Text, iss.At, IdOf(iss.Pipe));
         }

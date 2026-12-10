@@ -124,10 +124,11 @@ internal static class HydroDem
         }
         // 먼저 두 장 — 다 실패면 그만
         var first = todo.Take(2).ToList();
-        var ok = System.Threading.Tasks.Task.Run(() => first.AsParallel().WithDegreeOfParallelism(2).Select(One).ToList()).GetAwaiter().GetResult();
+        BusyBar.Count(todo.Count);
+        var ok = System.Threading.Tasks.Task.Run(() => first.AsParallel().WithDegreeOfParallelism(2).Select(t => { bool r = One(t); BusyBar.Tick(); return r; }).ToList()).GetAwaiter().GetResult();
         if (!ok.Any(v => v)) { PipeLog.Line($"[해외 DEM] 처음 {first.Count}장 실패 — 나머지 {todo.Count - first.Count}장은 안 받음"); return; }
         var rest = todo.Skip(2).ToList();
-        if (rest.Count > 0) System.Threading.Tasks.Task.Run(() => rest.AsParallel().WithDegreeOfParallelism(4).Select(One).ToList()).GetAwaiter().GetResult();
+        if (rest.Count > 0) System.Threading.Tasks.Task.Run(() => rest.AsParallel().WithDegreeOfParallelism(4).Select(t => { bool r = One(t); BusyBar.Tick(); return r; }).ToList()).GetAwaiter().GetResult();
     }
 
     private static (int X, int Y) TileOf(double lon, double lat)

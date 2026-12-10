@@ -72,7 +72,7 @@ public sealed record AreaZoneInput(string Zone, IReadOnlyDictionary<AreaItem, do
 
 /// <summary>
 /// 면적 우선순위 결과 한 구역 — 항목별 등급 · 점수(등급 × 가중치) · 합계 · 평가결과(합계 ÷ 5) · 우선순위(1 = 먼저) ·
-/// 자료가 없어 Ⅰ 로 본 항목.
+/// 자료가 없어 뺀 항목(등급 0 · 합계는 남은 항목의 가중치로 나눠 같은 눈금으로).
 /// </summary>
 public sealed record AreaZoneResult(string Zone, IReadOnlyDictionary<AreaItem, int> Grades, IReadOnlyDictionary<AreaItem, double> Scores,
     double Sum, double Result, int Rank, IReadOnlyList<AreaItem> Missing);
@@ -188,7 +188,9 @@ public static class RenewPriority
     /// <summary>
     /// 면적(구역) 개량 우선순위 — 항목 점수 = 등급(Ⅰ = 1 … Ⅴ = 5) × 가중치 · 합계 = 여섯 점수의 합 · 평가결과 = 합계 ÷ 5 ·
     /// 평가결과가 큰 구역부터 순위(설명서 132쪽 화면 숫자 되짚음). 같으면 구역 이름 차례(설명서 132쪽 «신현2 ⇒ 신현4» 와 맞음 — 내 판단).
-    /// 값도 등급도 없는 항목은 Ⅰ 로 보고 Missing 에 적음(근거 없음 — 내 판단).
+    /// ★[JACK 1210 남은 일 G6] 값도 등급도 없는 항목은 빼고(등급 0 · Missing 에 적음) 남은 항목의 가중치 합으로 나눠 합계를 낸다
+    ///   (전: Ⅰ = 가장 좋음으로 쳐서 자료가 빈 구역이 뒤로 밀렸다 · 최저로 치면 빈 구역이 앞으로 온다 → 어느 쪽으로도 안 기울게 뺌 — 내 판단).
+    ///   여섯 항목이 다 비면 합계 0(맨 뒤).
     /// </summary>
     public static List<AreaZoneResult> Area(IEnumerable<AreaZoneInput> zones, AreaPriorityOptions? o = null)
     {
@@ -200,16 +202,18 @@ public static class RenewPriority
             var g = new Dictionary<AreaItem, int>();
             var s = new Dictionary<AreaItem, double>();
             var miss = new List<AreaItem>();
-            double sum = 0;
+            double sum = 0, wUsed = 0, wAll = 0;
             foreach (AreaItem item in Enum.GetValues<AreaItem>())
             {
                 int grade = 0;
                 if (z.Grades != null && z.Grades.TryGetValue(item, out int gi) && gi >= 1) grade = Math.Clamp(gi, 1, 5);
                 else if (z.Values.TryGetValue(item, out double v) && o.Rules.TryGetValue(item, out var rule)) grade = rule.Grade(v);
-                if (grade == 0) { grade = 1; miss.Add(item); }
                 double wi = w.TryGetValue(item, out double ww) && double.IsFinite(ww) ? ww : 0;
-                g[item] = grade; s[item] = grade * wi; sum += grade * wi;
+                wAll += wi;
+                if (grade == 0) { miss.Add(item); g[item] = 0; s[item] = 0; continue; }
+                g[item] = grade; s[item] = grade * wi; sum += grade * wi; wUsed += wi;
             }
+            if (miss.Count > 0) sum = wUsed > 0 ? sum / wUsed * wAll : 0;      // 빈 항목의 가중치를 남은 항목에 비례로 나눔(다 찬 구역과 같은 눈금)
             rows.Add((z.Zone ?? "", g, s, sum, miss));
         }
         var ordered = rows.OrderByDescending(r => Math.Round(r.Sum / 5, 9)).ThenBy(r => r.Zone, StringComparer.Ordinal).ToList();

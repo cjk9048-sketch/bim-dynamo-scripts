@@ -287,7 +287,7 @@ internal sealed partial class HydroStudio
         sb.Append($"\n편익 {Nf(b.BenefitKwon, "N0")} 천원/년(구입 절감 {Nf(b.PurchaseSavingKwon, "N0")} · 요금 감소 {Nf(b.RevenueLossKwon, "N0")}) · 고정비 {Nf(b.FixedCostKwon, "N0")} 천원 · 회수기간 "
             + (double.IsFinite(b.PaybackMonthsShown) ? $"{N(b.PaybackMonthsShown, "0.0")}개월" : "산정 불가(편익 0 이하)"));
         sb.Append("\n" + (vs.DiameterMm is double d
-            ? $"감압밸브 {N(d, "0")} mm(A형식 · 개도 {Nf(vs.MinOpeningPct, "0")} ~ {Nf(vs.MaxOpeningPct, "0")} % · 유량 {Nf(vs.MinFlowM3h, "0.0")} ~ {Nf(vs.MaxFlowM3h, "0.0")} ㎥/h · 차압 {Nf(vs.MinDiffM, "0.0")} ~ {Nf(vs.MaxDiffM, "0.0")} m)"
+            ? $"감압밸브 {N(d, "0")} mm(A형식 · 개도 {Nf(vs.MinOpeningPct, "0")} ~ {Nf(vs.MaxOpeningPct, "0")} % · 유량 {Nf(vs.MinFlowM3h, "0.0")} ~ {Nf(vs.MaxFlowM3h, "0.0")} ㎥/h · 차압 {Nf(vs.MinDiffM, "0.0")} ~ {Nf(vs.MaxDiffM, "0.0")} m · 유속 {Nf(vs.MinVelocityMs, "0.0")} ~ {Nf(vs.MaxVelocityMs, "0.0")} m/s)" + (vs.Note.Length > 0 ? "\n감압밸브 유속 부적합 — " + vs.Note : "")
             : "감압밸브 구경 — " + vs.Note));
         sb.Append($"\n평균지점 평균 {Nf(s0.MeanAzpPressureM, "0.0")} → {Nf(s1.MeanAzpPressureM, "0.0")} m · 임계지점 최저 {Nf(s1.MinCpPressureM, "0.0")} m" + (below > 0 ? $"(최소 허용 미달 {below}시간)" : ""));
         var warns = cur.Warnings.Concat(sc.Warnings).Distinct().ToList();
@@ -297,7 +297,7 @@ internal sealed partial class HydroStudio
         sb.Append($"\n비용: 변동비 {N(cost.VariableCostWonPerM3, "N0")} · 물값 {N(cost.AvgTariffWonPerM3, "N0")} 원/㎥ · 고정비 {N(b.FixedCostKwon, "N0")} 천원"
             + (example ? " · 예시 값" : ""));
         _dsum.Text = sb.ToString();
-        if (below > 0 || !(b.BenefitKwon > 0) || vs.DiameterMm == null) _dsum.Foreground = PipeUi.Warn;
+        if (below > 0 || !(b.BenefitKwon > 0) || vs.DiameterMm == null || vs.Note.Length > 0) _dsum.Foreground = PipeUi.Warn;
         KpShowList($"{name} — 시간 {rows.Count}줄", rows, sc);
     }
 

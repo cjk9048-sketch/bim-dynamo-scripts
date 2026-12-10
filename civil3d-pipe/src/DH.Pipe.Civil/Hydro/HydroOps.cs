@@ -66,6 +66,10 @@ internal sealed class HydroProject
     /// <summary>진단용 관망해석에서 넣는 값(구역마다 유입유량 · 사용량 · 평균수압 · 시설상태계수 · 패턴 · 해석 방식 …).</summary>
     public HydroDiagData Diag { get; set; } = new();
     public List<RoadLine> Roads { get; set; } = new();
+    /// <summary>★[JACK 1210] 도로 경계 면(브이월드 lt_c_n3a0010000) — 급수관이 지나갈 수 있는 땅. 관 자료와 따로 저장한다(HydroOps.SaveRoadAreas — 크고 한 번 받으면 안 바뀜).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public List<RoadArea> RoadAreas { get; set; } = new();
+    /// <summary>★[JACK 1210 «건물 경계도 가져와서 — 인입선이 건물 경계를 침범하지 않게»] 건물 경계 면(브이월드 lt_c_bldginfo) — 도로 경계처럼 따로 저장한다.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public List<RoadArea> Buildings { get; set; } = new();
     public List<RawSource> Sources { get; set; } = new();
     public RepairOptions Options { get; set; } = new();
     public HydroCriteria Criteria { get; set; } = new();
@@ -115,8 +119,10 @@ internal sealed class HydroProject
     public bool IncludeRoutes { get; set; } = true;
     /// <summary>★[JACK 1203 «급수관을 포함해서 관망해석 할지 제외할지 — 기본값은 제외»] 급수관 묶음(HydroLayer.Service)의 관도 해석에 넣는다.</summary>
     public bool IncludeService { get; set; }
+    /// <summary>★[JACK 1210 «INP 생성의 기타 기능 — 도로를 이용해서 급수관 업데이트하는 기능 사용 유무»] 도로를 따라 계량기를 관에 잇는가(끄면 도로를 안 받고 · 받은 도로도 안 씀).</summary>
+    public bool UseRoads { get; set; } = true;
     /// <summary>지금 해석에서 빼 두는 급수관인가.</summary>
-    public bool Held(RawPipe p) => !IncludeService && p.Layer.Length > 0 && Layers.Any(l => l.Service && l.Name == p.Layer);
+    public bool Held(RawPipe p) => p.Layer.Length > 0 && Layers.Any(l => l.Service && l.Name == p.Layer);
     /// <summary>기존 관의 관 중심 깊이(m) — 절점 표고 = 지반 − 이 값.</summary>
     public double Depth { get; set; } = 1.5;
     /// <summary>★[JACK 1203 «관 중심 깊이 → 토피고 반영 · 체크박스 · 디폴트는 비활성화»] 토피고를 절점 표고에 반영하나. 끄면 절점 표고 = 지반고.</summary>
@@ -181,7 +187,8 @@ internal sealed class HydroProject
     public RawNet ToRaw()
     {
         var n = new RawNet { NextUid = NextUid };
-        n.Pipes.AddRange(Pipes.Where(p => !Held(p))); n.Meters.AddRange(Meters); n.Roads.AddRange(Roads); n.Sources.AddRange(Sources);
+        n.Pipes.AddRange(Pipes.Where(p => !Held(p))); n.Meters.AddRange(Meters); if (UseRoads) { n.Roads.AddRange(Roads); n.RoadAreas.AddRange(RoadAreas); n.Buildings.AddRange(Buildings); } n.Sources.AddRange(Sources);
+        n.Services.AddRange(Pipes.Where(Held));      // [JACK 1210] 급수관은 해석에 안 넣고 계량기 수요를 배수관으로 보내는 길로만
         n.EnsureUids();
         NextUid = n.NextUid;
         return n;
@@ -207,7 +214,27 @@ internal static class HydroOps
     private const string HomeMark = "EPA_HOME";
     internal static bool IsHome(Database db) { try { return PipeStore.GetText(db, HomeMark) == "1"; } catch { return false; } }
     internal static void MarkHome(Database db) => PipeStore.SetText(db, HomeMark, "1");
-    private static readonly JsonSerializerOptions Opt = new() { NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
+    // ★[JACK 1210 «선 하나에 10초» · 독립 검토 ③] 한글을 «\유니코드번호» 6자로 풀어 쓰지 않는다 — 관마다 붙은 원본 속성(«DBF:관재질» …)의 키 · 값 · 레이어 이름이 최대 6배로 불어
+    //   관 3만 개의 관 자료가 수천만 자였다(읽기 · 쓰기 · 도면 저장이 모두 그 길이에 비례). 기본 다국어 판의 글자는 그대로 · 그 밖(이모지 등)과 제어 글자는 전처럼 풀어 씀
+    //   (250자 조각 저장에서 짝 글자가 갈리지 않게). 옛 자료(풀어 쓴 것)도 그대로 읽힌다.
+    private static readonly JsonSerializerOptions Opt = new()
+    {
+        NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Create(System.Text.Unicode.UnicodeRanges.All),
+    };
+
+    // ★[JACK 1210 «선 하나에 10초» · 독립 검토 ①] 한 명령 안에서 «방금 저장한 관 자료»를 곧바로 다시 읽던 것(새 선 받기 → 보내기)을 건네받기로 —
+    //   새 선 받기가 저장한 그 자료를 보내기가 그대로 쓴다(관 3만 개의 글 풀기 + 도면 객체 3만 개 다시 읽기 한 번이 빠짐).
+    //   건넨 뒤 도면의 글을 누가 한 번이라도 적었으면(PipeStore.TextVer) 안 받고 전처럼 읽는다 · 한 번 받으면 비운다.
+    //   건넨 지 3초가 넘었어도 안 받는다(같은 명령의 바로 다음 걸음만 — 그사이 사람이 도면 선을 고쳤을 수 있다).
+    private static (IntPtr Db, long Ver, HydroProject P, DateTime At)? _hand;
+    internal static void Hand(Database db, HydroProject p) => _hand = (db.UnmanagedObject, PipeStore.TextVer, p, DateTime.UtcNow);
+    internal static HydroProject LoadHanded(Database db, bool saveSynced = true)
+    {
+        var h = _hand; _hand = null;
+        if (h is { } x && x.Db == db.UnmanagedObject && x.Ver == PipeStore.TextVer && x.P.LoadFail.Length == 0 && (DateTime.UtcNow - x.At).TotalSeconds < 3) return x.P;
+        return Load(db, saveSynced);
+    }
 
     /// <param name="saveSynced">도면 객체를 다시 읽어 바뀐 것이 있으면 바로 저장한다. 부르는 쪽이 곧이어 저장하면 false(큰 관망에서 저장을 두 번 하지 않게 — EpaDockLink.Prepare).</param>
     internal static HydroProject Load(Database db, bool saveSynced = true)
@@ -229,11 +256,18 @@ internal static class HydroOps
         {
             if (json.Length > 0)
             {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
                 var p = JsonSerializer.Deserialize<HydroProject>(json, Opt) ?? new HydroProject();
+                long tJson = clock.ElapsedMilliseconds; clock.Restart();
                 try { int n = SyncFromDrawing(db, p); if (n > 0 && saveSynced) Save(db, p); } catch (System.Exception ex) { PipeLog.Line("[관망] 도면 객체 다시 읽기 — " + ex.Message); }
                 ToCmd(p);
+                p.RoadAreas = LoadRoadAreas(db);
+                p.Buildings = LoadBuildings(db);
                 if (IsHome(db)) p.IncludeRoutes = false;      // 홈 EPANET 도면 — 설계의 신설 노선을 안 받는다
+                long tSync = clock.ElapsedMilliseconds; clock.Restart();
                 EpaUndo.Loaded(db, p);      // 되돌리기의 출발점
+                if (tJson + tSync + clock.ElapsedMilliseconds >= 300)
+                    PipeLog.Line($"[관망] 읽기 — 글 {json.Length:N0}자 · 글 풀기 {tJson} ms · 도면 객체 다시 읽기 {tSync} ms · 모드 되돌리기 출발점 {clock.ElapsedMilliseconds} ms · 관 {p.Pipes.Count:N0}");
                 return p;
             }
         }
@@ -912,10 +946,17 @@ internal static class HydroOps
                     if (d.Database.UnmanagedObject == db.UnmanagedObject) { if (EpaMode.Of(d) is { } es && ReferenceEquals(es.P, p)) DesignLink.Push(d, es); break; }
             }
             catch (System.Exception ex) { PipeLog.Line("[수리검토] 연동 — " + ex.Message); }
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             string json = JsonSerializer.Serialize(p, Opt);
+            long tJson = clock.ElapsedMilliseconds; clock.Restart();
             PipeStore.SetText(db, Key, json);
+            long tSet = clock.ElapsedMilliseconds; clock.Restart();
             EpaUndo.Saved(db, p, json);      // EPANET 모드의 되돌리기(Ctrl+Z) 기록
+            long tUndo = clock.ElapsedMilliseconds; clock.Restart();
             EpaDockLink.DataSaved(db, json);      // ★[검토 1205 N1] 도킹 연동의 되돌리기 — 마지막으로 저장한 자료의 지문
+            // [JACK 1210] 큰 관망의 저장이 어디서 걸리는지 — 0.3초 넘으면 기록(다음에 재 보게)
+            if (tJson + tSet + tUndo + clock.ElapsedMilliseconds >= 300)
+                PipeLog.Line($"[관망] 저장 — 글 {json.Length:N0}자 · 글 만들기 {tJson} ms · 도면에 쓰기 {tSet} ms · 모드 되돌리기 기록 {tUndo} ms · 지문 {clock.ElapsedMilliseconds} ms · 관 {p.Pipes.Count:N0}");
         }
         catch (System.Exception ex) { PipeLog.Line("[관망] 저장 실패 — " + ex.Message); if (rethrow) throw; }
     }
@@ -934,6 +975,7 @@ internal static class HydroOps
         foreach (var (k, v) in head.Props.ToList())
         {
             if (k == SigKey && !withSig) continue;
+            if (k == NetRepair.IdKey && tail.Props.TryGetValue(k, out string? tid) && tid.Length > 0) continue;      // [검토 1210 높음 4] 나눌 때 정한 뒤 토막의 관리번호(원래번호_n)를 원래 번호로 덮지 않음
             bool isLen = sum > 0 && k.StartsWith("DBF:", StringComparison.Ordinal) && DH.Pipe.Core.Model.PipeWords.IsLen(k[4..]);
             if (isLen && DH.Pipe.Core.Model.PipeWords.TrySplitLen(v, lh / sum, out string f, out string r))
             {
@@ -1162,6 +1204,9 @@ internal static class HydroOps
     internal static string Reproject(Database db, HydroProject p, int from, int to)
     {
         if (from == to) return "";
+        // [JACK 1210] 받아 둔 도로 경계 면은 옛 좌표계의 것 → 비운다(다시 받음)
+        if (p.RoadAreas.Count > 0) { p.RoadAreas = new List<RoadArea>(); SaveRoadAreas(db, p.RoadAreas); }
+        if (p.Buildings.Count > 0) { p.Buildings = new List<RoadArea>(); SaveBuildings(db, p.Buildings); }
         if (NewOriginOf(from) == to) { ShiftAll(p, 0, 100000); SetEpsg(db, p, 0); p.Epsg = 0; return ""; }
         if (NewOriginOf(to) == from) { ShiftAll(p, 0, -100000); SetEpsg(db, p, 0); p.Epsg = 0; return ""; }
         var all = new List<P2>();
@@ -1283,6 +1328,7 @@ internal static class HydroOps
     internal static Func<P2, double?>? ElevFunc(Database db, Transaction tr, HydroProject p, IEnumerable<P2>? need = null, List<string>? notes = null)
     {
         var surfs = GlSurfaces(db, tr, p);
+        lock (LooseElev) LooseElev.Clear();      // [독립 검토 1210] 어느 길로 끝나든 앞의 «어림» 자리는 버린다
         // ★[JACK 1208 «서버에도 GL 자료가 없는 곳(파주) — 해외 DEM 으로 가져오는 방안»] 쓸 곳 = 해외 DEM: 공개 지형 타일에서 그 자리의 표고를 읽는다(HydroDem)
         if (p.GlFrom == "DEM")
         {
@@ -1327,10 +1373,56 @@ internal static class HydroOps
             //   곁 칸의 등고선만으로 읽으면 비탈에서 몇 m 틀린 값이 지반고로 들어간다
             strict = cells.Any(c => !field.HasCell(c));
         }
+        // ★[JACK 1210 «해외 DEM 참고하지 않고 최대한 API 등고선 표고를 참고하는 방향으로 · 누락 없이»]
+        //   ① 둘레 300 m 안의 등고선으로 읽음(전과 같음) ② 못 읽은 자리(평지)는 그 둘레 1.2 km 의 등고선을 더 받아 ③ 가장 가까운 등고선의 높이로(3 km 까지)
+        //   — 그래도 없는 절점은 관망을 만들 때 이웃 절점 평균으로(NetRepair.Build). ③ 으로 읽은 자리는 LooseElev 에 거리와 함께 적어 화면이 «어림»으로 보인다.
+        var memo = new Dictionary<P2, double?>();
+        double? Tight(P2 q) { if (!memo.TryGetValue(q, out var v)) memo[q] = v = field.At(q); return v; }
+        // [독립 검토 1210 높음] 더 받기는 «등고선이 한 가닥도 없는» 평지 관망에서도 돌아야 한다 → 아래의 «자료 없음» 판단보다 먼저 · 따로 둔 다시 받기 시계(필수 칸 받기를 막지 않게)
+        if (need != null && server && !strict)
+        {
+            var open = need.Where(q => Tight(q) == null && Surf(q) == null).ToList();
+            if (open.Count > 0)
+            {
+                var more = new HashSet<(int, int)>();
+                foreach (var q in open)
+                {
+                    var (a0, b0) = ContourField.CellOf(q.X - WideReach, q.Y - WideReach); var (a1, b1) = ContourField.CellOf(q.X + WideReach, q.Y + WideReach);
+                    for (int a = a0; a <= a1; a++) for (int b2 = b0; b2 <= b1; b2++) if (!field.HasCell((a, b2))) more.Add((a, b2));
+                }
+                if (more.Count > 0 && more.Count <= 4000 && (_glFillForTest != null || (!PipeLog.Headless && DateTime.UtcNow >= _glWideRetryAt)))
+                {
+                    int epsg = EpsgFor(db, p, out string csNote);
+                    int had = field.CellCount;
+                    var (ok, note) = _glFillForTest != null ? _glFillForTest(field, more) : GlFetch(field, more, epsg);
+                    PipeLog.Line($"[지반고] 평지 둘레 더 받음(못 읽은 자리 {open.Count:N0}곳 · 칸 {more.Count:N0}) — {note} · 원점 EPSG {epsg}({csNote})");
+                    if (ok || field.CellCount != had) SaveField(db, field);
+                    if (!ok) _glWideRetryAt = DateTime.UtcNow.AddMinutes(1);
+                }
+            }
+        }
         if (surfs.Count == 0 && field.LineCount == 0) return null;
         if (strict) return q => Surf(q) ?? (field.Covers(q) ? field.At(q) : null);
-        return q => Surf(q) ?? field.At(q);
+        var looseMemo = new Dictionary<P2, double?>();
+        double? Loose(P2 q)
+        {
+            if (looseMemo.TryGetValue(q, out var had0)) return had0;
+            double? z = null;
+            if (field.Nearest(q, LooseReach) is { } n)
+            {
+                lock (LooseElev) LooseElev[((long)Math.Round(q.X * 100), (long)Math.Round(q.Y * 100))] = n.D;
+                z = n.Z;
+            }
+            looseMemo[q] = z;
+            return z;
+        }
+        return q => Surf(q) ?? Tight(q) ?? (server ? Loose(q) : null);
     }
+    private static DateTime _glWideRetryAt;
+    /// <summary>둘레에 등고선이 없는 자리(평지)에서 더 받아 보는 범위(m) · 가장 가까운 등고선을 찾는 한도(m).</summary>
+    private const double WideReach = 1200, LooseReach = 3000;
+    /// <summary>[JACK 1210] 마지막 지반고 읽기에서 «가장 가까운 등고선 높이»로 어림한 자리(cm 좌표) → 그 등고선까지의 거리(m).</summary>
+    internal static readonly Dictionary<(long, long), double> LooseElev = new();
 
     /// <summary>서버에서 받는다 — 묶음이 여럿(큰 관망)이면 아래 진행 막대에 «지반고 받는 중»을 보인다.</summary>
     private static (bool, string) GlFetch(ContourField field, IReadOnlyCollection<(int, int)> cells, int epsg)
@@ -1441,10 +1533,12 @@ internal static class HydroOps
             if (tiles > 400) return (res, $"범위가 너무 넓음({tiles}칸 — 400칸까지)");
             var seenRoad = new HashSet<(long, long, long, long)>();
             string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+            BusyBar.Count(tiles);
             for (int ix = 0; ix < nx; ix++)
                 for (int iy = 0; iy < ny; iy++)
                 {
                     if (near != null && !want.Contains((ix, iy))) continue;
+                    BusyBar.Tick();
                     double bx0 = x0 + (x1 - x0) * ix / nx, bx1 = x0 + (x1 - x0) * (ix + 1) / nx, by0 = y0 + (y1 - y0) * iy / ny, by1 = y0 + (y1 - y0) * (iy + 1) / ny;
                     for (int page = 1; page <= 30; page++)
                     {
@@ -1489,18 +1583,178 @@ internal static class HydroOps
         catch (System.Exception ex) { return (res, "도로 받기 실패 — " + (ex.InnerException?.Message ?? ex.Message)); }
     }
 
+    // ───────────────────────────────────────────────────────── 도로 경계 면(급수관 나뭇가지용)
+    private const string AreaKey = "HYDRO_ROADAREA";
+    private static IntPtr _areaDb; private static List<RoadArea>? _areaCache;
+    /// <summary>도면에 저장해 둔 도로 경계 면 — 도면마다 한 번만 풀어 기억한다(관 자료를 읽을 때마다 다시 풀지 않게).</summary>
+    internal static List<RoadArea> LoadRoadAreas(Database db)
+    {
+        if (_areaDb == db.UnmanagedObject && _areaCache != null) return _areaCache;
+        var res = new List<RoadArea>();
+        try
+        {
+            string json = PipeStore.GetText(db, AreaKey);
+            if (json.Length > 0)
+                foreach (var poly in JsonSerializer.Deserialize<List<List<double[]>>>(json) ?? new())
+                {
+                    var a = new RoadArea();
+                    foreach (var flat in poly)
+                    {
+                        var ring = new List<P2>(flat.Length / 2);
+                        for (int k = 0; k + 1 < flat.Length; k += 2) ring.Add(new P2(flat[k], flat[k + 1]));
+                        if (ring.Count >= 3) a.Rings.Add(ring);
+                    }
+                    if (a.Rings.Count > 0) res.Add(a);
+                }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 도로 경계 읽기 — " + ex.Message); return res; }      // [독립 검토 1210] 못 읽었으면 기억하지 않는다(다음에 다시 읽음)
+        _areaDb = db.UnmanagedObject; _areaCache = res;
+        return res;
+    }
+    /// <summary>도로 경계 면을 도면에 저장(좌표는 cm 까지) · 기억도 바꾼다.</summary>
+    internal static void SaveRoadAreas(Database db, List<RoadArea> areas)
+    {
+        try
+        {
+            var flat = areas.Select(a => a.Rings.Select(r => r.SelectMany(p => new[] { Math.Round(p.X, 2), Math.Round(p.Y, 2) }).ToArray()).ToList()).ToList();
+            PipeStore.SetText(db, AreaKey, areas.Count == 0 ? "" : JsonSerializer.Serialize(flat));
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 도로 경계 저장 — " + ex.Message); }
+        _areaDb = db.UnmanagedObject; _areaCache = areas;
+    }
+
+    private const string BuildKey = "HYDRO_BUILDING";
+    private static IntPtr _bldDb; private static List<RoadArea>? _bldCache;
+    /// <summary>도면에 저장해 둔 건물 경계 면(도면마다 한 번만 풂).</summary>
+    internal static List<RoadArea> LoadBuildings(Database db)
+    {
+        if (_bldDb == db.UnmanagedObject && _bldCache != null) return _bldCache;
+        var res = new List<RoadArea>();
+        try
+        {
+            string json = PipeStore.GetText(db, BuildKey);
+            if (json.Length > 0)
+                foreach (var flat in JsonSerializer.Deserialize<List<double[]>>(json) ?? new())
+                {
+                    var ring = new List<P2>(flat.Length / 2);
+                    for (int k = 0; k + 1 < flat.Length; k += 2) ring.Add(new P2(flat[k], flat[k + 1]));
+                    if (ring.Count >= 3) { var a = new RoadArea(); a.Rings.Add(ring); res.Add(a); }
+                }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 건물 경계 읽기 — " + ex.Message); return res; }
+        _bldDb = db.UnmanagedObject; _bldCache = res;
+        return res;
+    }
+    /// <summary>건물 경계 면을 도면에 저장(바깥 고리만 · 좌표는 cm 까지).</summary>
+    internal static void SaveBuildings(Database db, List<RoadArea> areas)
+    {
+        try
+        {
+            var flat = areas.Where(a => a.Rings.Count > 0).Select(a => a.Rings[0].SelectMany(p => new[] { Math.Round(p.X, 2), Math.Round(p.Y, 2) }).ToArray()).ToList();
+            PipeStore.SetText(db, BuildKey, flat.Count == 0 ? "" : JsonSerializer.Serialize(flat));
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 건물 경계 저장 — " + ex.Message); }
+        _bldDb = db.UnmanagedObject; _bldCache = areas;
+    }
+    /// <summary>범위 안의 건물 경계 면(브이월드 WFS lt_c_bldginfo) — 도로 경계와 같은 방식으로 받는다.</summary>
+    internal static (List<RoadArea> Areas, string Note) FetchBuildings(double x0, double y0, double x1, double y1, int epsg, IReadOnlyList<P2>? near = null)
+        => FetchRoadAreas(x0, y0, x1, y1, epsg, near, "lt_c_bldginfo", "건물 경계");
+
+    /// <summary>
+    /// ★[JACK 1210 «도로경계와 중심선은 브이월드에서 받을 수 있어 — 기존 브이월드 API 활용해서 가져와»] 범위 안의 도로 경계 면(수치지도 도로경계 · WFS lt_c_n3a0010000).
+    /// 1.3 km 칸으로 나눠(관 · 계량기가 있는 칸만) 1,000개씩 넘겨 받는다 · 칸에 걸친 면은 한 번만. 못 받으면 빈 목록 + 까닭.
+    /// </summary>
+    internal static (List<RoadArea> Areas, string Note) FetchRoadAreas(double x0, double y0, double x1, double y1, int epsg, IReadOnlyList<P2>? near = null, string typeName = "lt_c_n3a0010000", string label = "도로 경계")
+    {
+        var res = new List<RoadArea>();
+        string key = VWorldKey();
+        if (key.Length == 0) return (res, "지도 열쇠 없음");
+        int limitSec = typeName == "lt_c_n3a0010000" ? RoadLimitSec : 180;      // 건물은 더 빽빽하다
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(limitSec));
+        string Partial() { string n = $"{label} 받기 시간 한도({limitSec}초) 넘음 — 받은 데까지만({res.Count:N0}면)"; PipeLog.Line("[관망] " + n); return n; }
+        try
+        {
+            // ★[독립 검토 1210 · 실제로 받아 확인] 브이월드 WFS 는 한 번에 1,000면까지만 주고 쪽 넘기기(STARTINDEX)를 무시한다(같은 1,000면을 다시 줌)
+            //   → 650 m 칸으로 받다가 1,000면이 꽉 찬 칸은 넷으로 쪼개 다시 받는다(80 m 까지). 관 · 계량기가 있는 칸만.
+            const double Tile = 650;
+            int nx = Math.Max(1, (int)Math.Ceiling((x1 - x0) / Tile)), ny = Math.Max(1, (int)Math.Ceiling((y1 - y0) / Tile));
+            var want = new HashSet<(int, int)>();
+            if (near != null)
+                foreach (var q in near)
+                    want.Add(((int)Math.Clamp(Math.Floor((q.X - x0) / (x1 - x0) * nx), 0, nx - 1), (int)Math.Clamp(Math.Floor((q.Y - y0) / (y1 - y0) * ny), 0, ny - 1)));
+            int tiles = near != null ? want.Count : nx * ny;
+            if (tiles > 1600) return (res, $"범위가 너무 넓음({tiles}칸 — 1,600칸까지)");
+            var seen = new HashSet<string>();
+            string F(double v) => v.ToString("0.###", CultureInfo.InvariantCulture);
+            var todo = new Stack<(double X0, double Y0, double X1, double Y1)>();
+            for (int ix = 0; ix < nx; ix++)
+                for (int iy = 0; iy < ny; iy++)
+                    if (near == null || want.Contains((ix, iy)))
+                        todo.Push((x0 + (x1 - x0) * ix / nx, y0 + (y1 - y0) * iy / ny, x0 + (x1 - x0) * (ix + 1) / nx, y0 + (y1 - y0) * (iy + 1) / ny));
+            int asked = 0, full = 0; long bytes = 0;
+            while (todo.Count > 0)
+            {
+                var (bx0, by0, bx1, by1) = todo.Pop();
+                if (limit.IsCancellationRequested) return (res, Partial());
+                string url = "https://api.vworld.kr/req/wfs?SERVICE=WFS&REQUEST=GetFeature&TYPENAME=" + typeName + "&VERSION=1.1.0&MAXFEATURES=1000"
+                    + $"&BBOX={F(bx0)},{F(by0)},{F(bx1)},{F(by1)},EPSG:{epsg}&SRSNAME=EPSG:{epsg}&OUTPUT=application/json&EXCEPTIONS=text/xml&KEY={Uri.EscapeDataString(key)}";
+                string body = Task.Run(() => Http.GetStringAsync(url, limit.Token)).GetAwaiter().GetResult();
+                asked++; bytes += body.Length;
+                BusyBar.Report(asked, asked + todo.Count);
+                if (!body.TrimStart().StartsWith("{", StringComparison.Ordinal)) return (res, label + " 받기 오류 — " + (body.Length > 120 ? body[..120] : body).Replace('\n', ' '));
+                using var doc = JsonDocument.Parse(body);
+                if (!doc.RootElement.TryGetProperty("features", out var fs)) continue;
+                int got = fs.GetArrayLength();
+                if (got >= 1000 && bx1 - bx0 > 80)
+                {
+                    // 꽉 참 — 넷으로 쪼개 다시(이번 답은 버리지 않고 넣어 둔다 — 같은 면은 한 번만 들어감)
+                    double mx = (bx0 + bx1) / 2, my = (by0 + by1) / 2;
+                    todo.Push((bx0, by0, mx, my)); todo.Push((mx, by0, bx1, my)); todo.Push((bx0, my, mx, by1)); todo.Push((mx, my, bx1, by1));
+                }
+                else if (got >= 1000) full++;
+                foreach (var f in fs.EnumerateArray())
+                {
+                    if (!f.TryGetProperty("geometry", out var g) || g.ValueKind != JsonValueKind.Object || !g.TryGetProperty("coordinates", out var co)) continue;
+                    string id = f.TryGetProperty("id", out var idv) ? idv.ToString() : f.TryGetProperty("properties", out var prs) && prs.ValueKind == JsonValueKind.Object && prs.TryGetProperty("id", out var pid) ? pid.ToString() : "";
+                    if (id.Length > 0 && !seen.Add(id)) continue;
+                    string type = g.TryGetProperty("type", out var tv) ? tv.GetString() ?? "" : "";
+                    IEnumerable<JsonElement> polys = type == "MultiPolygon" ? co.EnumerateArray() : type == "Polygon" ? new[] { co } : Array.Empty<JsonElement>();
+                    foreach (var poly in polys)
+                    {
+                        var a = new RoadArea();
+                        foreach (var ringEl in poly.EnumerateArray())
+                        {
+                            var ring = new List<P2>();
+                            foreach (var q in ringEl.EnumerateArray()) if (q.ValueKind == JsonValueKind.Array && q.GetArrayLength() >= 2) ring.Add(new P2(q[0].GetDouble(), q[1].GetDouble()));
+                            if (ring.Count >= 3) a.Rings.Add(ring);
+                        }
+                        if (a.Rings.Count > 0) res.Add(a);
+                    }
+                }
+            }
+            PipeLog.Line($"[관망] {label} 받기 — 요청 {asked:N0}번 · {bytes / 1024:N0} KB · 면 {res.Count:N0}" + (full > 0 ? $" · 가장 작은 칸에서도 꽉 찬 곳 {full}곳(일부 빠졌을 수 있음)" : ""));
+            if (full > 0) return (res, $"{label}가 아주 빽빽한 곳 {full}곳은 일부만 받음");
+            return (res, res.Count == 0 ? "범위 안에 " + label + " 없음" : "");
+        }
+        catch (System.Exception ex) when (limit.IsCancellationRequested) { PipeLog.Swallow(ex); return (res, Partial()); }
+        catch (System.Exception ex) { return (res, label + " 받기 실패 — " + (ex.InnerException?.Message ?? ex.Message)); }
+    }
+
     /// <summary>★[중간 점검 1209 W10] 도로 받기 한 번의 합계 시간 한도(초).</summary>
     private const int RoadLimitSec = 60;
 
     // ───────────────────────────────────────────────────────── 도면에 그리기
     internal const string Group = "DHP_HYDRO";
-    private const string LPipe = "DHP-관망-관", LNode = "DHP-관망-절점", LMeter = "DHP-관망-계량기", LRoad = "DHP-관망-도로", LText = "DHP-관망-글", LIssue = "DHP-관망-검증";
+    private const string LPipe = "DHP-관망-관", LNode = "DHP-관망-절점", LMeter = "DHP-관망-계량기", LRoad = "DHP-관망-도로", LRoadArea = "DHP-관망-도로경계", LService = "DHP-관망-급수관", LServiceAuto = "DHP-관망-급수관(자동)", LText = "DHP-관망-글", LIssue = "DHP-관망-검증";
 
     /// <summary>
     /// 관망을 도면에 그린다(전에 그린 것은 지우고). 해석 결과가 있으면 관 · 절점을 판정 색으로(적합 초록 · 부적합 빨강) · 없으면 회색.
     /// 돌려줌 = 그린 객체 수.
     /// </summary>
-    internal static int Draw(Document doc, RawNet raw, NetRepair.Built? built, HydroResult? res, List<HydroCriteria.Verdict>? verdicts, IEnumerable<NetIssue>? issues, double scale)
+    /// <param name="links">★[JACK 1210 «급수관 작성하기 — 만들어진 것을 뷰 창과 모형 탭에서 확인하고 나서 INP 생성으로»] 급수관 나뭇가지(계량기마다의 길) · joins = 끊긴 급수관을 이은 선 — 레이어 «DHP-관망-급수관».</param>
+    private static readonly HashSet<IntPtr> _roadLayersOff = new();      // 도로 레이어를 한 번 꺼 둔 도면
+    internal static int Draw(Document doc, RawNet raw, NetRepair.Built? built, HydroResult? res, List<HydroCriteria.Verdict>? verdicts, IEnumerable<NetIssue>? issues, double scale,
+        IReadOnlyList<NetRepair.MeterLink>? links = null, IReadOnlyList<List<P2>>? joins = null)
     {
         var db = doc.Database;
         double f = Math.Max(1, scale) / 1000.0;
@@ -1526,6 +1780,39 @@ internal static class HydroOps
             for (int i = 0; i < r.Pts.Count; i++) pl.AddVertexAt(i, new Point2d(r.Pts[i].X, r.Pts[i].Y), 0, 0, 0);
             Put(pl, lr, 256);
         }
+        // ★[JACK 1210 «급수관은 EPANET 에만 안 넣은 것이고 그려는 진 것이니 표현 · 그때 쓴 도로 경계와 중심선은 레이어를 꺼» · 스샷 «중심선만 보여 — 경계는 안 가져온 것 같은데»]
+        //   도로 경계 면도 모형에 그린다(전: 받아 쓰기만 하고 안 그려 안 받은 것처럼 보임) · 도로 중심선 · 경계 레이어는 도면마다 처음 한 번 꺼 둔다(켜서 볼 수 있음)
+        if (raw.RoadAreas.Count > 0)
+        {
+            ObjectId la = CivilUtil.EnsureLayer(db, tr, LRoadArea, 9);
+            foreach (var a in raw.RoadAreas)
+                foreach (var ring in a.Rings)
+                {
+                    if (ring.Count < 3) continue;
+                    var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                    for (int i = 0; i < ring.Count; i++) pl.AddVertexAt(i, new Point2d(ring[i].X, ring[i].Y), 0, 0, 0);
+                    pl.Closed = true;
+                    Put(pl, la, 256);
+                }
+        }
+        if ((raw.Roads.Count > 0 || raw.RoadAreas.Count > 0) && _roadLayersOff.Add(db.UnmanagedObject))
+        {
+            var layTbl = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+            foreach (string name in new[] { LRoad, LRoadArea })
+                if (layTbl.Has(name) && tr.GetObject(layTbl[name], OpenMode.ForRead) is LayerTableRecord rec && !rec.IsOff && db.Clayer != rec.ObjectId) { rec.UpgradeOpen(); rec.IsOff = true; }
+        }
+        // 기존 급수관(해석에는 안 들어감)도 모형에 보인다
+        if (raw.Services.Count > 0)
+        {
+            ObjectId lsv = CivilUtil.EnsureLayer(db, tr, LService, 4);
+            foreach (var sp in raw.Services)
+            {
+                if (sp.Pts.Count < 2 || sp.Source.StartsWith("DWG:", StringComparison.Ordinal)) continue;      // 도면에서 고른 급수관은 원래 선이 있다
+                var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                for (int i = 0; i < sp.Pts.Count; i++) pl.AddVertexAt(i, new Point2d(sp.Pts[i].X, sp.Pts[i].Y), 0, 0, 0);
+                Put(pl, lsv, 256);
+            }
+        }
         // 관: 해석용 관망이 있으면 그 관(보정 뒤) · 없으면 불러온 그대로
         var idOfRaw = new Dictionary<int, string>();
         if (built != null) for (int k = 0; k < built.Net.Pipes.Count; k++) idOfRaw[built.PipeOf[k]] = built.Net.Pipes[k].Id;
@@ -1533,12 +1820,17 @@ internal static class HydroOps
         {
             var p = raw.Pipes[i];
             if (p.Pts.Count < 2) continue;
+            // ★[JACK 1210 «도면에서 고른 배수관로가 원래 선과 생성된 선으로 모형에 중복»] 도면에서 고른 관은 원래 선이 모형에 이미 있다 → 다시 안 그린다.
+            //   해석 결과를 그릴 때(res)만 전처럼 그 위에 판정 색 선을 올린다
+            if (res == null && p.Source.StartsWith("DWG:", StringComparison.Ordinal)) continue;
             string id = built != null && idOfRaw.TryGetValue(i, out string? bid) ? bid : "P" + (raw.Pipes[i].Uid.Length > 0 ? raw.Pipes[i].Uid : (i + 1).ToString(System.Globalization.CultureInfo.InvariantCulture));
             bool cut = built != null && built.Cut.Contains(i);
             short color = cut ? (short)30 : bad.ContainsKey("P:" + id) ? (short)1 : good.Contains("P:" + id) ? (short)3 : p.Existing ? (short)8 : (short)5;
             var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
             for (int k = 0; k < p.Pts.Count; k++) pl.AddVertexAt(k, new Point2d(p.Pts[k].X, p.Pts[k].Y), 0, 0, 0);
-            pl.ConstantWidth = (bad.ContainsKey("P:" + id) ? 0.9 : 0.5) * f;
+            // ★[JACK 1210 «선이 두께가 주어진 채로 불러져서 오류 확인이 힘들어»] 두께 없는 선으로 — 검증에서 크게 확대하면 0.5 m 폭의 띠가 겹침 · 벌어진 끝 · 길이 0 을 가렸다.
+            //   해석 결과를 그릴 때(res)만 전처럼 폭을 준다(부적합 관을 굵게)
+            if (res != null) pl.ConstantWidth = (bad.ContainsKey("P:" + id) ? 0.9 : 0.5) * f;
             Put(pl, lp, color);
             if (res != null && res.Pipes.TryGetValue(id, out var o))
             {
@@ -1550,11 +1842,30 @@ internal static class HydroOps
             foreach (var n in built.Net.Nodes)
             {
                 bool src = n.Kind == HydroNodeKind.Reservoir;
+                // ★[JACK 1210 스샷 «INP 생성 후 나오는 원이 뭐지 — 헷갈리니까 이유 없으면 삭제해»] 해석 결과가 없을 때는 절점 원을 안 그린다(배수지 표시만)
+                //   — 결과가 있을 때만 판정 색 원 + 수압 글. 연동 중의 절점은 절점 기호(끌어 옮기는 것)가 따로 보여 준다
+                if (res == null && !src) continue;
                 short color = src ? (short)5 : bad.ContainsKey("N:" + n.Id) ? (short)1 : good.Contains("N:" + n.Id) ? (short)3 : (short)7;
                 Put(new Circle(new Point3d(n.X, n.Y, 0), Vector3d.ZAxis, (src ? 2.2 : 1.0) * f), ln, color);
                 if (src) { Put(new Circle(new Point3d(n.X, n.Y, 0), Vector3d.ZAxis, 3.0 * f), ln, color); Text(n.X + 3.5 * f, n.Y, $"{n.Label} H={n.Head:0.0}", color, 2.5); }
                 else if (res != null && res.Nodes.TryGetValue(n.Id, out var o)) Text(n.X + 1.5 * f, n.Y - 2.6 * f, $"{o.Pressure:0.0} m", color, 1.8);
             }
+        if ((links != null && links.Count > 0) || (joins != null && joins.Count > 0))
+        {
+            // ★[JACK 1210 «급수관을 가져온 것(원본)과 프로그램이 만들어낸 것을 별도로 구분»] 만든 급수관 = «DHP-관망-급수관(자동)»(노랑) · 가져온 급수관 = «DHP-관망-급수관»(하늘)
+            ObjectId ls = CivilUtil.EnsureLayer(db, tr, LServiceAuto, 2);
+            var (trunks, stubs) = NetRepair.ServiceLines(links ?? Array.Empty<NetRepair.MeterLink>());
+            foreach (var (a, b2) in trunks.Concat(stubs))
+                Put(new Line(new Point3d(a.X, a.Y, 0), new Point3d(b2.X, b2.Y, 0)), ls, 256);
+            if (joins != null)
+                foreach (var j in joins)
+                {
+                    if (j.Count < 2) continue;
+                    var pl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                    for (int k = 0; k < j.Count; k++) pl.AddVertexAt(k, new Point2d(j[k].X, j[k].Y), 0, 0, 0);
+                    Put(pl, ls, 256);
+                }
+        }
         foreach (var m in raw.Meters)
         {
             double r = 0.6 * f;

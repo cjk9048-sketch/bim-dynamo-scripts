@@ -101,7 +101,7 @@ internal static class GlServer
                 else got[i] = Fetch(cs, batches[i], srid, simp, limit.Token);
             }
             catch (Exception ex) { errs[i] = limit.IsCancellationRequested ? $"시간 한도({FillLimitSec}초) 넘음" : Clean(ex.InnerException?.Message ?? ex.Message, d); }
-            System.Threading.Interlocked.Increment(ref done);
+            BusyBar.Report(System.Threading.Interlocked.Increment(ref done), batches.Count);
         }
         if (batches.Count == 1) One(0);
         else

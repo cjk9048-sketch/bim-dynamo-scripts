@@ -92,6 +92,29 @@ internal static class EpaNodeDots
     }
 
     private static readonly Queue<int> _ring = new();
+    private const int NowLimit = 400;
+    private static DateTime _movedAt;
+    private static System.Windows.Threading.DispatcherTimer? _ringTimer;
+    /// <summary>줄에 남은 기호를 마우스를 안 움직여도 이어서 맞추는 박자(40 ms) — 줄이 비거나 명령이 돌면 쉰다.</summary>
+    private static void RingTimer(Autodesk.AutoCAD.ApplicationServices.Document doc)
+    {
+        if (_ringTimer != null) { if (!_ringTimer.IsEnabled && _ring.Count > 0) _ringTimer.Start(); return; }
+        _ringTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(40) };
+        _ringTimer.Tick += (_, _) =>
+        {
+            try
+            {
+                var d = Autodesk.AutoCAD.ApplicationServices.Core.Application.DocumentManager.MdiActiveDocument;
+                if (_ring.Count == 0 || d == null || _ids.Count == 0 || _ids[0].Database != d.Database || _layerOff) { _ringTimer!.Stop(); return; }
+                if ((DateTime.UtcNow - _movedAt).TotalSeconds < 0.3) return;
+                if (Convert.ToInt32(Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("CMDACTIVE"), CultureInfo.InvariantCulture) != 0) return;      // 명령 중에는 도면을 안 고친다
+                if (Math.Abs(ViewSize() / Math.Max(_seenView, 1e-9) - 1) > 0.02) return;      // 화면이 다시 움직였다 — 다음 맞추기가 줄을 새로 세운다
+                RingStep(d, _seenView * NodeRatio);
+            }
+            catch (System.Exception ex) { _ringTimer!.Stop(); PipeLog.Line("[EPANET 도킹] 절점 기호 박자 — " + ex.Message); }
+        };
+        if (_ring.Count > 0) _ringTimer.Start();
+    }
 
     /// <summary>도면을 닫음 — 기호 목록 · 색인을 버린다(닫힌 도면의 객체를 건드리지 않게).</summary>
     internal static void Forget() { _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear(); _layerOff = false; _seenView = 0; }
@@ -107,7 +130,9 @@ internal static class EpaNodeDots
             using var _lock = doc.LockDocument();
             try { db.DisableUndoRecording(true); undoOff = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             using var tr = db.TransactionManager.StartTransaction();
-            for (int n = 0; n < 1500 && _ring.Count > 0; n++)
+            // [JACK 1210 · 독립 검토 2] 한 번에 8 ms 까지만(전: 1,500개 — 수십 ms 씩 잇달아 걸려 줌 뒤에 끊겼다)
+            var budget = System.Diagnostics.Stopwatch.StartNew();
+            for (int n = 0; _ring.Count > 0 && (n % 40 != 0 || budget.ElapsedMilliseconds < 8); n++)
             {
                 int i = _ring.Dequeue();
                 if (i >= _ids.Count || i >= _sc.Count) continue;
@@ -133,9 +158,155 @@ internal static class EpaNodeDots
         return true;
     }
 
+    // ───────────────────────────────────────────────────────── 화면 크기 고정 그리기
+    // ★[JACK 1210 «줌인 아웃 때 절점 크기가 변하는 데 시간이 너무 오래 걸려 · 부드럽게 즉각적으로 되게 시스템 구조를 바꿔 줘 · 객체의 크기를 줌과 상관없이 고정시키는 기능은 없나»]
+    //   전: 줌이 바뀔 때마다 기호(블록)의 배율을 «도면에서» 고쳤다(잠금 · 트랜잭션 · 수천 개 — 늦게 따라옴).
+    //   지금: 기호를 그리는 일만 가로챈다(DrawableOverrule) — 캐드가 화면을 그릴 때 «그 순간의 화면 배율»로 기호를 그린다(뷰에 따라 다시 그리는 그림).
+    //   도면 객체는 한 글자도 안 고친다 → 줌과 함께 곧바로 같은 크기. 기호(블록 · 손잡이 · 끌어 옮기기 · 고르기 · OD)는 그대로.
+    //   못 걸면(예외) 전의 방식(ResizeIfZoomed)으로 돌아간다. 끄기 = 설정 글 «EpaDotFixed» = "0".
+    private sealed class DotDraw : Autodesk.AutoCAD.GraphicsInterface.DrawableOverrule
+    {
+        public override bool IsApplicable(Autodesk.AutoCAD.Runtime.RXObject o)
+        {
+            try { return o is BlockReference br && Kind(br.BlockTableRecord) != 0; } catch { return false; }
+        }
+        public override int SetAttributes(Autodesk.AutoCAD.GraphicsInterface.Drawable d, Autodesk.AutoCAD.GraphicsInterface.DrawableTraits t)
+            => base.SetAttributes(d, t) | (int)Autodesk.AutoCAD.GraphicsInterface.DrawableAttributes.ViewDependentViewportDraw;
+        // 세계 그림은 안 그린다(거짓) → 화면마다 ViewportDraw 가 불린다
+        public override bool WorldDraw(Autodesk.AutoCAD.GraphicsInterface.Drawable d, Autodesk.AutoCAD.GraphicsInterface.WorldDraw wd) => false;
+        public override void ViewportDraw(Autodesk.AutoCAD.GraphicsInterface.Drawable d, Autodesk.AutoCAD.GraphicsInterface.ViewportDraw vd)
+        {
+            try
+            {
+                if (d is not BlockReference br) return;
+                int kind = Kind(br.BlockTableRecord);
+                var p = br.Position;
+                var px = vd.Viewport.GetNumPixelsInUnitSquare(p);      // 그 자리에서 도면 1 단위 = 몇 화소
+                double perUnit = Math.Max(Math.Abs(px.X), Math.Abs(px.Y));
+                if (!(perUnit > 1e-12)) return;
+                double r = DotPx / perUnit;                              // 화면에서 늘 DotPx 화소
+                var g = vd.Geometry;
+                vd.SubEntityTraits.FillType = Autodesk.AutoCAD.GraphicsInterface.FillType.FillAlways;
+                if (kind == 1) g.Circle(p, r, Vector3d.ZAxis);
+                else
+                {
+                    // 배수지 · 탱크 = 채운 네모(폭 4r · 높이 2r) + 테
+                    double w = r * 2, h = r;
+                    var pts = new Point3dCollection { new(p.X - w, p.Y - h, p.Z), new(p.X + w, p.Y - h, p.Z), new(p.X + w, p.Y + h, p.Z), new(p.X - w, p.Y + h, p.Z) };
+                    g.Polygon(pts);
+                    if (kind == 3)
+                    {
+                        vd.SubEntityTraits.FillType = Autodesk.AutoCAD.GraphicsInterface.FillType.FillNever;
+                        g.Polygon(new Point3dCollection { new(p.X - w / 2, p.Y - h * 3, p.Z), new(p.X + w / 2, p.Y - h * 3, p.Z), new(p.X + w / 2, p.Y - h, p.Z), new(p.X - w / 2, p.Y - h, p.Z) });
+                    }
+                }
+            }
+            catch (System.Exception ex) { if (_drawFail++ < 3) PipeLog.Line("[EPANET 도킹] 절점 기호 그리기 — " + ex.Message); }
+        }
+    }
+    // ★[JACK 1210 «이건 관로도 마찬가지야»] 연동 중 관(도면 선)의 굵기 = EPANET 지도 설정의 관 크기 — 그리는 순간에 선가중치만 바꿔 그린다(도면 객체는 그대로 · 화면 굵기는 줌과 무관)
+    private sealed class LinkDraw : Autodesk.AutoCAD.GraphicsInterface.DrawableOverrule
+    {
+        public override bool IsApplicable(Autodesk.AutoCAD.Runtime.RXObject o)
+        {
+            try { return _linkLw != LineWeight.ByLayer && o is Curve cv && EpaDockLink.IsSrc(cv.Handle.ToString()); } catch { return false; }
+        }
+        public override int SetAttributes(Autodesk.AutoCAD.GraphicsInterface.Drawable d, Autodesk.AutoCAD.GraphicsInterface.DrawableTraits t)
+        {
+            int r = base.SetAttributes(d, t);
+            try { t.LineWeight = _linkLw; } catch (System.Exception ex) { if (_drawFail++ < 3) PipeLog.Line("[EPANET 도킹] 관 굵기 — " + ex.Message); }
+            return r;
+        }
+    }
+    private static LinkDraw? _linkDraw;
+    private static LineWeight _linkLw = LineWeight.ByLayer;
+    /// <summary>EPANET 지도 설정의 관 크기(처음 값 1 = 도면 그대로) → 선가중치.</summary>
+    internal static void SetLinkSize(int epanetSize)
+    {
+        var lw = epanetSize switch { <= 1 => LineWeight.ByLayer, 2 => LineWeight.LineWeight030, 3 => LineWeight.LineWeight050, 4 => LineWeight.LineWeight070, 5 => LineWeight.LineWeight090, 6 => LineWeight.LineWeight120, 7 => LineWeight.LineWeight158, _ => LineWeight.LineWeight211 };
+        if (lw == _linkLw) return;
+        _linkLw = lw;
+        PipeLog.Line($"[EPANET 도킹] 관 굵기 — EPANET {epanetSize}");
+        if (_draw == null) return;
+        try
+        {
+            if (lw != LineWeight.ByLayer && Convert.ToInt32(Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("LWDISPLAY")) == 0)
+            {
+                _lwWas ??= Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("LWDISPLAY");
+                Autodesk.AutoCAD.ApplicationServices.Core.Application.SetSystemVariable("LWDISPLAY", 1);      // 선가중치 보기를 켜야 굵기가 보인다
+            }
+        }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        _regen = true;
+    }
+    private static double DotPx = 4.5;
+    /// <summary>EPANET 지도 설정의 절점 크기(처음 값 3) → 화면 화소(3 = 4.5 · 전과 같은 크기). 바뀌면 화면을 다시 그린다.</summary>
+    internal static void SetSize(int epanetSize)
+    {
+        double px = Math.Clamp(epanetSize, 1, 20) * 1.5;
+        if (Math.Abs(px - DotPx) < 1e-9) return;
+        DotPx = px;
+        PipeLog.Line($"[EPANET 도킹] 절점 기호 크기 — EPANET {epanetSize} → {px:0.#} 화소");
+        _regen = true;
+    }
+    private static int _drawFail;
+    private static bool _regen;
+    private static object? _lwWas;      // 켜기 전의 «선가중치 보기»(LWDISPLAY) — 연동을 끌 때 되돌림
+    private static DotDraw? _draw;
+    private static ObjectId _jId, _rId, _tId, _sId;
+    /// <summary>우리 기호 블록인가 — 1 = 접합점 · 2 = 배수지(옛 네모 포함) · 3 = 탱크 · 0 = 아님.</summary>
+    private static int Kind(ObjectId btr) => btr.IsNull ? 0 : btr == _jId ? 1 : btr == _rId || btr == _sId ? 2 : btr == _tId ? 3 : 0;
+    /// <summary>화면 크기 고정 그리기가 켜져 있는가.</summary>
+    internal static bool Fixed => _draw != null;
+
+    /// <summary>연동을 켤 때 — 기호 그리기를 가로챈다(이미 걸려 있으면 그대로).</summary>
+    internal static void FixedOn()
+    {
+        if (_draw != null || PipeLog.Headless) return;
+        try
+        {
+            if (PipeSettings.LoadText("EpaDotFixed", "1") == "0") return;
+            var ov = new DotDraw();
+            ov.SetCustomFilter();
+            Autodesk.AutoCAD.Runtime.Overrule.AddOverrule(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference)), ov, false);
+            Autodesk.AutoCAD.Runtime.Overrule.Overruling = true;
+            _draw = ov;
+            var lv = new LinkDraw();
+            lv.SetCustomFilter();
+            Autodesk.AutoCAD.Runtime.Overrule.AddOverrule(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Curve)), lv, false);
+            _linkDraw = lv;
+            PipeLog.Line("[EPANET 도킹] 절점 기호 — 화면 크기 고정 그리기 켬");
+        }
+        catch (System.Exception ex) { _draw = null; PipeLog.Line("[EPANET 도킹] 절점 기호 — 화면 크기 고정 그리기 못 켬(전의 방식으로): " + ex.Message); }
+    }
+    /// <summary>연동을 끌 때 — 가로채기를 푼다.</summary>
+    internal static void FixedOff()
+    {
+        if (_draw == null) return;
+        try { Autodesk.AutoCAD.Runtime.Overrule.RemoveOverrule(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(BlockReference)), _draw); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        _draw = null;
+        try { if (_lwWas != null) { Autodesk.AutoCAD.ApplicationServices.Core.Application.SetSystemVariable("LWDISPLAY", _lwWas); _lwWas = null; } } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        if (_linkDraw != null) { try { Autodesk.AutoCAD.Runtime.Overrule.RemoveOverrule(Autodesk.AutoCAD.Runtime.RXObject.GetClass(typeof(Curve)), _linkDraw); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } _linkDraw = null; }
+    }
+    /// <summary>이 도면의 기호 블록 정의를 기억한다(그릴 때 종류를 가리는 데 씀).</summary>
+    private static void Learn(Database db, Transaction tr)
+    {
+        var bt = (BlockTable)tr.GetObject(db.BlockTableId, OpenMode.ForRead);
+        _jId = bt.Has(JuncName) ? bt[JuncName] : ObjectId.Null; _rId = bt.Has(ResName) ? bt[ResName] : ObjectId.Null;
+        var j0 = _jId;
+        _tId = bt.Has(TankName) ? bt[TankName] : ObjectId.Null; _sId = bt.Has(SrcName) ? bt[SrcName] : ObjectId.Null;
+        if (_jId != j0) _regen = true;
+    }
+
     /// <summary>화면이 바뀌었으면 절점 기호를 화면에 맞춘다(멀리서 = 끔 · 가까이서 = 화면 안의 것만 배율) — 한가할 때 부른다(문서 잠금은 여기서).</summary>
     internal static void ResizeIfZoomed(Autodesk.AutoCAD.ApplicationServices.Document doc)
     {
+        if (_draw != null)
+        {
+            // [JACK 1210] 화면 크기 고정 그리기가 켜져 있으면 도면의 배율을 고칠 일이 없다 · [독립 검토 1210] 크기 · 굵기 · 기호 정의가 바뀌었으면 한가할 때 한 번 다시 그린다
+            if (_regen && doc.Editor.IsQuiescent) { _regen = false; try { doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
+            return;
+        }
         double view = ViewSize();
         if (view <= 0 || _ids.Count == 0) return;
         var db = doc.Database;
@@ -156,10 +327,11 @@ internal static class EpaNodeDots
         {
             // ★[JACK 1208 «휠로 뷰 이동 시에도 부드럽게 — 계속 바뀌는 게 순간적으로 보이는 건 없어야»] 화면이 멈춰 있는 동안 화면 둘레(2.5배)의 기호를 조금씩 미리 맞춰 둔다
             //   → 화면을 옮겨 새로 들어오는 기호는 이미 맞는 크기다
-            if (_ring.Count > 0 && !_layerOff) RingStep(doc, _seenView * NodeRatio);
+            //   화면이 멈추고 0.3초 뒤부터 · 그 뒤는 박자(RingTimer)가 마우스를 안 움직여도 이어서 맞춘다
+            if (_ring.Count > 0 && !_layerOff && (DateTime.UtcNow - _movedAt).TotalSeconds >= 0.3) { RingStep(doc, _seenView * NodeRatio); RingTimer(doc); }
             return;
         }
-        _ring.Clear();
+        _ring.Clear(); _movedAt = DateTime.UtcNow;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         double hw = view * aspect / 2 * 1.15, hh = view / 2 * 1.15;
         // [검토 1208] 화면이 돌아가 있으면(UCS 를 돌리고 PLAN) 돌린 네모를 감싸는 네모로
@@ -170,16 +342,21 @@ internal static class EpaNodeDots
             (hw, hh) = (hw * ct + hh * st, hw * st + hh * ct);
         }
         catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
-        var inView = _ids.Count <= ShowLimit ? InView(cx - hw, cy - hh, cx + hw, cy + hh, int.MaxValue) : InView(cx - hw, cy - hh, cx + hw, cy + hh, ShowLimit);
-        // 켜고 끄는 경계에서 깜박이지 않게: 끌 때는 2,500 넘음 · 다시 켤 때는 2,000 아래
-        bool off = inView == null || (_layerOff && inView.Count > ShowLimit * 4 / 5);
+        // ★[JACK 1210 «노드가 어느 줌 단계부터는 아예 안 보여 — 느려짐을 해결하랬지 줌아웃에서 안 보이게 하란 건 아니야»] 레이어를 끄지 않는다.
+        //   화면 안의 기호가 ShowLimit 를 넘으면(멀리서 봄) 그 자리에서 고치지 않고 줄(_ring)에 세워, 화면이 멈춰 있는 동안 1,500개씩 맞춘다
+        //   → 휠을 돌리는 동안에는 객체를 안 고쳐 가볍고 · 멈추면 곧 화면에 맞는 크기가 된다. (전에 느렸던 것 = 휠 한 칸마다 3만 개를 한꺼번에 고침 · 숨기고 켤 때의 다시 그리기 0.5초)
+        var inView = InView(cx - hw, cy - hh, cx + hw, cy + hh, int.MaxValue) ?? new List<int>();
+        bool many = inView.Count > ShowLimit;
+        const bool off = false;
         double r = view * NodeRatio;
         int changed = 0; bool layerChanged = false;
         bool was = EpaDockLink.Cutting, undoOff = false;
         EpaDockLink.Cutting = true;      // 우리가 고치는 것 — «사람이 기호를 옮김»으로 보지 않게
         try
         {
-            var todo = off || inView == null ? new List<int>() : inView.Where(i => !(Math.Abs(_sc[i] / r - 1) < 0.12)).ToList();
+            var todo = many ? new List<int>() : inView.Where(i => !(Math.Abs(_sc[i] / r - 1) < 0.12)).ToList();
+            // [독립 검토 2] 그 자리에서 고칠 것이 많으면(휠 한 칸에 수백 개 넘게) 그것도 줄에 세운다 — 휠을 돌리는 동안에는 도면을 거의 안 고친다
+            if (todo.Count > NowLimit) { foreach (int i in todo) _ring.Enqueue(i); todo = new List<int>(); }
             if (off != _layerOff || todo.Count > 0)
             {
                 using var _lock = doc.LockDocument();
@@ -201,7 +378,8 @@ internal static class EpaNodeDots
             }
             _seenView = view; _seenX = cx; _seenY = cy; _drawnView = view;
             // 화면 둘레(2.5배 범위)에서 배율이 안 맞는 기호 — 다음 한가할 때부터 조금씩(위 RingStep)
-            if (!off)
+            if (many) { foreach (int i in inView) if (!(Math.Abs(_sc[i] / r - 1) < 0.12)) _ring.Enqueue(i); }      // 멀리서 봄 — 화면 안의 것을 멈춰 있는 동안 나눠서
+            else
             {
                 var around = InView(cx - hw * 2.5, cy - hh * 2.5, cx + hw * 2.5, cy + hh * 2.5, 15000);
                 if (around != null) foreach (int i in around) if (!(Math.Abs(_sc[i] / r - 1) < 0.12)) _ring.Enqueue(i);
@@ -209,9 +387,8 @@ internal static class EpaNodeDots
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 절점 기호 맞추기 — " + ex.Message); _seenView = view; _seenX = cx; _seenY = cy; }
         finally { if (undoOff) try { db.DisableUndoRecording(false); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } EpaDockLink.Cutting = was; }
-        if (layerChanged && off && !_toldOff) { _toldOff = true; try { EpaDockTools.Tell($"절점 기호 — 화면에 {ShowLimit:N0}개 넘게 들어오면 숨김(확대하면 다시 보임 · 확대 · 축소가 가벼워짐)"); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
         if (sw.ElapsedMilliseconds >= 50 || layerChanged)
-            PipeLog.Line($"[EPANET 도킹] 절점 기호 맞추기 {sw.ElapsedMilliseconds} ms — 절점 {_ids.Count:N0} · 화면 안 {(inView == null ? ShowLimit + " 넘음" : inView.Count.ToString("N0"))} · 고친 기호 {changed:N0}" + (layerChanged ? (off ? " · 레이어 끔" : " · 레이어 켬") : ""));
+            PipeLog.Line($"[EPANET 도킹] 절점 기호 맞추기 {sw.ElapsedMilliseconds} ms — 절점 {_ids.Count:N0} · 화면 안 {inView.Count:N0} · 고친 기호 {changed:N0}" + (many ? $" · 나눠 맞출 것 {_ring.Count:N0}" : "") + (layerChanged ? " · 레이어 켬" : ""));
     }
 
     /// <summary>우리 절점 기호인가(연 객체).</summary>
@@ -295,6 +472,7 @@ internal static class EpaNodeDots
         {
             using var tr = db.TransactionManager.StartTransaction();
             var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+            try { Learn(db, tr); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             var have = new Dictionary<string, BlockReference>(StringComparer.Ordinal);
             var extra = new List<BlockReference>();
             foreach (ObjectId id in ms)
@@ -346,6 +524,7 @@ internal static class EpaNodeDots
                 if (br.IsErased || Locked(tr, br)) continue;
                 br.UpgradeOpen(); br.Erase(); erased++;
             }
+            try { Learn(db, tr); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // 이번에 처음 만든 블록 정의도
             tr.Commit();
             _drawnView = view;
             Reindex();

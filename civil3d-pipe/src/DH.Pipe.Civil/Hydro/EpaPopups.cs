@@ -158,7 +158,8 @@ internal static class EpaInput
             if (msg == WmLUp) { if (_eatUp) { _eatUp = false; e.Handled = true; } return; }
             if (msg != WmLDbl && msg != WmRDown && msg != WmRUp && msg != WmLDown) return;
             var doc = AcadApp.DocumentManager.MdiActiveDocument;
-            if (doc == null || EpaMode.Of(doc) is not { } s) return;
+            if (doc == null) return;
+            if (EpaMode.Of(doc) is not { } s) { if (msg == WmLDbl) DockDouble(e, doc); return; }
             if (Keyboard.Modifiers != ModifierKeys.None) return;
             if (msg == WmLDown) _eatUp = false;      // 앞 누름에서 삼키기로 한 «뗌»이 창 밖에서 떼어져 남았을 수 있다
             if (Convert.ToInt32(AcadApp.GetSystemVariable("CMDACTIVE")) != 0)
@@ -222,6 +223,40 @@ internal static class EpaInput
             }
         }
         catch (System.Exception ex) { if (_logged < 12) { _logged++; PipeLog.Line("[EPANET] 마우스 — " + ex.Message); } }
+    }
+
+    /// <summary>
+    /// ★[JACK 1210 «연동모드에서 더블클릭하면 EPANET 에서 속성창이 떠야»] EPANET 연동 중인 도면에서 두 번 누름 — 그 자리의 보낸 절점 · 관을 EPANET 에서 고르고 속성 창을 연다
+    /// (캐드의 폴리선 편집 대신). 빈 곳 · 명령 중 · 배치 탭 · 돌린 화면 · Shift/Ctrl 은 캐드가 하던 대로.
+    /// </summary>
+    private static void DockDouble(PreTranslateMessageEventArgs e, Autodesk.AutoCAD.ApplicationServices.Document doc)
+    {
+        if (!EpaDockLink.Linked || !ReferenceEquals(doc, EpaDockLink.Doc) || Keyboard.Modifiers != ModifierKeys.None) return;
+        if (Convert.ToInt32(AcadApp.GetSystemVariable("CMDACTIVE")) != 0)
+        {
+            string names = Convert.ToString(AcadApp.GetSystemVariable("CMDNAMES")) ?? "";
+            if (!names.StartsWith("GRIP_", StringComparison.OrdinalIgnoreCase)) return;
+            doc.SendStringToExecute("\u001b\u001b", true, false, false);
+        }
+        var dir = (Autodesk.AutoCAD.Geometry.Point3d)AcadApp.GetSystemVariable("VIEWDIR");
+        if (dir.Z <= 0 || Math.Abs(dir.X) > 1e-6 * dir.Z || Math.Abs(dir.Y) > 1e-6 * dir.Z) return;
+        if (Math.Abs(Convert.ToDouble(AcadApp.GetSystemVariable("VIEWTWIST"), System.Globalization.CultureInfo.InvariantCulture)) > 1e-6) return;
+        if (Convert.ToInt32(AcadApp.GetSystemVariable("TILEMODE")) != 1) return;
+        IntPtr hwnd = e.Message.hwnd, dw = doc.Window.Handle;
+        if (hwnd != dw && !IsChild(dw, hwnd)) return;
+        var p = new Pt { X = e.Message.pt_x, Y = e.Message.pt_y };
+        if (!ScreenToClient(hwnd, ref p) || !GetClientRect(hwnd, out var rc)) return;
+        double w = rc.Right - rc.Left, h = rc.Bottom - rc.Top;
+        if (w < 10 || h < 10) return;
+        double view = Convert.ToDouble(AcadApp.GetSystemVariable("VIEWSIZE"), System.Globalization.CultureInfo.InvariantCulture);
+        var ctr = ((Point3d)AcadApp.GetSystemVariable("VIEWCTR")).TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+        double upp = view / h;
+        double x = ctr.X + (p.X - w / 2) * upp, y = ctr.Y - (p.Y - h / 2) * upp;
+        // 절점 = 기호 크기(화면 높이의 0.42 %)의 1.3배나 6 화소 · 관 = 6 화소
+        if (EpaDockLink.HitAt(x, y, Math.Max(6 * upp, view * 0.0042 * 1.3), 6 * upp) is not { } hit) return;
+        e.Handled = true;
+        PipeLog.Line($"[EPANET 도킹] 도면에서 두 번 누름 → EPANET 속성 창 {(hit.Node ? "Node" : "Link")} {hit.Id}");
+        System.Windows.Threading.Dispatcher.CurrentDispatcher.BeginInvoke(new Action(() => EpaDock.Edit(hit.Node, hit.Id)));
     }
 
     /// <summary>그 자리의 객체(절점 먼저 · 다음 관). 없으면 null.</summary>

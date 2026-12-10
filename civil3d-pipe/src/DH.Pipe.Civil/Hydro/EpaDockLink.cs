@@ -259,7 +259,7 @@ internal static class EpaDockLink
         var db = doc.Database;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         // 도면 객체를 다시 읽어 바뀐 것은 바로 아래에서 한 번에 저장한다(읽을 때 따로 저장하지 않음 — 큰 관망에서 저장이 두 번이던 것 · 1204 잰 값)
-        var s = new EpaMode.State { P = HydroOps.Load(db, saveSynced: false) };
+        var s = new EpaMode.State { P = HydroOps.LoadHanded(db, saveSynced: false) };      // [JACK 1210] 바로 앞의 새 선 받기가 저장한 자료면 그대로 받음
         // ★[중간 점검 1209 독립 검토 L-1] 저장된 관망 자료를 못 읽은 도면(LoadFail — 빈 자료를 받음)에서도 아래 기호 맞추기(PumpBlocks.Sync)가 돌아
         //   빈 자료라 «주인 없는 기호»로 보고 펌프 · 밸브 기호 블록을 모두 지운 뒤 커밋했다(저장 거절보다 먼저 — 관 자료는 그대로인데 도면 기호만 사라짐).
         //   → 읽기 실패면 도면을 건드리기 전에 멈춘다(그 글로 알림) · 연동 중인 이 도면이면 저장 실패 때와 같이 저절로 보내기를 막음(5초마다 같은 실패를 되풀이하지 않게 — 캐드에서 고치거나 [다시 보내기]로)
@@ -313,6 +313,7 @@ internal static class EpaDockLink
         // ★[JACK 1206 «EPANET의 원래기능은 다되어야해» · 양방향 연동] 연동 중에는 있는 것 전부 — 공급 점과 안 이어진 관(EPANET 에서 관을 지워 끊긴 덩어리) ·
         //   관이 안 붙은 절점 · 배수지 · 탱크(EPANET 에서 빈 자리에 놓은 것)도 보낸다(다시 보내도 EPANET 에서 안 사라지게 — 해석은 EPANET 처럼 끊긴 곳이 있으면 오류 · 알림은 그대로)
         EpaMode.Rebuild(doc, s, keepCut: here);
+        if (here) _odState = s;      // [JACK 1210] 절점 기호의 OD 값을 만들 때 쓸 지금 관망
         if (here) AddLoose(s);
         long tBuild = sw.ElapsedMilliseconds; sw.Restart();
         // ★[JACK 1205 «참고자료 교차처리 설계기준 — 표시·경고만» · «OSNAP 쪽도 확인»] 잇지 않고 알리기만 할 곳 —
@@ -345,7 +346,8 @@ internal static class EpaDockLink
         //   아직 안 받은 사람 고침만 받음 — 전: STRETCH 200 → 250 · 보내기가 OD 250 · U 한 번 → OD 200 · 선은 250 → 다음 보내기가 200 을 «고친 길이»로 받았다) ·
         //   그 지문의 사본이 없을 때만 받지 않고 기준을 지금 OD 로 다시 읽음(적기는 아래 OdWrite 가 지금 값으로)
         int odIn = 0;
-        Dictionary<string, string[]>? odKeep = null;      // ★[중간 점검 1209] 아래 저장이 실패하면 OD 기준을 되돌릴 사본(OdPull 은 배열을 갈아 끼우므로 얕은 사본이면 됨)
+        Dictionary<string, string[]>? odKeep = null;
+        Dictionary<string, (string Id, string[] Vals)>? odNodeKeep = null;      // ★[중간 점검 1209] 아래 저장이 실패하면 OD 기준을 되돌릴 사본(OdPull 은 배열을 갈아 끼우므로 얕은 사본이면 됨)
         if (ReferenceEquals(Doc, doc))
         {
             if (OdOn && _odBase.Count > 0)
@@ -354,6 +356,7 @@ internal static class EpaDockLink
                 else { odKeep = new Dictionary<string, string[]>(_odBase); odIn = OdPull(doc, s); }
             }
             _odRebaseAll = false;
+            if (OdOn && _odNodeBase.Count > 0) { odNodeKeep = new Dictionary<string, (string Id, string[] Vals)>(_odNodeBase, StringComparer.OrdinalIgnoreCase); odIn += NodeOdPull(doc, s); }
         }
         // 관망을 만들며 붙은 이름(EPANET 의 ID)을 도면에 저장 — 받은 «고친 값»이 같은 이름에 붙게
         // ★[중간 점검 1209] 저장 실패를 삼킨 채 보내 기준(Sent)이 바뀌고 OD 에서 받은 고침 · 이름이 관 자료에서 빠졌다(다음 보내기가 말없이 덮음) —
@@ -362,6 +365,7 @@ internal static class EpaDockLink
         catch (System.Exception ex)
         {
             if (odKeep != null) { _odBase.Clear(); foreach (var (h, v) in odKeep) _odBase[h] = v; }
+            if (odNodeKeep != null) { _odNodeBase.Clear(); foreach (var (h, v) in odNodeKeep) _odNodeBase[h] = v; }      // [독립 검토 1210 높음] 절점 OD 기준도 — 다음 보내기가 그 고침을 다시 받게
             if (undoNoCut) _undoNoCut = true;
             if (here) { _dirty = true; _holdN = _dirtyN; }
             string msg = $"관 자료 저장 실패 — EPANET 에 안 보냄({ex.Message}) · 캐드에서 고치거나 [다시 보내기]로 다시";
@@ -733,6 +737,7 @@ internal static class EpaDockLink
         bool inUndo = _inUndo;
         _inUndo = false;
         if (!Linked || !ReferenceEquals(d, Doc) || !IsUndo(cmd)) return;
+        _odNodeBase.Clear(); _odNodeSel.Clear(); _odNodeCheck = false;      // [독립 검토 1210] 절점 OD — 되돌린 옛 줄을 사람 고침으로 받지 않게
         var touched = _undoTouched.ToList();
         _undoTouched.Clear();
         bool lines = _undoLines;
@@ -1061,6 +1066,7 @@ internal static class EpaDockLink
         _dirty = false;
         lock (_endTouched) _endTouched.Clear();      // ★[검토 1207 보통 2] 보냈으면 그립으로 끈 관 모음도 끝(다음 보내기가 옛 손잡이로 TRIM 등을 절점 옮기기로 바꾸지 않게)
         _holdN = -1;      // ★[검토 1206 N2] 보냈으면 SYNC 막음도 끝
+        _resendOwed = false;      // ★[JACK 1210 L6] 보냈으면 기준이 맞음 — 받기 막음도 끝
         if (!PipeLog.Headless) Hook();
     }
 
@@ -1073,6 +1079,8 @@ internal static class EpaDockLink
     /// </summary>
     internal static bool Linked { get; private set; }
     private static HashSet<string> _srcHandles = new();
+    /// <summary>연동 중 관으로 쓰는 도면 선인가(손잡이).</summary>
+    internal static bool IsSrc(string handle) => Linked && _srcHandles.Contains(handle);
     private static HashSet<string> _netLayers = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>★[JACK 1206] 펌프 · 밸브 기호 블록의 손잡이 → EPANET 이름(마지막 보내기 때).</summary>
     private static Dictionary<string, string> _blkHandles = new(StringComparer.OrdinalIgnoreCase);
@@ -1145,10 +1153,54 @@ internal static class EpaDockLink
     /// <summary>도면이 바뀐 때(1초 뒤 SYNC) — ★[검토 1206 P11] 적을 때마다 바뀜 순번(_dirtyN)도 늘린다(SYNC 막음 견주기는 순번으로 · 적는 자리는 그대로).</summary>
     private static DateTime _dirtyAt { get => _dirtyAtV; set { _dirtyAtV = value; _dirtyN++; } }
 
+    /// <summary>
+    /// ★[JACK 1210 «연동모드에서 모형탭의 관을 누르면 EPANET 에서도 선택 · 더블클릭하면 EPANET 속성창 — 안 돼»]
+    /// 원인(기록): 고른 관이 «보낸 관망에 없음» — SHP 로 불러온 관은 모형의 선(관망 그림)에 손잡이 짝이 없었다(짝은 도면에서 고른 선뿐).
+    /// → 손잡이로 못 찾으면 자리로 찾는다: 그 점에서 가장 가까운 보낸 관(tol 안). 없으면 null.
+    /// </summary>
+    internal static string? LinkNear(double x, double y, double tol)
+    {
+        string? best = null; double bd = tol;
+        foreach (var l in _links.Values)
+        {
+            var pts = l.Pts;
+            if (pts.Count < 2) continue;
+            double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+            foreach (var q in pts) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+            if (x < x0 - bd || x > x1 + bd || y < y0 - bd || y > y1 + bd) continue;
+            for (int k = 0; k + 1 < pts.Count; k++)
+            {
+                double ax = pts[k][0], ay = pts[k][1], vx = pts[k + 1][0] - ax, vy = pts[k + 1][1] - ay, len2 = vx * vx + vy * vy;
+                double t = len2 > 0 ? Math.Clamp(((x - ax) * vx + (y - ay) * vy) / len2, 0, 1) : 0;
+                double dx = ax + vx * t - x, dy = ay + vy * t - y, d = Math.Sqrt(dx * dx + dy * dy);
+                if (d <= bd) { bd = d; best = l.Id; }
+            }
+        }
+        return best;
+    }
+
+    /// <summary>그 자리의 보낸 절점(먼저) · 관 — 연동 중 두 번 누르기에 쓴다. 없으면 null.</summary>
+    internal static (bool Node, string Id)? HitAt(double x, double y, double nodeReach, double linkReach)
+    {
+        string? best = null; double bd = nodeReach;
+        foreach (var n in _nodes.Values)
+        {
+            double dx = n.X - x, dy = n.Y - y;
+            if (Math.Abs(dx) > bd || Math.Abs(dy) > bd) continue;
+            double d = Math.Sqrt(dx * dx + dy * dy);
+            if (d <= bd) { bd = d; best = n.Id; }
+        }
+        if (best != null) return (true, best);
+        return LinkNear(x, y, linkReach) is { } id ? (false, id) : null;
+    }
+
     internal static void SetLinked(bool on)
     {
         Linked = on;
-        if (!on) { lock (_dotHandles) _dotHandles.Clear(); _dotMoved = false; }      // ★[검토 1207 L3] 끌던 절점 기호 표시도 버림
+        if (on) EpaInput.Hook();      // 연동 중 두 번 누르기 = EPANET 속성 창
+        if (on) EpaNodeDots.FixedOn(); else EpaNodeDots.FixedOff();
+        if (!on) { try { EpaSat.Off(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }      // [JACK 1210] 절점 기호 = 화면 크기 고정 그리기
+        if (!on) { lock (_dotHandles) _dotHandles.Clear(); _dotMoved = false; _odNodeBase.Clear(); _odState = null; _odNodeCheck = false; }      // ★[검토 1207 L3] 끌던 절점 기호 표시도 버림
         if (!on) lock (_addOns) _addOns.Clear();      // 끊으면 받아 둔 관 위 넣기(ADDON)도 버림(다시 켤 때 옛 부탁이 들어가지 않게)
         if (!on) { ClearDrawn(); _undoRescan = _inUndo = false; _dataDb = IntPtr.Zero; _undoBase = 0; }      // ★[검토 1205 낮음 L1] 연동 중 그린 선 목록도(되돌리기 뒤 다시 찾기는 연동 중에만)
         PipeLog.Line("[EPANET 도킹] 연동 " + (on ? "켬" : "끔"));
@@ -1266,7 +1318,23 @@ internal static class EpaDockLink
             if (isBlk)
             {
                 // ★[JACK 1207 «절점을 끌어서 움직일 수 있게»] 절점 기호를 옮김 — 한가할 때 DHEPADOCKNODEMOVE 가 붙은 관 끝을 따라 옮김(되돌리기 안은 안 봄)
-                if (!_inUndo && EpaNodeDots.IsDot(o)) { DotTouched(h); return; }
+                if (!_inUndo && EpaNodeDots.IsDot(o))
+                {
+                    // [독립 검토 1210] 사람이 그 기호의 OD 를 고쳐도 이 알림이 온다 — 자리가 그대로면(1 cm 안) 옮긴 것이 아니다 → 절점 OD 를 견주게만 한다
+                    bool moved = true;
+                    try
+                    {
+                        if (o is BlockReference dot)
+                            using (var xd = dot.GetXDataForApplication(XApp))
+                                if (xd != null)
+                                    foreach (TypedValue tv in xd)
+                                        if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && t.StartsWith("N:", StringComparison.Ordinal) && _nodes.TryGetValue(t[2..], out var nm))
+                                            moved = Math.Abs(dot.Position.X - nm.X) > 0.01 || Math.Abs(dot.Position.Y - nm.Y) > 0.01;
+                    }
+                    catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                    if (moved) DotTouched(h); else if (_odNodeBase.ContainsKey(h)) _odNodeCheck = true;
+                    return;
+                }
                 if (_blkHandles.ContainsKey(h) && !_inUndo) { _dirty = true; _dirtyAt = DateTime.UtcNow; }
                 return;
             }
@@ -1831,6 +1899,7 @@ internal static class EpaDockLink
             EpaDock.Status(msg);
             throw new InvalidOperationException(msg, ex);
         }
+        HydroOps.Hand(db, p);      // [JACK 1210] 곧바로 이어지는 보내기(Prepare)가 이 자료를 다시 읽지 않게
         if (inherited > 0)
         {
             var used = new HashSet<string>(add.Select(q => q.Source));
@@ -1846,6 +1915,7 @@ internal static class EpaDockLink
     internal static void Forget()
     {
         EpaNodeDots.Forget();      // [검토 1208] 닫힌 도면의 기호 목록을 들고 있지 않게
+        _resendOwed = false;
         Doc = null; Cur = null; Sent = null; _cadSent = null; _links.Clear(); _nodes.Clear(); _byHandle.Clear(); _odBase.Clear(); _selWatch.Clear();
         _epaKnown.Clear(); _lastPull = null; _runAfter = false;
         ClearDrawn();
@@ -2002,6 +2072,114 @@ internal static class EpaDockLink
         return changed;
     }
 
+    // ───────────────────────────────────────────────────────── 절점 기호의 OD
+    // ★[JACK 1210 «캐드에 보이는 노드에는 아무 OD 값이 없어» → «절점 기호에 OD 는 EPANET 반영까지»]
+    //   · 적기: 절점 기호(연동 중 임시 블록)를 «고를 때» 그 기호에 표 «EPANET» 한 줄을 적는다(2.9만 개에 한꺼번에 적지 않음 — 느려지지 않게 · 한 번에 40개까지).
+    //   · 알아채기: 고르기가 바뀔 때 · 지도(ADE · MAP) 명령 뒤에 «우리가 적은 줄»과 견줘 사람이 고친 칸이 있으면 다시 보내기를 건다.
+    //   · 받기: 보낼 때(Prepare) 고친 칸(설명 · 꼬리표 · 표고 · 기본 수요 · 배수지 수두)을 절점에 넣은 값(HydroEdits.Nodes)으로 → INP 에 들어가 EPANET 에 반영.
+    //   기호는 관망이 바뀌면 다시 만들어지므로(손잡이가 바뀜) 없어진 손잡이의 기준은 그때그때 버린다.
+    private static readonly Dictionary<string, (string Id, string[] Vals)> _odNodeBase = new(StringComparer.OrdinalIgnoreCase);
+    private static EpaMode.State? _odState;
+    private static bool _odNodeCheck;
+    private static readonly HashSet<string> _odNodeSel = new(StringComparer.OrdinalIgnoreCase);      // 지금 고른 절점 기호(손잡이)
+
+    /// <summary>고친 절점 OD → 관망 자료(Prepare 안 · Rebuild 뒤). 돌려줌 = 받은 칸 수.</summary>
+    private static int NodeOdPull(Document doc, EpaMode.State s)
+    {
+        if (s.Built == null) return 0;
+        var db = doc.Database;
+        var ids = new Dictionary<ObjectId, string>();
+        foreach (string h in _odNodeBase.Keys.ToList())
+        {
+            var oid = CivilUtil.FromHandle(db, h);
+            if (oid.IsNull || oid.IsErased) { _odNodeBase.Remove(h); continue; }
+            ids[oid] = h;
+        }
+        if (ids.Count == 0) return 0;
+        int changed = 0; var notes = new List<string>();
+        foreach (var (oid, now) in OdRead(db, ids.Keys))
+        {
+            string h = ids[oid];
+            var (id, was0) = _odNodeBase[h];
+            var was = (string[])was0.Clone();
+            foreach (int f in EpaOd.NodeEditable)
+            {
+                if (f >= now.Length || f >= was.Length || now[f] == was[f]) continue;
+                if (EpaOd.ApplyNode(s, id, f, now[f]))
+                {
+                    changed++; notes.Add($"{id} {EpaOd.FieldName(f)} {was[f]} → {now[f]}");
+                    // 자리 지문 — 이름이 다른 자리로 옮겨 가도 엉뚱한 절점에 안 붙게
+                    if (s.P.Edits.Nodes.TryGetValue(id, out var e) && s.Built.Net.Node(id) is { } n) e.At = HydroEdits.AtText((n.X, n.Y));
+                }
+                else notes.Add($"{id} {EpaOd.FieldName(f)} «{now[f]}» — 안 받음(값 꼴 · 종류)");
+                was[f] = now[f];
+            }
+            _odNodeBase[h] = (id, was);
+        }
+        if (notes.Count > 0) PipeLog.Line("[EPANET 도킹] 절점 OD 에서 고친 값 — " + string.Join(" · ", notes.Take(20)) + (notes.Count > 20 ? $" … {notes.Count}개" : ""));
+        return changed;
+    }
+
+    /// <summary>고르기가 바뀜(한가할 때) — ① 적어 둔 절점 OD 가 고쳐졌으면 다시 보내기를 건다 ② 지금 고른 절점 기호에 OD 줄을 적는다(없거나 낡았을 때).</summary>
+    private static void NodeOdTouch(Document doc, PromptSelectionResult r)
+    {
+        if (!OdOn || !Linked || !ReferenceEquals(doc, Doc)) return;
+        var db = doc.Database;
+        var pending = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (_odNodeBase.Count > 0 && (_odNodeCheck || _odNodeSel.Count > 0))
+        {
+            var ids = new Dictionary<ObjectId, string>();
+            // [독립 검토 1210] 앞서 고른 기호만 읽는다(적어 둔 것 전부는 지도 명령 뒤 · 기호가 고쳐졌다는 알림 뒤에만) — 고를 때마다 수천 줄을 읽지 않게
+            foreach (string h in (_odNodeCheck ? _odNodeBase.Keys.ToList() : _odNodeSel.Where(_odNodeBase.ContainsKey).ToList()))
+            {
+                var oid = CivilUtil.FromHandle(db, h);
+                if (oid.IsNull || oid.IsErased) { _odNodeBase.Remove(h); continue; }
+                ids[oid] = h;
+            }
+            if (ids.Count > 0)
+                foreach (var (oid, now) in OdRead(db, ids.Keys))
+                {
+                    var was = _odNodeBase[ids[oid]].Vals;
+                    if (EpaOd.NodeEditable.Any(f => f < now.Length && f < was.Length && now[f] != was[f])) pending.Add(ids[oid]);
+                }
+            if (pending.Count > 0 && !_refused)
+            {
+                _dirty = true; _dirtyAt = DateTime.UtcNow.AddSeconds(-2);
+                PipeLog.Line($"[EPANET 도킹] 절점 OD 가 고쳐짐({pending.Count}개) → EPANET 에 다시 보냄");
+            }
+        }
+        _odNodeCheck = false;
+        _odNodeSel.Clear();
+        var st = _odState;
+        if (st?.Built == null || r.Status != PromptStatus.OK || r.Value == null || r.Value.Count == 0 || r.Value.Count > 40) return;
+        var rows = new List<(ObjectId Id, string[] Vals)>(); var keys = new List<(string H, string Id)>();
+        using (var tr = db.TransactionManager.StartOpenCloseTransaction())
+            foreach (ObjectId id in r.Value.GetObjectIds())
+            {
+                if (tr.GetObject(id, OpenMode.ForRead) is not Entity ent || !EpaNodeDots.IsDot(ent)) continue;
+                string node = "";
+                using (var xd = ent.GetXDataForApplication(XApp))
+                    if (xd != null)
+                        foreach (TypedValue tv in xd)
+                            if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && t.StartsWith("N:", StringComparison.Ordinal)) node = t[2..];
+                if (node.Length == 0) continue;
+                string h = ent.Handle.ToString();
+                if (pending.Contains(h)) continue;      // 사람이 고친 것을 아직 안 받음 — 덮어쓰지 않는다
+                var v = EpaOd.Values(st, "N:" + node);
+                if (v == null) continue;
+                if (_odNodeBase.TryGetValue(h, out var b) && b.Id == node && b.Vals.SequenceEqual(v)) continue;
+                rows.Add((id, v)); keys.Add((h, node));
+            }
+        // 지금 고른 기호(다음에 고르기가 바뀔 때 견줄 것)
+        using (var tr2 = db.TransactionManager.StartOpenCloseTransaction())
+            foreach (ObjectId id in r.Value.GetObjectIds())
+                if (tr2.GetObject(id, OpenMode.ForRead) is Entity e2 && EpaNodeDots.IsDot(e2)) _odNodeSel.Add(e2.Handle.ToString());
+        if (rows.Count == 0) return;
+        HashSet<ObjectId> done;
+        using (doc.LockDocument()) done = OdWriteRows(db, rows);
+        for (int i = 0; i < rows.Count; i++) if (done.Contains(rows[i].Id)) _odNodeBase[keys[i].H] = (keys[i].Id, rows[i].Vals);
+    }
+
     /// <summary>
     /// ★[검토 1205 Q-a · Q-b] 그 선들(null = 모두)의 OD 기준(_odBase)을 지금 OD 로 다시 읽는다(적지 않음) — 되돌리기가 되돌린 OD 를 사람이 고친 값으로 받지 않게.
     /// OD 줄이 없어졌거나 지워진 선은 기준에서 뺀다(다음 적기가 새로 적음).
@@ -2139,6 +2317,12 @@ internal static class EpaDockLink
     /// </summary>
     private static string? _pullTry;
     private static int _pullFailN;
+    /// <summary>
+    /// ★[JACK 1210 남은 일 L6] 받기를 커밋한 뒤 다시 보내기가 실패해 기준(Cur)이 옛것으로 남음 — 이 동안 EPANET 고침을 또 받으면 앞 받기의 구조 고침을 다시 넣어
+    /// 더한 관이 두 번 그려질 수 있다 → 다시 보내기가 될 때까지(Use) 받기를 막는다(그 EPANET 고침은 안 받고 알림 · [다시 보내기] = 캐드 것으로 맞춤). 연동을 잊으면 풀림.
+    /// </summary>
+    private static bool _resendOwed;
+    internal static void ResendOwed() { if (Linked && Doc != null) { _resendOwed = true; PipeLog.Line("[EPANET 도킹] 받은 뒤 다시 보내기 실패 — 다시 보낼 때까지 받기 막음"); } }
     private const int PullFailMax = 3;
     /// <summary>★[검토 1206 6차 2] 마지막 받기(Pull) 직전에 EPANET 이 꺼져 있었음(쓴 EPANET 이 끝남 · 프로그램 없음) — 다시 보내야 하는 받기여도 다시 띄우지 않음(SendWhenOpen).</summary>
     internal static bool PulledClosed { get; private set; }
@@ -2214,6 +2398,14 @@ internal static class EpaDockLink
         if (!ReferenceEquals(doc, Doc)) { _pullPath = path; return ""; }
         // ★[검토 1206 P9 · P5] 받을 파일이 없음(지워짐) — 미룬 해석을 버리고 거절 · 기다림도 풀고 알림(전: 말없이 끝나 거절 표시가 남으면 보내기가 멈춤)
         if (!File.Exists(path)) { ExportLost("받을 관망 파일이 없음"); return ""; }
+        // ★[JACK 1210 남은 일 L6] 앞 받기 뒤 다시 보내기가 아직 안 됨 — 이 고침을 받으면 앞 받기의 관이 두 번 그려질 수 있다 → 안 받음(보내기는 풀어 둠 — [다시 보내기]가 맞춤)
+        if (_resendOwed && !own)
+        {
+            const string hold = "받기 보류 — 사유: 앞 받기 뒤 다시 보내기 실패 → [다시 보내기](캐드 관망으로 맞춤 · 이번 EPANET 고침은 덮임)";
+            _dirty = true;
+            ExportLost("앞 받기 뒤 다시 보내기 실패", note: hold);
+            return hold;
+        }
         // ★[검토 1206 N1 · P3 · P5] EPANET 이 이 파일을 쓰는 중이면 받지 않는다(거절 되돌리기도 아직). 공유는 읽기 · 지우기만 — EPANET 이 쓰는 중이면 열기가 실패하고
         //   (잘린 글 · 앞은 옛것 뒤는 새것인 섞인 글을 원천 차단 — 검토자 실험) 캐드가 읽는 동안은 EPANET 의 쓰기가 실패(EXPORTFAIL — EPANET 이 고친 표시를 지킴).
         //   한 번에 읽어 여는 시간을 줄임 · 열기 예외는 IO · 권한 둘 다 «못 엶»으로(전: 권한 예외가 밖으로 나가 거절 표시가 남음) · 바로 앞에서 사라졌어도(바꿔 쓰기 사이) 못 엶(다시 읽기)
@@ -4891,9 +5083,11 @@ internal static class EpaDockLink
             // ★[JACK 1207 «노드가 줌인아웃 상관없이 고정»] 확대 · 축소 뒤: 절점 기호를 지금 화면에 맞는 크기로(사람이 끈 기호를 넣기 전에는 기다림)
             if (Linked && !_dotMoved && ReferenceEquals(doc, Doc)) EpaNodeDots.ResizeIfZoomed(doc);
             // ★[JACK 1205] OD 를 고쳤는지 — 지도 명령이 끝났으면 전부 · 고르기가 바뀌었으면 앞서 고른 선(속성 창에서 고친 뒤 다른 것을 고르거나 Esc)
+            if (Linked && _odCheckAll && _odNodeBase.Count > 0) _odNodeCheck = true;
             if (Linked && _odBase.Count > 0 && (_odCheckAll || (_selDirty && _selWatch.Count > 0)))
             {
                 var hs = _odCheckAll ? _odBase.Keys.ToList() : _selWatch.ToList();
+                if (_odCheckAll) _odNodeCheck = true;      // 지도(ADE · MAP) 명령 뒤 — 절점 OD 도 견준다(아래 NodeOdTouch)
                 _odCheckAll = false;
                 using (doc.LockDocument()) OdCheck(doc, hs);
             }
@@ -4929,10 +5123,12 @@ internal static class EpaDockLink
                 using (doc.LockDocument()) PanIfOutside(doc, pts);
             }
             // ② 도면에서 고른 관 · 결과 그림 → EPANET 찾기
+            if (_odNodeCheck && !_selDirty) { try { NodeOdTouch(doc, doc.Editor.SelectImplied()); } catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 절점 OD — " + ex.Message); } }
             if (_selDirty)
             {
                 _selDirty = false;
                 var r = doc.Editor.SelectImplied();
+                try { NodeOdTouch(doc, r); } catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 절점 OD — " + ex.Message); }
                 // 지금 고른 것 가운데 OD 를 적은 선 — 다음에 고르기가 바뀔 때 OD 를 견준다
                 _selWatch.Clear();
                 if (r.Status == PromptStatus.OK && r.Value != null && _odBase.Count > 0)
@@ -4950,6 +5146,16 @@ internal static class EpaDockLink
                                         if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string t && t.Length > 2) { hit = t[2..]; hitNode = t.StartsWith("N:", StringComparison.Ordinal); }
                             if (hit == null && _byHandle.TryGetValue(ent.Handle.ToString(), out var lids) && lids.Count > 0) hit = lids[0];
                             if (hit == null && _blkHandles.TryGetValue(ent.Handle.ToString(), out string? bn)) hit = bn;      // ★[JACK 1206] 펌프 · 밸브 기호 블록
+                            // ★[JACK 1210] 손잡이 짝이 없는 선(SHP 로 불러와 모형에 그린 관) = 선의 가운데 점에 놓인 보낸 관
+                            //   [독립 검토 4] 몇 개만 골랐을 때만(창으로 수천 개를 고르면 선마다 관 3만 개를 훑어 멈췄다)
+                            if (hit == null && r.Value.Count <= 8 && ent is Curve cv)
+                                try
+                                {
+                                    double half = (cv.GetDistanceAtParameter(cv.EndParam) - cv.GetDistanceAtParameter(cv.StartParam)) / 2;
+                                    var mp = cv.GetPointAtDist(half);
+                                    hit = LinkNear(mp.X, mp.Y, 0.05);
+                                }
+                                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
                             if (hit != null) break;
                         }
                     string key = (hitNode ? "N:" : "L:") + hit;

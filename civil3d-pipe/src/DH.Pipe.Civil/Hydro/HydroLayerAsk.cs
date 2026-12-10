@@ -51,18 +51,21 @@ internal sealed class HydroLayerAsk : Window
 
     /// <param name="fields">자료의 속성 이름들 — null 이면 ① 설정만.</param>
     /// <param name="valuesOf">열 이름 → 그 열의 값들(관마다 · 관리번호 검사와 값 보기에 씀).</param>
-    internal static Result? Ask(Window? owner, string title, string name, string use, IReadOnlyList<string>? fields, Func<string, IReadOnlyList<string>>? valuesOf, bool lockUse = false)
+    /// <param name="meterKey">★[JACK 1210 «SA122 도 불러올 때 관로처럼 팝업에서 속성 정보랑 레이어명을 정해서 들어오게 통일»] null 이 아니면 계량기 꼴 —
+    ///   관로 종류 · 구경 · 관재질 · 관리번호 대신 «수용가번호» 칸 하나(처음 값 = 이 이름 · 고른 것은 Result.IdCol).</param>
+    internal static Result? Ask(Window? owner, string title, string name, string use, IReadOnlyList<string>? fields, Func<string, IReadOnlyList<string>>? valuesOf, bool lockUse = false, string? meterKey = null)
     {
         if (PipeLog.Headless) return null;
-        var w = new HydroLayerAsk(title, name, use, fields, valuesOf, lockUse);
+        var w = new HydroLayerAsk(title, name, use, fields, valuesOf, lockUse, meterKey);
         try { if (owner != null && owner.IsVisible) w.Owner = owner; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         return w.ShowDialog() == true ? w._result : null;
     }
 
     private readonly Result _result = new();
 
-    private HydroLayerAsk(string title, string name, string use, IReadOnlyList<string>? fields, Func<string, IReadOnlyList<string>>? valuesOf, bool lockUse)
+    private HydroLayerAsk(string title, string name, string use, IReadOnlyList<string>? fields, Func<string, IReadOnlyList<string>>? valuesOf, bool lockUse, string? meterKey = null)
     {
+        bool meter = meterKey != null;
         Title = title;
         Width = fields == null ? 440 : 620; SizeToContent = SizeToContent.Height; ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
@@ -91,7 +94,7 @@ internal sealed class HydroLayerAsk : Window
             if (Uses.Any(u => u.Layer == tbName.Text.Trim())) tbName.Text = Uses.First(u => u.Use == now).Layer;
         };
         body.Children.Add(Row("레이어 이름", tbName));
-        body.Children.Add(Row("관로 종류", cbUse));
+        if (!meter) body.Children.Add(Row("관로 종류", cbUse));
 
         ComboBox? cbDia = null, cbMat = null, cbId = null, cbUseCol = null; CheckBox? chkNew = null; TextBlock? idNote = null;
         if (fields != null)
@@ -123,6 +126,14 @@ internal sealed class HydroLayerAsk : Window
                 c.SelectedIndex = Math.Max(0, c.Items.IndexOf(found));
                 return c;
             }
+            if (meter)
+            {
+                cbId = Pick(meterKey!);
+                body.Children.Add(new TextBlock { Text = "속성 짝짓기", Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
+                body.Children.Add(Row("수용가번호", cbId));
+            }
+            else
+            {
             cbDia = Pick(DH.Pipe.Core.Model.PipeWords.FindDia(fields));
             cbMat = Pick(DH.Pipe.Core.Model.PipeWords.FindMat(fields));
             cbId = Pick(fields.FirstOrDefault(f => f.Contains("관리번호")) ?? fields.FirstOrDefault(f => f.Contains("관리") && f.Contains("번호")) ?? fields.FirstOrDefault(f => f.Equals("FTR_IDN", StringComparison.OrdinalIgnoreCase)) ?? "");
@@ -130,9 +141,7 @@ internal sealed class HydroLayerAsk : Window
             body.Children.Add(Row("구경", cbDia));
             body.Children.Add(Row("관재질", cbMat));
             body.Children.Add(Row("관리번호", cbId));
-            cbUseCol = Pick(fields.FirstOrDefault(f => f.Contains("관용도")) ?? fields.FirstOrDefault(f => f.Contains("용도")) ?? "");
-            cbUseCol.ToolTip = "관의 용도(도수 · 송수 · 배수 · 급수)를 적은 열 — 고르면 관마다 그 값으로 종류와 관리번호 앞 글자가 정해짐(못 알아보는 값은 위의 «관의 종류»)";
-            body.Children.Add(Row("관로 용도", cbUseCol));
+            // ★[JACK 1210 «관로 용도 필요해? — 요구하는 게 많을수록 사용자는 힘들어져»] 관로 용도 줄을 뺌 — 종류는 위에서 고른 것 하나(관리번호 앞 글자도 그것으로)
             chkNew = new CheckBox { Content = "관리번호 신규 작성", Foreground = PipeUi.Ink, Margin = new Thickness(86, 0, 0, 4), VerticalAlignment = VerticalAlignment.Center };
             idNote = new TextBlock { Foreground = PipeUi.Sub, FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(86, 0, 0, 8) };
             body.Children.Add(chkNew); body.Children.Add(idNote);
@@ -150,6 +159,7 @@ internal sealed class HydroLayerAsk : Window
             cbId.SelectionChanged += (_, _) => IdCheck();
             cbUse.SelectionChanged += (_, _) => IdCheck();
             IdCheck();
+            }
         }
 
         var state = new TextBlock { Foreground = PipeUi.Sub, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,

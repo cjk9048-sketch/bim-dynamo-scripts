@@ -102,6 +102,7 @@ public sealed partial class PipeCommands
                 //   → 막아 두었으면(SyncHeld) 그대로 둔다(캐드에서 고치거나 [다시 보내기]로) · 막지 않은 실패(파일 쓰기 등 — 곧 풀릴 수 있음)만 전처럼 곧 다시 보냄.
                 //   받기 전 값(_epaHas · _lastPull · _keepIfSame)으로 되돌리기는 안 함 — 캐드에는 이미 받은 고침이 들어가 있어, 되돌리면 같은 EXPORT 가 또 올 때 «방금 받은 것»으로
                 //   못 걸러 같은 고침을 두 번 넣는다(어긋남을 푸는 길은 성공한 다시 보내기뿐)
+                EpaDockLink.ResendOwed();      // ★[JACK 1210 남은 일 L6] 다시 보내기가 될 때까지 받기를 막음(관이 두 번 그려지지 않게)
                 if (!EpaDockLink.SyncHeld) EpaDockLink.SendLater();
                 throw;
             }

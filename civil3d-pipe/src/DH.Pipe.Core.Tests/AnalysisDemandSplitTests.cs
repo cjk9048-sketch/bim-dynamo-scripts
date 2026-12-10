@@ -201,12 +201,12 @@ public class AnalysisDemandSplitTests
         var r = DemandSplit.FromMeters(raw, built);
         Assert.Equal("계량기-요금", r.Method);
         Assert.Equal(3, r.InputLps, 9);
-        Assert.Equal(0.5, r.OutputLps, 9);
-        Assert.Equal(2.5, r.LostLps, 9);
+        Assert.Equal(2.0, r.OutputLps, 9);                                 // [JACK 1210] 가까운 절점에 통째로 — 가까운 끝이 공급 점이면 그 관의 다른 끝으로(전: 비율로 나눠 1.5 가 공급 점에서 빠짐)
+        Assert.Equal(1.0, r.LostLps, 9);
         Assert.True(r.Balanced);
         Assert.Equal(built.DemandTotal, r.OutputLps, 9);                   // 관망 접합점 합 = 배분한 수요
         Assert.Contains(r.Warnings, w => w.Contains("못 나눈 수요 1 L/s"));
-        Assert.Contains(r.Warnings, w => w.Contains("공급 점에서 뺀 수요 1.5 L/s"));    // L8: 공급 점 몫을 따로 알림
+        Assert.DoesNotContain(r.Warnings, w => w.Contains("공급 점에서 뺀 수요"));
         // 경계: 계량기 없음
         var e = DemandSplit.FromMeters(new RawNet(), NetRepair.Build(new RawNet(), new RepairOptions()));
         Assert.Equal(0, e.InputLps);

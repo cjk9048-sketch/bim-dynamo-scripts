@@ -52,6 +52,10 @@ public sealed class RawMeter
     /// <summary>사용량 표에서 못 찾았는가.</summary>
     public bool NoUsage { get; set; }
     public string Layer { get; set; } = "";
+    /// <summary>원본 SHP 의 줄 번호(1부터 · 불러올 때의 줄) — 0 = 모름(도면에서 고른 것 · 옛 묶음). 계량기 표에서 원본 DBF 줄을 찾는 데 쓴다.</summary>
+    public int Row { get; set; }
+    /// <summary>계량기 표에서 고친 칸(«DBF:열 이름» → 값) — 고친 칸만 지닌다(원본 파일은 그대로).</summary>
+    public Dictionary<string, string> Props { get; set; } = new();
 }
 
 /// <summary>도로(중심선 + 폭) — 급수관은 도로를 따라 놓이므로, 계량기를 «같은 도로의 배수관»에 잇는 데 쓴다.</summary>
@@ -59,6 +63,15 @@ public sealed class RoadLine
 {
     public List<P2> Pts { get; set; } = new();
     public double Width { get; set; } = 8;
+}
+
+/// <summary>
+/// ★[JACK 1210] 도로 경계 면 하나 — 고리들(첫째 = 바깥 테두리 · 나머지 = 구멍: 도로로 둘러싸인 블록).
+/// 안팎은 «홀짝»으로 가린다(고리를 홀수 번 건너면 안) — 구멍 속의 다른 도로는 다른 면으로 따로 온다.
+/// </summary>
+public sealed class RoadArea
+{
+    public List<List<P2>> Rings { get; set; } = new();
 }
 
 /// <summary>공급 점(배수지 · 수원) — 가장 가까운 절점이 수두 고정 점이 된다.</summary>
@@ -194,6 +207,12 @@ public sealed class RawNet
             if (p.Uid.Length == 0 || !seen.Add(p.Uid)) { p.Uid = NewUid(); seen.Add(p.Uid); }
     }
     public List<RawPipe> Pipes { get; } = new();
+    /// <summary>★[JACK 1210] 기존 급수관(해석에는 안 넣음 — 계량기 수요를 배수관으로 보내는 길로만 씀 · ServiceTree).</summary>
+    public List<RawPipe> Services { get; } = new();
+    /// <summary>★[JACK 1210] 도로 땅의 면(수치지도 도로경계 — 브이월드 lt_c_n3a0010000) — 급수관이 지나갈 수 있는 곳(ServiceTree).</summary>
+    public List<RoadArea> RoadAreas { get; } = new();
+    /// <summary>[JACK 1210 «건물 경계도 가져와서 — 계량기에서 가장 가까운 도로까지 이을 때 건물 경계는 침범하지 않게»] 건물 경계 면(급수관 인입선이 피해 갈 것).</summary>
+    public List<RoadArea> Buildings { get; } = new();
     public List<RawMeter> Meters { get; } = new();
     public List<RoadLine> Roads { get; } = new();
     public List<RawSource> Sources { get; } = new();
@@ -225,7 +244,10 @@ public enum NetCheck
 /// <param name="Other">★[JACK 1208 «설명엔 오류 사유만 · 목록에 대상 관 · 원인 관 두 개를 같이»] 이 오류를 함께 만든 다른 관(원인 관)의 번호 — 겹친 짝 · 끝이 닿은 관 · 끝이 붙을 관 · 엇갈린 관. 없으면 −1.</param>
 /// <param name="Group">★[JACK 1208 «독립 관로는 관 객체별이 아니라 그 독립 관로 그룹으로»] 독립 관로의 덩어리 번호(같은 덩어리의 관은 같은 번호) — 그 밖에는 −1.</param>
 /// <param name="How">★[JACK 1208 «안 나뉨을 분리 — 연장 미달 · 스냅됐는데 안 나뉨 · 넘어가서 안 나뉨»] 벌어진 끝의 갈래: TRIM(넘어감) · EXTEND(미달) · JOIN(끝끼리) · BESIDE(곁을 지남) · 그 밖에는 빈 값.</param>
-public sealed record NetIssue(NetCheck Kind, int Pipe, P2 At, string Text, bool Fixable, int Other = -1, int Group = -1, string How = "");
+/// <param name="LinkD">★[JACK 1210 «흐름상 끊어진 관로는 오차범위와 관계없이 찾아져야»] 독립 관로 덩어리가 다른 관과 가장 가까운 «끊긴 자리»의 거리(m) — 못 찾았으면(찾는 반경 밖) −1.
+/// LinkFrom = 옮길 끝 · LinkTo = 붙을 자리(LinkPipe 위) · LinkOwn = 옮길 끝의 관.</param>
+public sealed record NetIssue(NetCheck Kind, int Pipe, P2 At, string Text, bool Fixable, int Other = -1, int Group = -1, string How = "",
+    double LinkD = -1, P2 LinkFrom = default, P2 LinkTo = default, int LinkPipe = -1, int LinkOwn = -1);
 
 public sealed class RepairOptions
 {
@@ -237,6 +259,12 @@ public sealed class RepairOptions
     public int IsolatedMax { get; set; } = 5;
     /// <summary>계량기를 잇는 거리의 한도(m).</summary>
     public double MeterRange { get; set; } = 100;
+    /// <summary>★[JACK 1210 스샷 «보정은 했지만 짜투리가 안 지워졌어»] 분할오류를 고칠 때, 나눈 자리 너머로 삐져나온 막힌 토막이 이 길이(m) 이하면 지운다(넘어가서 그린 끝).</summary>
+    public double StubMax { get; set; } = 0.5;
+    /// <summary>[JACK 1210] 닿은 자리 둘레에서 절점을 찾는 반지름(m) — 그 안에 절점이 있으면 나누지 않고 그 절점에 붙인다(몇 cm 관이 안 생기게).</summary>
+    public double NodeReach { get; set; } = 1.0;      // JACK 1210 «0.3 이라고 했는데 반지름 1 m 로 하자»
+    /// <summary>★[JACK 1210] 보정범위(m) — 점 객체(계량기 · 밸브 · 사고이력 · 민원)가 관에서 이보다 멀면 «확인할 것»(검증의 «먼 계량기»). 해석 때 계량기를 잇는 한도(MeterRange)와는 따로.</summary>
+    public double SnapRange { get; set; } = 5;
     /// <summary>가운데끼리 엇갈린 곳도 잇는다(기본 = 잇지 않음 — 위아래로 지나가는 관일 수 있다).</summary>
     public bool JoinCross { get; set; }
     /// <summary>
@@ -632,6 +660,111 @@ public static class NetRepair
         return true;
     }
 
+    /// <summary>독립 관로 덩어리의 «끊긴 자리»를 찾는 반경(m) — 오차범위와 무관.</summary>
+    public const double LinkReach = 30;
+    /// <summary>끊긴 자리가 이 거리(m) 이하면 «이을 것»(저절로 지우지 않고 [잇기]) — 넘으면 별도 계통일 수 있어 확인만.</summary>
+    public static double LinkNear(RepairOptions o) => Math.Max(o.Gap, 1.0);
+
+    /// <summary>
+    /// ★[JACK 1210] 독립 관로 덩어리의 끊긴 자리를 잇는다 — from 의 끝을 to(다른 관 위)로 옮기고 그 관을 to 에서 나눈다(끝 곁이면 안 나눔).
+    /// 돌려줌 = 이었는가(from 에 관 끝이 없거나 · to 에 관이 없으면 false).
+    /// </summary>
+    public static bool JoinLinkAt(RawNet net, RepairOptions o, P2 from, P2 to)
+    {
+        // 그 자리(절점)에 끝이 모인 관을 모두 함께 옮긴다 — 하나만 옮기면 같은 절점의 이웃 관과 떨어진다
+        var ends = new List<(int Pipe, bool AtStart)>();
+        for (int k = 0; k < net.Pipes.Count; k++)
+        {
+            var p = net.Pipes[k];
+            if (p.Pts.Count < 2) continue;
+            if (RawPipe.Dist(p.Pts[0], from) <= o.Tol) ends.Add((k, true));
+            if (RawPipe.Dist(p.Pts[^1], from) <= o.Tol) ends.Add((k, false));      // 양 끝이 같은 점인 고리 관은 두 끝 다
+        }
+        if (ends.Count == 0) return false;
+        int target = -1; double best = o.Tol;
+        for (int j = 0; j < net.Pipes.Count; j++)
+        {
+            if (net.Pipes[j].Pts.Count < 2 || ends.Any(e => e.Pipe == j)) continue;
+            double d = Project(net.Pipes[j], to).D;
+            if (d <= best) { best = d; target = j; }
+        }
+        if (target < 0) return false;
+        int moved = 0;
+        foreach (var (k, atStart) in ends) if (MoveEnd(net.Pipes[k], atStart, to, o.Tol, 0)) moved++;
+        if (moved == 0) return false;
+        Split(net, target, to, o.Tol);
+        return true;
+    }
+
+    /// <summary>
+    /// ★[JACK 1210 «끝점에서 0.3 반지름 영역 안에 절점이 있다면 그리로 붙여 주고 · 없다면 넘어간 경우 끊고 자투리는 지우고 · 미달이면 연장하고 끊어 —
+    ///   무조건 교차 지점을 끊으면 그 근처에 미세하게 작은 관이 생긴다»]
+    /// 관 j 의 몸에 다른 관의 끝이 닿은 자리(at) 둘레 NodeReach 안에 j 의 끝(절점)이 있으면 나누지 않고 한 절점으로 모은다:
+    ///   · j 의 그 끝이 막힌 끝(다른 관이 안 붙음) = j 가 조금 넘어간 것 → j 의 끝을 닿은 관의 끝 점으로 당긴다(넘친 만큼은 버림)
+    ///   · j 의 그 끝에 다른 관이 붙어 있음(절점) → 닿은 관의 끝(들)을 그 절점으로 옮긴다
+    /// 돌려줌 = 그렇게 했는가(false = 둘레에 절점 없음 → 나눌 것).
+    /// </summary>
+    static bool SnapTouch(RawNet net, RepairOptions o, int j, P2 at)
+    {
+        var p = net.Pipes[j];
+        if (p.Pts.Count < 2 || p.Kind.Length > 0) return false;
+        double d0 = RawPipe.Dist(p.Pts[0], at), d1 = RawPipe.Dist(p.Pts[^1], at);
+        bool atStart = d0 <= d1; P2 qn = atStart ? p.Pts[0] : p.Pts[^1]; double dn = Math.Min(d0, d1);
+        if (dn <= o.Tol || dn > o.NodeReach || p.Length <= dn * 2) return false;
+        // [독립 검토 1210] 끝 곁에서 꺾인 관(관을 따라 잰 거리가 곧은 거리보다 훨씬 김)은 당기면 접힌다 → 나누는 쪽으로
+        var prAt = Project(p, at);
+        double along = (atStart ? prAt.T : 1 - prAt.T) * p.Length;
+        if (along > dn * 1.5 + o.Tol) return false;
+        // at 에 끝이 닿은 관들(같은 절점에서 살짝 어긋난 끝까지 한 겹 더) · j 의 그 끝에 붙은(끝이든 몸이든) 다른 관 · at ~ 끝 사이의 몸에 닿은 다른 관
+        var touch = new List<(int Pipe, bool AtStart)>(); bool busy = false, between = false;
+        for (int k = 0; k < net.Pipes.Count; k++)
+        {
+            if (k == j) continue;
+            var q = net.Pipes[k];
+            if (q.Pts.Count < 2 || q.Length <= o.Tol) continue;
+            if (RawPipe.Dist(q.Pts[0], at) <= o.Tol) touch.Add((k, true));
+            else if (RawPipe.Dist(q.Pts[^1], at) <= o.Tol) touch.Add((k, false));
+        }
+        if (touch.Count == 0) return false;
+        var seeds = touch.Select(t => t.AtStart ? net.Pipes[t.Pipe].Pts[0] : net.Pipes[t.Pipe].Pts[^1]).ToList();
+        for (int k = 0; k < net.Pipes.Count; k++)
+        {
+            if (k == j || touch.Any(t => t.Pipe == k)) continue;
+            var q = net.Pipes[k];
+            if (q.Pts.Count < 2 || q.Length <= o.Tol) continue;
+            if (seeds.Any(e => RawPipe.Dist(q.Pts[0], e) <= o.Tol)) touch.Add((k, true));
+            else if (seeds.Any(e => RawPipe.Dist(q.Pts[^1], e) <= o.Tol)) touch.Add((k, false));
+        }
+        for (int k = 0; k < net.Pipes.Count; k++)
+        {
+            if (k == j) continue;
+            var q = net.Pipes[k];
+            if (q.Pts.Count < 2 || q.Length <= o.Tol) continue;
+            if (Project(q, qn).D <= o.Tol) busy = true;      // 끝이든 몸이든 j 의 그 끝에 닿아 있음
+            if (touch.Any(t => t.Pipe == k)) continue;
+            foreach (var e in new[] { q.Pts[0], q.Pts[^1] })
+                if (Project(p, e).D <= o.Tol && RawPipe.Dist(e, qn) > o.Tol && RawPipe.Dist(e, qn) < dn) between = true;
+        }
+        foreach (var (k, _) in touch) if (net.Pipes[k].Kind.Length > 0) return false;      // 밸브 · 펌프는 안 옮김
+        foreach (var m in net.Meters) if (RawPipe.Dist(m.At, qn) <= Math.Max(o.Tol, 0.05)) return false;      // 그 끝에 계량기 — 넘친 것이 아니라 인입 끝
+        if (!busy)
+        {
+            if (between) return false;      // 잘라 낼 구간에 다른 관이 붙어 있음 — 자르면 그 관이 떨어진다
+            var (k0, s0) = touch[0];
+            P2 node = s0 ? net.Pipes[k0].Pts[0] : net.Pipes[k0].Pts[^1];
+            return MoveEnd(p, atStart, node, o.Tol, o.NodeReach * 1.5);
+        }
+        int moved = 0;
+        foreach (var (k, s) in touch)
+        {
+            var q = net.Pipes[k];
+            P2 far = s ? q.Pts[^1] : q.Pts[0];
+            if (RawPipe.Dist(far, qn) <= o.Tol || q.Length <= dn * 2) return false;      // 접히거나 사라질 관 — 나누는 쪽으로
+        }
+        foreach (var (k, s) in touch) if (MoveEnd(net.Pipes[k], s, qn, o.Tol, 0)) moved++;
+        return moved > 0;
+    }
+
     /// <summary>★[검토 1208 높음 ① — 안 나뉨도 같은 꼴] 그 자리에 다른 관의 끝이 닿아 있는 관(들)을 그 자리에서 나눈다(줄마다 [보정] · 미리보기). 돌려줌 = 나눈 수.</summary>
     public static int SplitTouchedAt(RawNet net, RepairOptions o, P2 at)
     {
@@ -640,9 +773,39 @@ public static class NetRepair
         {
             var p = net.Pipes[j];
             if (p.Pts.Count < 2 || p.Length <= o.Tol || Project(p, at).D > o.Tol) continue;
+            if (RawPipe.Dist(p.Pts[0], at) <= o.Tol || RawPipe.Dist(p.Pts[^1], at) <= o.Tol) continue;      // 제 끝이 닿은 관
+            if (SnapTouch(net, o, j, at)) { n++; break; }      // [JACK 1210] 둘레 1 m 안에 절점 — 나누지 않고 그 절점으로
             if (Split(net, j, at, o.Tol)) n++;
         }
+        if (n > 0) TrimStubAt(net, o, at);
         return n;
+    }
+
+    /// <summary>
+    /// ★[JACK 1210 스샷 «보정은 했지만 짜투리가 안 지워졌어»] 나눈 자리(at)에 한 끝이 붙고 다른 끝은 어디에도 안 닿은(막힌) 짧은 토막(StubMax 이하 · 밸브 · 펌프 아님)을 지운다
+    /// — 다른 관을 조금 넘어가서 그린 끝을 나누면 그 넘어간 만큼이 짜투리로 남았다(오차범위를 0.01 로 낮춘 뒤로는 «넘어감 — 자름»으로 안 잡혀 분할오류로 옴).
+    /// 돌려줌 = 지운 수.
+    /// </summary>
+    public static int TrimStubAt(RawNet net, RepairOptions o, P2 at)
+    {
+        double lim = Math.Max(o.StubMax, o.Tol);
+        int cut = 0;
+        for (int k = net.Pipes.Count - 1; k >= 0; k--)
+        {
+            var p = net.Pipes[k];
+            if (p.Pts.Count < 2 || p.Kind.Length > 0 || p.Length > lim) continue;
+            bool s = RawPipe.Dist(p.Pts[0], at) <= o.Tol, e = RawPipe.Dist(p.Pts[^1], at) <= o.Tol;
+            if (s == e) continue;
+            P2 far = s ? p.Pts[^1] : p.Pts[0];
+            bool free = true;
+            for (int j = 0; j < net.Pipes.Count && free; j++)
+                if (j != k && net.Pipes[j].Pts.Count >= 2 && Project(net.Pipes[j], far).D <= o.Tol) free = false;
+            // 계량기가 그 끝에 달려 있으면(인입 끝) 짜투리가 아니다
+            if (free) foreach (var m in net.Meters) if (RawPipe.Dist(m.At, far) <= Math.Max(o.Tol, 0.05)) { free = false; break; }
+            if (!free) continue;
+            net.Pipes.RemoveAt(k); cut++;
+        }
+        return cut;
     }
 
     static string GapText(GapHow how, double d) => how switch
@@ -730,19 +893,61 @@ public static class NetRepair
             int main = sizes.IndexOf(sizes.Max());
             // 다른 관과 엇갈리는 덩어리는 «이어져야 할 것이 안 이어진 것»일 수 있다 → 저절로 지우지 않는다(목록에만)
             var crossComp = new HashSet<int>(crossed.Where(i => comp[i] >= 0).Select(i => comp[i]));
+            // ★[JACK 1210 «누가 봐도 흐름상 끊어진 관로는 오차범위와 관계없이 찾아져야 · 독립 관로 숫자 제한을 없애야»]
+            //   ① 큰 관망에 안 붙은 덩어리는 크기와 관계없이 전부 올린다  ② 덩어리마다 다른 관과 가장 가까운 «끊긴 자리»를 오차범위와 무관하게(LinkReach 안) 찾는다
+            //   ③ 끊긴 자리가 가까우면(LinkNear 이하) 이을 것 — 저절로 지우지 않는다  ④ IsolatedMax = «저절로 지우는 크기»로만(큰 덩어리는 절대 안 지움)
+            var link = new Dictionary<int, (double D, P2 From, P2 To, int Other, int Own)>();
+            //   [독립 검토 1210] ⓐ 붙을 자리가 상대 관의 끝 곁이면 그 끝으로 당긴다(몇 cm 토막이 안 생기게)  ⓑ 상대 = 큰 관망이거나 지우는 크기를 넘는 덩어리만
+            //   (부스러기끼리 서로를 끊긴 자리로 잡아 안 지워지는 일 없게)  ⓒ 거리가 같으면 내 끝을 옮긴다 · 상대 끝은 막힌 끝일 때만(본관의 가지 절점을 옮기지 않게)  ⓓ 길이 0 관은 뺀다
+            double snap = LinkNear(o) * 0.5;
+            void Try(int c, double d, P2 from, P2 to, int other, int own, bool mine)
+            {
+                if (!link.TryGetValue(c, out var b) || d < b.D - (mine ? 0 : 1e-6)) link[c] = (d, from, to, other, own);
+            }
+            P2 Snap(RawPipe q, P2 at) => RawPipe.Dist(at, q.Pts[0]) <= snap ? q.Pts[0] : RawPipe.Dist(at, q.Pts[^1]) <= snap ? q.Pts[^1] : at;
+            bool Dead(int pipe, bool start) { int nd = start ? ends[pipe].A : ends[pipe].B; return nd >= 0 && degree[nd] == 1; }
             for (int i = 0; i < pipes.Count; i++)
-                if (comp[i] >= 0 && comp[i] != main && sizes[comp[i]] <= o.IsolatedMax)
+            {
+                if (comp[i] < 0 || comp[i] == main || pipes[i].Pts.Count < 2 || pipes[i].Length <= o.Tol) continue;
+                foreach (int j in grid.Near(pipes[i], LinkReach))
+                {
+                    if (j == i || comp[j] < 0 || comp[j] == comp[i] || pipes[j].Pts.Count < 2 || pipes[j].Length <= o.Tol) continue;
+                    if (comp[j] != main && sizes[comp[j]] <= o.IsolatedMax) continue;
+                    foreach (var e in new[] { pipes[i].Pts[0], pipes[i].Pts[^1] })      // 내 끝 → 남의 관
+                    {
+                        var pr = Project(pipes[j], e); if (pr.D > LinkReach) continue;
+                        P2 to = Snap(pipes[j], pr.Q); double d = RawPipe.Dist(e, to);
+                        if (d <= LinkReach) Try(comp[i], d, e, to, j, i, true);
+                    }
+                    for (int side = 0; side < 2; side++)      // 남의 막힌 끝 → 내 관
+                    {
+                        if (!Dead(j, side == 0)) continue;
+                        P2 e = side == 0 ? pipes[j].Pts[0] : pipes[j].Pts[^1];
+                        var pr = Project(pipes[i], e); if (pr.D > LinkReach) continue;
+                        P2 to = Snap(pipes[i], pr.Q); double d = RawPipe.Dist(e, to);
+                        if (d <= LinkReach) Try(comp[i], d, e, to, i, j, false);
+                    }
+                }
+            }
+            double near = LinkNear(o);
+            for (int i = 0; i < pipes.Count; i++)
+                if (comp[i] >= 0 && comp[i] != main)
                 {
                     bool x = crossComp.Contains(comp[i]);
-                    res.Add(new(NetCheck.Isolated, i, Mid(pipes[i]), $"독립 관로(관 {sizes[comp[i]]}개 덩어리)" + (x ? " — 다른 관과 엇갈림 · 이을지 확인" : ""), !x, -1, comp[i]));
+                    bool has = link.TryGetValue(comp[i], out var lk);
+                    bool join = has && lk.D <= near;
+                    string text = $"독립 관로(관 {sizes[comp[i]]}개 덩어리)" + (x ? " — 다른 관과 엇갈림 · 이을지 확인" : "")
+                        + (has ? $" · 끊긴 자리 {lk.D:0.00} m" : $" · {LinkReach:0} m 안에 다른 관 없음");
+                    res.Add(new(NetCheck.Isolated, i, Mid(pipes[i]), text, !x && !join && sizes[comp[i]] <= o.IsolatedMax, -1, comp[i], "",
+                        has ? lk.D : -1, has ? lk.From : default, has ? lk.To : default, has ? lk.Other : -1, has ? lk.Own : -1));
                 }
         }
         // 계량기
         for (int m = 0; m < net.Meters.Count; m++)
         {
             double best = double.MaxValue;
-            foreach (int j in grid.Near(net.Meters[m].At, o.MeterRange)) if (pipes[j].Pts.Count >= 2) best = Math.Min(best, Project(pipes[j], net.Meters[m].At).D);
-            if (best > o.MeterRange) res.Add(new(NetCheck.MeterFar, -1, net.Meters[m].At, $"계량기 {net.Meters[m].Key} — {o.MeterRange:0} m 안에 관 없음", false));
+            foreach (int j in grid.Near(net.Meters[m].At, o.SnapRange)) if (pipes[j].Pts.Count >= 2) best = Math.Min(best, Project(pipes[j], net.Meters[m].At).D);
+            if (best > o.SnapRange) res.Add(new(NetCheck.MeterFar, -1, net.Meters[m].At, $"계량기 {net.Meters[m].Key} — {o.SnapRange:0.##} m 안에 관 없음", false));
         }
         return res;
     }
@@ -875,6 +1080,28 @@ public static class NetRepair
     }
 
     /// <summary>관을 그 점에서 둘로 나눈다(점이 끝 곁이면 안 나눈다). 뒤 토막을 목록 끝에 더한다.</summary>
+    /// <summary>관리번호가 든 속성 열쇠(화면의 «DBF:» + «관리번호» — HydroStudio 의 DbfKey + IdCol 과 같은 값).</summary>
+    public const string IdKey = "DBF:관리번호";
+
+    /// <summary>나눈 뒤 토막의 관리번호 — «바탕_n» 가운데 관망에 없는 가장 작은 n(1부터). 바탕 = id 끝의 «_숫자»를 뗀 것(그 바탕 번호의 관이 관망에 있을 때만 뗌).</summary>
+    public static string NextSplitId(RawNet net, string id)
+    {
+        // [검토 1210 낮음 4] 자동 보정은 수천 번 나눈다 → 번호 모음을 관망마다 지니고(관 수가 그대로 늘기만 하는 동안) 새 번호만 보탠다
+        if (!ReferenceEquals(_idNet, net) || _idCount > net.Pipes.Count || _idUsed == null)
+        {
+            _idUsed = new HashSet<string>(StringComparer.Ordinal); _idCount = 0; _idNet = net;
+        }
+        for (; _idCount < net.Pipes.Count; _idCount++) if (net.Pipes[_idCount].Props.TryGetValue(IdKey, out string? v) && v.Length > 0) _idUsed.Add(v.Trim());
+        var used = _idUsed;
+        string root = id;
+        int us = id.LastIndexOf('_');
+        if (us > 0 && us < id.Length - 1 && id[(us + 1)..].All(char.IsDigit) && used.Contains(id[..us])) root = id[..us];
+        for (int n = 1; ; n++) { string cand = root + "_" + n.ToString(System.Globalization.CultureInfo.InvariantCulture); if (used.Add(cand)) return cand; }
+    }
+    [ThreadStatic] private static RawNet? _idNet;
+    [ThreadStatic] private static HashSet<string>? _idUsed;
+    [ThreadStatic] private static int _idCount;
+
     private static bool Split(RawNet net, int index, P2 at, double tol, string? tailUid = null)
     {
         var p = net.Pipes[index];
@@ -896,6 +1123,12 @@ public static class NetRepair
             Uid = p.Uid.Length > 0 ? (tailUid ?? net.NewUid()) : "", Parent = tailUid != null ? TailBook.BaseOf(p) : p.Parent.Length > 0 ? p.Parent : p.Uid,
             ZFrom = zm, ZTo = p.ZTo, Len = p.Len is double l0 ? l0 * (1 - t) : null,
         };
+        // ★[JACK 1210 «보정을 통해서 나눠지거나 … 해도 DBF 도 동일하게 적용되어야 돼»] 나눈 뒤 토막도 원래 관의 속성(DBF 열 — 관재질 · 관리번호 · 고친 칸)을 그대로 지닌다
+        //   (전: 뒤 토막은 속성이 비어 «관재질 미입력»으로 떴다). EPANET 값(부손실 · 상태 등)은 전처럼 부른 쪽이 정한다(SplitKeep).
+        foreach (var kv in p.Props) if (kv.Key.StartsWith("DBF:", StringComparison.Ordinal)) tailPipe.Props[kv.Key] = kv.Value;
+        // ★[JACK 1210 «나눠져서 추가되는 관은 원래 관리번호 뒤에 _1, _2 식으로 새 관리번호»] 앞 토막 = 원래 번호 그대로 · 뒤 토막 = «원래번호_n»(관망에 없는 가장 작은 n).
+        //   이미 «원래번호_1»인 토막을 또 나누면 바탕(원래번호)에서 다음 번호를 찾는다(«_1_1»로 길어지지 않게).
+        if (p.Props.TryGetValue(IdKey, out string? pid) && pid.Trim().Length > 0) tailPipe.Props[IdKey] = NextSplitId(net, pid.Trim());
         p.Pts = head;
         if (zm != null) p.ZTo = zm;
         if (p.Len is double l1) p.Len = l1 * t;
@@ -974,7 +1207,13 @@ public static class NetRepair
                 if (list.Count == 0) break;
                 int before = n;
                 // 한 번에 관 하나씩만 나눈다(나누면 번호가 바뀌는 것은 없지만 같은 관의 다음 점은 뒤 토막에 있을 수 있다)
-                foreach (var g in list.GroupBy(i => i.Pipe)) if (Split(net, g.Key, g.First().At, o.Tol)) n++;
+                var cutAt = new List<P2>();
+                foreach (var g in list.GroupBy(i => i.Pipe))
+                {
+                    if (SnapTouch(net, o, g.Key, g.First().At)) { n++; continue; }      // [JACK 1210] 둘레 1 m 안에 절점 — 그 절점으로(관 번호는 그대로)
+                    if (Split(net, g.Key, g.First().At, o.Tol)) { n++; cutAt.Add(g.First().At); }
+                }
+                foreach (var at in cutAt) TrimStubAt(net, o, at);      // [JACK 1210] 넘어간 짜투리(막힌 짧은 토막)는 지운다 — 번호가 밀리므로 나누기를 다 한 뒤에
                 if (n == before) break;
             }
             Count(NetCheck.Unsplit, n);
@@ -1091,6 +1330,7 @@ public static class NetRepair
         foreach (var q in routes) net.Pipes.Add(Copy(q));
         SplitRings(net, first, o);
         net.Meters.AddRange(stored.Meters); net.Roads.AddRange(stored.Roads); net.Sources.AddRange(stored.Sources);
+        net.Services.AddRange(stored.Services); net.RoadAreas.AddRange(stored.RoadAreas); net.Buildings.AddRange(stored.Buildings);      // [JACK 1210] 급수관 나뭇가지(ServiceTree)가 쓸 것도 함께
         if (net.Pipes.Count == first && !o.SplitStored) return (net, res, book);
         var grid = new Grid(net.Pipes, CellSize(net));
         // ① 노선의 끝 붙이기
@@ -1238,6 +1478,8 @@ public static class NetRepair
     /// </summary>
     public static List<MeterLink> LinkMeters(RawNet net, RepairOptions o)
     {
+        // ★[JACK 1210] 도로 경계(면)나 기존 급수관이 있으면 새 방식(도로 경계 안 · 기존 급수관에 이어 붙임 · 가지를 함께 씀) — 없으면 아래 옛 방식(중심선)
+        if ((net.RoadAreas.Count > 0 || net.Services.Count > 0) && net.Pipes.Count > 0) return ServiceTree.Cached(net, o).Links;
         var res = new List<MeterLink>();
         var pipes = net.Pipes;
         if (pipes.Count == 0) return res;
@@ -1377,14 +1619,15 @@ public static class NetRepair
         foreach (var l in links)
         {
             if (l.Path.Count < 2) continue;
-            stubs.Add((l.Path[0], l.Path[1]));
-            for (int k = 1; k + 1 < l.Path.Count; k++)
+            // [JACK 1210] 인입선도 한 번만 — 다른 계량기가 그 인입선에 붙으면 같은 토막이 그 계량기의 길에도 들어 있다(ServiceTree)
+            for (int k = 0; k + 1 < l.Path.Count; k++)
             {
                 P2 a = l.Path[k], b2 = l.Path[k + 1];
                 var key = a.X < b2.X || (a.X == b2.X && a.Y <= b2.Y)
                     ? ((long)Math.Round(a.X * 100), (long)Math.Round(a.Y * 100), (long)Math.Round(b2.X * 100), (long)Math.Round(b2.Y * 100))
                     : ((long)Math.Round(b2.X * 100), (long)Math.Round(b2.Y * 100), (long)Math.Round(a.X * 100), (long)Math.Round(a.Y * 100));
-                if (seen.Add(key)) trunks.Add((a, b2));
+                if (!seen.Add(key)) continue;
+                if (k == 0) stubs.Add((a, b2)); else trunks.Add((a, b2));
             }
         }
         return (trunks, stubs);
@@ -1396,9 +1639,15 @@ public static class NetRepair
         public HydroNet Net { get; } = new();
         public List<int> PipeOf { get; } = new();
         public List<MeterLink> Links { get; set; } = new();
+        /// <summary>[JACK 1210] 끊긴 기존 급수관을 물길까지 이어 그린 선(ServiceTree) — 그릴 때만 쓴다.</summary>
+        public List<List<P2>> Joins { get; set; } = new();
+        /// <summary>[JACK 1210] 계량기(번호) → 그 수요를 실은 절점의 이름 — 진단의 절점별 급수전 수가 같은 절점을 쓰게.</summary>
+        public Dictionary<int, string> LinkNode { get; } = new();
         public List<string> Notes { get; } = new();
         /// <summary>[검토 1208] 표고를 못 읽어 0 으로 들어간 절점의 이름 — ELV 분석기가 따로 다시 판정하지 않고 이것을 쓴다.</summary>
         public HashSet<string> NoElev { get; } = new();
+        /// <summary>[JACK 1210] 이웃 절점의 표고 평균으로 메운 절점의 이름(둘레에 등고선이 없던 곳) — 화면이 «어림»으로 보인다.</summary>
+        public HashSet<string> ElevGuess { get; } = new();
         public double DemandTotal { get; set; }
         public double DemandLost { get; set; }
         /// <summary>공급 점과 이어지지 않아 해석에서 뺀 관(불러온 관 번호) · 그 길이의 합.</summary>
@@ -1426,6 +1675,7 @@ public static class NetRepair
         }
         int noElev = 0;
         var nid = new string[nodes.Count];
+        var noneIx = new List<int>();
         var taken = new HashSet<int>();
         for (int i = 0; i < nodes.Count; i++)
         {
@@ -1435,10 +1685,40 @@ public static class NetRepair
             else
             {
                 double? g = elevAt?.Invoke(nodes[i]);
-                if (g == null) { noElev++; b.NoElev.Add(nid[i]); }
+                if (g == null) { noElev++; b.NoElev.Add(nid[i]); noneIx.Add(i); }
                 elev = (g ?? 0) - (g == null ? 0 : depth);
             }
             b.Net.Nodes.Add(new HydroNode { Id = nid[i], X = nodes[i].X, Y = nodes[i].Y, Elev = elev, Label = nid[i] });
+        }
+        // ★[JACK 1210 «누락 없이 GL 을 채우는 방법 — 해외 DEM 말고 등고선으로»] 그래도 못 읽은 절점(둘레에 등고선이 전혀 없음)은 관으로 이어진 이웃 절점의 표고 평균으로 메운다
+        //   — 읽힌 절점에서 바깥으로 한 겹씩 퍼뜨림. 지반고 자료가 아예 없을 때(elevAt == null)는 하지 않는다. 메운 절점은 ElevGuess 에 적어 화면이 «어림»으로 보인다.
+        if (elevAt != null && noneIx.Count > 0 && noneIx.Count < nodes.Count)
+        {
+            var none = new bool[nodes.Count];
+            foreach (int i in noneIx) none[i] = true;
+            var near = new List<int>[nodes.Count];
+            foreach (var (ea, eb) in ends)
+            {
+                if (ea < 0 || eb < 0 || ea == eb) continue;
+                if (none[ea]) (near[ea] ??= new()).Add(eb);
+                if (none[eb]) (near[eb] ??= new()).Add(ea);
+            }
+            var left = noneIx.ToList();
+            for (int round = 0; round < 10000 && left.Count > 0; round++)
+            {
+                var got = new List<(int I, double Z)>();
+                foreach (int i in left)
+                {
+                    if (near[i] == null) continue;
+                    double sum = 0; int cnt = 0;
+                    foreach (int j in near[i]) if (!none[j]) { sum += b.Net.Nodes[j].Elev; cnt++; }
+                    if (cnt > 0) got.Add((i, sum / cnt));
+                }
+                if (got.Count == 0) break;
+                foreach (var (i, z) in got) { b.Net.Nodes[i].Elev = z; none[i] = false; b.NoElev.Remove(nid[i]); b.ElevGuess.Add(nid[i]); noElev--; }
+                left = left.Where(i => none[i]).ToList();
+            }
+            if (b.ElevGuess.Count > 0) b.Notes.Add($"둘레에 등고선이 없는 절점 {b.ElevGuess.Count}곳 → 이웃 절점의 표고 평균으로 메움(어림)");
         }
         if (elevAt == null && noElev > 0) b.Notes.Add(noElev == nodes.Count ? "지반고 없음 → 절점 표고를 0 으로(압력 = 수두)" : $"지반고 없음 → 종단이 없는 절점 {noElev}곳의 표고 0");
         else if (noElev > 0) b.Notes.Add($"지반고를 못 읽은 절점 {noElev}곳 → 표고 0");
@@ -1459,15 +1739,43 @@ public static class NetRepair
         if (noDia > 0) b.Notes.Add($"관경 없는 관 {noDia}개 → 해석 불가(관경을 넣을 것)");
         if (selfLoop > 0) b.Notes.Add($"시점과 종점이 한 절점인 관 {selfLoop:N0}개는 빼고 해석(저절로 못 나눈 닫힌 선 — 아주 짧거나 끝이 거의 붙은 고리 · 한 점에서 끊을 것)");      // 재검토 1205 보통 1 — 전에는 말없이 빠졌다
         // 수요
-        b.Links = LinkMeters(raw, o);
+        if ((raw.RoadAreas.Count > 0 || raw.Services.Count > 0) && raw.Pipes.Count > 0)
+        {
+            var tree = ServiceTree.Cached(raw, o);      // [JACK 1210] 계량기 · 급수관 · 길이 그대로면 앞의 계산을 다시 씀(연동 중 관 하나에 16초 걸리던 것)
+            b.Links = tree.Links; b.Joins = tree.Joins; b.Notes.AddRange(tree.Notes);
+        }
+        else b.Links = LinkMeters(raw, o);
         var linked = new HashSet<int>();
+        // 공급 점이 될 절점(아래 «공급 점»과 같은 규칙 — 가장 가까운 절점) — 수요를 거기에 싣지 않으려고 미리 안다
+        var supplyAt = new HashSet<int>();
+        foreach (var s0 in raw.Sources)
+        {
+            if (nodes.Count == 0) break;
+            int bi = 0; double bdist = double.MaxValue;
+            for (int i = 0; i < nodes.Count; i++) { double d = RawPipe.Dist(nodes[i], s0.At); if (d < bdist) { bdist = d; bi = i; } }
+            supplyAt.Add(bi);
+        }
         foreach (var l in b.Links)
         {
             double q = raw.Meters[l.Meter].Demand;
             if (ends[l.Pipe].A < 0) continue;
             linked.Add(l.Meter);
-            b.Net.Nodes[ends[l.Pipe].A].Demand += q * (1 - l.T);
-            b.Net.Nodes[ends[l.Pipe].B].Demand += q * l.T;
+            // ★[JACK 1210 «급수관 없이 해석할 때 계량기 사용량은 단순히 가까운 절점에 합해지는 게 원칙 · 급수관이 있으면 급수관을 따라 배수관 위치까지 와서
+            //   그 배수관의 시 · 종점 중 가장 가까운 절점으로»] 전: 붙은 자리의 비율로 양 끝 절점에 나눠 실음 → 한 절점에 통째로
+            //   · 급수관(도로 · 기존 급수관)을 따라온 것 = 닿은 자리에서 관을 따라 가까운 끝(T < 0.5 = 시점)
+            //   · 곧게 붙인 것 = 계량기에서 곧은 거리로 가장 가까운 절점(그 관의 양 끝 가운데)
+            int na = ends[l.Pipe].A, nb = ends[l.Pipe].B, to;
+            if (l.ByRoad) to = l.T < 0.5 ? na : nb;
+            else
+            {
+                P2 at = raw.Meters[l.Meter].At;
+                var ja = b.Net.Nodes[na]; var jb = b.Net.Nodes[nb];
+                to = RawPipe.Dist(at, new P2(ja.X, ja.Y)) <= RawPipe.Dist(at, new P2(jb.X, jb.Y)) ? na : nb;
+            }
+            // 가까운 끝이 공급 점(배수지 · 탱크)이면 수요를 실을 수 없다(거기 실으면 통째로 빠짐) → 그 관의 다른 끝으로
+            if (supplyAt.Contains(to)) { int other = to == na ? nb : na; if (!supplyAt.Contains(other)) to = other; }
+            b.Net.Nodes[to].Demand += q;
+            b.LinkNode[l.Meter] = b.Net.Nodes[to].Id;
             b.DemandTotal += q;
         }
         for (int m = 0; m < raw.Meters.Count; m++) if (!linked.Contains(m)) b.DemandLost += raw.Meters[m].Demand;

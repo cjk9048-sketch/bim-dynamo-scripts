@@ -19,6 +19,37 @@ internal sealed class HydroNetView : FrameworkElement
 {
     internal List<(List<P2> Pts, Color C, double W)> Lines = new();
     internal List<(P2 At, Color C, double R)> Dots = new();
+    /// <summary>고른 선의 색 — 처음 값 하늘색(검증 목록의 «원인 관»은 주황으로 바꿔 대상 관과 가린다).</summary>
+    internal Color SelColor = Color.FromRgb(0x27, 0xC8, 0xE6);
+    /// <summary>속 빈 네모(계량기 — 지하시설물 코드표의 SA122 기호) · R = 반 변(화면 점).</summary>
+    internal List<(P2 At, Color C, double R)> Squares = new();
+    /// <summary>점 시설 기호 — Shape 1 = 채운 다섯 꼭지 별 · 2 = 채운 나비(제수밸브).</summary>
+    internal List<(P2 At, Color C, int Shape)> Marks = new();
+    private static readonly Geometry StarGeo = MakeStar(), BowGeo = MakeBow();
+    private static Geometry MakeStar()
+    {
+        var g = new StreamGeometry();
+        using (var x = g.Open())
+        {
+            for (int k = 0; k < 10; k++)
+            {
+                double r = k % 2 == 0 ? 1.0 : 0.42, a = -Math.PI / 2 + k * Math.PI / 5;
+                var p = new Point(r * Math.Cos(a), r * Math.Sin(a));
+                if (k == 0) x.BeginFigure(p, true, true); else x.LineTo(p, true, false);
+            }
+        }
+        g.Freeze(); return g;
+    }
+    private static Geometry MakeBow()
+    {
+        var g = new StreamGeometry();
+        using (var x = g.Open())
+        {
+            x.BeginFigure(new Point(-1, -0.62), true, true); x.LineTo(new Point(0, 0), true, false); x.LineTo(new Point(-1, 0.62), true, false);
+            x.BeginFigure(new Point(1, -0.62), true, true); x.LineTo(new Point(0, 0), true, false); x.LineTo(new Point(1, 0.62), true, false);
+        }
+        g.Freeze(); return g;
+    }
     /// <summary>점 옆에 쓰는 글(수요점 번호).</summary>
     internal List<(P2 At, string Text)> Labels = new();
     /// <summary>★[JACK 1204 «관로 선택 시 점이 아니라 선이 선택되는 걸로»] 고른 관 — 밝은 굵은 선으로 덧그린다.
@@ -29,6 +60,8 @@ internal sealed class HydroNetView : FrameworkElement
     // ★[JACK 1208 «미리보기는 이 오류를 어떤 식으로 고치겠다인데 선만 띡 색칠돼 나오니 뭔지 모르겠어»] 보정 미리보기의 설명 — 글(왼쪽 위) · 옮기는 화살표 · 나누는 자리
     /// <summary>뷰 왼쪽 위에 쓰는 글(보정 미리보기의 설명) — 없으면 "".</summary>
     internal string Caption = "";
+    /// <summary>그 자리에 띄우는 말구름(검증의 «끊긴 자리 추정») — 다른 자리로 확대하면(Focus) 사라진다.</summary>
+    internal (P2 At, string Text)? Bubble;
     // ★[JACK 1208 «그런 식으로 미리보기가 영상 형태로 제공되어야 해»] 움직이는 미리보기 — 한 바퀴 2.88초를 되풀이:
     //   ① 지금 모양(분홍 고리가 끝을 짚음 · 지워질 관이 깜박임) → ② 끝이 붙을 자리로 움직임(넘친 끝은 줄어들고 · 모자란 끝은 늘어남 · 지워질 관은 사라짐)
     //   → ③ 붙은 자리에 흰 점이 생기며 상대 관이 두 쪽(초록 · 하늘)으로 나뉨 → 잠깐 멈춤
@@ -69,7 +102,7 @@ internal sealed class HydroNetView : FrameworkElement
         lines = lines.Where(l => l.Count >= 2).ToList();
         if (lines.Count == 0) return;
         double x0 = lines.Min(l => l.Min(p => p.X)), x1 = lines.Max(l => l.Max(p => p.X)), y0 = lines.Min(l => l.Min(p => p.Y)), y1 = lines.Max(l => l.Max(p => p.Y));
-        Selected = lines;
+        Selected = lines; SelColor = Color.FromRgb(0x27, 0xC8, 0xE6);
         Focus(new P2((x0 + x1) / 2, (y0 + y1) / 2), Math.Max(Math.Max(x1 - x0, y1 - y0) * 1.5, 10));
         _mark = null; _marks = null;
         InvalidateVisual();
@@ -91,6 +124,16 @@ internal sealed class HydroNetView : FrameworkElement
     private List<P2>? _marks;
     private Point _drag; private bool _dragging;
 
+    /// <summary>★[JACK 1210 «위성지도 — 네이버 지도처럼 확대 · 축소에 따라 해상도가 바뀌게»] 확대 · 옮김이 멈추고 0.35초 뒤에 한 번(보이는 범위의 지도를 더 자세히 받을 때).</summary>
+    internal event Action? Settled;
+    private System.Windows.Threading.DispatcherTimer? _settle;
+    private void Moving()
+    {
+        if (Settled == null) return;
+        _settle ??= new System.Windows.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(350), System.Windows.Threading.DispatcherPriority.Background, (_, _) => { _settle!.Stop(); try { Settled?.Invoke(); } catch (Exception ex) { DH.Pipe.Civil.PipeLog.Line("[관망] 뷰 멈춤 알림 — " + ex.Message); } }, Dispatcher);
+        _settle.Stop(); _settle.Start();
+    }
+
     internal HydroNetView()
     {
         ClipToBounds = true;
@@ -106,6 +149,7 @@ internal sealed class HydroNetView : FrameworkElement
             _py = (m.Y - cy) - ((m.Y - cy) - _py) * f;
             _zoom = nz;
             InvalidateVisual();
+            Moving();
             e.Handled = true;
         };
         MouseDown += (_, e) =>
@@ -119,6 +163,7 @@ internal sealed class HydroNetView : FrameworkElement
             var m = e.GetPosition(this);
             _px += m.X - _drag.X; _py += m.Y - _drag.Y; _drag = m;
             InvalidateVisual();
+            Moving();
         };
         MouseUp += (_, _) => { _dragging = false; ReleaseMouseCapture(); };
         Cursor = System.Windows.Input.Cursors.SizeAll;
@@ -136,7 +181,7 @@ internal sealed class HydroNetView : FrameworkElement
     }
 
     /// <summary>전체가 보이게.</summary>
-    internal void Fit() { _zoom = 1; _px = _py = 0; _mark = null; _marks = null; InvalidateVisual(); }
+    internal void Fit() { _zoom = 1; _px = _py = 0; _mark = null; _marks = null; InvalidateVisual(); Moving(); }
 
     // ★[1208 관 30,714개] 그릴 때마다 모든 선의 범위 · 굵기 차례를 다시 세지 않게 선 목록이 바뀔 때만 한 번(움직이는 미리보기가 1초에 25번 그린다) · 화면 밖 선은 안 그린다
     private List<(List<P2> Pts, Color C, double W)>? _boxFor;
@@ -173,6 +218,7 @@ internal sealed class HydroNetView : FrameworkElement
     internal void Focus(P2 at, double span)
     {
         if (Lines.Count == 0 || ActualWidth < 20) return;
+        Bubble = null;
         var b = Base();
         _zoom = Math.Clamp(Math.Min(ActualWidth, ActualHeight) / Math.Max(span * b.K, 1e-6), 1, 200000);
         double bx = b.Ox + (at.X - b.X0) * b.K, by = ActualHeight - (b.Oy + (at.Y - b.Y0) * b.K);
@@ -180,9 +226,53 @@ internal sealed class HydroNetView : FrameworkElement
         _px = -(bx - cx) * _zoom; _py = -(by - cy) * _zoom;
         _mark = at; _marks = null;
         InvalidateVisual();
+        Moving();      // 목록 줄을 눌러 확대한 것도 «멈춤»으로(위성지도 따라 받기)
     }
 
+    // [1210] 멀리서 볼 때의 한 덩어리 그림 — 색 · 굵기별 하나(창에 맞춘 좌표 · 확대 1 · 옮김 0) · 선 목록이나 창 크기가 바뀌면 다시
+    private const int MergeAbove = 2500;
+    private const double MergeZoomMax = 400;
+    private readonly List<(Color C, double W, StreamGeometry G)> _merged = new();
+    private List<(List<P2> Pts, Color C, double W)>? _mergedFor;
+    private double _mergedW, _mergedH;
+    private static readonly Dictionary<Color, SolidColorBrush> _brushes = new();
+    private static SolidColorBrush BrushOf(Color c)
+    {
+        if (!_brushes.TryGetValue(c, out var br)) { br = new SolidColorBrush(c); br.Freeze(); if (_brushes.Count > 512) _brushes.Clear(); _brushes[c] = br; }
+        return br;
+    }
+    private void Merge((double X0, double Y0, double K, double Ox, double Oy) b)
+    {
+        if (ReferenceEquals(_mergedFor, Lines) && _mergedW == ActualWidth && _mergedH == ActualHeight) return;
+        _mergedFor = Lines; _mergedW = ActualWidth; _mergedH = ActualHeight;
+        _merged.Clear();
+        var open = new Dictionary<(Color, double), (StreamGeometry G, StreamGeometryContext X)>();
+        var keys = new List<(Color, double)>();
+        double hgt = ActualHeight;
+        foreach (int li in _order)      // 가는 선 먼저(전과 같은 차례)
+        {
+            var it = Lines[li];
+            if (it.Pts.Count < 2) continue;
+            if (!open.TryGetValue((it.C, it.W), out var o)) { var ng = new StreamGeometry(); o = (ng, ng.Open()); open[(it.C, it.W)] = o; keys.Add((it.C, it.W)); }
+            o.X.BeginFigure(new Point(b.Ox + (it.Pts[0].X - b.X0) * b.K, hgt - (b.Oy + (it.Pts[0].Y - b.Y0) * b.K)), false, false);
+            for (int i = 1; i < it.Pts.Count; i++) o.X.LineTo(new Point(b.Ox + (it.Pts[i].X - b.X0) * b.K, hgt - (b.Oy + (it.Pts[i].Y - b.Y0) * b.K)), true, false);
+        }
+        foreach (var k in keys) { var o = open[k]; o.X.Close(); o.G.Freeze(); _merged.Add((k.Item1, k.Item2, o.G)); }
+    }
+
+    private static int _slowSaid;
     protected override void OnRender(DrawingContext dc)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        try { Paint(dc); }
+        finally
+        {
+            // 그리기가 40 ms 넘으면 기록(다음에 재 보게 · 서른 번까지)
+            if (clock.ElapsedMilliseconds >= 40 && _slowSaid < 30) { _slowSaid++; DH.Pipe.Civil.PipeLog.Line($"[관망] 뷰 그리기 {clock.ElapsedMilliseconds} ms — 선 {Lines.Count:N0} · 점 {Dots.Count:N0} · 확대 {_zoom:0.##}"); }
+        }
+    }
+
+    private void Paint(DrawingContext dc)
     {
         dc.DrawRectangle(PipeUi.View, null, new Rect(0, 0, ActualWidth, ActualHeight));
         if (Lines.Count == 0 || ActualWidth < 20 || ActualHeight < 20) return;
@@ -195,17 +285,47 @@ internal sealed class HydroNetView : FrameworkElement
         }
         if (BaseMap.Count > 0)
         {
+            // ★[JACK 1210 스샷 «위성지도가 조각조각 끊어지게 보여»] 조각마다 반투명으로 그려, 조각이 겹친 띠(좌표계가 달라 조금씩 겹침)가 더 진하게 줄로 보였다
+            //   → 조각은 불투명으로(이음매는 0.6 화소씩 겹쳐) 그리고, 어둡게 하는 막은 그 위에 한 번만 덮는다. 화면 밖 조각은 안 그린다
             dc.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)));
-            dc.PushOpacity(0.78);
-            foreach (var t in BaseMap) { var a = T(new P2(t.X0, t.Y1)); var z = T(new P2(t.X1, t.Y0)); if (z.X > a.X && z.Y > a.Y) dc.DrawImage(t.Image, new Rect(a, z)); }
-            dc.Pop(); dc.Pop();
+            bool drew = false;
+            foreach (var t in BaseMap)
+            {
+                var a = T(new P2(t.X0, t.Y1)); var z = T(new P2(t.X1, t.Y0));
+                if (z.X <= a.X || z.Y <= a.Y || z.X < 0 || z.Y < 0 || a.X > ActualWidth || a.Y > ActualHeight) continue;
+                dc.DrawImage(t.Image, new Rect(a.X - 0.6, a.Y - 0.6, z.X - a.X + 1.2, z.Y - a.Y + 1.2));
+                drew = true;
+            }
+            if (drew) dc.DrawRectangle(BrushOf(Color.FromArgb(0x38, 0x13, 0x15, 0x17)), null, new Rect(0, 0, ActualWidth, ActualHeight));
+            dc.Pop();
         }
         var pens = new Dictionary<(Color, double), Pen>();
         // 화면에 보이는 범위(도면 좌표 · 여유 조금) — 그 밖의 선은 건너뛴다
         double vx0 = b.X0 + (((0 - _px - cx) / _zoom + cx) - b.Ox) / b.K, vx1 = b.X0 + (((ActualWidth - _px - cx) / _zoom + cx) - b.Ox) / b.K;
         double vy1 = b.Y0 + ((ActualHeight - ((0 - _py - cy) / _zoom + cy)) - b.Oy) / b.K, vy0 = b.Y0 + ((ActualHeight - ((ActualHeight - _py - cy) / _zoom + cy)) - b.Oy) / b.K;
         double vm = (vx1 - vx0) * 0.02; vx0 -= vm; vx1 += vm; vy0 -= vm; vy1 += vm;
-        foreach (int li in _order)
+        // ★[JACK 1210 «뷰에서 줌인아웃 · 행동들이 너무 버벅여 — 전체적으로 다 부드러워야 · 객체 약 3만 개»]
+        //   원인(코드): 휠 한 칸 · 끌기 한 번마다 보이는 선 하나하나의 그림을 새로 만들었다(멀리서 보면 3만 개 — 그림 3만 개 + 그리기 명령 3만 번).
+        //   고침: 멀리서 볼 때(보이는 선이 많을 때)는 색 · 굵기별로 «한 덩어리 그림»을 선 목록 · 창 크기가 바뀔 때만 만들어 두고, 확대 · 옮김은 그 그림에 변환만 건다(그리기 명령 몇 번).
+        //   가까이 볼 때(보이는 선이 적을 때)는 전처럼 보이는 선만 정확한 좌표로(아주 큰 확대에서 변환의 자릿수 한계를 피함).
+        int seen = 0;
+        if (_zoom <= MergeZoomMax)
+            for (int li = 0; li < _boxes.Length && seen <= MergeAbove; li++) { var q = _boxes[li]; if (!(q.X1 < vx0 || q.X0 > vx1 || q.Y1 < vy0 || q.Y0 > vy1)) seen++; }
+        bool merged = _zoom <= MergeZoomMax && seen > MergeAbove;
+        if (merged)
+        {
+            Merge(b);
+            dc.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)));
+            var mt = new MatrixTransform(_zoom, 0, 0, _zoom, cx - cx * _zoom + _px, cy - cy * _zoom + _py); mt.Freeze();
+            dc.PushTransform(mt);
+            foreach (var (c, w, g) in _merged)
+            {
+                var pen = new Pen(BrushOf(c), w / _zoom) { LineJoin = PenLineJoin.Round }; pen.Freeze();      // 변환이 굵기도 키우므로 나눠 둔다(화면에서는 늘 w)
+                dc.DrawGeometry(null, pen, g);
+            }
+            dc.Pop(); dc.Pop();
+        }
+        else foreach (int li in _order)
         {
             var it = Lines[li];
             if (it.Pts.Count < 2) continue;
@@ -234,14 +354,37 @@ internal sealed class HydroNetView : FrameworkElement
                 }
             geo.Freeze();
             dc.DrawGeometry(null, new Pen(Brushes.White, 7) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, geo);
-            dc.DrawGeometry(null, new Pen(new SolidColorBrush(Color.FromRgb(0x27, 0xC8, 0xE6)), 3.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, geo);
+            dc.DrawGeometry(null, new Pen(BrushOf(SelColor), 3.5) { LineJoin = PenLineJoin.Round, StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, geo);
         }
         double dotK = Math.Clamp(Math.Sqrt(_zoom), 1, 3);
+        var ringPens = new Dictionary<Color, Pen>();
         foreach (var d in Dots)
         {
+            if (d.At.X < vx0 || d.At.X > vx1 || d.At.Y < vy0 || d.At.Y > vy1) continue;      // [1210] 화면 밖 점은 안 그린다 · 붓은 색마다 하나(굳힌 것)
             // ★[JACK 1207 «노란 점이 너무 커서 도면 오류가 잘 안 보여»] R < 0 = 속 빈 고리(크기 고정) — 밑의 선 끝이 보이게
-            if (d.R < 0) dc.DrawEllipse(null, new Pen(new SolidColorBrush(d.C), 1.3), T(d.At), -d.R, -d.R);
-            else dc.DrawEllipse(new SolidColorBrush(d.C), null, T(d.At), d.R * dotK, d.R * dotK);
+            if (d.R < 0)
+            {
+                if (!ringPens.TryGetValue(d.C, out var rp)) { rp = new Pen(BrushOf(d.C), 1.3); rp.Freeze(); ringPens[d.C] = rp; }
+                dc.DrawEllipse(null, rp, T(d.At), -d.R, -d.R);
+            }
+            else dc.DrawEllipse(BrushOf(d.C), null, T(d.At), d.R * dotK, d.R * dotK);
+        }
+        foreach (var q in Squares)
+        {
+            if (q.At.X < vx0 || q.At.X > vx1 || q.At.Y < vy0 || q.At.Y > vy1) continue;
+            if (!ringPens.TryGetValue(q.C, out var sp)) { sp = new Pen(BrushOf(q.C), 1.3); sp.Freeze(); ringPens[q.C] = sp; }
+            var at = T(q.At); double hr = q.R * Math.Clamp(Math.Sqrt(_zoom) * 0.6, 1, 2.2);
+            dc.DrawRectangle(null, sp, new Rect(at.X - hr, at.Y - hr, hr * 2, hr * 2));
+        }
+        double markR = 5.5 * Math.Clamp(Math.Sqrt(_zoom) * 0.6, 1, 1.8);
+        foreach (var q in Marks)
+        {
+            if (q.At.X < vx0 || q.At.X > vx1 || q.At.Y < vy0 || q.At.Y > vy1) continue;
+            var at = T(q.At);
+            var tf = new MatrixTransform(markR, 0, 0, markR, at.X, at.Y); tf.Freeze();
+            dc.PushTransform(tf);
+            dc.DrawGeometry(BrushOf(q.C), null, q.Shape == 2 ? BowGeo : StarGeo);
+            dc.Pop();
         }
         if (Reservoirs.Count > 0)
         {
@@ -269,6 +412,9 @@ internal sealed class HydroNetView : FrameworkElement
             double ph = _animTimer is { IsEnabled: true } ? ((DateTime.UtcNow - _animT0).TotalSeconds % AnimCycle) / AnimCycle : 1;
             double k = Math.Clamp((ph - 0.22) / 0.40, 0, 1); k = k * k * (3 - 2 * k);      // 움직임(천천히 떠나 천천히 닿음)
             double s = Math.Clamp((ph - 0.62) / 0.16, 0, 1);                                // 나뉨
+            // [JACK 1210 녹화 «미리보기가 그냥 깜박하고 만다»] 옮길 끝 · 지울 관이 없는 보정(나누기만)은 ① ② 가 빈 화면이라 2.88초 가운데 1초만 보였다 → 곧바로 나타나 끝까지 머문다(끝에서 잠깐 흐려져 되풀이)
+            bool onlySplit = Slides.Count + Fades.Count == 0;
+            if (onlySplit) s = Math.Clamp((ph - 0.04) / 0.14, 0, 1) * (ph > 0.93 ? Math.Max(0.25, (1 - ph) / 0.07) : 1);
             bool blink = ph < 0.22 && ((int)(ph / 0.055) % 2 == 1);
             var pink = Color.FromRgb(0xFF, 0x4F, 0xC8); var green = Color.FromRgb(0x4D, 0xFF, 0x9A); var third = Color.FromRgb(0xFF, 0xA6, 0x3D);
             var round = new Func<Brush, double, Pen>((br, w) => new Pen(br, w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round });
@@ -300,11 +446,24 @@ internal sealed class HydroNetView : FrameworkElement
             if (s > 0)
             {
                 dc.PushOpacity(s);
-                foreach (var (pts, col) in Stages) if (pts.Count >= 2) dc.DrawGeometry(null, round(new SolidColorBrush(col), 3.2), Geo(pts));
+                foreach (var (pts, col) in Stages) if (pts.Count >= 2) dc.DrawGeometry(null, round(new SolidColorBrush(col), onlySplit ? 4.6 : 3.2), Geo(pts));
                 dc.Pop();
                 double r = 2 + 4 * s + (s < 1 ? 3 * Math.Sin(s * Math.PI) : 0);
                 foreach (var t0 in Ticks) dc.DrawEllipse(Brushes.White, new Pen(Brushes.Black, 1.5), T(t0), r, r);
+                if (onlySplit) { double w = 10 + 6 * Math.Sin(ph * Math.PI * 6); foreach (var t0 in Ticks) dc.DrawEllipse(null, new Pen(Brushes.White, 1.6), T(t0), w, w); }      // 나누는 자리 = 숨 쉬는 흰 고리
             }
+        }
+        if (Bubble is { } bub)
+        {
+            double dipB = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+            var bt = new FormattedText(bub.Text, System.Globalization.CultureInfo.CurrentUICulture, System.Windows.FlowDirection.LeftToRight, new Typeface("Malgun Gothic"), 12.5, Brushes.White, dipB);
+            var bp = T(bub.At);
+            var box = new Rect(bp.X + 14, bp.Y - 34 - bt.Height / 2, bt.Width + 18, bt.Height + 10);
+            var edge = new Pen(BrushOf(Color.FromRgb(0xFF, 0xD8, 0x4A)), 1.4); edge.Freeze();
+            dc.DrawLine(edge, bp, new Point(box.Left + 8, box.Bottom));
+            dc.DrawEllipse(null, edge, bp, 5, 5);
+            dc.DrawRoundedRectangle(BrushOf(Color.FromArgb(0xE6, 0x20, 0x24, 0x28)), edge, box, 6, 6);
+            dc.DrawText(bt, new Point(box.Left + 9, box.Top + 5));
         }
         if (Caption.Length > 0)
         {

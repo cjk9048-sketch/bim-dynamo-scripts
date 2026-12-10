@@ -64,4 +64,17 @@ public class ContourFieldTests
             Assert.Equal(f.At(q)!.Value, g.At(q)!.Value, 3);
         Assert.Equal(0, ContourField.Unpack(Array.Empty<byte>()).LineCount);
     }
+    // ★[JACK 1210 «해외 DEM 참고하지 않고 최대한 API 등고선 표고를 참고 · 누락 없이»] 둘레 300 m 안에 등고선이 없는 평지 — 가장 가까운 등고선의 높이와 거리
+    [Fact]
+    public void 평지에서는_가장_가까운_등고선의_높이를_준다()
+    {
+        var f = new ContourField();
+        f.Add(new[] { (0, 0) }, new[] { (35.0, new[] { new P2(0, 0), new P2(1000, 0) }), (40.0, new[] { new P2(0, 2500), new P2(1000, 2500) }) });
+        Assert.Null(f.At(new P2(500, 900)));                       // 300 m 안에 선 없음
+        var n = f.Nearest(new P2(500, 900), 3000);
+        Assert.NotNull(n);
+        Assert.Equal(35.0, n!.Value.Z, 6); Assert.Equal(900, n.Value.D, 6);
+        Assert.Equal(40.0, f.Nearest(new P2(500, 2000), 3000)!.Value.Z, 6);
+        Assert.Null(f.Nearest(new P2(500, 900), 500));             // 한도 밖
+    }
 }

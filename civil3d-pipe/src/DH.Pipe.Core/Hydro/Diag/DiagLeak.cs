@@ -293,6 +293,7 @@ public static class DiagLeak
     /// 누수량을 관망에 싣는다 — 구역 안 접합점(자리가 분석한 구역 안이거나 그 구역 관에서 누수를 받은 것)마다 수요 줄 셋:
     /// [USE(지금 Demand · 사용량 패턴) · BGLEAK(배경 · 누수량 패턴) · BURST(파열 · 누수량 패턴)] (L/s = ㎥/일 ÷ 86.4 · 녹화 7.1 «Demand Categories 3»).
     ///   · 관의 누수는 그 관의 해석 토막들에 길이 비로, 토막마다 양 끝 접합점에 FromShare · 나머지(한 끝이 공급 점이면 다른 끝에 모두 · 둘 다면 못 실음).
+    ///   · ★[JACK 1210 남은 일 ④] 구역 경계를 넘는 토막(한 끝만 그 구역 안)은 구역 안쪽 끝에 모두 — 전에는 절반이 이웃 구역 절점에 실려 구역별 검산이 ±1 % 어긋났다.
     ///   · 패턴: 구역 패턴 → 전체 패턴 → (사용량) 절점의 지금 패턴 · (누수량) «LEAK» 24칸 모두 1. 준 패턴은 관망 패턴 목록에 넣는다(같은 이름은 바꿈).
     ///   · 다시 실으면 앞의 줄은 지우고 새로(사용량은 늘 Demand 에서).
     /// 돌려줌 = 구역별 · 전체 검산(사용 + 누수 = 유입 · 누수 합 보존).
@@ -334,6 +335,13 @@ public static class DiagLeak
             (fromZone.TryGetValue(id, out var a) ? a : fromZone[id] = new double[nz])[zi] += b + s;
             zBg[zi] += b; zBu[zi] += s;
         }
+        var inCache = new Dictionary<(string, int), bool>();
+        bool InZone(HydroNode n, int zi)
+        {
+            if (leak.Zones[zi].Ring.Count < 3) return false;
+            if (!inCache.TryGetValue((n.Id, zi), out bool v)) inCache[(n.Id, zi)] = v = DiagGeom.Inside(new P2(n.X, n.Y), leak.Zones[zi].Ring);
+            return v;
+        }
         foreach (var (id, (zi, p)) in lp)
         {
             if (p.Leak == 0) continue;
@@ -344,7 +352,13 @@ public static class DiagLeak
                 double f = tl > 0 ? Math.Max(0, q.Length) / tl : 1.0 / list.Count;
                 double b = p.Background * f, s = p.Burst * f;
                 bool a1 = Junction(nodes.GetValueOrDefault(q.From)), a2 = Junction(nodes.GetValueOrDefault(q.To));
-                if (a1 && a2) { Put(q.From, zi, b * share, s * share); Put(q.To, zi, b * (1 - share), s * (1 - share)); }
+                if (a1 && a2)
+                {
+                    bool i1 = InZone(nodes[q.From], zi), i2 = InZone(nodes[q.To], zi);
+                    if (i1 && !i2) Put(q.From, zi, b, s);
+                    else if (i2 && !i1) Put(q.To, zi, b, s);
+                    else { Put(q.From, zi, b * share, s * share); Put(q.To, zi, b * (1 - share), s * (1 - share)); }
+                }
                 else if (a1) Put(q.From, zi, b, s);
                 else if (a2) Put(q.To, zi, b, s);
                 else { noEnd++; zLost[zi] += b + s; }

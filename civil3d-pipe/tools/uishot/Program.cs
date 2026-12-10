@@ -414,6 +414,11 @@ internal static class Program
         var mats = new[] { "DCIP", "PE", "STS", "", "DCIP", "PE" };
         var rows = new List<string[]>();
         for (int i = 1; i <= 18; i++) rows.Add(new[] { i.ToString(), i % 2 == 0 ? "송수" : "배수", (40 + i * 13.5).ToString("0.0"), i % 5 == 0 ? "" : (i % 3 == 0 ? "300" : i % 3 == 1 ? "150" : "80"), mats[i % 6], i % 4 == 0 ? "교체" : "" });
+        // 줄 색(구경 미입력 · 관재질 미입력)과 «색으로 필터»(JACK 1210)
+        var red = new SolidColorBrush(Color.FromRgb(0xF0, 0x4A, 0x4A)); var yel = new SolidColorBrush(Color.FromRgb(0xFF, 0xD8, 0x3D));
+        var tn = (List<(Brush, string)>)gt.GetProperty("TintNames", flags)!.GetValue(grid)!;
+        tn.Add((red, "구경 미입력")); tn.Add((yel, "관재질 미입력"));
+        gt.GetField("RowTint", flags)!.SetValue(grid, new Func<System.Data.DataRow, Brush?>(dr => (dr[3] as string ?? "") == "" ? red : (dr[4] as string ?? "") == "" ? yel : null));
         gt.GetMethod("Load", flags)!.Invoke(grid, new object[] { heads, 3, rows });
         var host = new System.Windows.Controls.Border { Background = wall, Padding = new Thickness(12), Child = grid };
         host.Resources.MergedDictionaries.Add(skin);
@@ -422,7 +427,11 @@ internal static class Program
         var panel = (FrameworkElement)gt.GetMethod("BuildFilterPanel", flags)!.Invoke(grid, new object[] { "관재질" })!;
         var ph = new System.Windows.Controls.Border { Background = card, Padding = new Thickness(10), Child = panel };
         ph.Resources.MergedDictionaries.Add(skin);
-        Shot(ph, 250, 380, Path.Combine(outDir, "dbf_filter.png"));
+        Shot(ph, 250, 520, Path.Combine(outDir, "dbf_filter.png"));
+        gt.GetMethod("SetTintFilter", flags)!.Invoke(grid, new object?[] { "구경 미입력" });
+        Shot(host, 760, 420, Path.Combine(outDir, "dbf_tint.png"));
+        Console.WriteLine("색 필터 뒤 보이는 줄 = " + ((System.Data.DataTable)gt.GetProperty("Table", flags)!.GetValue(grid)!).DefaultView.Count);
+        gt.GetMethod("ClearFilter", flags)!.Invoke(grid, null);
         gt.GetMethod("SortBy", flags)!.Invoke(grid, new object[] { "구경", false });
         Shot(host, 760, 420, Path.Combine(outDir, "dbf_sorted.png"));
         Console.WriteLine("dbf 그림 → " + outDir);

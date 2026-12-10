@@ -234,7 +234,14 @@ public class DiagKPressureTests
         Assert.Equal(20 + 10 * (100 * 6 / 58.0 - 8) / 22, v.MinOpeningPct, 9);
         Assert.Equal(65 + 5 * (100 * 40 / 58.0 - 65) / 5, v.MaxOpeningPct, 9);
         Assert.Equal(50 / 3600.0 / (Math.PI * 0.05 * 0.05 / 4), v.MaxVelocityMs, 9);
-        Assert.Equal("", v.Note);
+        // D50 에 50 ㎥/h = 7.1 m/s → 사용유속 3 m/s 초과(핸드북 7.4.6(6)) · 개도에 맞는 더 큰 구경이 없어 구경은 주되 알림
+        Assert.Contains("유속", v.Note);
+        // 유속을 안 보면(한도 0) 알림 없음
+        var noV = KpValveTable.A; noV.MaxVelocityMs = 0;
+        Assert.Equal("", KPressure.SizeValve(st, noV).Note);
+        // 유량이 작으면(최대 20 ㎥/h = 2.8 m/s) 알림 없음
+        var slow = KPressure.SizeValve(State((5, 60, 20, 6), (20, 60, 20, 40)), KpValveTable.A);
+        Assert.Equal((50.0, ""), (slow.DiameterMm, slow.Note));
         // B형식은 20 % 비율이 30 % 라 D50 아래 끝 17.4 > 6 → 맞는 구경 없음
         Assert.Null(KPressure.SizeValve(st, KpValveTable.B).DiameterMm);
         // 유량계수 20 · 100 → A형식 D100(18.4 ~ 161)

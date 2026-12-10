@@ -614,38 +614,12 @@ public sealed partial class PipeCommands
     [CommandMethod("DH_PIPE", "DHEPADOCKBACK", CommandFlags.Modal)]
     public void EpaDockBack() => DockRun("위성지도", doc =>
     {
+        // ★[JACK 1210 «실시간 연동 · 부지정지 위성지도와 얽히지 말고 이거용으로 새로»] 화면을 따라 받는 위성지도(EpaSat) — 켜기 · 끄기
         DockNoMode(doc);
-        var db = doc.Database;
-        if (GradingLoaded() && HasBasemapSafe(db))
-        {
-            if (!PipeLog.Headless) doc.SendStringToExecute("DHMAPOFF ", true, false, true);
-            EpaDockTools.Tell("위성지도 지움");
-            return;
-        }
-        var box = EpaDockTools.Box(doc) ?? throw new InvalidOperationException("관망 없음 → 관부터(위성지도는 관망 범위에 깖)");
-        string range = EpaDockTools.MapRange(box);      // ★[검토 0.71 I] 월드 좌표(«*») — 사용자 좌표를 돌린 도면에서도 관망 범위 그대로
-        string size = $"{box.X1 - box.X0:N0} × {box.Y1 - box.Y0:N0} m";
-        if (PipeLog.Headless) { EpaDockTools.Tell($"위성지도 — 관망 범위 {size}(받기는 화면에서만)"); return; }
-        if (!GradingLoaded()) throw new InvalidOperationException("부지정지 부품 없음 → 설치 확인(위성지도는 부지정지의 위성지도 추가로 깖)");
-        EpaDockTools.Tell($"위성지도 — 관망 범위 {size} 받는 중");
-        DH.Grading.Civil.BusyPopup.Show("관망 범위로 위성지도 다운로드 중…");
-        CommandEventHandler? end = null;
-        UnknownCommandEventHandler? unknown = null;
-        // ★[검토 0.71 I] 팝업이 남지 않게 — DHMAP 이 끝 · 취소 · 실패하거나, 그런 명령이 없거나(부지정지가 덜 실림), 3분이 지나면 닫음
-        var limit = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMinutes(3) };
-        void Off()
-        {
-            limit.Stop();
-            try { doc.CommandEnded -= end; doc.CommandCancelled -= end; doc.CommandFailed -= end; doc.UnknownCommand -= unknown; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
-            try { DH.Grading.Civil.BusyPopup.Close(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
-        }
-        end = (_, e) => { if (string.Equals(e.GlobalCommandName, "DHMAP", StringComparison.OrdinalIgnoreCase)) Off(); };
-        unknown = (_, e) => { if (string.Equals(e.GlobalCommandName, "DHMAP", StringComparison.OrdinalIgnoreCase)) { Off(); EpaDockTools.Tell("못 함 — 위성지도 명령(DHMAP) 없음 → 부지정지 설치 확인"); } };
-        limit.Tick += (_, _) => Off();
-        doc.CommandEnded += end; doc.CommandCancelled += end; doc.CommandFailed += end; doc.UnknownCommand += unknown;
-        limit.Start();
-        try { doc.SendStringToExecute("DHMAP " + range + " ", true, false, true); }
-        catch { Off(); throw; }
+        if (EpaSat.IsOn(doc)) { EpaSat.Off(doc); EpaDockTools.Tell("위성지도 끔"); return; }
+        if (PipeLog.Headless) { EpaDockTools.Tell("위성지도 — 받기는 화면에서만"); return; }
+        string why = EpaSat.On(doc);
+        EpaDockTools.Tell(why.Length == 0 ? "위성지도 켬" : "못 함 — " + why);
     });
 
     /// <summary>[INP 저장] — 도면의 지금 관망을 EPANET 입력 파일로(보내기와 같은 규칙 · 보낸 연동 · 표식 · 관 자료는 그대로). 인자 path(없으면 저장 창 · 화면 없는 시험은 작업 폴더).</summary>

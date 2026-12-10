@@ -359,6 +359,10 @@ internal static class EpaOd
 
     /// <summary>관 하나의 칸을 넣은 값으로(EPANET 모드 팝업 · OD 와 같은 규칙) — 관 자료(Edits)와 만든 관망을 함께 고친다.</summary>
     internal static bool ApplyPipe(EpaMode.State s, string pipeId, int field, string text) => Apply(s, "L:" + pipeId, field, text);
+    /// <summary>[JACK 1210 «절점 기호의 OD 는 EPANET 반영까지»] 절점의 고친 칸(설명 · 꼬리표 · 표고 · 기본 수요 · 수두)을 관망 자료에.</summary>
+    internal static bool ApplyNode(EpaMode.State s, string nodeId, int field, string text) => Apply(s, "N:" + nodeId, field, text);
+    /// <summary>절점에서 사람이 고칠 수 있는 칸.</summary>
+    internal static readonly int[] NodeEditable = { FDesc, FTag, FElev, FDemand, FHead };
 
     /// <summary>OD 의 한 칸을 넣은 값으로(팝업에서 고친 것과 같은 규칙).</summary>
     private static bool Apply(EpaMode.State s, string tag, int field, string text)
@@ -369,6 +373,7 @@ internal static class EpaOd
         if (tag.StartsWith("N:", StringComparison.Ordinal))
         {
             var n = NodeOf(s.Built!.Net, id);      // ★[중간 점검 1209] 색인(선형 찾기였음 — Pull 이 칸마다 부름)
+            if (n == null && !s.LooseIds.ContainsKey(id)) return false;      // [독립 검토 1210] 관망에 없는 이름 — 주인 없는 값을 남기지 않는다
             s.LooseRes.TryGetValue(id, out var free);
             HydroEdits.NodeEdit Ed() { if (!s.P.Edits.Nodes.TryGetValue(id, out var e)) s.P.Edits.Nodes[id] = e = new(); return e; }
             switch (field)

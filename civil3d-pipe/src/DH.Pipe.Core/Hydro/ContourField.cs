@@ -84,6 +84,35 @@ public sealed class ContourField
         return (Math.Sqrt(dx * dx + dy * dy), p);
     }
 
+    /// <summary>
+    /// ★[JACK 1210 «해외 DEM 참고하지 않고 최대한 API 등고선 표고를 참고하는 방향으로»] 가장 가까운 등고선의 높이와 그 거리 — 평지처럼 둘레(Reach) 안에 선이 없는 자리에 쓴다
+    /// (평지는 높이가 거의 같아 가장 가까운 등고선 높이가 가장 그럴듯한 값 · 오차는 등고선 간격 안). reach 안에 없으면 null.
+    /// </summary>
+    public (double Z, double D)? Nearest(P2 q, double reach)
+    {
+        if (_lines.Count == 0) return null;
+        if (_index == null) BuildIndex();
+        int ca = (int)Math.Floor(q.X / Grid), cb = (int)Math.Floor(q.Y / Grid), maxRing = (int)Math.Ceiling(reach / Grid);
+        double bd = double.MaxValue, bz = 0;
+        for (int ring = 0; ring <= maxRing; ring++)
+        {
+            if (bd < double.MaxValue && (ring - 1) * Grid > bd) break;      // 더 먼 고리에는 더 가까운 선이 없다
+            for (int a = ca - ring; a <= ca + ring; a++)
+                for (int b = cb - ring; b <= cb + ring; b++)
+                {
+                    if (Math.Max(Math.Abs(a - ca), Math.Abs(b - cb)) != ring) continue;
+                    if (!_index!.TryGetValue((a, b), out var segs)) continue;
+                    foreach (var (li, k) in segs)
+                    {
+                        var (z, p) = _lines[li];
+                        double d = Near(q, p[k], p[k + 1]).D;
+                        if (d < bd) { bd = d; bz = z; }
+                    }
+                }
+        }
+        return bd <= reach ? (bz, bd) : null;
+    }
+
     /// <summary>이 자리의 지반고. 둘레(Reach) 안에 등고선이 없으면 null.</summary>
     public double? At(P2 q)
     {

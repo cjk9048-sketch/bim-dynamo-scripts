@@ -124,6 +124,8 @@ internal static class EpaDock
 
     /// <summary>도면에서 고른 것을 EPANET 에서 찾는다(찾기 창).</summary>
     internal static void Find(bool node, string id) => _host?.Find(node, id);
+    /// <summary>★[JACK 1210] 도면에서 두 번 누른 것을 EPANET 에서 고르고 속성 창을 연다(EDIT 를 모르는 옛 EPANET 이면 고르기만).</summary>
+    internal static void Edit(bool node, string id) => _host?.Edit(node, id);
 
     /// <summary>도킹 창 위 띠의 글.</summary>
     internal static void Status(string text) => _host?.Say(text);
@@ -386,6 +388,8 @@ internal static class EpaDock
         private bool _capReloadRun;
         /// <summary>EXPORT(지금 관망을 INP 로 써 달라)를 받는가 — EPANET 에서 고친 것을 고칠 때마다 캐드에(1205).</summary>
         private bool _capExport;
+        /// <summary>EDIT(고르고 속성 창 열기)를 받는가 — 1210.</summary>
+        private bool _capEdit;
         /// <summary>
         /// ★[JACK 1205 창 분리] «PIN 0 · 1»(지도 · 브라우저 고정 풀기 · 걸기)을 받는가 — CAPS 글로 안다(옛 판은 안 보냄 = 늘 고정).
         /// 커스텀 EPANET 은 /dhlink 로 뜨면 지도 · 브라우저를 고정한다(도킹 경계 옆에서 잘못 끌던 것) → 분리 상태(보통 창)면 풀어 원본처럼 옮기기 · 크기 바꾸기.
@@ -524,11 +528,19 @@ internal static class EpaDock
                 case "CAPS":
                     _capReloadRun = (" " + arg + " ").Contains(" RELOADRUN ");
                     _capExport = (" " + arg + " ").Contains(" EXPORT ");
+                    _capEdit = (" " + arg + " ").Contains(" EDIT ");
                     _capPin = (" " + arg + " ").Contains(" PIN ");
                     EpaDockTools.Caps(arg);      // ★[시각 맞추기 1206] TIME 을 알면 칸에서 고른 시각을 EPANET 에도
                     EpaDockLink.Caps(arg);       // ★[검토 1206 조건 1] RELOADNO 를 아는 EPANET 이면 옛 표식 EXPORT 를 받아 줌
                     PipeLog.Line($"[EPANET 도킹] 통로 CAPS — {arg}");
                     Pin();      // 주 창을 이미 찾았으면 바로(아니면 FindTick 이 찾을 때)
+                    break;
+                case "NODESIZE":
+                    // [JACK 1210 «EPANET 속성에서 변경하면 같이 변경»] EPANET 지도 설정의 절점 크기 → 캐드 절점 기호
+                    if (int.TryParse(arg.Trim(), out int nsz)) EpaNodeDots.SetSize(nsz);
+                    break;
+                case "LINKSIZE":
+                    if (int.TryParse(arg.Trim(), out int lsz)) EpaNodeDots.SetLinkSize(lsz);
                     break;
                 case "EXPORTED":
                     // ★[JACK 1205 «INP 를 수정했을 때 캐드에 반영» · 고칠 때마다 바로 → 1205 밤 «좁히기»: 값만 받고 모양은 캐드 것으로 되돌림] EPANET 이 지금 관망을 썼다 → 한가할 때 캐드에 반영(DHEPADOCKPULL)
@@ -1562,6 +1574,14 @@ internal static class EpaDock
                 PipeLog.Line($"[EPANET 도킹] 해석 받음 — {Path.GetFileName(o.F)} {o.L:N0} B");
                 return;
             }
+        }
+
+        internal void Edit(bool node, string id)
+        {
+            if (_hw == IntPtr.Zero || !Alive || _closing) return;
+            if (!_dh || !_capEdit) { Find(node, id); return; }
+            bool ok = SendLink((node ? "EDIT NODE " : "EDIT LINK ") + id);
+            Say(ok ? $"도면에서 두 번 누른 것 → EPANET 속성 창: {(node ? "Node" : "Link")} {id}" : "EPANET 에 속성 창 열기를 못 보냄(바쁨)");
         }
 
         // ── 도면 → EPANET: 찾기 창(Map Finder)

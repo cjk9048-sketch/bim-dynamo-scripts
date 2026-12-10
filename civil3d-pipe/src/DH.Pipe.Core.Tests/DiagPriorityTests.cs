@@ -59,8 +59,11 @@ public class DiagPriorityTests
         var r = RenewPriority.Area(new[] { new AreaZoneInput("가", new Dictionary<AreaItem, double> { [AreaItem.NonRevenue] = 37.85, [AreaItem.PipeCondition] = 60.6 }) }).Single();
         Assert.Equal(5, r.Grades[AreaItem.NonRevenue]);
         Assert.Equal(3, r.Grades[AreaItem.PipeCondition]);
-        Assert.Equal(4, r.Missing.Count);                                     // 자료 없는 넷은 Ⅰ 로 봄
-        Assert.Equal(5 * 0.283 + 3 * 0.22 + 0.198 + 0.128 + 0.097 + 0.074, r.Sum, 9);
+        Assert.Equal(4, r.Missing.Count);                                     // 자료 없는 넷은 뺌(등급 0) — 남은 둘의 가중치로 나눠 같은 눈금
+        Assert.Equal(0, r.Grades[AreaItem.PoorPipe]);
+        Assert.Equal((5 * 0.283 + 3 * 0.22) / (0.283 + 0.22), r.Sum, 9);
+        // 다 비면 0
+        Assert.Equal(0, RenewPriority.Area(new[] { new AreaZoneInput("나", new Dictionary<AreaItem, double>()) }).Single().Sum, 9);
     }
 
     [Fact]

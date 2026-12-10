@@ -80,11 +80,12 @@ public static class NetImport
     {
         int ki = shp.Fields.IndexOf(keyField);
         var res = new List<RawMeter>();
-        foreach (var rec in shp.Records)
+        for (int r = 0; r < shp.Records.Count; r++)
         {
+            var rec = shp.Records[r];
             if (rec.Parts.Count == 0 || rec.Parts[0].Count == 0) continue;
             var q = rec.Parts[0][0];
-            res.Add(new RawMeter { At = new P2(q.X, q.Y), Key = ki >= 0 && ki < rec.Attr.Length ? rec.Attr[ki].Trim() : "", Layer = layer });
+            res.Add(new RawMeter { At = new P2(q.X, q.Y), Key = ki >= 0 && ki < rec.Attr.Length ? rec.Attr[ki].Trim() : "", Layer = layer, Row = r + 1 });
         }
         return res;
     }
@@ -134,6 +135,33 @@ public static class NetImport
         return rows;
     }
 
+    /// <summary>★[JACK 1210 «아래 sheet 목록도 나오게»] 엑셀의 모든 시트(이름 · 줄) — CSV 는 파일 이름의 시트 하나.</summary>
+    public static List<(string Name, List<string[]> Rows)> ReadSheets(string path)
+    {
+        var res = new List<(string Name, List<string[]> Rows)>();
+        string ext = Path.GetExtension(path).ToLowerInvariant();
+        if (ext is ".csv" or ".txt") { res.Add((Path.GetFileNameWithoutExtension(path), ReadTable(path))); return res; }
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var rd = ExcelDataReader.ExcelReaderFactory.CreateReader(fs);
+        do
+        {
+            var rows = new List<string[]>();
+            while (rd.Read())
+            {
+                var cells = new string[rd.FieldCount];
+                for (int c = 0; c < rd.FieldCount; c++)
+                {
+                    object? v = rd.GetValue(c);
+                    cells[c] = v switch { null => "", double d => d.ToString("R", CultureInfo.InvariantCulture), IFormattable f => f.ToString(null, CultureInfo.InvariantCulture), _ => v.ToString() ?? "" };
+                }
+                rows.Add(cells);
+            }
+            res.Add((rd.Name ?? "", rows));
+        } while (rd.NextResult());
+        return res;
+    }
+
     private static bool LooksUtf8(byte[] raw)
     {
         try { new UTF8Encoding(false, true).GetString(raw); return true; } catch (DecoderFallbackException) { return false; }
@@ -150,7 +178,8 @@ public static class NetImport
     /// 계량기에 사용량을 넣는다(수용가번호로 찾기). 같은 번호가 표에 여러 줄이면 평균(여러 달 치). 돌려줌 = (찾은 수, 못 찾은 수).
     /// factor = 시간계수 등 곱할 값(계획시간최대 ÷ 평균).
     /// </summary>
-    public static (int Found, int Missing) ApplyUsage(List<RawMeter> meters, List<string[]> rows, string keyHeader, string valueHeader, UsageUnit unit, double factor = 1)
+    /// <param name="daysPerMonth">㎥/월일 때 그 달의 날 수(28 ~ 31) — ㎥/일 = ㎥/월 ÷ 날 수. 처음 값 30.</param>
+    public static (int Found, int Missing) ApplyUsage(List<RawMeter> meters, List<string[]> rows, string keyHeader, string valueHeader, UsageUnit unit, double factor = 1, double daysPerMonth = 30)
     {
         var (hr, names) = Header(rows);
         int ki = Array.IndexOf(names, keyHeader), vi = Array.IndexOf(names, valueHeader);
@@ -163,7 +192,8 @@ public static class NetImport
             if (k.Length == 0 || !double.TryParse(rows[r][vi].Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) continue;
             sum[k] = sum.TryGetValue(k, out var q) ? (q.S + v, q.N + 1) : (v, 1);
         }
-        double toLps = unit switch { UsageUnit.M3PerMonth => 1000.0 / (30 * 86400), UsageUnit.M3PerDay => 1000.0 / 86400, _ => 1 };
+        if (!(daysPerMonth >= 1)) daysPerMonth = 30;
+        double toLps = unit switch { UsageUnit.M3PerMonth => 1000.0 / (daysPerMonth * 86400), UsageUnit.M3PerDay => 1000.0 / 86400, _ => 1 };
         int found = 0, missing = 0;
         foreach (var m in meters)
         {
@@ -171,5 +201,22 @@ public static class NetImport
             else { m.Demand = 0; m.NoUsage = true; missing++; }
         }
         return (found, missing);
+    }
+
+    /// <summary>★[JACK 1210 «불일치 뜨면 목록에서 자동으로 필터 걸려서 나오게»] 표의 줄 가운데 수용가번호가 어느 계량기와도 안 맞는 줄(rows 의 0 부터 센 번호). 번호가 빈 줄은 뺀다.</summary>
+    public static List<int> UnmatchedRows(IEnumerable<RawMeter> meters, List<string[]> rows, string keyHeader)
+    {
+        var res = new List<int>();
+        var (hr, names) = Header(rows);
+        int ki = Array.IndexOf(names, keyHeader);
+        if (hr < 0 || ki < 0) return res;
+        var have = new HashSet<string>(meters.Select(m => Key(m.Key)).Where(k => k.Length > 0));
+        for (int r = hr + 1; r < rows.Count; r++)
+        {
+            if (rows[r].Length <= ki) continue;
+            string k = Key(rows[r][ki]);
+            if (k.Length > 0 && !have.Contains(k)) res.Add(r);
+        }
+        return res;
     }
 }

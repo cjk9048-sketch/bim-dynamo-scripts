@@ -69,7 +69,7 @@ public class NetRepairTests
     }
 
     [Fact]
-    public void 계량기는_앞_도로의_관에_붙고_수요는_양_끝_절점에_나뉜다()
+    public void 계량기는_앞_도로의_관에_붙고_수요는_가까운_끝_절점에_실린다()
     {
         // 남북으로 나란한 두 도로(x = 0 · x = 60)에 관이 하나씩. 계량기는 x = 35 — 곧은 거리로는 동쪽 관(25 m)이 가깝지만 앞 도로는 서쪽(대문이 서쪽 길에 난 집).
         var net = new RawNet();
@@ -89,12 +89,11 @@ public class NetRepairTests
         net.Pipes.Add(P(100, (0, 100), (60, 100)));
         var b = NetRepair.Build(net, o, _ => 30.0, depth: 1.5);
         var n0 = b.Net.Nodes.Single(n => Math.Abs(n.X) < 1e-6 && Math.Abs(n.Y) < 1e-6);
-        Assert.Equal(3.0, n0.Demand, 6);                                                    // 가까운 쪽 끝에 3/4
+        Assert.Equal(4.0, n0.Demand, 6);                                                    // [JACK 1210] 닿은 자리에서 가까운 끝 절점에 통째로(전: 3/4)
         Assert.Equal(28.5, n0.Elev, 6);                                                     // 지반 30 − 깊이 1.5
         var src = b.Net.Nodes.Single(n => n.Kind == HydroNodeKind.Reservoir);
         Assert.Equal(80, src.Head, 6);
-        Assert.Equal(0, src.Demand, 6);                                                     // 공급 점에 떨어진 1/4 은 뺀다
-        Assert.Contains(b.Notes, s => s.Contains("공급 점"));
+        Assert.Equal(0, src.Demand, 6);                                                     // 공급 점에는 수요를 안 싣는다(전: 1/4 이 떨어져 뺌)
         Assert.DoesNotContain(b.Net.Validate(), i => i.Fatal);
     }
 
@@ -115,6 +114,11 @@ public class NetRepairTests
         Assert.Equal(1.5, meters[0].Demand, 9);
         Assert.Equal(1.5, meters[1].Demand, 9);
         Assert.True(meters[2].NoUsage);
+        // 달의 날 수로 나눔(JACK 1210) — 2,592 ㎥/월 ÷ 31일 = 83.61 ㎥/일 = 0.9677 L/s · 2월(28일) = 1.0714 L/s
+        NetImport.ApplyUsage(meters, rows, "수용가번호", "사용량", UsageUnit.M3PerMonth, daysPerMonth: 31);
+        Assert.Equal(2592.0 / 31 / 86.4, meters[0].Demand, 9);
+        NetImport.ApplyUsage(meters, rows, "수용가번호", "사용량", UsageUnit.M3PerMonth, daysPerMonth: 28);
+        Assert.Equal(2592.0 / 28 / 86.4, meters[0].Demand, 9);
         Assert.Equal(150, NetImport.Number("D150"));
         Assert.Equal(80, NetImport.Number("80mm"));
         Assert.Equal(0, NetImport.Number("미상"));
@@ -148,7 +152,7 @@ public class NetRepairTests
         // 수요는 닿은 자리의 비율로 관의 양 끝에
         net.Sources.Add(new RawSource { At = new P2(0, 0), Head = 50 });
         var b = NetRepair.Build(net, new RepairOptions());
-        Assert.Equal(2.0, b.Net.Nodes.Single(n => Math.Abs(n.X - 200) < 1e-6).Demand, 1);
+        Assert.Equal(4.0, b.Net.Nodes.Single(n => Math.Abs(n.X - 200) < 1e-6).Demand, 1);
     }
 
     // ───────────────────────────── EPANET 모드 1a: 흔들리지 않는 이름 · 저장 안 하는 잇기 · 종단 높이
@@ -673,5 +677,154 @@ public class NetRepairTests
         Assert.Equal(0, end.Y, 9);
         Assert.InRange(end.X, 49.9, 50.0);                           // 수직으로 떨어뜨린 (51.27, 0) 이 아님
         Assert.Equal(3, net.Pipes.Count);
+    }
+    // ★[JACK 1210 «흐름상 끊어진 관로는 오차범위와 관계없이 찾아져야 · 독립 관로 숫자 제한을 없애야»]
+    [Fact]
+    public void 큰_덩어리도_떨어져_있으면_독립_관로로_뜨고_끊긴_자리를_이을_수_있다()
+    {
+        var n = new RawNet();
+        for (int k = 0; k < 10; k++) n.Pipes.Add(P(200, (k * 100, 0), (k * 100 + 100, 0)));            // 0~9 본관(이어짐)
+        n.Pipes.Add(P(100, (500, 0.1), (500, 50)));                                                     // 10 가지 — 본관의 절점 (500, 0) 에서 0.1 m 끊김
+        for (int k = 0; k < 7; k++) n.Pipes.Add(P(100, (500, 50 + k * 50), (500, 100 + k * 50)));       // 11~17 그 뒤로 이어진 관(덩어리 = 관 8개 — 지우는 크기 5 초과)
+        n.Pipes.Add(P(80, (5000, 5000), (5020, 5000)));                                                 // 18 멀리 떨어진 부스러기
+        var o = new RepairOptions { Gap = 0.01 };                                                       // 오차범위를 낮춰 «벌어진 끝»으로는 안 잡히는 때
+        var iss = NetRepair.Check(n, o);
+        Assert.DoesNotContain(iss, i => i.Kind == NetCheck.Gap);
+        var big = iss.Where(i => i.Kind == NetCheck.Isolated && i.Pipe is >= 10 and <= 17).ToList();
+        Assert.Equal(8, big.Count);                                                                     // 크기와 관계없이 전부
+        Assert.All(big, i => { Assert.False(i.Fixable); Assert.Equal(0.1, i.LinkD, 6); });              // 가까운 것은 저절로 안 지움 — 이을 것
+        var far = iss.Single(i => i.Kind == NetCheck.Isolated && i.Pipe == 18);
+        Assert.True(far.Fixable); Assert.Equal(-1, far.LinkD);                                          // 먼 부스러기는 전처럼 지움
+        Assert.True(NetRepair.JoinLinkAt(n, o, big[0].LinkFrom, big[0].LinkTo));
+        var left = NetRepair.Check(n, o);
+        Assert.DoesNotContain(left, i => i.Kind == NetCheck.Isolated && i.Pipe != 18);
+        Assert.DoesNotContain(left, i => i.Kind is NetCheck.Gap or NetCheck.Unsplit);
+    }
+
+    [Fact]
+    public void 끊긴_자리가_멀면_큰_덩어리는_확인만_하고_지우지_않는다()
+    {
+        var n = new RawNet();
+        for (int k = 0; k < 10; k++) n.Pipes.Add(P(200, (k * 100, 0), (k * 100 + 100, 0)));
+        for (int k = 0; k < 7; k++) n.Pipes.Add(P(100, (500, 12 + k * 50), (500, 62 + k * 50)));        // 본관에서 12 m 떨어진 관 7개
+        var o = new RepairOptions();
+        var iss = NetRepair.Check(n, o).Where(i => i.Kind == NetCheck.Isolated).ToList();
+        Assert.Equal(7, iss.Count);
+        Assert.All(iss, i => { Assert.False(i.Fixable); Assert.Equal(12, i.LinkD, 6); });
+        NetRepair.Fix(n, o);
+        Assert.Equal(17, n.Pipes.Count);
+    }
+    // [독립 검토 1210] 부스러기끼리 가까워도 서로를 «끊긴 자리»로 안 잡는다(전처럼 지움) · 붙을 자리가 상대 관의 끝 곁이면 그 끝으로(몇 cm 토막 없음)
+    [Fact]
+    public void 부스러기끼리는_끊긴_자리가_아니고_끝_곁에는_토막을_안_만든다()
+    {
+        var n = new RawNet();
+        for (int k = 0; k < 10; k++) n.Pipes.Add(P(200, (k * 100, 0), (k * 100 + 100, 0)));
+        n.Pipes.Add(P(80, (5000, 5000), (5020, 5000)));                                                 // 10 부스러기
+        n.Pipes.Add(P(80, (5020.5, 5000), (5040, 5000)));                                               // 11 부스러기(10 과 0.5 m)
+        for (int k = 0; k < 7; k++) n.Pipes.Add(P(100, (500.03, 0.5 + k * 50), (500.03, 50.5 + k * 50)));   // 12~18 본관 절점 (500, 0) 곁 3 cm 비켜 0.5 m 끊김
+        var o = new RepairOptions { Gap = 0.01 };
+        var iss = NetRepair.Check(n, o);
+        Assert.All(iss.Where(i => i.Kind == NetCheck.Isolated && i.Pipe is 10 or 11), i => Assert.True(i.Fixable));
+        var big = iss.First(i => i.Kind == NetCheck.Isolated && i.Pipe == 12);
+        Assert.Equal(500, big.LinkTo.X, 9); Assert.Equal(0, big.LinkTo.Y, 9);                           // 본관의 절점으로 당김
+        Assert.True(NetRepair.JoinLinkAt(n, o, big.LinkFrom, big.LinkTo));
+        Assert.Equal(19, n.Pipes.Count);                                                                // 본관을 3 cm 자리에서 나누지 않음
+        Assert.DoesNotContain(NetRepair.Check(n, o), i => i.Kind is NetCheck.ShortPipe || (i.Kind == NetCheck.Isolated && i.Pipe >= 12));
+    }
+
+    // ★[JACK 1210 스샷 «보정은 했지만 짜투리가 안 지워졌어»] 다른 관을 0.3 m 넘어가서 그린 끝 — 나누면 그 0.3 m 짜투리는 지운다(먼 쪽 토막 · 긴 가지는 그대로)
+    [Fact]
+    public void 분할오류를_고치면_넘어간_짧은_짜투리는_지운다()
+    {
+        var n = new RawNet();
+        n.Pipes.Add(P(200, (0, 0), (200, 0)));                 // 0 본관
+        n.Pipes.Add(P(100, (100, 80), (100, -0.3)));           // 1 가지 — 본관을 0.3 m 넘어감(본관은 가지의 가운데에 «닿음» · 가지도 본관의 가운데를 지남)
+        n.Pipes.Add(P(100, (100, 80), (60, 120)));             // 2 가지에 이어진 관
+        var o = new RepairOptions { Gap = 0.01 };              // 오차범위를 낮춰 «넘어감 — 자름»으로는 안 잡히는 때
+        // 본관의 (100, 0) 에서 가지를 나눔(가지의 가운데에 본관이 닿음 — 엇갈림을 잇는 것과 같은 자리)
+        Assert.True(NetRepair.SplitTouchedAt(n, o, new P2(100, 0)) >= 1);
+        Assert.DoesNotContain(n.Pipes, p => p.Length <= 0.5);                                       // 0.3 m 짜투리 없음
+        Assert.Contains(n.Pipes, p => Math.Abs(p.Length - 80) < 1e-6);                              // 가지의 긴 쪽은 그대로
+        Assert.Equal(200, n.Pipes.Where(p => Math.Abs(p.Pts[0].Y) < 1e-9 && Math.Abs(p.Pts[^1].Y) < 1e-9).Sum(p => p.Length), 6);   // 본관 길이 그대로(둘로 나뉨)
+    }
+
+    [Fact]
+    public void 계량기가_달린_짧은_끝이나_긴_가지는_짜투리로_지우지_않는다()
+    {
+        var n = new RawNet();
+        n.Pipes.Add(P(200, (0, 0), (200, 0)));
+        n.Pipes.Add(P(100, (100, 80), (100, -0.3)));
+        n.Meters.Add(new RawMeter { At = new P2(100, -0.3), Key = "A" });      // 그 끝에 계량기
+        var o = new RepairOptions { Gap = 0.01 };
+        NetRepair.SplitTouchedAt(n, o, new P2(100, 0));
+        Assert.Contains(n.Pipes, p => Math.Abs(p.Length - 0.3) < 1e-6);
+        var m = new RawNet();
+        m.Pipes.Add(P(200, (0, 0), (200, 0)));
+        m.Pipes.Add(P(100, (100, 80), (100, -3)));                             // 3 m 넘어간 것은 짜투리가 아니다(가지)
+        NetRepair.SplitTouchedAt(m, o, new P2(100, 0));
+        Assert.Contains(m.Pipes, p => Math.Abs(p.Length - 3) < 1e-6);
+    }
+    // ★[JACK 1210 «누락 없이 GL»] 표고를 못 읽은 절점은 이웃 절점의 표고 평균으로 메운다(읽힌 절점에서 한 겹씩) — 메운 절점은 ElevGuess 에
+    [Fact]
+    public void 표고를_못_읽은_절점은_이웃_절점_평균으로_메운다()
+    {
+        var net = new RawNet();
+        for (int k = 0; k < 4; k++) net.Pipes.Add(P(100, (k * 100, 0), (k * 100 + 100, 0)));      // 절점 x = 0, 100, 200, 300, 400
+        // x = 100 · 200 만 못 읽음(평지) — 0 → 30 · 300 → 36 · 400 → 38
+        double? Elev(P2 q) => q.X < 50 ? 30 : q.X > 350 ? 38 : q.X > 250 ? 36 : (double?)null;
+        var b = NetRepair.Build(net, new RepairOptions(), Elev, depth: 0);
+        Assert.Empty(b.NoElev);
+        Assert.Equal(2, b.ElevGuess.Count);
+        double Z(double x) => b.Net.Nodes.Single(n => Math.Abs(n.X - x) < 1e-6).Elev;
+        Assert.Equal(30, Z(100), 6);       // 이웃 가운데 읽힌 것은 x = 0 뿐
+        Assert.Equal(36, Z(200), 6);       // 이웃 가운데 읽힌 것은 x = 300 뿐(같은 겹에서는 메운 값을 안 씀)
+        Assert.Contains(b.Notes, s => s.Contains("이웃 절점의 표고 평균"));
+    }
+
+    // ★[JACK 1210 «끝점 둘레 0.3 안에 절점이 있다면 그리로 붙이고 · 무조건 끊으면 미세하게 작은 관이 생긴다»]
+    [Fact]
+    public void 닿은_자리_곁에_절점이_있으면_나누지_않고_그_절점으로_모은다()
+    {
+        // ① 긴 관이 절점을 1.2 cm 넘어감(막힌 끝) → 긴 관의 끝을 절점으로 당김(토막 없음)
+        var net = new RawNet();
+        net.Pipes.Add(P(100, (0, 100), (0, -0.012)));
+        net.Pipes.Add(P(100, (50, 0), (0, 0)));
+        net.Pipes.Add(P(100, (0, 0), (-50, 0)));
+        var o = new RepairOptions { Gap = 0.01, Tol = 0.01 };
+        Assert.Contains(NetRepair.Check(net, o), x => x.Kind == NetCheck.Unsplit);
+        NetRepair.SplitTouchedAt(net, o, new P2(0, 0));
+        Assert.Equal(3, net.Pipes.Count);
+        Assert.Equal(0, net.Pipes[0].Pts[^1].Y, 6);
+        Assert.DoesNotContain(NetRepair.Check(net, o), x => x.Kind == NetCheck.Unsplit);
+        // ② 가지 관의 끝이 본관의 절점에서 20 cm 떨어진 몸에 닿음(그 절점에는 다른 관이 붙어 있음) → 가지 끝을 절점으로(20 cm 관 없음)
+        var n2 = new RawNet();
+        n2.Pipes.Add(P(100, (0, 0), (100, 0)));
+        n2.Pipes.Add(P(100, (100, 0), (200, 0)));
+        n2.Pipes.Add(P(100, (99.8, 50), (99.8, 0)));
+        NetRepair.Fix(n2, o, new[] { NetCheck.Unsplit });
+        Assert.Equal(3, n2.Pipes.Count);
+        Assert.Equal(100, n2.Pipes[2].Pts[^1].X, 6);
+        Assert.DoesNotContain(n2.Pipes, q => q.Length < 1);
+        // ③ 둘레에 절점이 없으면 전처럼 나눈다
+        var n3 = new RawNet();
+        n3.Pipes.Add(P(100, (0, 0), (100, 0)));
+        n3.Pipes.Add(P(100, (50, 50), (50, 0)));
+        NetRepair.Fix(n3, o, new[] { NetCheck.Unsplit });
+        Assert.Equal(3, n3.Pipes.Count);
+    }
+
+    // [독립 검토 1210 높음] 대상 관의 끝이 다른 관의 몸에 닿아 있으면(T) 막힌 끝이 아니다 — 끝을 당겨 그 연결을 끊지 않는다
+    [Fact]
+    public void 몸에_닿은_끝은_당기지_않는다()
+    {
+        var net = new RawNet();
+        net.Pipes.Add(P(100, (-50, 0), (50, 0)));
+        net.Pipes.Add(P(100, (0, 100), (0, 0)));
+        net.Pipes.Add(P(100, (30, 0.2), (0, 0.2)));
+        var o = new RepairOptions { Gap = 0.01, Tol = 0.01 };
+        NetRepair.Fix(net, o, new[] { NetCheck.Unsplit });
+        var (comp, sizes) = NetRepair.Components(net, o.Tol);
+        Assert.Single(sizes);
     }
 }

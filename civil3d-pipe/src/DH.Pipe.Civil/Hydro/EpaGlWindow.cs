@@ -15,6 +15,8 @@ namespace DH.Pipe.Civil;
 ///   ② 불러온 자료의 좌표계: 파일(INP · NET · SHP)의 좌표가 어느 좌표계인지. 자동 판정(INP = 표고 대조 · SHP = .prj 파일).
 ///      도면 좌표계와 다르면 «도면 좌표계로 바꿔 넣기»(관망 자료의 좌표를 바꾼다) → 그 뒤에는 좌표계가 하나뿐이다.
 /// 자료를 처음 불러올 때 · 좌표계 없는 도면에서 처음 켤 때 먼저 뜬다.
+/// ★[JACK 1210 «좌표계는 좀 헷갈리니까 1번에 현재 좌표계 · 2번에 변경 좌표계»] 화면 차례 · 이름만 바꿈(뜻과 결과는 그대로):
+///   ① 현재 좌표계 = 불러온 자료가 지금 어느 좌표계인지 · ② 변경 좌표계 = 바꿔서 맞출 좌표계(= 도면 좌표계 — 지도 · 지반고도 이것을 봄).
 /// </summary>
 internal sealed class EpaGlWindow : Window
 {
@@ -61,18 +63,18 @@ internal sealed class EpaGlWindow : Window
         if (drawPick < 0) drawPick = Math.Max(0, Array.IndexOf(DrawingChoices, HydroOps.NewOriginOf(p.Epsg) is int no and > 0 ? no : p.Epsg));
         draw.SelectedIndex = drawPick;
         var drawState = new TextBlock { Foreground = drawNow == 0 ? warnBrush : sub, FontSize = 11.5, Margin = new Thickness(0, 0, 0, 10), TextWrapping = TextWrapping.Wrap,
-            Text = drawNow == 0 ? "도면에 좌표계 없음 → 확인하면 지정" : "지금: " + csNow };
+            Text = drawNow == 0 ? "도면에 좌표계 없음 → 확인하면 이 좌표계로 지정" : "지금 도면: " + csNow };
 
         // ② 불러온 자료의 좌표계
         var data = new ComboBox { Height = 26, Margin = new Thickness(0, 2, 6, 4), Width = 330, IsEnabled = hasData };
-        data.Items.Add(new ComboBoxItem { Content = "도면 좌표계와 같음", Tag = 0 });
+        data.Items.Add(new ComboBoxItem { Content = "② 변경 좌표계와 같음(변경 없음)", Tag = 0 });
         foreach (var (e, name) in HydroOps.EpsgChoices) data.Items.Add(new ComboBoxItem { Content = name, Tag = e });
         for (int i = 0; i < data.Items.Count; i++) if ((int)((ComboBoxItem)data.Items[i]).Tag == p.Epsg) data.SelectedIndex = i;
         if (data.SelectedIndex < 0) data.SelectedIndex = 0;
         var guess = new Button { Content = "자동 판정", Width = 90, Height = 26, IsEnabled = hasData && known.Count >= 3,
             ToolTip = known.Count >= 3 ? $"표고가 든 절점 {known.Count}개의 자리에서 좌표계마다 서버 지반고를 읽어 가장 맞는 것을 고름(몇 초)" : "판정할 단서(표고가 든 절점 3개 이상)가 없음 — SHP 는 .prj 파일에서 읽음" };
         var dataState = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) };
-        var convert = new CheckBox { Content = "도면 좌표계로 바꿔 넣기", Foreground = ink, Margin = new Thickness(0, 2, 0, 0) };
+        var convert = new CheckBox { Content = "① → ② 로 좌표 변경", Foreground = ink, Margin = new Thickness(0, 2, 0, 0) };
 
         int DrawSel() => (int)((ComboBoxItem)draw.SelectedItem).Tag;
         int DataSel() => (int)((ComboBoxItem)data.SelectedItem).Tag;
@@ -89,7 +91,7 @@ internal sealed class EpaGlWindow : Window
             convert.Visibility = differs ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
             if (differs && convert.Tag == null) { convert.IsChecked = true; convert.Tag = "set"; }
             dataState.Foreground = differs ? warnBrush : sub;
-            dataState.Text = differs ? "도면과 다름 → 바꿔 넣기 권함" : "도면과 같음";
+            dataState.Text = differs ? "② 와 다름 → 좌표 변경 권장" : "② 와 같음 — 변경 없음";
         }
         bool drawTouched = false;
         draw.SelectionChanged += (_, _) => { drawTouched = true; Sync(); };
@@ -123,13 +125,15 @@ internal sealed class EpaGlWindow : Window
         buttons.Children.Add(B("취소", () => DialogResult = false, cancel: true));
 
         var root = new StackPanel { Margin = new Thickness(14) };
-        root.Children.Add(Head("① 도면 좌표계"));
-        root.Children.Add(draw);
-        root.Children.Add(drawState);
-        root.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromRgb(0xD0, 0xD4, 0xD8)), Margin = new Thickness(0, 0, 0, 10) });
-        root.Children.Add(Head("② 불러온 자료의 좌표계"));
+        root.Children.Add(Head("① 현재 좌표계 (불러온 자료)"));
         root.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Children = { data, guess } });
+        dataState.Margin = new Thickness(0, 0, 0, 10);
         root.Children.Add(dataState);
+        root.Children.Add(new Border { Height = 1, Background = new SolidColorBrush(Color.FromRgb(0xD0, 0xD4, 0xD8)), Margin = new Thickness(0, 0, 0, 10) });
+        root.Children.Add(Head("② 변경 좌표계 (도면 · 지도 · 지반고 기준)"));
+        root.Children.Add(draw);
+        drawState.Margin = new Thickness(0, 0, 0, 4);
+        root.Children.Add(drawState);
         root.Children.Add(convert);
         root.Children.Add(buttons);
         Content = root;

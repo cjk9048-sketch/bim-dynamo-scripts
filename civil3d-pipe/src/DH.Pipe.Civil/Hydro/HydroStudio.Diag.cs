@@ -582,7 +582,7 @@ internal sealed partial class HydroStudio
     private bool DiagPrepare()
     {
         _p.Diag.LeakCoef = Math.Max(0, Num(_dCoef, 1)); _p.Diag.N1 = Math.Clamp(Num(_dN1, 1), 0.1, 3);
-        Build();
+        Build(roads: true);
         var net = _built!.Net;
         // [검토 1208 높음] ⑤ 의 첨두부하율 · 안별 검토가 진단 수요(사용 · 배경 · 파열)에 곱해지지 않게 — 옵션 · 패턴은 사본으로(프로젝트의 것을 안 건드림)
         net.Options = _p.Hydro.Clone(); net.Options.DemandMultiplier = 1;

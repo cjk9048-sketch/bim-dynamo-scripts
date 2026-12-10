@@ -56,11 +56,24 @@ internal static class EpaUndo
         {
             Hook();
             var b = Of(db);
+            if (!ModeOn(db)) { b.Last = null; return; }      // [JACK 1210] EPANET 모드가 아니면 출발점을 안 만든다(아래 Saved 와 같이)
             if (b.Last != null) return;
             string json = JsonSerializer.Serialize(p, Opt);
             b.Last = Zip(json); b.LastData = DataSig(p); b.LastCmd = -2;
         }
         catch (System.Exception ex) { PipeLog.Line("[EPANET] 되돌리기 기록(불러오기) — " + ex.Message); }
+    }
+
+    /// <summary>그 도면이 지금 EPANET 모드인가.</summary>
+    private static bool ModeOn(Database db)
+    {
+        try
+        {
+            foreach (Document d in Autodesk.AutoCAD.ApplicationServices.Application.DocumentManager)
+                if (d.Database.UnmanagedObject == db.UnmanagedObject) return EpaMode.Of(d) != null;
+        }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        return false;
     }
 
     /// <summary>자료를 저장했다(json = 저장한 글) — 앞의 자료를 한 걸음으로 묶어 둔다.</summary>
@@ -71,6 +84,9 @@ internal static class EpaUndo
         {
             Hook();
             var b = Of(db);
+            // ★[JACK 1210 «선 하나에 10초» · 독립 검토 ②] 이 기록은 EPANET 모드의 Ctrl+Z 전용인데, 모드가 꺼져 있을 때(도킹 연동 · 관망해석 창)도 저장마다
+            //   관 자료를 한 번 더 글로 만들고(지문) 통째로 압축했다 — 관 3만 개면 저장마다 초 단위. 모드가 아니면 건너뛰고 출발점을 비운다(모드를 켜면 Loaded 가 다시 잡음)
+            if (!ModeOn(db)) { b.Last = null; b.Undo.Clear(); b.Redo.Clear(); return; }
             string sig = DataSig(p);
             var now = Zip(json);
             if (b.Restoring || b.Last == null) { b.Last = now; b.LastData = sig; b.LastCmd = CmdNow(db); return; }
@@ -117,6 +133,7 @@ internal static class EpaUndo
                 if (p == null) { Say(doc, "기록을 못 읽음"); return; }
                 // 보기는 지금 것 그대로(되돌리기는 관망 자료만)
                 p.NodeView = s.P.NodeView; p.LinkView = s.P.LinkView; p.Legends = s.P.Legends; p.Map = s.P.Map; p.Prefs = s.P.Prefs; p.AutoJoin = s.P.AutoJoin;
+                p.RoadAreas = s.P.RoadAreas; p.Buildings = s.P.Buildings;      // [독립 검토 1210] 도로 경계 면은 사본에 없다(따로 저장) — 지금 것을 그대로
                 s.P = p;
                 s.Res = null; s.Status = "";
                 s.Moved.Clear(); s.Reverted = false; s.Erased.Clear(); s.NewEnts.Clear(); s.LinkTouched.Clear();

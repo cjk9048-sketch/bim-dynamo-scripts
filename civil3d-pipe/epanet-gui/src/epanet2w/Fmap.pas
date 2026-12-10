@@ -2929,6 +2929,11 @@ begin
       LinkHiliteSize := MaxIntValue([PIXTOL,Map.Options.LinkSize+1]);
       if OldColor <> MapForm.Color then Map.RedrawBackdrop;
       RedrawMap;
+      if DhLink.DhActive then
+      begin
+        DhLink.DhSend('NODESIZE ' + IntToStr(Map.Options.NodeSize));
+        DhLink.DhSend('LINKSIZE ' + IntToStr(Map.Options.LinkSize));
+      end;
       DrawNodeLegend;
       DrawLinkLegend;
     end;

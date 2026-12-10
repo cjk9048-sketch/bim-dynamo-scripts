@@ -126,16 +126,21 @@ internal static class HydroGeo
         int z0 = zoom;
         System.Threading.Tasks.Parallel.For(0, list.Count, new System.Threading.Tasks.ParallelOptions { MaxDegreeOfParallelism = 6 }, k =>
         {
-            try
+            // ★[JACK 1210 스샷 «위성지도가 조각조각 끊어지게 보여»] 조각 하나를 못 받으면 그 자리만 흐린 바탕이 비쳐 조각나 보였다 → 세 번까지 다시 받는다
+            for (int tryNo = 0; tryNo < 3 && imgs[k] == null; tryNo++)
             {
-                string url = $"https://api.vworld.kr/req/wmts/1.0.0/{Uri.EscapeDataString(key)}/Satellite/{z0}/{list[k].Y}/{list[k].X}.jpeg";
-                byte[] bytes = System.Threading.Tasks.Task.Run(() => Http.GetByteArrayAsync(url)).GetAwaiter().GetResult();
-                var bmp = new BitmapImage();
-                bmp.BeginInit(); bmp.CacheOption = BitmapCacheOption.OnLoad; bmp.StreamSource = new MemoryStream(bytes); bmp.EndInit();
-                bmp.Freeze();
-                imgs[k] = bmp;
+                try
+                {
+                    if (tryNo > 0) System.Threading.Thread.Sleep(250 * tryNo);
+                    string url = $"https://api.vworld.kr/req/wmts/1.0.0/{Uri.EscapeDataString(key)}/Satellite/{z0}/{list[k].Y}/{list[k].X}.jpeg";
+                    byte[] bytes = System.Threading.Tasks.Task.Run(() => Http.GetByteArrayAsync(url)).GetAwaiter().GetResult();
+                    var bmp = new BitmapImage();
+                    bmp.BeginInit(); bmp.CacheOption = BitmapCacheOption.OnLoad; bmp.StreamSource = new MemoryStream(bytes); bmp.EndInit();
+                    bmp.Freeze();
+                    imgs[k] = bmp;
+                }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
-            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         });
         for (int k = 0; k < list.Count; k++)
         {
@@ -143,6 +148,7 @@ internal static class HydroGeo
             var c = xy.Skip(k * 4).Take(4).ToList();
             res.Add(new SatBase.Tile(imgs[k]!, c.Min(q => q.X), c.Min(q => q.Y), c.Max(q => q.X), c.Max(q => q.Y)));
         }
-        return (res, res.Count == 0 ? "위성지도를 못 받음" : $"위성지도 {res.Count}장(단계 {zoom})");
+        if (res.Count < list.Count) PipeLog.Line($"[관망] 위성지도 — {list.Count}장 가운데 {list.Count - res.Count}장 못 받음(단계 {zoom})");
+        return (res, res.Count == 0 ? "위성지도를 못 받음" : $"위성지도 {res.Count}장(단계 {zoom})" + (res.Count < list.Count ? $" · {list.Count - res.Count}장 수신 실패" : ""));
     }
 }

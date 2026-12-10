@@ -65,8 +65,37 @@ internal sealed class DbfGrid : Grid
     internal event Action<List<string>>? RowsPicked;
     internal event Action? FilterChanged;
     internal Func<DataRow, Brush?>? RowTint;
+    /// <summary>
+    /// ★[JACK 1210 «필터에 색상으로 필터 기능도 — 구경이 없거나 관재질이 없는 걸 필터 걸 수 있게»] 줄 색의 이름(색 · 뜻) — 주면 필터 창에 «색으로 필터»가 뜬다.
+    /// 줄마다의 색 이름은 표 맨 뒤의 숨은 열(TintCol — 화면 · 열 이름 목록에는 없음)에 적어 두고 값이 바뀔 때마다 다시 잰다.
+    /// </summary>
+    internal List<(Brush Brush, string Name)> TintNames { get; } = new();
+    private const string TintCol = "\u0001tint";
+    private HashSet<string>? _tintFilter;
+    private string TintKey(DataRow r)
+    {
+        Brush? b = null;
+        try { b = RowTint?.Invoke(r); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        if (b == null) return "";
+        foreach (var (br, name) in TintNames) if (ReferenceEquals(br, b)) return name;
+        return "";
+    }
+    /// <summary>숨은 색 열을 지금 값으로(바뀐 줄만 적음).</summary>
+    private void UpdateTints()
+    {
+        if (TintNames.Count == 0 || !Table.Columns.Contains(TintCol)) return;
+        int ti = Table.Columns.IndexOf(TintCol);
+        foreach (DataRow r in Table.Rows) { string k = TintKey(r); if ((r[ti] as string ?? "") != k) r[ti] = k; }
+    }
+    private void SetTintFilter(string? name)
+    {
+        _pop.IsOpen = false;
+        UpdateTints();
+        _tintFilter = name == null ? null : new HashSet<string> { name };
+        ApplyFilter();
+    }
     internal Action<string, bool>? Tell;
-    internal bool HasFilter => _filters.Count > 0;
+    internal bool HasFilter => _filters.Count > 0 || _tintFilter != null;
     /// <summary>보기만 하는 표(칸을 못 고침).</summary>
     internal bool ViewOnly { get => _grid.IsReadOnly; set => _grid.IsReadOnly = value; }
 
@@ -165,7 +194,13 @@ internal sealed class DbfGrid : Grid
         };
         _grid.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => PlaceHandle()));
         _grid.SizeChanged += (_, _) => PlaceHandle();
-        _handle.MouseLeftButtonDown += (_, e) => { if (SelBlock() == null) return; _dragging = true; _dragTo = -1; _handle.CaptureMouse(); e.Handled = true; };
+        _handle.MouseLeftButtonDown += (_, e) =>
+        {
+            if (SelBlock() == null) return;
+            // ★[JACK 1210 «엑셀처럼 셀의 우측 하단 기즈모 더블클릭 시 아래 채움»] 두 번 누름 = 아래로 끝까지 채움(끌기는 그만둠)
+            if (e.ClickCount == 2) { _dragging = false; _handle.ReleaseMouseCapture(); _dragBox.Visibility = Visibility.Collapsed; e.Handled = true; FillDown(); return; }
+            _dragging = true; _dragTo = -1; _handle.CaptureMouse(); e.Handled = true;
+        };
         _handle.MouseMove += (_, e) => { if (_dragging) DragMove(e.GetPosition(_grid)); };
         _handle.MouseLeftButtonUp += (_, e) => { if (!_dragging) return; _dragging = false; _handle.ReleaseMouseCapture(); _dragBox.Visibility = Visibility.Collapsed; e.Handled = true; DragFill(); };
         _overlay.Children.Add(_dragBox); _overlay.Children.Add(_handle);
@@ -222,6 +257,8 @@ internal sealed class DbfGrid : Grid
         foreach (string h in heads) { string n = h; while (t.Columns.Contains(n)) n += "_"; t.Columns.Add(n, typeof(string)); }
         foreach (var r in rows) { var dr = t.NewRow(); for (int i = 0; i < heads.Count && i < r.Length; i++) dr[i] = r[i]; t.Rows.Add(dr); }
         Table = t;
+        if (TintNames.Count > 0 && RowTint != null) { t.Columns.Add(TintCol, typeof(string)); int ti = t.Columns.Count - 1; foreach (DataRow dr in t.Rows) dr[ti] = TintKey(dr); }
+        else _tintFilter = null;
         _undo.Clear();      // 다른 표(열 · 줄이 바뀜) — 앞의 기록은 맞지 않는다
         // 열은 «자리 번호»로 묶는다 — 열 이름에 «.» · «/» · 빈칸이 있어도 값이 보이고 고쳐지게
         _grid.Columns.Clear();
@@ -252,7 +289,13 @@ internal sealed class DbfGrid : Grid
         return names;
     }
 
-    internal void ClearFilter() { _filters.Clear(); ApplyFilter(); }
+    /// <summary>한 열에 «이 값들만 보기» 필터를 건다(값이 비면 그 열의 필터를 품).</summary>
+    internal void SetFilter(string head, IReadOnlyCollection<string> keep, bool tell = false)
+    {
+        if (keep.Count == 0) _filters.Remove(head); else _filters[head] = new HashSet<string>(keep);
+        ApplyFilter(tell);
+    }
+    internal void ClearFilter() { _filters.Clear(); _tintFilter = null; ApplyFilter(); }
 
     /// <summary>보이는 줄의 바탕색을 다시 칠한다(값이 바뀐 뒤).</summary>
     internal void Repaint()
@@ -275,7 +318,7 @@ internal sealed class DbfGrid : Grid
         else { row.ClearValue(Control.BackgroundProperty); row.ClearValue(Control.ForegroundProperty); }
     }
 
-    private void Done() { _hitsOld = true; Repaint(); try { Changed?.Invoke(); } catch (Exception ex) { Tell?.Invoke("못 함 — " + ex.Message, true); } }
+    private void Done() { _hitsOld = true; UpdateTints(); Repaint(); try { Changed?.Invoke(); } catch (Exception ex) { Tell?.Invoke("못 함 — " + ex.Message, true); } }
 
     // ───────────────────────────────────────────────────────── 되돌리기(Ctrl+Z)
     /// <summary>고치기 직전의 값을 적어 둔다(채우기 · 붙여 넣기 · 지우기 · 칸 고치기 앞에서).</summary>
@@ -377,6 +420,49 @@ internal sealed class DbfGrid : Grid
         _dragBox.Visibility = Visibility.Visible;
     }
 
+    /// <summary>
+    /// ★[JACK 1210] 채우기 손잡이를 두 번 누름 — 엑셀처럼 아래로 채운다: 고른 칸(들)의 값을 차례로 되풀이해, 옆 열(왼쪽 · 없으면 오른쪽)에 값이 이어지는 줄까지
+    /// (옆 열이 다 차 있으면 보이는 마지막 줄까지 · 필터로 숨은 줄은 안 건드림). 되돌리기(Ctrl+Z) 됨.
+    /// </summary>
+    private void FillDown()
+    {
+        var b = SelBlock();
+        if (b == null) return;
+        var (r0, r1, c0, c1) = b.Value;
+        var view = Table.DefaultView;
+        int last = view.Count - 1;
+        if (r1 >= last) { Tell?.Invoke("아래로 채울 줄 없음", false); return; }
+        // 옆 열 — 표의 열 번호는 화면 차례(DisplayIndex)와 다를 수 있어 화면 차례로 찾는다
+        int side = c0 - 1 >= 0 ? c0 - 1 : c1 + 1 < _grid.Columns.Count ? c1 + 1 : -1;
+        int end = last;
+        if (side >= 0)
+        {
+            int sc = ColOf(side);
+            if (sc >= 0) { end = r1; while (end < last && (view[end + 1].Row[sc] as string ?? "").Length > 0) end++; }
+        }
+        if (end <= r1) { Tell?.Invoke("아래로 채울 줄 없음(옆 열이 비어 있음)", false); return; }
+        Remember();
+        int n = r1 - r0 + 1, put = 0;
+        var cols = new List<int>();
+        for (int c = Math.Max(c0, _fixed); c <= c1; c++) { int tc = ColOf(c); if (tc >= 0) cols.Add(tc); }
+        for (int r = r1 + 1; r <= end; r++)
+        {
+            int src = r0 + (r - r0) % n;
+            foreach (int tc in cols) { view[r].Row[tc] = view[src].Row[tc]; put++; }
+        }
+        Done();
+        Tell?.Invoke($"아래 채움 — {end - r1:N0}줄 · {put:N0}칸(되돌리기 = Ctrl+Z)", false);
+        PlaceHandle();
+    }
+
+    /// <summary>화면 차례(DisplayIndex)의 열 → 표의 열 번호(없으면 −1).</summary>
+    private int ColOf(int display)
+    {
+        foreach (var col in _grid.Columns)
+            if (col.DisplayIndex == display) return int.TryParse(col.SortMemberPath, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int k) ? k : -1;
+        return -1;
+    }
+
     /// <summary>끌어다 놓은 줄까지 채운다 — 고른 줄들의 값을 차례로 되풀이(위로 끌면 위쪽으로).</summary>
     private void DragFill()
     {
@@ -420,14 +506,22 @@ internal sealed class DbfGrid : Grid
             if (vals.Contains("")) ors.Add($"({ColRef(col)} IS NULL OR {ColRef(col)} = '')");
             parts.Add("(" + string.Join(" OR ", ors) + ")");
         }
+        if (_tintFilter != null && Table.Columns.Contains(TintCol))
+        {
+            var tors = new List<string>();
+            var tn = _tintFilter.Where(v => v.Length > 0).Select(v => "'" + v.Replace("'", "''") + "'").ToList();
+            if (tn.Count > 0) tors.Add($"{ColRef(TintCol)} IN ({string.Join(",", tn)})");
+            if (_tintFilter.Contains("")) tors.Add($"({ColRef(TintCol)} IS NULL OR {ColRef(TintCol)} = '')");
+            if (tors.Count > 0) parts.Add("(" + string.Join(" OR ", tors) + ")");
+        }
         try { Table.DefaultView.RowFilter = string.Join(" AND ", parts); }
-        catch (Exception ex) { Table.DefaultView.RowFilter = ""; _filters.Clear(); Tell?.Invoke("필터를 못 검 — " + ex.Message, true); }
+        catch (Exception ex) { Table.DefaultView.RowFilter = ""; _filters.Clear(); _tintFilter = null; Tell?.Invoke("필터를 못 검 — " + ex.Message, true); }
         _hitsOld = true; _hitAt = -1;
-        _filterOff.Visibility = _filters.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _filterOff.Visibility = HasFilter ? Visibility.Visible : Visibility.Collapsed;
         MarkHeaders();
         if (_find.Text.Trim().Length > 0) FindAll();
         try { FilterChanged?.Invoke(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
-        if (tell) Tell?.Invoke(_filters.Count == 0 ? "필터 없음" : $"필터 {_filters.Count}개 — {Table.DefaultView.Count:N0}줄", false);
+        if (tell) Tell?.Invoke(!HasFilter ? "필터 없음" : $"필터 {_filters.Count + (_tintFilter != null ? 1 : 0)}개{(_tintFilter != null ? "(색: " + string.Join(" · ", _tintFilter.Select(v => v.Length > 0 ? v : "색 없음")) + ")" : "")} — {Table.DefaultView.Count:N0}줄", false);
         Dispatcher.BeginInvoke(new Action(PlaceHandle), System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
@@ -508,6 +602,26 @@ internal sealed class DbfGrid : Grid
         sp.Children.Add(new TextBlock { Text = name, Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 8) });
         sp.Children.Add(Chip("오름차순 정렬", "이 열의 값으로 줄을 차례대로", () => { _pop.IsOpen = false; SortBy(name, true); }, true));
         sp.Children.Add(Chip("내림차순 정렬", "이 열의 값으로 줄을 거꾸로", () => { _pop.IsOpen = false; SortBy(name, false); }, true));
+        if (TintNames.Count > 0 && Table.Columns.Contains(TintCol))
+        {
+            // ★[JACK 1210] 색으로 필터 — 줄 색(구경 미입력 · 관재질 미입력 …)마다 한 줄 · 누르면 그 색의 줄만(열 필터와 함께 걸림)
+            UpdateTints();
+            int ti = Table.Columns.IndexOf(TintCol);
+            var counts = Table.Rows.Cast<DataRow>().GroupBy(r => r[ti] as string ?? "").ToDictionary(g => g.Key, g => g.Count());
+            sp.Children.Add(new Border { Height = 1, Background = PipeUi.Line, Margin = new Thickness(0, 4, 0, 8) });
+            sp.Children.Add(new TextBlock { Text = "색으로 필터", Foreground = PipeUi.Sub, FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) });
+            void ColorRow(Brush? sw, string key, string label)
+            {
+                bool on = _tintFilter != null && _tintFilter.Contains(key);
+                var line = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+                var box = new Border { Width = 14, Height = 12, Background = sw ?? Brushes.Transparent, BorderBrush = on ? PipeUi.Accent : PipeUi.Line, BorderThickness = new Thickness(on ? 2 : 1), Margin = new Thickness(2, 0, 2, 0), VerticalAlignment = VerticalAlignment.Center };
+                DockPanel.SetDock(box, Dock.Left); line.Children.Add(box);
+                line.Children.Add(Chip($"{label}   · {counts.GetValueOrDefault(key):N0}", on ? "이 색 필터 풀기" : "이 색의 줄만 보기", () => SetTintFilter(on ? null : key), true));
+                sp.Children.Add(line);
+            }
+            foreach (var (br, tname) in TintNames) ColorRow(br, tname, tname);
+            ColorRow(null, "", "색 없음");
+        }
         sp.Children.Add(new Border { Height = 1, Background = PipeUi.Line, Margin = new Thickness(0, 4, 0, 8) });
         _fSearch = Box(230, "값 찾기 — 적은 글이 든 값만 아래에 보임");
         _fSearch.Margin = new Thickness(0, 0, 0, 6);

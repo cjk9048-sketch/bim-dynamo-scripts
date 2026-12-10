@@ -254,7 +254,11 @@ internal sealed partial class HydroStudio
         // 절점마다 급수전 수 = 그 절점 쪽(관 위 자리가 가까운 끝)에 붙은 계량기
         var taps = new Dictionary<string, int>();
         foreach (var l in _built.Links)
-            if (netOf.TryGetValue(l.Pipe, out var hp)) { string n = l.T < 0.5 ? hp.From : hp.To; taps[n] = taps.GetValueOrDefault(n) + 1; }
+        {
+            // [독립 검토 1210] 수요를 실은 바로 그 절점으로 센다(전: 관 위 자리의 가까운 끝 — 곧게 붙인 것 · 공급 점 피하기와 어긋남)
+            if (_built.LinkNode.TryGetValue(l.Meter, out string? dn)) taps[dn] = taps.GetValueOrDefault(dn) + 1;
+            else if (netOf.TryGetValue(l.Pipe, out var hp)) { string n = l.T < 0.5 ? hp.From : hp.To; taps[n] = taps.GetValueOrDefault(n) + 1; }
+        }
         _jNodeAt.Clear();
         var nodes = new List<HydDiagNode>();
         foreach (var n in net.Nodes)
@@ -1055,7 +1059,7 @@ internal sealed partial class HydroStudio
         if (zs.All(z => !double.IsFinite(z.WqViol))) miss.Add(_jWq == null ? "수질기준위반율(수질 값 미입력)" : "수질기준위반율(지점 위치 미확인)");
         if (zs.All(z => !double.IsFinite(z.WqComplaint))) miss.Add("수질민원빈도(수질민원 미입력)");
         _tAreaNote = $"가중치: 유수율 85 % {(o.WeightSet == AreaWeightSet.Below85 ? "미만" : "이상")} 기준" + (double.IsFinite(rev) ? $"(전체 유수율 {N(rev, "0.0")} %)" : "(유수율 산정 불가)")
-            + (miss.Count > 0 ? "\n자료 미입력(Ⅰ 등급 적용): " + string.Join(" · ", miss) : "");
+            + (miss.Count > 0 ? "\n자료 미입력(제외 · 남은 항목 가중치로 환산): " + string.Join(" · ", miss) : "");
         Say("면적 개량 우선순위 산정 완료 · " + RenewPriority.Opinion(_tArea), miss.Count > 0);
     }
 

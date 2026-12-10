@@ -636,7 +636,7 @@ public sealed partial class SelfTest
                 Go(cmd.EpaDockBack);
                 string mapR = EpaDockTools.MapRange((1, 2, 3.5, 4));      // ★[검토 0.71 I] 위성지도 범위 = 월드 좌표(«*»)
                 Check("㊻ [수요 넣기] DHEPADOCKPREP · [위성지도] DHEPADOCKBACK — 화면 없는 Civil 은 알림만(창 · 지도 부품은 화면에서) · 위성지도 범위는 월드 좌표(«*x,y»)",
-                    prep.Contains("화면에서만") && (last().Contains("관망 범위") || last().Contains("지움")) && mapR == "*1,2 *3.5,4", $"«{prep}» · «{last()}» · 범위 «{mapR}»");
+                    prep.Contains("화면에서만") && last().Contains("위성지도") && mapR == "*1,2 *3.5,4", $"«{prep}» · «{last()}» · 범위 «{mapR}»");
 
                 // ⑬ 결과 지우기 = 결과 그림 + 범례
                 new Commands.PipeCommands().EpaDockClear();

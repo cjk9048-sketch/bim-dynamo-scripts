@@ -682,7 +682,10 @@ public static class HydroRunner
         catch (Exception) { return true; }                           // 권한 없음 등 — 알 수 없으면 지우지 않음
     }
 
-    public static HydroResult Run(HydroNet net, string exePath, string workDir, int timeoutMs = 60000)
+    /// <summary>★[JACK 1210 남은 일 E7] 해석 시간 한도(ms) — 작성기 · 진단 · 도킹 칸 모두 이 한 값(전: 엔진 60초 · 도킹 120초). 120초 = 긴 시간 모의 · 수질까지 넉넉히(내 판단).</summary>
+    public const int TimeoutMs = 120000;
+
+    public static HydroResult Run(HydroNet net, string exePath, string workDir, int timeoutMs = TimeoutMs)
     {
         var issues = net.Validate();
         if (issues.Any(i => i.Fatal)) return new HydroResult { Error = "입력 오류 — " + string.Join(" · ", issues.Where(i => i.Fatal).Take(3).Select(i => (i.Where.Length > 0 ? i.Where + " " : "") + i.Text)) };

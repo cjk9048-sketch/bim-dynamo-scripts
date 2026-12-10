@@ -201,6 +201,24 @@ public class DiagLeakTests
     }
 
     [Fact]
+    public void 구역_경계를_넘는_토막의_누수는_구역_안쪽_끝에_모두()
+    {
+        // 구역이 x = 500 에서 끝남 — N2(400)는 안 · N2b(550) · N3(700)는 밖. 관 P3 의 토막 P3_1(N2 — N2b)은 경계를 넘는다
+        var (net, _) = Loaded();
+        var set = DiagZones.Build(new List<DiagZone> { new("Z", Box(-50, 0, 500, 1000)) },
+            new List<DiagPipe> { MainPipe("P1", 0, 500, 100, 500), MainPipe("P2", 100, 500, 400, 500), MainPipe("P3", 400, 500, 700, 500) }, new List<DiagPoint>());
+        var leak = DiagLeak.Analyze(set, new Dictionary<string, DiagZoneFlow> { ["Z"] = new(6 * 86.4 + 400, 6 * 86.4, 50) });
+        var p3 = leak.Zones[0].Pipes.FirstOrDefault(p => p.Id == "P3");
+        Assert.True(p3 != null && p3.Leak > 0);
+        var r = DiagLeak.Load(net, leak);
+        double At(string id) => net.Node(id)!.Demands.Where(d => d.Category != HydroDemand.Use).Sum(d => d.Base) * DiagLeak.M3dPerLps;
+        // 토막 둘은 길이가 같아 반씩 — P3_1 은 안쪽 끝 N2 에 모두 · P3_2(둘 다 밖)는 반씩
+        Assert.Equal(p3.Leak / 4, At("N2b"), 9);
+        Assert.Equal(p3.Leak / 4, At("N3"), 9);
+        Assert.Equal(0, r.LeakGap, 9);
+    }
+
+    [Fact]
     public void 관망에_실으면_절점마다_수요_줄_셋_누수_합_보존_사용_더하기_누수는_유입()
     {
         var (net, leak) = Loaded();

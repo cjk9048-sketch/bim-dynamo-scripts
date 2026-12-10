@@ -35,7 +35,7 @@ public sealed class ShapeFile
         string dbf = Path.ChangeExtension(shpPath, ".dbf");
         var names = new List<string>();
         if (!File.Exists(dbf)) return names;
-        using var fs = File.OpenRead(dbf);
+        using var fs = new FileStream(dbf, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var br = new BinaryReader(fs);
         ReadDbfHeader(br, Enc(shpPath), names, out _, out _, out _, out _);
         return names;
@@ -44,7 +44,7 @@ public sealed class ShapeFile
     public static ShapeFile Read(string shpPath, int maxRecords = 200000)
     {
         var sf = new ShapeFile();
-        using (var fs = File.OpenRead(shpPath))
+        using (var fs = new FileStream(shpPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         using (var br = new BinaryReader(fs))
         {
             if (fs.Length < 100 || Be(br.ReadInt32()) != 9994) throw new InvalidDataException("SHP 파일 아님");
@@ -103,7 +103,7 @@ public sealed class ShapeFile
         string dbf = Path.ChangeExtension(shpPath, ".dbf");
         if (File.Exists(dbf))
         {
-            using var fs = File.OpenRead(dbf);
+            using var fs = new FileStream(dbf, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var br = new BinaryReader(fs);
             var enc = Enc(shpPath);
             var lens = ReadDbfHeader(br, enc, sf.Fields, out int n, out int headLen, out int recLen, out _);

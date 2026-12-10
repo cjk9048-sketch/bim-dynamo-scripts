@@ -95,6 +95,7 @@ public sealed class SelfBench
         var (w, h) = Grid(pipes);
         var ids = new List<ObjectId>();
         var p = new HydroProject { IncludeRoutes = false };
+        int propN = int.TryParse(Environment.GetEnvironmentVariable("DH_PIPE_BENCH_PROPS"), out int pn) ? Math.Clamp(pn, 0, 200) : 0;
         using (var tr = db.TransactionManager.StartTransaction())
         {
             var layId = CivilUtil.EnsureLayer(db, tr, Lay, 2);
@@ -104,7 +105,10 @@ public sealed class SelfBench
                 var pl = new AcPolyline { LayerId = layId };
                 pl.AddVertexAt(0, new Point2d(ax, ay), 0, 0, 0); pl.AddVertexAt(1, new Point2d(bx, by), 0, 0, 0);
                 ids.Add(ms.AppendEntity(pl)); tr.AddNewlyCreatedDBObject(pl, true);
-                p.Pipes.Add(new RawPipe { Pts = new() { new P2(ax, ay), new P2(bx, by) }, DiaMm = 200, Rough = 110, Source = "DWG:" + pl.Handle, Label = Lay });
+                var rp = new RawPipe { Pts = new() { new P2(ax, ay), new P2(bx, by) }, DiaMm = 200, Rough = 110, Source = "DWG:" + pl.Handle, Label = Lay };
+                // ★[JACK 1210 «선 하나에 10초»] 실제 도면처럼 관마다 원본 속성(객체 자료 · DBF 칸)을 붙여 잰다 — DH_PIPE_BENCH_PROPS = 칸 수(처음 값 0)
+                for (int k = 0; k < propN; k++) rp.Props["DBF:속성칸" + k] = k % 3 == 0 ? (ids.Count * 7 + k).ToString() : k % 3 == 1 ? "덕타일주철관" : "2019-03-0" + (k % 9 + 1);
+                p.Pipes.Add(rp);
             }
             for (int y = 0; y < h; y++)
                 for (int x = 0; x < w; x++)

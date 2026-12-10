@@ -32,6 +32,21 @@ internal static class NetPick
         var ed = doc.Editor; var db = doc.Database;
         var picked = new HashSet<ObjectId>();
         Graph? graph = null;
+        // ★[JACK 1210 «Alt 누르고 객체 선택까지는 되는데 그 상태에서 엔터나 스페이스바를 누르면 바로 들어가야 하는데 꼭 마우스를 눌러 줘야 돼»]
+        //   원인(짐작 — 윈도우의 Alt 동작): Alt 를 눌렀다 떼면 창이 «메뉴 모드»로 들어가 키 입력이 리본 · 메뉴로 간다 → 도면을 한 번 눌러야 Enter 가 명령으로 온다.
+        //   고르는 동안에는 Alt 의 누름 · 뗌 · 메뉴 켜기 메시지를 삼키고, Ctrl · Alt 로 고른 뒤에는 도면 창에 초점을 다시 준다.
+        PreTranslateMessageEventHandler eatAlt = (_, e) =>
+        {
+            try
+            {
+                int msg = e.Message.message; long wp = e.Message.wParam.ToInt64();
+                if ((msg is 0x0104 or 0x0105) && wp == 0x12) e.Handled = true;                 // WM_SYSKEYDOWN · WM_SYSKEYUP + VK_MENU
+                else if (msg == 0x0112 && (wp & 0xFFF0) == 0xF100) e.Handled = true;           // WM_SYSCOMMAND · SC_KEYMENU
+            }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        };
+        bool hooked = false;
+        try { Autodesk.AutoCAD.ApplicationServices.Application.PreTranslateMessage += eatAlt; hooked = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
         try
         {
             while (true)
@@ -64,10 +79,18 @@ internal static class NetPick
                 }
                 var add = ids.Where(picked.Add).ToList();
                 Mark(db, add, true);
-                if (ctrl || alt) ed.WriteMessage($"\n{(ctrl ? "연결된 것" : "같은 레이어")} {ids.Count:N0}개");
+                if (ctrl || alt)
+                {
+                    ed.WriteMessage($"\n{(ctrl ? "연결된 것" : "같은 레이어")} {ids.Count:N0}개");
+                    try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                }
             }
         }
-        finally { Mark(db, picked, false); }
+        finally
+        {
+            Mark(db, picked, false);
+            if (hooked) try { Autodesk.AutoCAD.ApplicationServices.Application.PreTranslateMessage -= eatAlt; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        }
     }
 
     private static List<ObjectId>? Fallback(Editor ed)

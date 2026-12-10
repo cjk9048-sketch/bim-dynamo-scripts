@@ -87,7 +87,16 @@ public sealed partial class PipeCommands
     internal const string BasemapLayer = "DH-배경지도";
 
     /// <summary>이 도면에 위성지도(부지정지의 배경지도 — 레이어 DH-배경지도의 그림)가 깔려 있는가. 객체를 열지 않고 종류부터 거른다.</summary>
+    // ★[JACK 1210 «연동 관련 버벅임» · 독립 검토 3] 단계 표시가 2초마다 이 함수로 모형 공간 전체(관 3만 + 절점 기호 2.9만)를 훑었다 → 도면마다 30초 동안은 앞의 답을 쓴다
+    private static IntPtr _bmDb; private static DateTime _bmAt; private static bool _bmHas;
     internal static bool HasBasemap(Database db)
+    {
+        if (_bmDb == db.UnmanagedObject && (DateTime.UtcNow - _bmAt).TotalSeconds < 30) return _bmHas;
+        bool has = ScanBasemap(db);
+        _bmDb = db.UnmanagedObject; _bmAt = DateTime.UtcNow; _bmHas = has;
+        return has;
+    }
+    private static bool ScanBasemap(Database db)
     {
         using var tr = db.TransactionManager.StartOpenCloseTransaction();
         var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);

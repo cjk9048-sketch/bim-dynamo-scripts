@@ -2565,7 +2565,10 @@ begin
   // (PIN = 지도 · 브라우저 고정 켜고 끄기 — JACK 1205 «창 분리»)
   // (TIME = 보고 시각 맞추기 — 캐드는 이것이 있을 때만 TIME 을 보냄 · 1206)
   // (RELOADNO = 마지막 EXPORT 뒤 고친 것이 있으면 RELOAD 를 안 하고 알림 · 0.71)
-  DhLink.DhSend('CAPS RELOADRUN EXPORT PIN TIME RELOADNO');
+  DhLink.DhSend('CAPS RELOADRUN EXPORT PIN TIME RELOADNO EDIT');
+  // 절점 크기(View > Options) — 캐드의 절점 기호도 같은 크기로(JACK 1210)
+  DhLink.DhSend('NODESIZE ' + IntToStr(MapForm.Map.Options.NodeSize));
+  DhLink.DhSend('LINKSIZE ' + IntToStr(MapForm.Map.Options.LinkSize));
   // docked in the add-in: the Network Map and the Browser stay where
   // Arrange puts them (the mouse cannot move or resize them) —
   // 캐드가 «창 분리»면 PIN 0 으로 풂(DhCommand)
@@ -2600,6 +2603,18 @@ begin
     if P > 0 then
       DhSelect(UpperCase(Copy(Arg, 1, P - 1)) = 'LINK',
                Trim(Copy(Arg, P + 1, MaxInt)));
+  end
+  else if Verb = 'EDIT' then
+  begin
+    // [DH 1210] EDIT LINK|NODE <ID>: SELECT + the Property Editor
+    // (a double-click in the drawing = a double-click on the map)
+    P := Pos(' ', Arg);
+    if P > 0 then
+    begin
+      DhSelect(UpperCase(Copy(Arg, 1, P - 1)) = 'LINK',
+               Trim(Copy(Arg, P + 1, MaxInt)));
+      BrowserForm.BtnEditClick(Self);
+    end;
   end
   else if (Verb = 'RELOAD') or (Verb = 'RELOADRUN') then
   begin
