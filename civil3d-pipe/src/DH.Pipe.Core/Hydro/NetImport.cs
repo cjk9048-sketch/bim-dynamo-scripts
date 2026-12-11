@@ -185,11 +185,15 @@ public static class NetImport
         int ki = Array.IndexOf(names, keyHeader), vi = Array.IndexOf(names, valueHeader);
         if (hr < 0 || ki < 0 || vi < 0) throw new InvalidOperationException($"표에 «{(ki < 0 ? keyHeader : valueHeader)}» 칸 없음");
         var sum = new Dictionary<string, (double S, int N)>();
+        var blank = new HashSet<string>(); var notNum = new HashSet<string>();      // 번호는 있는데 사용량을 못 읽은 줄(빈칸 · 숫자 아님)
         for (int r = hr + 1; r < rows.Count; r++)
         {
-            if (rows[r].Length <= Math.Max(ki, vi)) continue;
+            if (rows[r].Length <= ki) continue;
             string k = Key(rows[r][ki]);
-            if (k.Length == 0 || !double.TryParse(rows[r][vi].Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) continue;
+            if (k.Length == 0) continue;
+            string raw = rows[r].Length > vi ? rows[r][vi].Trim() : "";
+            if (raw.Length == 0) { blank.Add(k); continue; }
+            if (!double.TryParse(raw.Replace(",", ""), NumberStyles.Float, CultureInfo.InvariantCulture, out double v)) { notNum.Add(k); continue; }
             sum[k] = sum.TryGetValue(k, out var q) ? (q.S + v, q.N + 1) : (v, 1);
         }
         if (!(daysPerMonth >= 1)) daysPerMonth = 30;
@@ -197,8 +201,13 @@ public static class NetImport
         int found = 0, missing = 0;
         foreach (var m in meters)
         {
-            if (sum.TryGetValue(Key(m.Key), out var q)) { m.Demand = q.S / q.N * toLps * factor; m.NoUsage = false; found++; }
-            else { m.Demand = 0; m.NoUsage = true; missing++; }
+            string mk = Key(m.Key);
+            if (sum.TryGetValue(mk, out var q)) { m.Demand = q.S / q.N * toLps * factor; m.NoUsage = false; m.UseFail = null; found++; }
+            else
+            {
+                m.Demand = 0; m.NoUsage = true; missing++;
+                m.UseFail = mk.Length == 0 ? "수용가번호 없음" : notNum.Contains(mk) ? "사용량이 숫자 아님" : blank.Contains(mk) ? "사용량 빈칸" : "부과량리스트에 자료 없음";
+            }
         }
         return (found, missing);
     }

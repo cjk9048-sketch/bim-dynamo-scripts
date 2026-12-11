@@ -420,22 +420,17 @@ internal sealed class HydroNetView : FrameworkElement
         }
         if (Reservoirs.Count > 0)
         {
-            // ★[JACK 1204 «탱크 모양으로 찍혔어 — 레저버로»] EPANET 의 Reservoir 기호 = 위가 트인 네모 통(ㄷ 을 세운 꼴)에 물이 찬 모양.
-            //   (위가 넓고 아래가 좁은 것은 Tank 기호다)
-            var water = new SolidColorBrush(Color.FromRgb(0x3D, 0x8B, 0xFF)); var wall = new Pen(Brushes.White, 2) { LineJoin = PenLineJoin.Miter };
-            const double rs = 9;
+            // ★[JACK 1211 스샷 «뷰탭에 보이는 배수지 객체가 이상해 — 지하시설물 코드표의 블록을 가져와서 다시»] 코드표(붙임2 지하시설물 상수도코드표.dwg)의 블록 SA114 =
+            //   가로 3 · 세로 1.5 의 네모 + 대각선 두 줄(X). 화면 크기는 고정(가로 22 점).
+            var wall = new Pen(new SolidColorBrush(Color.FromRgb(0x4F, 0xA8, 0xFF)), 1.8) { LineJoin = PenLineJoin.Miter };
+            wall.Freeze();
+            const double hw = 11, hh = 5.5;
             foreach (var at in Reservoirs)
             {
                 var c = T(at);
-                dc.DrawRectangle(water, null, new Rect(c.X - rs, c.Y - rs / 2, rs * 2, rs * 1.5));
-                var g = new StreamGeometry();
-                using (var k = g.Open())
-                {
-                    k.BeginFigure(new Point(c.X - rs, c.Y - rs), false, false);
-                    k.LineTo(new Point(c.X - rs, c.Y + rs), true, false); k.LineTo(new Point(c.X + rs, c.Y + rs), true, false); k.LineTo(new Point(c.X + rs, c.Y - rs), true, false);
-                }
-                g.Freeze();
-                dc.DrawGeometry(null, wall, g);
+                dc.DrawRectangle(null, wall, new Rect(c.X - hw, c.Y - hh, hw * 2, hh * 2));
+                dc.DrawLine(wall, new Point(c.X - hw, c.Y - hh), new Point(c.X + hw, c.Y + hh));
+                dc.DrawLine(wall, new Point(c.X - hw, c.Y + hh), new Point(c.X + hw, c.Y - hh));
             }
         }
         if (Slides.Count + Fades.Count + Stages.Count + Ticks.Count > 0)

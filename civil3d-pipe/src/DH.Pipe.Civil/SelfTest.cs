@@ -3199,6 +3199,50 @@ public sealed partial class SelfTest
             EpaDockLink.Forget();
         });
 
+        // ★[JACK 1211 «캐드에서 작도해서 분할해도 관로가 끊어지지 않아» → «도면 선과 같은 규칙으로»] SHP 로 불러온 관(도면 선이 아님)도
+        //   그린 선의 끝이 가운데에 닿으면 관 자료를 그 자리에서 나눈다 — EPANET 이름 그대로 · 길이 합 그대로 · 다시 보내도 한 번만
+        Step("㊸-2 연동 + 자동 분할 = SHP 관도 분기 자리에서 관 자료를 나눔", () =>
+        {
+            static DH.Pipe.Core.Geom.P2 Q(double x, double y) => new(x, y);
+            string lay = "DHP시험_SHP자르기";
+            var tmp = MakePl(db, lay, (17000, 17000), (17200, 17000));
+            var tee = MakePl(db, lay, (17080, 17000), (17080, 16950));
+            var p = new HydroProject { IncludeRoutes = false };
+            var made = HydroOps.FromEntities(db, new[] { tmp, tee }, 200);
+            var shp = made.First(q => q.Source == "DWG:" + tmp.Handle);
+            shp.Source = "SHP:1"; shp.Layer = "SAA004시험";      // SHP 에서 온 관처럼(도면 선 없음)
+            p.Pipes.AddRange(made);
+            p.Sources.Add(new DH.Pipe.Core.Hydro.RawSource { At = Q(17000, 17000), Head = 60 });
+            using (var tr = db.TransactionManager.StartTransaction()) { tr.GetObject(tmp, OpenMode.ForWrite).Erase(); tr.Commit(); }
+            HydroOps.Save(db, p);
+            EpaDockLink.Prepare(doc, out _, live: true);      // 연동 전 — 관망만 나눔
+            var before = EpaDockLink.Cur!.Links.Where(l => l.Src == "SHP:1").Select(l => l.Id).OrderBy(x => x).ToList();
+            int rec0 = HydroOps.Load(db, saveSynced: false).Pipes.Count(q => q.Source == "SHP:1");
+            // 모형 그림(작성기가 그리는 것처럼 — SHP 관 한 줄 = 선 하나)
+            HydroOps.Draw(doc, HydroOps.Load(db, saveSynced: false).ToRaw(), null, null, null, null, 1000);
+            int drawn0 = LayerCurves(db, "DHP-관망-관").Count;
+            EpaDockLink.SetLinked(true);
+            EpaDockLink.Prepare(doc, out _, live: true);
+            string note = EpaDockLink.LastCutNote;
+            var recs = HydroOps.Load(db, saveSynced: false).Pipes.Where(q => q.Source == "SHP:1").OrderBy(q => Math.Min(q.Pts[0].X, q.Pts[^1].X)).ToList();
+            var after = EpaDockLink.Cur!.Links.Where(l => l.Src == "SHP:1").Select(l => l.Id).OrderBy(x => x).ToList();
+            double sum = recs.Sum(q => Enumerable.Range(0, q.Pts.Count - 1).Sum(k => Math.Sqrt(Math.Pow(q.Pts[k + 1].X - q.Pts[k].X, 2) + Math.Pow(q.Pts[k + 1].Y - q.Pts[k].Y, 2))));
+            bool ok = before.Count == 2 && rec0 == 1 && note.Contains("SHP 관 1개") && recs.Count == 2
+                && Math.Abs(Math.Max(recs[0].Pts[0].X, recs[0].Pts[^1].X) - 17080) < 1e-6 && Math.Abs(Math.Min(recs[1].Pts[0].X, recs[1].Pts[^1].X) - 17080) < 1e-6
+                && after.SequenceEqual(before) && Math.Abs(sum - 200) < 1e-6;
+            Check("㊸-2 ⓐ 연동을 켠 뒤 보내기 — SHP 관 한 줄이 분기 자리(17080)에서 두 줄로 · EPANET 이름 그대로 · 길이 합 200", ok,
+                $"«{note}» · 관 자료 {rec0} → {recs.Count} · 이름 {string.Join(",", before)} → {string.Join(",", after)} · 길이 합 {sum:0.###}");
+            var drawn = LayerCurves(db, "DHP-관망-관").OrderBy(c => Math.Min(c.A.X, c.B.X)).ToList();
+            bool lines = drawn0 == 1 && drawn.Count == 2 && Math.Abs(Math.Max(drawn[0].A.X, drawn[0].B.X) - 17080) < 1e-6 && Math.Abs(Math.Min(drawn[1].A.X, drawn[1].B.X) - 17080) < 1e-6;
+            Check("㊸-2 ⓒ 모형의 관 선도 보낸 관망대로 둘로(17080 에서 나뉨)", lines, $"선 {drawn0} → {drawn.Count} · " + string.Join(" / ", drawn.Select(c => $"({c.A.X:0},{c.A.Y:0})-({c.B.X:0},{c.B.Y:0})")) + " · 훑음 " + HydroOps.LastModelScan);
+            EpaDockLink.Prepare(doc, out _, live: true);
+            Check("㊸-2 ⓓ 다시 보내도 모형 선 수 그대로", LayerCurves(db, "DHP-관망-관").Count == 2, $"선 {LayerCurves(db, "DHP-관망-관").Count}");
+            int rec2 = HydroOps.Load(db, saveSynced: false).Pipes.Count(q => q.Source == "SHP:1");
+            Check("㊸-2 ⓑ 다시 보내도 같은 자리를 다시 안 나눔", EpaDockLink.LastCutNote.Length == 0 && rec2 == 2, $"«{EpaDockLink.LastCutNote}» · 관 자료 {rec2}");
+            EpaDockLink.SetLinked(false);
+            EpaDockLink.Forget();
+        });
+
         // ★[검토 1205 — 분기 자리 캐드 선 자르기 손질]
         //   ⓐ 잠긴 레이어의 선은 그 선만 안 자르고(알림) 나머지는 자름(보통 3 — 전: 쓰기로 열다 예외 → 모든 자르기가 함께 안 됨)
         //   ⓑ 통째의 관에 넣은 길이 400 = 나뉜 토막에 자리 비율로 100 + 300(보통 5 — 전: 말없이 지움) ⓒ 선 끝 0.05 m 곁의 분기는 캐드 선을 안 자름(낮음 — 짧은 토막 막기)
@@ -4168,6 +4212,7 @@ public sealed partial class SelfTest
         DockDemand(doc, db);     // ★[0.72] 수요 배분 · 누수 배분 · 패턴 만들기(도킹 칸 카드)
         DockSym(doc, db);        // ★[JACK 1206] 펌프 · 밸브 기호 · 절점 · 펌프 · 밸브 지우기 · 관망에 닿은 새 선 — SelfTest.EpaDockSym.cs
         DockQuick(doc, db);      // ★[JACK 1211] 연동 즉각 반영(이어 쓰기 · 저장 한 번 · 기호 새것만 = 통째로와 같음) — SelfTest.EpaDockQuick.cs
+        DockDelta(doc, db);      // ★[JACK 1211 v2] 바뀐 것만 보내기(새 선 어림 · 차이 묶음 · 받기 뒤 차이 · 임시 묶음 걷어 내기 · 거절 → 통째로) — SelfTest.EpaDockDelta.cs
         DockLoad(doc, db);       // ★[JACK 1206] [INP 불러오기] — SelfTest.EpaDockLoad.cs
         Finish(dir);
     }

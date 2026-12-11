@@ -115,8 +115,18 @@ internal sealed class HydroLayerAsk : Window
                 list.Children.Add(new Border { Child = g, Padding = new Thickness(8, 3, 8, 3), BorderBrush = PipeUi.Line, BorderThickness = new Thickness(0, 0, 0, 0.5) });
             }
             if (fields.Count == 0) list.Children.Add(PipeUi.Note("  해당 없음"));
-            body.Children.Add(new TextBlock { Text = $"자료 속성 · {fields.Count}개", Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 6, 0, 5) });
-            body.Children.Add(new Border { Child = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 220 }, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Background = PipeUi.Field, Margin = new Thickness(0, 0, 0, 10) });
+            // ★[JACK 1211 스샷 «자료속성은 접었다 폈다 하게 · 기본은 접은 상태»] 제목을 누르면 펴고 접는다
+            var listBox = new Border { Child = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, MaxHeight = 220 }, BorderBrush = PipeUi.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Background = PipeUi.Field, Margin = new Thickness(0, 0, 0, 10), Visibility = Visibility.Collapsed };
+            var foldHead = new TextBlock { Text = $"▸ 자료 속성 · {fields.Count}개", Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 6, 0, 8), Cursor = System.Windows.Input.Cursors.Hand, Background = System.Windows.Media.Brushes.Transparent };
+            foldHead.MouseLeftButtonUp += (_, _) =>
+            {
+                bool open = listBox.Visibility != Visibility.Visible;
+                listBox.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+                foldHead.Text = (open ? "▾" : "▸") + $" 자료 속성 · {fields.Count}개";
+                foldHead.Margin = new Thickness(0, 6, 0, open ? 5 : 8);
+            };
+            body.Children.Add(foldHead);
+            body.Children.Add(listBox);
 
             ComboBox Pick(string found)
             {
@@ -129,7 +139,7 @@ internal sealed class HydroLayerAsk : Window
             if (meter)
             {
                 cbId = Pick(meterKey!);
-                body.Children.Add(new TextBlock { Text = "속성 짝짓기", Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
+                body.Children.Add(new TextBlock { Text = "속성 매핑", Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
                 body.Children.Add(Row("수용가번호", cbId));
             }
             else
@@ -137,7 +147,7 @@ internal sealed class HydroLayerAsk : Window
             cbDia = Pick(DH.Pipe.Core.Model.PipeWords.FindDia(fields));
             cbMat = Pick(DH.Pipe.Core.Model.PipeWords.FindMat(fields));
             cbId = Pick(fields.FirstOrDefault(f => f.Contains("관리번호")) ?? fields.FirstOrDefault(f => f.Contains("관리") && f.Contains("번호")) ?? fields.FirstOrDefault(f => f.Equals("FTR_IDN", StringComparison.OrdinalIgnoreCase)) ?? "");
-            body.Children.Add(new TextBlock { Text = "속성 짝짓기",Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
+            body.Children.Add(new TextBlock { Text = "속성 매핑",Foreground = PipeUi.Ink, FontWeight = FontWeights.SemiBold, FontSize = 12.5, Margin = new Thickness(0, 0, 0, 6) });
             body.Children.Add(Row("구경", cbDia));
             body.Children.Add(Row("관재질", cbMat));
             body.Children.Add(Row("관리번호", cbId));
@@ -178,7 +188,7 @@ internal sealed class HydroLayerAsk : Window
         }
         var ok = PipeUi.Btn(fields == null ? "객체 선택 ▶" : "적용", fields == null ? "이 레이어로 부를 선을 도면에서 고름" : "이 짝짓기로 불러옴", Ok, true);
         var cancel = PipeUi.Btn("취소", "불러오지 않음", () => { DialogResult = false; });
-        PipeUi.Shell(this, fields == null ? "레이어 설정" : "속성 짝짓기", null, body, state, ok, cancel);
+        PipeUi.Shell(this, fields == null ? "레이어 설정" : "속성 매핑", null, body, state, ok, cancel);
         PreviewKeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Escape) { e.Handled = true; DialogResult = false; } else if (e.Key == System.Windows.Input.Key.Enter && !(System.Windows.Input.Keyboard.FocusedElement is ComboBox)) { e.Handled = true; Ok(); } };
     }
 }

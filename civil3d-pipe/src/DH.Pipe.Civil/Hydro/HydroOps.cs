@@ -1760,6 +1760,201 @@ internal static class HydroOps
     /// 돌려줌 = 그린 객체 수.
     /// </summary>
     /// <param name="links">★[JACK 1210 «급수관 작성하기 — 만들어진 것을 뷰 창과 모형 탭에서 확인하고 나서 INP 생성으로»] 급수관 나뭇가지(계량기마다의 길) · joins = 끊긴 급수관을 이은 선 — 레이어 «DHP-관망-급수관».</param>
+    // ── 연동 중 모형의 관 선 = 보낸 관망의 관 ──
+    private static IntPtr _mlDb; private static ObjectId _mlGroup; private static Dictionary<string, (ObjectId Id, int Hash)>? _mlMap;
+    /// <summary>마지막으로 모형 관 선을 훑은 결과(기록 · 시험용).</summary>
+    internal static string LastModelScan = "";
+    private static int PtsHash(List<double[]> pts)
+    {
+        var h = new HashCode();
+        foreach (var q in pts) { h.Add(Math.Round(q[0], 3)); h.Add(Math.Round(q[1], 3)); }
+        return h.ToHashCode();
+    }
+    /// <summary>
+    /// ★[JACK 1211 기록 «SHP 관 1개를 나눔 · 모형 선 0개 바꿈» · «절점을 움직이면 캐드에서는 관로도 안 따라와» · «객체 추가 시 여전히 캐드 객체는 안 잘려»]
+    /// 원인: 모형의 관 선(SHP 로 불러온 관의 그림 — «DHP-관망-관»)은 작성기가 그릴 때의 모양 그대로 남고, 연동 중에 관망이 바뀌어도(나눔 · 절점 옮김 · 지움) 따라 바뀌지 않았다.
+    ///   (앞서 넣은 «나누기 전 모양으로 찾기»는 그림이 관 자료와 1:1 이 아니라 못 찾았다)
+    /// → 연동 중 보낼 때마다 모형의 관 선을 «보낸 관망의 관»(EPANET 과 같은 목록)에 맞춘다: 선마다 관 이름을 표식으로 달아 두고,
+    ///   모양이 바뀐 관만 고치고 · 새 관은 그리고 · 없어진 관은 지운다. 도면에서 고른 선(«DWG:»)은 제 선이 있으니 안 건드린다.
+    ///   처음 한 번(표식 없는 옛 그림)은 모양이 똑같은 선에 이름을 달고, 짝 없는 옛 선은 지우고 새로 그린다.
+    /// 돌려줌 = (고친 선 · 새로 그린 선 · 지운 선). 그림 묶음이 없으면(모형 표시 끔) 아무것도 안 한다.
+    /// </summary>
+    internal static (int Fixed, int Made, int Gone) SyncModelLinks(Database db, IEnumerable<(string Id, string Src, List<double[]> Pts)> links)
+    {
+        using var tr = db.TransactionManager.StartTransaction();
+        var gd = (DBDictionary)tr.GetObject(db.GroupDictionaryId, OpenMode.ForRead);
+        if (!gd.Contains(Group)) { _mlMap = null; return (0, 0, 0); }
+        ObjectId gid = gd.GetAt(Group);
+        var lt = (LayerTable)tr.GetObject(db.LayerTableId, OpenMode.ForRead);
+        if (!lt.Has(LPipe)) return (0, 0, 0);
+        ObjectId layer = lt[LPipe];
+        // [시험으로 확인 — eOnLockedLayer] 관 그림 레이어는 잠겨 있다(사람이 실수로 못 건드리게) → 맞추는 동안만 풀고 끝나면 다시 잠근다
+        var layerRec = (LayerTableRecord)tr.GetObject(layer, OpenMode.ForRead);
+        bool relock = layerRec.IsLocked;
+        if (relock) { layerRec.UpgradeOpen(); layerRec.IsLocked = false; }
+        var want = new Dictionary<string, List<double[]>>();
+        foreach (var (id, src, pts) in links)
+            if (id.Length > 0 && pts.Count >= 2 && !src.StartsWith("DWG:", StringComparison.Ordinal)) want[id] = pts;
+        const string Pre = "L:";
+        ObjectId template = ObjectId.Null;
+        int nFix = 0, nNew = 0, nGone = 0;
+        static string TagOf(Entity e)
+        {
+            using var xd = e.GetXDataForApplication(CivilUtil.TagApp);
+            if (xd == null) return "";
+            foreach (TypedValue tv in xd)
+                if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string sv && sv.StartsWith(Pre, StringComparison.Ordinal)) return sv[Pre.Length..];
+            return "";
+        }
+        void SetTag(Entity e, string id)
+        {
+            using var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, CivilUtil.TagApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, Group), new TypedValue((int)DxfCode.ExtendedDataAsciiString, Pre + id));
+            e.XData = rb;
+        }
+        static bool Ours(Entity e)
+        {
+            using var xd = e.GetXDataForApplication(CivilUtil.TagApp);
+            if (xd == null) return false;
+            foreach (TypedValue tv in xd)
+                if (tv.TypeCode == (int)DxfCode.ExtendedDataAsciiString && tv.Value is string sv && sv == Group) return true;
+            return false;
+        }
+        static double DistToLine(List<double[]> line, double[] p)
+        {
+            double best = double.MaxValue;
+            for (int k = 0; k + 1 < line.Count; k++)
+            {
+                double ax = line[k][0], ay = line[k][1], vx = line[k + 1][0] - ax, vy = line[k + 1][1] - ay, l2 = vx * vx + vy * vy;
+                double t = l2 < 1e-18 ? 0 : Math.Clamp(((p[0] - ax) * vx + (p[1] - ay) * vy) / l2, 0, 1);
+                double dx = p[0] - (ax + vx * t), dy = p[1] - (ay + vy * t);
+                best = Math.Min(best, dx * dx + dy * dy);
+            }
+            return Math.Sqrt(best);
+        }
+        static double LenOf(List<double[]> line) { double s = 0; for (int k = 0; k + 1 < line.Count; k++) s += Math.Sqrt(Math.Pow(line[k + 1][0] - line[k][0], 2) + Math.Pow(line[k + 1][1] - line[k][1], 2)); return s; }
+        static List<double[]> PtsOf(Autodesk.AutoCAD.DatabaseServices.Polyline pl)
+        {
+            var r = new List<double[]>(pl.NumberOfVertices);
+            for (int k = 0; k < pl.NumberOfVertices; k++) { var a = pl.GetPoint2dAt(k); r.Add(new[] { a.X, a.Y }); }
+            return r;
+        }
+        static void SetPts(Autodesk.AutoCAD.DatabaseServices.Polyline pl, List<double[]> pts)
+        {
+            while (pl.NumberOfVertices > pts.Count) pl.RemoveVertexAt(pl.NumberOfVertices - 1);
+            for (int v = 0; v < pts.Count; v++)
+            {
+                var pt = new Point2d(pts[v][0], pts[v][1]);
+                if (v < pl.NumberOfVertices) pl.SetPointAt(v, pt); else pl.AddVertexAt(v, pt, 0, 0, 0);
+            }
+        }
+        var grp = (Autodesk.AutoCAD.DatabaseServices.Group)tr.GetObject(gid, OpenMode.ForRead);
+        // ① 짝 표(관 이름 → 선) — 도면 · 그림 묶음이 바뀌었으면 새로 훑는다
+        if (_mlMap == null || _mlDb != db.UnmanagedObject || _mlGroup != gid)
+        {
+            LastModelScan = "";
+            var map = new Dictionary<string, (ObjectId, int)>();
+            var loose = new List<(ObjectId Id, int Hash, int Rev, List<double[]> Pts)>();
+            foreach (ObjectId id in grp.GetAllEntityIds())
+            {
+                if (id.IsNull || id.IsErased || id.ObjectClass.DxfName != "LWPOLYLINE") continue;
+                var pl = (Autodesk.AutoCAD.DatabaseServices.Polyline)tr.GetObject(id, OpenMode.ForRead);
+                if (pl.LayerId != layer) continue;
+                if (!Ours(pl)) continue;      // 묶음에 든 남의 선(우리 표식 없음)은 안 건드림
+                var pts = PtsOf(pl);
+                string tag = TagOf(pl);
+                if (tag.Length > 0 && !map.ContainsKey(tag)) { map[tag] = (id, PtsHash(pts)); continue; }
+                var rev = new List<double[]>(pts); rev.Reverse();
+                loose.Add((id, PtsHash(pts), PtsHash(rev), pts));
+            }
+            if (loose.Count > 0)
+            {
+                // 표식 없는 옛 선 — 모양이 똑같은 관에 이름을 단다(뒤집힌 차례도) · 짝 없는 선은 지움(아래 ③ 이 새로 그림)
+                var byHash = new Dictionary<int, string>();
+                foreach (var (id, pts) in want) if (!map.ContainsKey(id)) byHash.TryAdd(PtsHash(pts), id);
+                // [독립 검토 1211 중간 1] 짝 없는 선을 그냥 지우면 안 된다 — 같은 레이어에 해석 결과 선 · 펌프/밸브 토막 · 관망에서 빠진 관의 선도 있다.
+                //   짝 없는 선은 «아직 선이 없는 새 관들이 그 선을 온전히 덮을 때»(= 나뉘어 토막이 된 옛 선)만 지우고, 그 밖은 그대로 둔다.
+                var later = new List<(ObjectId Id, List<double[]> Pts)>();
+                foreach (var (oid, h, hr, lpts) in loose)
+                {
+                    string? hit = byHash.TryGetValue(h, out var a) ? a : byHash.TryGetValue(hr, out var b) ? b : null;
+                    if (hit == null || map.ContainsKey(hit)) { later.Add((oid, lpts)); continue; }
+                    try
+                    {
+                        var pl = (Autodesk.AutoCAD.DatabaseServices.Polyline)tr.GetObject(oid, OpenMode.ForWrite);
+                        SetTag(pl, hit); map[hit] = (oid, hit == a ? h : hr); byHash.Remove(h); byHash.Remove(hr);
+                    }
+                    catch (System.Exception ex) { LastModelScan += " · 못 고침: " + ex.Message; }
+                }
+                var bare = want.Where(kv => !map.ContainsKey(kv.Key)).Select(kv => kv.Value).ToList();
+                foreach (var (oid, lpts) in later)
+                {
+                    if (bare.Count == 0) break;
+                    double x0 = lpts.Min(q => q[0]) - 0.01, x1 = lpts.Max(q => q[0]) + 0.01, y0 = lpts.Min(q => q[1]) - 0.01, y1 = lpts.Max(q => q[1]) + 0.01, covered = 0;
+                    foreach (var w in bare)
+                    {
+                        if (w[0][0] < x0 || w[0][0] > x1 || w[0][1] < y0 || w[0][1] > y1) continue;
+                        if (w.All(q => DistToLine(lpts, q) <= 1e-3)) covered += LenOf(w);
+                    }
+                    double len = LenOf(lpts);
+                    if (len <= 1e-9 || covered < len * 0.999) continue;
+                    try
+                    {
+                        var pl = (Autodesk.AutoCAD.DatabaseServices.Polyline)tr.GetObject(oid, OpenMode.ForWrite);
+                        pl.Erase(); nGone++;
+                    }
+                    catch (System.Exception ex) { LastModelScan += " · 못 지움: " + ex.Message; }
+                }
+            }
+            LastModelScan = LastModelScan + $" ← 묶음 {grp.NumEntities} · 이름표 있는 선 {map.Count} · 이름표 없는 선 {loose.Count} · 관 {want.Count}";
+            _mlMap = map; _mlDb = db.UnmanagedObject; _mlGroup = gid;
+        }
+        var cur = _mlMap;
+        foreach (var kv in cur) { if (!kv.Value.Id.IsErased) { template = kv.Value.Id; break; } }
+        // ② 없어진 관의 선 지움
+        foreach (string id in cur.Keys.Where(k => !want.ContainsKey(k)).ToList())
+        {
+            try { var oid = cur[id].Id; if (!oid.IsNull && !oid.IsErased) { tr.GetObject(oid, OpenMode.ForWrite).Erase(); nGone++; } }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+            cur.Remove(id);
+        }
+        // ③ 모양이 바뀐 관 · 새 관
+        BlockTableRecord? ms = null;
+        var added = new ObjectIdCollection();
+        foreach (var (id, pts) in want)
+        {
+            int h = PtsHash(pts);
+            if (cur.TryGetValue(id, out var have) && !have.Id.IsNull && !have.Id.IsErased)
+            {
+                if (have.Hash == h) continue;
+                try
+                {
+                    var pl = (Autodesk.AutoCAD.DatabaseServices.Polyline)tr.GetObject(have.Id, OpenMode.ForWrite);
+                    SetPts(pl, pts); cur[id] = (have.Id, h); nFix++;
+                }
+                catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                continue;
+            }
+            try
+            {
+                ms ??= (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var more = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                if (!template.IsNull && !template.IsErased) more.SetPropertiesFrom((Entity)tr.GetObject(template, OpenMode.ForRead));
+                more.LayerId = layer; more.ColorIndex = 8;      // 기존 관의 회색 — 본뜬 선이 판정 색(빨강 · 초록)이어도 새 관은 회색으로
+                SetPts(more, pts);
+                var nid = ms.AppendEntity(more); tr.AddNewlyCreatedDBObject(more, true);
+                SetTag(more, id);
+                added.Add(nid); cur[id] = (nid, h); nNew++;
+            }
+            catch (System.Exception ex) { PipeLog.Line("[관망] 모형 관 선 그리기 — " + ex.Message); }
+        }
+        if (added.Count > 0) { grp.UpgradeOpen(); grp.Append(added); }
+        if (relock) layerRec.IsLocked = true;
+        tr.Commit();
+        return (nFix, nNew, nGone);
+    }
+    /// <summary>모형 그림을 새로 그렸거나 지움 — 짝 표를 버린다(다음 맞춤에서 다시 훑음).</summary>
+    internal static void ModelLinksForget() => _mlMap = null;
+
     private static readonly HashSet<IntPtr> _roadLayersOff = new();      // 도로 레이어를 한 번 꺼 둔 도면
     internal static int Draw(Document doc, RawNet raw, NetRepair.Built? built, HydroResult? res, List<HydroCriteria.Verdict>? verdicts, IEnumerable<NetIssue>? issues, double scale,
         IReadOnlyList<NetRepair.MeterLink>? links = null, IReadOnlyList<List<P2>>? joins = null)
@@ -1767,6 +1962,7 @@ internal static class HydroOps
         var db = doc.Database;
         double f = Math.Max(1, scale) / 1000.0;
         using var tr = db.TransactionManager.StartTransaction();
+        _mlMap = null;      // 그림을 새로 그림 — 연동의 «관 이름 → 선» 짝 표는 다음 맞춤에서 다시 훑는다
         CivilUtil.EraseGroup(db, tr, Group);
         var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
         ObjectId lp = CivilUtil.EnsureLayer(db, tr, LPipe, 8), ln = CivilUtil.EnsureLayer(db, tr, LNode, 7), lm = CivilUtil.EnsureLayer(db, tr, LMeter, 4),

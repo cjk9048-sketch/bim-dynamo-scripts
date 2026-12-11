@@ -11,6 +11,19 @@ namespace DH.Pipe.Civil.Commands;
 // PipeCommands 의 한 부분: EPANET 모드(계획_EPANET모드.html 1b)
 public sealed partial class PipeCommands
 {
+    /// <summary>
+    /// ★[JACK 1211 스샷 «Civil 3D 처음 켤 때 자꾸 이 화면(EPANET 모드)으로 켜져»] 원인(명령 줄 기록 «properties → EPANET → DHEPANET»):
+    ///   캐드는 끌 때 떠 있던 도킹 창을 다음에 켤 때 «그 창 이름의 명령»으로 되살린다. 우리 도킹 창 이름이 «EPANET» 인데 그런 명령이 없어
+    ///   캐드가 비슷한 이름인 DHEPANET(EPANET 모드 켜기)을 대신 돌렸다(보임 — 캐드의 자동 고침). → 이름이 똑같은 명령을 두어 여기서 끝낸다:
+    ///   EPANET 이 살아 있으면 도킹 창만 다시 보이고, 아니면 아무것도 안 한다.
+    /// </summary>
+    [CommandMethod("DH_PIPE", "EPANET", CommandFlags.Modal | CommandFlags.NoHistory)]
+    public void EpaPaletteRestore()
+    {
+        try { if (!DH.Pipe.Civil.EpaDock.ShowIfAlive()) PipeLog.Line("[EPANET 도킹] 캐드가 도킹 창을 되살리려 함(명령 EPANET) — EPANET 이 꺼져 있어 아무것도 안 함"); }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 명령 EPANET — " + ex.Message); }
+    }
+
     /// <summary>EPANET 모드를 켜고 끈다. 켜면 리본 «EPANET» 탭 · 브라우저 · 모형의 관망도가 생기고, 끄면 셋 다 사라진다.</summary>
     [CommandMethod("DH_PIPE", "DHEPANET", CommandFlags.Modal)]
     public void EpaToggle() => Run("EPANET 모드", doc =>

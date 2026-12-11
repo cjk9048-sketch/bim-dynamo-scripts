@@ -22,7 +22,7 @@ public static class ServiceTree
         /// <summary>칸 크기(m).</summary>
         public double Cell { get; set; } = 2.5;
         /// <summary>이 폭(m) 이하는 좁은 길 — 가운데로 간다. 넘으면 도로변.</summary>
-        public double NarrowWidth { get; set; } = 6;
+        public double NarrowWidth { get; set; } = 10;      // [JACK 1211 «되도록 도로 중앙을 기준으로»] 6 → 10 m — 마을 안길(폭 6 ~ 10 m)도 가운데로(그보다 넓은 길만 도로변)
         /// <summary>넓은 길의 가운데(횡단)를 지나는 값의 배수.</summary>
         public double CrossPenalty { get; set; } = 2.5;
         /// <summary>계량기 · 끊긴 급수관 끝에서 도로까지 곧게 나가는 인입의 한도(m).</summary>
@@ -262,6 +262,10 @@ public static class ServiceTree
             id = cx.Count; idOf[(ix, iy)] = id; cx.Add(ix); cy.Add(iy);
             return id;
         }
+        double[] Sub = { 0.25, 0.5, 0.75 };
+        // [재검토 1211 중간] 좁은 길이 안 끊기게 넓혀 잡은 칸(가운데가 경계 밖으로 0.9 m 까지)은 «이어 가기»에만 쓰고,
+        //   줄기를 펴고 깎는 곧은 선은 «칸 가운데가 길 면 안»인 칸(coreIds)만 지나게 한다 — 편 선이 도로 경계 밖으로 나가지 않게
+        var coreIds = new HashSet<int>();
         // 볼 범위 = 계량기 · 기존 급수관의 둘레(+ 물길 한도) — 도시 전체가 한 면으로 오는 도로경계도 이 안만 칸으로 만든다
         double rx0 = double.MaxValue, ry0 = double.MaxValue, rx1 = double.MinValue, ry1 = double.MinValue;
         void Grow(P2 p) { if (p.X < rx0) rx0 = p.X; if (p.X > rx1) rx1 = p.X; if (p.Y < ry0) ry0 = p.Y; if (p.Y > ry1) ry1 = p.Y; }
@@ -288,7 +292,7 @@ public static class ServiceTree
                     P2 a = ring[k], b = ring[(k + 1) % n];
                     if (a.Y == b.Y) continue;
                     double lo = Math.Min(a.Y, b.Y), hi = Math.Max(a.Y, b.Y);
-                    int r0 = Math.Max(iy0, (int)Math.Ceiling(lo / cell - 0.5)), r1 = Math.Min(iy1, (int)Math.Floor(hi / cell - 0.5));
+                    int r0 = Math.Max(iy0, (int)Math.Floor(lo / cell)), r1 = Math.Min(iy1, (int)Math.Floor(hi / cell));
                     for (int iy = r0; iy <= r1; iy++) (rows[iy - iy0] ??= new()).Add((a, b));
                 }
             var xs = new List<double>();
@@ -296,22 +300,32 @@ public static class ServiceTree
             {
                 var es = rows[iy - iy0];
                 if (es == null) continue;
-                double y = (iy + 0.5) * cell;
-                xs.Clear();
-                foreach (var (a, b) in es)
+                // ★[JACK 1211 스샷 «분명 인근 도로가 있는데도 …» — 시험으로 확인: 폭 3 m 쯤의 비스듬한 길은 칸 가운데만 보면 대각선으로만 이어지거나 줄이 통째로 빠져 «못 가는 길»이 됐다]
+                //   칸 가운데 한 점이 아니라 칸 안 3 × 3 자리(1/4 · 1/2 · 3/4)를 본다 — 그 가운데 하나라도 길 안이면 길 칸(폭 1.3 m 넘는 길은 끊기지 않는다 · 경계 밖으로는 0.6 m 안)
+                foreach (double fy in Sub)
                 {
-                    if ((a.Y > y) == (b.Y > y)) continue;
-                    xs.Add(a.X + (y - a.Y) / (b.Y - a.Y) * (b.X - a.X));
+                    double y = (iy + fy) * cell;
+                    xs.Clear();
+                    foreach (var (a, b) in es)
+                    {
+                        if ((a.Y > y) == (b.Y > y)) continue;
+                        xs.Add(a.X + (y - a.Y) / (b.Y - a.Y) * (b.X - a.X));
+                    }
+                    xs.Sort();
+                    for (int k = 0; k + 1 < xs.Count; k += 2)
+                        foreach (double fx in Sub)
+                            for (int ix = Math.Max(ix0, (int)Math.Ceiling(xs[k] / cell - fx)); ix <= Math.Min(ix1, (int)Math.Floor(xs[k + 1] / cell - fx)); ix++)
+                            {
+                                int id = Cell(ix, iy);
+                                if (fy == 0.5 && fx == 0.5) coreIds.Add(id);      // 칸 가운데가 길 면 안
+                            }
                 }
-                xs.Sort();
-                for (int k = 0; k + 1 < xs.Count; k += 2)
-                    for (int ix = Math.Max(ix0, (int)Math.Ceiling(xs[k] / cell - 0.5)); ix <= Math.Min(ix1, (int)Math.Floor(xs[k + 1] / cell - 0.5)); ix++) Cell(ix, iy);
             }
         }
         foreach (var r in net.Roads)
         {
             if (r.Pts.Count < 2) continue;
-            double half = Math.Max(r.Width, cell) / 2;
+            double half = Math.Max(r.Width / 2, cell * 0.75);      // [1211] 반지름이 칸의 0.71배보다 작으면 비스듬한 중심선의 칸이 대각선으로만 이어진다 → 0.75배 이상
             for (int k = 0; k + 1 < r.Pts.Count; k++)
             {
                 P2 a = r.Pts[k], b = r.Pts[k + 1];
@@ -324,11 +338,15 @@ public static class ServiceTree
                         for (int iy = Math.Max(vy0, (int)Math.Floor((py - half) / cell)); iy <= Math.Min(vy1, (int)Math.Floor((py + half) / cell)); iy++)
                         {
                             double ccx = (ix + 0.5) * cell, ccy = (iy + 0.5) * cell;
-                            if ((ccx - px) * (ccx - px) + (ccy - py) * (ccy - py) <= half * half + 1e-9) Cell(ix, iy);
+                            if ((ccx - px) * (ccx - px) + (ccy - py) * (ccy - py) <= half * half + 1e-9) coreIds.Add(Cell(ix, iy));
                         }
                 }
             }
         }
+        // 대각선으로만 닿은 길 칸 사이를 메운다(옆 칸 하나를 길로) — 아주 좁은 길이 끊기지 않게
+        foreach (var (bx, by) in idOf.Keys.ToList())
+            foreach (int dy in new[] { 1, -1 })
+                if (idOf.ContainsKey((bx + 1, by + dy)) && !idOf.ContainsKey((bx + 1, by)) && !idOf.ContainsKey((bx, by + dy)) && bx + 1 <= vx1 && bx + 1 >= vx0) Cell(bx + 1, by);
         int nn = cx.Count;
         P2 At(int i) => new((cx[i] + 0.5) * cell, (cy[i] + 0.5) * cell);
         int Find(int ix, int iy) => idOf.TryGetValue((ix, iy), out int id) ? id : -1;
@@ -559,7 +577,7 @@ public static class ServiceTree
         Array.Fill(meterNode, -1);
         var direct = new Dictionary<int, NetRepair.MeterLink>();
         var order = new List<(int M, double Cost)>();
-        int noRoad = 0, shortCut = 0, farTied = 0;
+        int noRoad = 0, shortCut = 0, farTied = 0, shortBack = 0;
         // 인입선(계량기 → 길 또는 다른 인입선 위의 한 점) — 뒤에 오는 계량기가 붙을 수 있게 칸으로 찾는다
         int nm = net.Meters.Count;
         var leadParent = new int[nm]; Array.Fill(leadParent, -1);
@@ -586,6 +604,7 @@ public static class ServiceTree
         // ★[JACK 1211 «(가까운 분기를 하나로 볼 거리는) 애초에 자동 급수관을 그릴 때 해결해야 할 문제»] 같은 배수관의 가까운 자리(TapMerge 안)에 닿는 인입선들은
         //   먼저 정해진 한 자리(분기점)로 모은다 — 배수관 위에 분기가 몇 십 cm 간격으로 따로 생기지 않게(분기점 밀도 = 배수관에서 처음 갈라진 자리의 수)
         const double TapMerge = 3.0;
+        const double ShortcutMax = 60;      // 길을 버리고 가까운 배수관으로 곧게 갈 수 있는 가장 먼 거리(m)
         const double MinStub = 0.5;      // 계량기에서 붙는 자리까지의 가장 짧은 분기관(m)
         const double FarReach = 300;      // 외딴 계량기가 가장 가까운 선을 찾는 한도(m)
         const double DetourRatio = 3.0;      // 길로 가는 길이가 곧은 거리의 이 배수를 넘으면 가까운 배수관으로 곧게
@@ -714,6 +733,7 @@ public static class ServiceTree
             int i = Math.Clamp((int)Math.Floor(t), 0, lp.Count - 2); double f = Math.Clamp(t - i, 0, 1);
             return new P2(lp[i].X + (lp[i + 1].X - lp[i].X) * f, lp[i].Y + (lp[i + 1].Y - lp[i].Y) * f);
         }
+        var bent = new HashSet<int>();      // 첫머리를 직각 가지로 바꾼 인입선(한 번만)
         (int M, double T, P2 Q) NearLead(P2 p, double within)
         {
             int best = -1; double bt = 0, bd = within; P2 bq = p;
@@ -756,9 +776,57 @@ public static class ServiceTree
                     }
                     return (bt, bq);
                 }
+                // ★[JACK 1211 스샷 «짧은 관(최소 0.5 m) 로직에 걸려 작성되는 애들은 눕지 않고 직각으로 대상 관에 붙게»]
+                //   앞 계량기(h)의 선 첫머리에 붙는 경우 — 전: 그 선을 따라 0.5 m 간 자리에 붙여, 앞 계량기의 짧은 관이 지나가는 선과 거의 나란히 누웠다.
+                //   이제: 지나가는 선(p → q)이 앞 계량기 곁 0.5 m 를 지나게 하고, 앞 계량기는 그 선에 직각으로(h → q) 붙는다.
+                //   앞 계량기의 선을 [h, q, r, …]로 바꾼다(r = 원래 선 위 1 m 쯤 — 먼저 붙은 가지가 있으면 그 자리까지) · 먼저 붙은 가지의 자리 값은 새 꼭짓점 번호로 옮김.
+                double far = RawPipe.Dist(p, hp[0]);
+                if (sAt < MinStub && total > MinStub + 1e-6 && far >= 0.75)
+                {
+                    if (bent.Add(best))
+                    {
+                        // 원래 선 위의 자리 → 가는 길이
+                        double ArcOf(double t)
+                        {
+                            int k0 = Math.Clamp((int)Math.Floor(t), 0, hp.Count - 2); double a = 0;
+                            for (int k = 0; k < k0; k++) a += RawPipe.Dist(hp[k], hp[k + 1]);
+                            return a + RawPipe.Dist(hp[k0], hp[k0 + 1]) * Math.Clamp(t - k0, 0, 1);
+                        }
+                        double rArc = Math.Min(total, 2 * MinStub);
+                        for (int c = 0; c < nm; c++) if (leadParent[c] == best) rArc = Math.Min(rArc, Math.Max(MinStub, ArcOf(leadT[c])));
+                        var (rT, rQ) = AtArc(rArc);
+                        int kr = Math.Clamp((int)Math.Floor(rT), 0, hp.Count - 2); double fr = Math.Clamp(rT - kr, 0, 1);
+                        if (fr <= 1e-9 && kr > 0) { kr--; fr = 1; }      // 꼭짓점 위 = 앞 토막의 끝으로 봄
+                        P2 h0 = hp[0];
+                        double ux = (p.X - h0.X) / far, uy = (p.Y - h0.Y) / far, ca = MinStub / far, sa = Math.Sqrt(Math.Max(0, 1 - ca * ca));
+                        var q1 = new P2(h0.X + MinStub * (ca * ux - sa * uy), h0.Y + MinStub * (ca * uy + sa * ux));
+                        var q2 = new P2(h0.X + MinStub * (ca * ux + sa * uy), h0.Y + MinStub * (ca * uy - sa * ux));
+                        P2 qv = RawPipe.Dist(q1, rQ) <= RawPipe.Dist(q2, rQ) ? q1 : q2;      // 원래 선이 가는 쪽
+                        double Remap(double t)
+                        {
+                            if (t <= 1e-9) return 0;      // [독립 검토 1211 높음 (가)] 첫 점(같은 자리의 계량기함)에 붙은 것은 첫 점 그대로 — r 로 보내면 작은 세모 고리가 생긴다
+                            int k = Math.Clamp((int)Math.Floor(t), 0, hp.Count - 2); double f = Math.Clamp(t - k, 0, 1);
+                            if (k < kr || (k == kr && f <= fr)) return 2;      // r 보다 앞 = r 로
+                            if (k == kr) return 2 + (1 - fr < 1e-9 ? 0 : (f - fr) / (1 - fr));
+                            return (k - kr) + 2 + f;
+                        }
+                        for (int c = 0; c < nm; c++) if (leadParent[c] == best) leadT[c] = Remap(leadT[c]);
+                        if (inserts.TryGetValue(best, out var insB)) for (int i = 0; i < insB.Count; i++) insB[i] = Remap(insB[i]);
+                        var rest = hp.Skip(kr + 1).ToList();
+                        hp.Clear(); hp.Add(h0); hp.Add(qv);
+                        if (RawPipe.Dist(qv, rQ) > 1e-6) hp.Add(rQ); else hp.Add(new P2(rQ.X, rQ.Y));
+                        foreach (var v in rest) hp.Add(v);      // [독립 검토 1211 높음 (나)] 겹친 점도 그대로 둔다 — 빼면 Remap 의 번호와 한 칸 어긋난다(길이 0 토막은 뒤에서 견딤)
+                        var cellQ = ((long)Math.Floor(qv.X / LeadCell), (long)Math.Floor(qv.Y / LeadCell));
+                        var lq = leadCells.TryGetValue(cellQ, out var hadQ) ? hadQ : leadCells[cellQ] = new();
+                        if (!lq.Contains(best)) lq.Add(best);
+                    }
+                    return (best, 1, hp[1]);
+                }
                 double want = Math.Max(sAt, Math.Min(MinStub, total));
                 var cand = AtArc(want);
-                while (want < total && RawPipe.Dist(p, cand.Q) < MinStub) { want = Math.Min(total, want + 0.1); cand = AtArc(want); }
+                // 선 곁(0.5 m 안)의 계량기는 직각 그대로(짧아도) — 선 바로 위(5 cm 안)에 있을 때만 0.5 m 떨어진 자리로 옮김
+                double need = RawPipe.Dist(p, bq) < 0.05 ? MinStub : 0;
+                while (want < total && RawPipe.Dist(p, cand.Q) < need) { want = Math.Min(total, want + 0.1); cand = AtArc(want); }
                 if (want > sAt + 1e-9) { bt = cand.T; bq = cand.Q; }
             }
             return (best, bt, bq);
@@ -801,7 +869,10 @@ public static class ServiceTree
             double run = en.Lead; int cur = en.Node, guard = 0;
             while (parent[cur] >= 0 && guard++ < 1_000_000) { run += RawPipe.Dist(At(cur), At(parent[cur])); cur = parent[cur]; }
             run += RawPipe.Dist(At(cur), rootAt[cur]);
-            if (run > near.D * DetourRatio) detourSet.Add(m);
+            if (run <= near.D * DetourRatio) continue;
+            // [재검토 1211] 지름길은 «60 m 안 · 곧은 선이 건물 · 임목지에 안 걸림»일 때만 — 여기서 한 번에 가린다(곧은 선 검사만 · 길 찾기는 안 돌림).
+            //   아닌 것은 보통 길 계량기로 제 차례(먼 것부터)에 처리된다(전: 맨 뒤 차례에 남아 다발이 될 수 있었음)
+            if (near.D <= ShortcutMax && !bld.Blocked(at, near.Q)) detourSet.Add(m); else shortBack++;
         }
         var lateSet = new HashSet<int>(sorted.Where(m => detourSet.Contains(m) || Entry(net.Meters[m].At).Node < 0));
         foreach (int m in sorted.Where(m => !lateSet.Contains(m)).Concat(sorted.Where(m => lateSet.Contains(m))))
@@ -825,7 +896,11 @@ public static class ServiceTree
                 SetLead(m, tpD.Q);
                 continue;
             }
-            if (en.Node < 0 || detourSet.Contains(m))
+            // [JACK 1211 스샷] 길을 버리고 곧게 가려는 계량기 — 건물을 피해 갈 길이 없으면(막힘) 곧게 긋지 않고 길을 따라 간다(돌더라도 건물을 가로지르지 않게)
+            // [JACK 1211 스샷 «도로 경계도 잘 안 지켜졌어 — 다 도로 밖으로»] 지름길은 «곧은 길이 건물에 안 걸리고 ShortcutMax 안»일 때만(detourSet 을 만들 때 가림) —
+            //   건물 사이를 누비거나 멀리 가로지르는 선은 길(도로)을 따라 간다
+            bool shortcut = en.Node >= 0 && detourSet.Contains(m);
+            if (en.Node < 0 || shortcut)
             {
                 // [JACK 1211 스샷] 도로로 못 잇는 계량기 — 전에는 가장 가까운 배수관까지 곧은 선을 그어 둘레의 급수관을 다 가로질렀다.
                 //   이제 먼저 놓인 인입선이 더 가까우면 그 선에 가지로, 아니면 배수관으로 가되 가는 길에 만나는 선에서 멈춘다(SetLead)
@@ -888,11 +963,37 @@ public static class ServiceTree
             // ★[JACK 1210 스샷 «급수관이 길을 따라 부드럽게 만들어지지 않고 각지게 계단처럼»] 칸 길(가로 · 세로 · 대각선만)을 «팽팽한 실»로 편다 —
             //   멀리 있는 칸까지 곧은 선이 길 안으로만 지나가면(그리고 원래 길보다 비싼 칸 — 넓은 길의 가운데 — 을 지나지 않으면) 그 사이의 꺾임을 없앤다.
             //   남는 꺾임은 길이 굽는 자리뿐.
-            var pts = Pull(ids);
+            var pts = Smooth(Pull(ids));
             if (cur < 0) pts.Add(rootAt[LastOf(key)]);      // 뿌리 — 배수관(또는 기존 급수관) 위의 닿은 자리
             c = (pts, cur);
             chain[key] = c;
             return c;
+        }
+        const double PullSlack = 0.3;
+        // 꺾인 자리를 둥글게(모서리 깎기 두 번) — 깎은 선이 길 밖으로 나가면 그 줄기는 그대로 둔다. 양 끝(갈림 · 들어온 자리)은 안 움직인다.
+        List<P2> Smooth(List<P2> pts)
+        {
+            if (pts.Count < 3) return pts;
+            var cur = pts;
+            for (int it = 0; it < 2; it++)
+            {
+                var next = new List<P2>(cur.Count * 2) { cur[0] };
+                for (int k = 1; k + 1 < cur.Count; k++)
+                {
+                    P2 a = cur[k - 1], v = cur[k], b = cur[k + 1];
+                    double l1 = RawPipe.Dist(a, v), l2 = RawPipe.Dist(v, b);
+                    if (l1 < 1e-9 || l2 < 1e-9) { next.Add(v); continue; }
+                    double cos = ((v.X - a.X) * (b.X - v.X) + (v.Y - a.Y) * (b.Y - v.Y)) / (l1 * l2);
+                    if (cos > 0.99) { next.Add(v); continue; }      // 거의 곧음(8° 안) — 그대로
+                    double c1 = Math.Min(l1 * 0.25, 4), c2 = Math.Min(l2 * 0.25, 4);      // 깎는 길이: 토막의 1/4 · 4 m 까지
+                    next.Add(new P2(v.X + (a.X - v.X) * c1 / l1, v.Y + (a.Y - v.Y) * c1 / l1));
+                    next.Add(new P2(v.X + (b.X - v.X) * c2 / l2, v.Y + (b.Y - v.Y) * c2 / l2));
+                }
+                next.Add(cur[^1]);
+                for (int k = 0; k + 1 < next.Count; k++) if (!Clear(next[k], next[k + 1], double.MaxValue)) return cur;
+                cur = next;
+            }
+            return cur;
         }
         bool Clear(P2 a, P2 b, double maxF)
         {
@@ -901,7 +1002,7 @@ public static class ServiceTree
             for (int q = 1; q < n; q++)
             {
                 int v = CellOf(new P2(a.X + (b.X - a.X) * q / n, a.Y + (b.Y - a.Y) * q / n));
-                if (v < 0 || factor[v] > maxF + 1e-9) return false;
+                if (v < 0 || !coreIds.Contains(v) || factor[v] > maxF + 1e-9) return false;
             }
             return true;
         }
@@ -917,7 +1018,9 @@ public static class ServiceTree
                 double maxF = Math.Max(factor[ids[i]], factor[ids[i + 1]]);
                 var maxTo = new double[hi - i + 1];
                 for (int k = i; k <= hi; k++) { maxF = Math.Max(maxF, factor[ids[k]]); maxTo[k - i] = maxF; }
-                for (int k = hi; k > i + 1; k--) if (Clear(At(ids[i]), At(ids[k]), maxTo[k - i])) { j = k; break; }
+                // [JACK 1211 스샷 «계단현상으로 그리지 말고 … 부드럽게»] 가운데 칸만 고집하면 굽은 길에서 한 칸씩 꺾인 계단이 남는다 →
+                //   조금 더 비싼 칸(가운데에서 살짝 벗어난 칸)은 지나도 되게(PullSlack) — 길 밖 · 넓은 길 가로지르기(값이 크게 다름)는 여전히 안 됨
+                for (int k = hi; k > i + 1; k--) if (Clear(At(ids[i]), At(ids[k]), maxTo[k - i] + PullSlack)) { j = k; break; }
                 res.Add(At(ids[j]));
                 i = j;
             }
@@ -993,6 +1096,7 @@ public static class ServiceTree
         if (detours > 0) notes.Add($"인입선 {detours:N0}개는 {(net.Forests.Count > 0 ? "건물 · 임목지를" : "건물을")} 피해 돌아감" + (blocked > 0 ? $" · {blocked:N0}개는 돌아갈 길을 못 찾아 곧게" : ""));
         if (crossCut > 0) notes.Add($"인입선 {crossCut:N0}개는 가는 길에 만난 급수관 · 배수관에 붙임");
         if (orphan > 0) notes.Add($"끊긴 기존 급수관 {orphan:N0}덩어리는 못 이음(둘레 {opt.MaxLead:0} m 안에 도로 · 배수관 없음)");
+        if (shortBack > 0) notes.Add($"계량기 {shortBack:N0}개는 곧게 가면 건물에 걸리거나 멀어 길을 따라 감");
         if (shortCut > 0) notes.Add($"계량기 {shortCut:N0}개는 길로 가면 {DetourRatio:0}배 넘게 돌아가 가까운 배수관 쪽으로 곧게");
         if (farTied > 0) notes.Add($"외딴 계량기 {farTied:N0}개는 {FarReach:0} m 안의 가장 가까운 선에 붙임");
         if (noRoad > 0 && nn > 0) notes.Add($"계량기 {noRoad:N0}개는 도로로 못 이어 가장 가까운 배수관 쪽으로 붙임(가는 길에 만난 선 · 길이 있으면 거기에)");
@@ -1158,6 +1262,14 @@ public static class ServiceTree
             for (int k = 1; k < n; k++) if (Hit(new P2(a.X + (b.X - a.X) * k / n, a.Y + (b.Y - a.Y) * k / n), own) >= 0) return false;
             return true;
         }
+        /// <summary>a → b 의 곧은 선이 건물 · 임목지(양 끝이 든 것은 빼고)에 걸리는가 — 길 찾기 없이 검사만.</summary>
+        public bool Blocked(P2 a, P2 b)
+        {
+            if ((_polys.Count == 0 && _forest.Count == 0) || RawPipe.Dist(a, b) < 1e-6) return false;
+            var own = new HashSet<int>(); Owners(a, own, 0.5); Owners(b, own, 0, forest: false);
+            _bFor = ForestAt(b); _bAt = b;
+            return !Clear(a, b, own);
+        }
         /// <summary>a → b. hit = 곧은 선이 건물에 걸렸음 · failed = 돌아갈 길을 못 찾아 곧게 둠.</summary>
         public List<P2> Route(P2 a, P2 b, out bool hit, out bool failed)
         {
@@ -1173,7 +1285,9 @@ public static class ServiceTree
             // 둘레 30 m 를 1 m 칸으로 — 건물(제 건물 빼고) 칸은 막힘
             double x0 = Math.Min(a.X, b.X) - 30, y0 = Math.Min(a.Y, b.Y) - 30, x1 = Math.Max(a.X, b.X) + 30, y1 = Math.Max(a.Y, b.Y) + 30;
             int nx = (int)Math.Ceiling((x1 - x0) / Step) + 1, ny = (int)Math.Ceiling((y1 - y0) / Step) + 1;
-            if ((long)nx * ny > 90_000) { failed = true; return straight; }
+            // ★[JACK 1211 스샷 «건물 다 가로질러서 작성되는 급수관이 있어»] 긴 인입선(길을 버리고 가까운 배수관으로 곧게 가는 것 · 외딴 계량기 — 100 ~ 300 m)은
+            //   찾을 칸 · 꺼내기 한도(9만 칸 · 1만 2천 번)에 걸려 «돌아갈 길 못 찾음 → 곧게»가 됐다 → 한도를 긴 선에 맞게 넓힘
+            if ((long)nx * ny > 400_000) { failed = true; return straight; }
             P2 C(int v) => new(x0 + (v % nx) * Step, y0 + (v / nx) * Step);
             int Id(P2 p) => (int)Math.Round((p.Y - y0) / Step) * nx + (int)Math.Round((p.X - x0) / Step);
             var state = new sbyte[nx * ny];      // 0 = 모름 · 1 = 빈 땅 · 2 = 막힘
@@ -1191,7 +1305,7 @@ public static class ServiceTree
             {
                 int u = pq.Dequeue();
                 if (u == g) break;
-                if (++pops > 12_000) break;      // [독립 검토 1210] 꽉 막힌 곳에서 상자를 다 뒤지지 않게
+                if (++pops > 80_000) break;      // [독립 검토 1210] 꽉 막힌 곳에서 상자를 다 뒤지지 않게(1211: 긴 선에 맞게 1만 2천 → 8만)
                 int ux = u % nx, uy = u / nx;
                 for (int dy = -1; dy <= 1; dy++)
                     for (int dx = -1; dx <= 1; dx++)

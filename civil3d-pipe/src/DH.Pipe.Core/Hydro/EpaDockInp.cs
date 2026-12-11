@@ -795,19 +795,29 @@ public static class EpaDockInp
         }
         var ch = Diff(a, b);
         if (ch.Count > 0 || ch.Added.Count > 0 || ch.Removed.Count > 0) return false;
+        if (!SameTanks(a, b)) return false;
+        foreach (string k in a.Extras.Keys.Union(b.Extras.Keys))
+        {
+            if (NoteOnly(k)) continue;
+            string? x = a.Extras.TryGetValue(k, out var e1) ? e1 : null, y = b.Extras.TryGetValue(k, out var e2) ? e2 : null;
+            if (!SameExtra(k, x, y)) return false;
+        }
+        return true;
+    }
+
+    /// <summary>★[JACK 1211 즉각 — EpaDockDelta] 나머지 칸 하나가 같은가(Same 의 규칙 — 대문자 · 시각은 초 · 한쪽에만 있으면 EPANET 처음 값일 때 같음).</summary>
+    public static bool SameExtra(string key, string? x, string? y)
+        => Canon(key, x) == Canon(key, y) || x == null && y != null && IsDefault(key, y) || y == null && x != null && IsDefault(key, x);
+
+    /// <summary>★[JACK 1211 즉각 — EpaDockDelta] 탱크 값([TANKS])이 모두 같은가(숫자는 한 꼴 · 대소문자 무관 — Same 의 규칙).</summary>
+    public static bool SameTanks(Data a, Data b)
+    {
         foreach (string id in a.TankProps.Keys.Union(b.TankProps.Keys))
         {
             var ta = a.TankProps.TryGetValue(id, out var p1) ? p1 : new Dictionary<string, string>();
             var tb = b.TankProps.TryGetValue(id, out var p2) ? p2 : new Dictionary<string, string>();
             foreach (string k in ta.Keys.Union(tb.Keys))
                 if (!string.Equals(Nz(ta.TryGetValue(k, out var u1) ? u1.Trim() : ""), Nz(tb.TryGetValue(k, out var u2) ? u2.Trim() : ""), StringComparison.OrdinalIgnoreCase)) return false;
-        }
-        foreach (string k in a.Extras.Keys.Union(b.Extras.Keys))
-        {
-            if (NoteOnly(k)) continue;
-            string? x = a.Extras.TryGetValue(k, out var e1) ? e1 : null, y = b.Extras.TryGetValue(k, out var e2) ? e2 : null;
-            if (Canon(k, x) == Canon(k, y) || x == null && IsDefault(k, y!) || y == null && IsDefault(k, x!)) continue;
-            return false;
         }
         return true;
     }

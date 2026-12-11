@@ -107,9 +107,19 @@ internal static class EpaDock
     {
         if (PipeLog.Headless) return;
         run |= EpaDockLink.TakeRunAfter();      // ★[검토 1206 L3 · L4] 거절된 «읽고 해석» · 미룬 해석 — 받은 뒤 다시 보낼 때 함께
+        // ★[JACK 1211 «최우선은 버벅임 해결 — 방식 자체를 바꿔서라도 즉각적이게»] 바뀐 것만 넣는 EPANET(CAPS ADD)이면 방금 보내기(Prepare)가 만든 묶음만 —
+        //   EPANET 것과 같으면 아무것도 안 보냄(해석만 부탁이면 RUN) · 묶음을 못 보내면(바쁨 · 끊김) 전처럼 통째로 다시 읽힘
+        var delta = EpaDockLink.TakeDelta(inpPath, out bool same);
         if (_ps == null || _host == null) { Open(inpPath); if (run) _host?.AutoRunNext(); return; }
+        if (same && _host.IsAlive) { if (run && !_host.RunNow()) EpaDockLink.RunNotTaken(); return; }
+        if (delta != null && _host.SendBatch(delta.Text, run)) { EpaDockLink.DeltaSent(delta, run); return; }
+        if (delta != null) PipeLog.Line("[EPANET 도킹] 바뀐 것만 못 보냄(EPANET 바쁨 · 끊김) → 통째로 다시 읽힘");
         _host.Reload(inpPath, run);
     }
+
+    /// <summary>★[JACK 1211 즉각] 새 선 어림(임시 이름) 묶음을 지금 EPANET 에 — 받으면 참(못 받으면 온전한 보내기 때).</summary>
+    /// ★[검토 1211 L6] 0.2초만 기다림 — EPANET 이 못 받는 동안(해석 · 대화 창) 어림이 캐드를 1초씩 붙잡지 않게(못 받으면 온전한 보내기 때).
+    internal static bool SendBatch(string text) => !PipeLog.Headless && _host != null && _host.SendBatch(text, false, 200);
 
     /// <summary>
     /// ★[JACK 1206 도킹 칸 [해석 돌리기]] 보낸 INP 로 해석 — EPANET 이 돌고 있으면 다시 읽혀 Run(RELOADRUN · 켜는 중이면 기다렸다가) ·
@@ -558,7 +568,9 @@ internal static class EpaDock
                     string kind = s2 < 0 ? arg : arg[..s2], id = s2 < 0 ? "" : arg[(s2 + 1)..].Trim();
                     if (kind == "NONE" || id.Length == 0) { EpaDockLink.ClearHighlight(); break; }
                     EpaDockLink.Highlight(kind == "LINK" ? "Pipe" : "Junction", id);
-                    Say($"EPANET 에서 고름 → 도면 강조: {(kind == "LINK" ? "Link" : "Node")} {id}");
+                    // ★[검토 1211 ③] 새 선 어림의 임시 이름 — 곧(손을 떼면) 진짜 이름으로 바뀜 · 그 전에 고친 것은 안 받음
+                    Say(DH.Pipe.Core.Hydro.EpaDockDelta.IsTmp(id) ? $"새 선(임시 이름 {id}) — 손을 떼면 진짜 이름으로 · 그 전 고침은 안 받음"
+                        : $"EPANET 에서 고름 → 도면 강조: {(kind == "LINK" ? "Link" : "Node")} {id}");
                     break;
                 }
                 case "RUN":
@@ -600,6 +612,12 @@ internal static class EpaDock
                 case "PONG":
                     ReloadClocked();      // ★[JACK 1211] RELOAD 뒤 보낸 PING 의 답 — 다시 읽기에 걸린 시간 기록(위 ReloadClock)
                     break;
+                case "ADDOK":
+                    EpaDockLink.AddOk(arg);      // ★[JACK 1211 즉각] 바뀐 것만 넣은 묶음을 EPANET 이 넣음(줄 수 · EPANET 걸린 ms · 표식)
+                    break;
+                case "ADDFAIL":
+                    EpaDockLink.AddFail(arg);      // ★[JACK 1211 즉각] 하나도 안 넣음(모두 아니면 하나도 안) → 기준 되돌림 · 통째로 다시 보냄
+                    break;
             }
         }
 
@@ -619,6 +637,19 @@ internal static class EpaDock
 
         /// <summary>캐드 → EPANET 글 보내기(1초 안에 답이 없으면 그만 — 캐드가 안 멈춤). 돌려줌 = 받았는가.</summary>
         internal bool SendLink(string text) => SendLinkR(text) == 1;
+
+        /// <summary>
+        /// ★[JACK 1211 «즉각»] 바뀐 것만 넣는 묶음(여러 줄 = 메시지 하나 · EPANET 은 모두 아니면 하나도 안 — 답 ADDOK · ADDFAIL) — 받으면 참 · run 이면 그 뒤 해석(RUN — 줄에서 묶음 다음).
+        /// 앞 RELOAD 가 바빠서 다시 보낼 차례면 거짓(그 길로 통째로 — 묶음의 바탕이 아직 EPANET 에 없음).
+        /// </summary>
+        internal bool SendBatch(string text, bool run, uint waitMs = 1000)
+        {
+            if (!_dh || _hw == IntPtr.Zero || !Alive || _closing) return false;
+            if (_retryT?.IsEnabled == true) return false;
+            if (SendLinkR(text, waitMs) != 1) return false;
+            if (run) RunWhenFree();
+            return true;
+        }
 
         /// <summary>보내기 — 1 받음 · 0 거절 · -1 바쁨(시간 넘김). waitMs = 답을 기다리는 시간(그동안 캐드 화면이 멈춤).</summary>
         private int SendLinkR(string text) => SendLinkR(text, 1000);
@@ -661,7 +692,13 @@ internal static class EpaDock
             if (rtk != cur.Token)
             {
                 // ★[검토 1206 L4] 거절 뒤 받기 전에 EPANET 에서 한 해석(옛 표식) — 결과는 안 받고(캐드에 없는 관망의 결과가 엉뚱한 관에 붙을 수 있음) 받은 뒤 다시 해석(RELOADRUN)
-                if (EpaDockLink.RunLater(rtk)) { Say("EPANET 의 해석이 받기 전 관망의 것 — 도면에 안 넣음 · EPANET 에서 고친 것을 받은 뒤 다시 해석"); PipeLog.Line("[EPANET 도킹] 옛 표식의 해석(" + rtk + ") — 받은 뒤 다시 해석"); return false; }
+                if (EpaDockLink.RunLater(rtk))
+                {
+                    bool prov = EpaDockLink.IsProv(rtk);      // ★[JACK 1211 즉각] 새 선 어림(임시 이름)이 얹힌 관망의 해석 — 곧 온전히 보내며 다시 해석
+                    Say(prov ? "새 선을 넣는 중의 해석 — 도면에 안 넣음 · 곧 다시 해석" : "EPANET 의 해석이 받기 전 관망의 것 — 도면에 안 넣음 · EPANET 에서 고친 것을 받은 뒤 다시 해석");
+                    PipeLog.Line("[EPANET 도킹] 옛 표식의 해석(" + rtk + ") — " + (prov ? "새 선 어림 관망 · 온전히 보낸 뒤 다시 해석" : "받은 뒤 다시 해석"));
+                    return false;
+                }
                 Say(EpaDockLink.KnownOld(rtk) ? "EPANET 의 해석이 앞서 보낸 관망의 것 — 도면에 안 넣음 · [해석 돌리기]로 다시"
                     : "EPANET 의 해석이 보낸 관망이 아님(EPANET 에서 다른 파일을 열었음?) — 도면에 안 넣음 · [다시 보내기]");
                 return false;

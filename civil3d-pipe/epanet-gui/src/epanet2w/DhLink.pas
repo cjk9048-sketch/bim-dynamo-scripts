@@ -20,11 +20,16 @@ unit DhLink;
 {                   TIME <k> (사람이 바꿈 — DhTimeChanged),            }
 {                   RELOADNO (마지막 EXPORT 뒤 고친 것이 있어 RELOAD ·  }
 {                   RELOADRUN 을 안 함 — 곧 CHANGED),                }
-{                   PONG, BYE                                       }
+{                   PONG, BYE,                                      }
+{                   ADDOK <n> <ms> <token>, ADDFAIL <token> <줄> <까닭> }
+{                   (바뀐 것만 넣기 묶음의 답 — DhEdit.pas · CAPS ADD) }
 {   CAD -> EPANET : SELECT LINK|NODE <ID>, RELOAD <inp>, RUN,       }
 {                   RELOADRUN <inp>, EXPORT <inp>, ARRANGE, PING,   }
 {                   PIN 0|1 (지도 · 브라우저 고정 풂 | 고정 — 기본 고정) }
 {                   TIME <k> (k = 보고 시각 차례 CurrentPeriod · 양쪽 같음) }
+{                   ADDJUNC · ADDPIPE · SETPIPE · SETJUNC · MOVENODE ·   }
+{                   DELLINK · DELNODE · MARK — 한 줄 또는 여러 줄(#10)이  }
+{                   한 묶음(모두 아니면 하나도 안 · DhEdit.pas)          }
 {                   (executed by TMainForm.DhCommand)               }
 {                                                                   }
 {   A received message is only copied and queued; the window        }
@@ -113,6 +118,10 @@ function DhDirty: Boolean;
 // RELOAD · RELOADRUN 을 하지 않을 때(DhDirty): RELOADNO 다음 곧 CHANGED(캐드가
 // EXPORT 로 고친 것을 받아 간 뒤 다시 보냄).
 procedure DhReloadRefused;
+
+// ★[재검토 1211 중간] CHANGED 를 지금 보냄 — 캐드가 못 받으면 «아직 못 보냄»으로 두고 감시
+// 타이머가 2초마다 다시(고친 것이 캐드로 다 갈 때까지 · 포기 안 함). 묶음 끝 · 저장 · 다시 읽기 거절이 부름.
+procedure DhChangedAgain;
 
 // ★[DH 0.71.2 I1] RELOAD · RELOADRUN 을 미룸: 속성 창에 틀린 값이 남아 있고 캐드로 안 간
 // 고침은 없을 때 — RELOADNO 를 보내면 캐드가 EXPORT 로 받고(받을 것 없음) 다시 보내 또
@@ -215,6 +224,10 @@ type
     FBadUntil: QWord;      // 미룬 RELOAD 를 다시 볼 때(I1 · GetTickCount64)
     FDeferN: Integer;      // 잇달아 미룬 수(M5)
     FBlockWhy: Boolean;    // 윈도 끄기 미룸 까닭을 걸어 둠(I3)
+    FChangedTry: Integer;  // CHANGED 를 캐드가 못 받은(바쁨) 잇단 수(검토 1211 H2)
+    FOwed: Boolean;        // CHANGED 를 아직 못 보냄 — 될 때까지 다시(재검토 1211 중간)
+    FNextTry: QWord;       // 다음에 다시 보낼 때(GetTickCount64)
+    procedure SendOwed;
     procedure ProcessQueue(Data: PtrInt);
     procedure WatchChanged(Sender: TObject);
     procedure RetryQueue(Sender: TObject);
@@ -529,14 +542,60 @@ begin
   FTimePending := -1;
 end;
 
+function DhSendOk(const S: String; Wait: DWORD): Boolean; forward;
+
 procedure TDhLink.WatchChanged(Sender: TObject);
 // CHANGED is sent once each time HasChanged goes from False to True.
 // ★[DH 0.71 검토] 지도 손짓 중(끄는 중 등)이면 놓을 때까지 미룸 — 놓은 뒤 한 번.
+// ★[검토 1211 H2 · 재검토 중간] 캐드가 못 받으면(명령 중 1초 넘게 · 5초 넘게 응답 없으면 Windows 가
+// «멈춘 창»으로 보고 곧 실패) «아직 못 보냄»(FOwed)을 둔 채 2초마다 다시 — 포기하지 않음(전: 8번 뒤 포기하면
+// HasChanged 가 EXPORT 전까지 참이라 그 뒤 고침도 CHANGED 가 안 나가 캐드가 무언가 보낼 때까지 고침이 안 감).
+// 고친 것이 캐드로 다 갔으면(EXPORT · 다시 읽기 — DhDirty 꺼짐) 갚을 것도 횟수도 지움.
 begin
   if HasChanged then FDirty := True;
   if MapBusy then Exit;
-  if HasChanged and not FLastChanged then DhSend('CHANGED');
+  if HasChanged and not FLastChanged then FOwed := True;
   FLastChanged := HasChanged;
+  if not (FDirty or HasChanged) then
+  begin
+    FOwed := False;
+    FChangedTry := 0;
+    Exit;
+  end;
+  if FOwed and (GetTickCount64 >= FNextTry) then SendOwed;
+end;
+
+procedure TDhLink.SendOwed;
+// 못 보낸 CHANGED 를 한 번 보냄 — 처음은 1초 · 다시 보낼 때는 0.3초만 기다림(EPANET 화면이 덜 멈추게) ·
+// 못 받으면 2초 뒤 다시. 캐드 창이 없어졌거나 닫는 중이면 그만.
+var
+  W: DWORD;
+begin
+  if FClosed or not IsWindow(FTarget) then
+  begin
+    FOwed := False;
+    FChangedTry := 0;
+    Exit;
+  end;
+  if FChangedTry = 0 then W := 1000 else W := 300;
+  if DhSendOk('CHANGED', W) then
+  begin
+    FOwed := False;
+    FChangedTry := 0;
+  end
+  else
+  begin
+    Inc(FChangedTry);
+    FNextTry := GetTickCount64 + 2000;
+  end;
+end;
+
+procedure DhChangedAgain;
+begin
+  if Link = nil then Exit;
+  Link.FOwed := True;
+  Link.FNextTry := 0;
+  Link.SendOwed;
 end;
 
 procedure DhStart(MainWnd: HWND; OnCommand: TDhCommandEvent);
@@ -569,12 +628,14 @@ begin
   Link.FTimeTimer.OnTimer := Link.SendTime;
 end;
 
-procedure DhSend(const S: String);
+function DhSendOk(const S: String; Wait: DWORD): Boolean;
+// 보내고 캐드가 받았는가(1 답) — Wait ms 안에 답이 없으면 거짓
 var
   CDS: TCopyDataStruct;
   U: UTF8String;
   Res: DWORD_PTR;
 begin
+  Result := False;
   if Link = nil then Exit;
   // ★[DH 0.71.2 I4] BYE 뒤에는 아무것도 안 보냄(한 곳에서 막음 — BYE 자신은 DhBye 가
   // FClosed 를 켜기 앞에 보냄). 닫는 중에 늦게 온 EXPORTED · CHANGED · SEL 이 가지 않게.
@@ -584,8 +645,13 @@ begin
   CDS.cbData := Length(U);
   if Length(U) > 0 then CDS.lpData := PAnsiChar(U) else CDS.lpData := nil;
   Res := 0;
-  SendMessageTimeoutW(Link.FTarget, WM_COPYDATA, WPARAM(Link.FMainWnd),
-    LPARAM(@CDS), SMTO_ABORTIFHUNG, 1000, @Res);
+  Result := (SendMessageTimeoutW(Link.FTarget, WM_COPYDATA, WPARAM(Link.FMainWnd),
+    LPARAM(@CDS), SMTO_ABORTIFHUNG, Wait, @Res) <> 0) and (Res = 1);
+end;
+
+procedure DhSend(const S: String);
+begin
+  DhSendOk(S, 1000);
 end;
 
 function DhSelText(ObjType, Index: Integer): String;
@@ -664,9 +730,9 @@ procedure DhReloadRefused;
 begin
   if Link = nil then Exit;
   DhSend('RELOADNO');
-  DhSend('CHANGED');
-  Link.FLastChanged := HasChanged;
   Link.FDirty := True;
+  DhChangedAgain;      // 못 받으면 감시 타이머가 2초마다 다시
+  Link.FLastChanged := HasChanged;
 end;
 
 function DhDefer(const Cmd: String): Boolean;
@@ -694,7 +760,7 @@ procedure DhSaving;
 begin
   if (Link = nil) or not HasChanged then Exit;
   Link.FDirty := True;
-  if not Link.FLastChanged then DhSend('CHANGED');
+  if not Link.FLastChanged then DhChangedAgain;      // 못 받으면 감시 타이머가 2초마다 다시
   Link.FLastChanged := True;
 end;
 

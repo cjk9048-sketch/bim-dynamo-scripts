@@ -145,6 +145,13 @@ public sealed partial class PipeCommands
     {
         if (!EpaDockLink.Linked || !ReferenceEquals(EpaDockLink.Doc, doc)) return;
         if (EpaDockLink.AddOnMustWait()) return;      // EPANET 고침을 먼저 받는다(한가할 때 다시)
+        // ★[JACK 1211 즉각 · 검토 1211 ③] 새 선 어림의 임시 이름(~) 관 · 절점 위 부탁 — 먼저 온전히 보내 진짜 관 · 절점으로(같은 명령 = U 한 번) · 부탁은 찍은 자리로 찾음
+        if (EpaDockLink.AddOnOnTmp())
+        {
+            EpaDockLink.TakeNewLines(doc);
+            string p0 = EpaDockLink.Prepare(doc, out _, live: true);
+            if (!PipeLog.Headless) EpaDock.Reload(p0);
+        }
         var notes = new List<string>();
         bool any = false;
         while (EpaDockLink.TakeAddOn() is string arg) { notes.Add(EpaDockLink.AddOn(doc, arg, out bool ok)); any |= ok; }

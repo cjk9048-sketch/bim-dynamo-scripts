@@ -51,6 +51,9 @@ public sealed class RawMeter
     public double Demand { get; set; }
     /// <summary>사용량 표에서 못 찾았는가.</summary>
     public bool NoUsage { get; set; }
+    /// <summary>[JACK 1211 «실패한 목록만 뜨게 하고 실패 사유»] 사용량을 못 실은 까닭(짧게) — 실었으면 null.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UseFail { get; set; }
     public string Layer { get; set; } = "";
     /// <summary>원본 SHP 의 줄 번호(1부터 · 불러올 때의 줄) — 0 = 모름(도면에서 고른 것 · 옛 묶음). 계량기 표에서 원본 DBF 줄을 찾는 데 쓴다.</summary>
     public int Row { get; set; }

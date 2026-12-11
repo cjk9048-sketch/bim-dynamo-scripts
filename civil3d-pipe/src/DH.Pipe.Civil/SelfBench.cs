@@ -199,6 +199,28 @@ public sealed class SelfBench
         long tNew = NewLine(10, whole: false);
         string newHow = $"{EpaDockLink.LastTakeSrc} · 기호 {(EpaNodeDots.LastQuick ? "새것만" : "전체")}";
         long tNewWhole = NewLine(20, whole: true);
+        // ── ★[JACK 1211 «즉각» · 계획 v2] 바뀐 것만 보내기(EPANET 이 ADD 를 앎 — 화면 없는 시험엔 통로가 없어 «받음»으로 흉내):
+        //   새 선 어림(선이 닿는 순간 캐드가 하는 일 — 보내기 전) · 그 뒤 온전한 보내기 안의 «EPANET 것과 견줌»(INP 글 읽기 + 차이 → 명령)
+        long tSketch = -1, tFull = -1, tCmp = -1; int dLines = 0;
+        EpaDockLink.CapAddForTest = true;
+        EpaDockLink.SendForTest = _ => true;
+        try
+        {
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var layId = CivilUtil.EnsureLayer(db, tr, Lay, 2);
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var pl = new AcPolyline { LayerId = layId };
+                pl.AddVertexAt(0, new Point2d(X0, Y0), 0, 0, 0); pl.AddVertexAt(1, new Point2d(X0 - 30, Y0 - 30), 0, 0, 0);
+                ids.Add(ms.AppendEntity(pl)); tr.AddNewlyCreatedDBObject(pl, true);
+                tr.Commit();
+            }
+            tSketch = T(() => EpaDockLink.SketchForTest(doc));
+            tFull = T(() => new Commands.PipeCommands().EpaDockSync());
+            tCmp = EpaDockLink.LastCompareMs;
+            dLines = EpaDockLink.LastDelta.Split('\n').Length;
+        }
+        finally { EpaDockLink.SendForTest = null; EpaDockLink.CapAddForTest = false; }
         EpaDockLink.SetLinked(false);
 
         sb.AppendLine($"관 {net.Pipes.Count:N0} · 절점 {net.Nodes.Count:N0}");
@@ -207,6 +229,7 @@ public sealed class SelfBench
         sb.AppendLine($"  결과 받기 {tApply} = 읽기 {tRead + tResult} + 판정 {tJudge} + 그리기 {tDraw2}(처음 {tDraw1} · 객체 {drawn:N0})");
         sb.AppendLine($"  연동 중 관 하나 고친 뒤 다시 보내기 {tSync}(바뀜 감지 {(dirty ? "됨" : "안 됨")}) · 참고: 도우미 해석 {tEngine}");
         sb.AppendLine($"  연동 중 새 선 하나 → 다시 보내기 {tNew}({newHow}) · 통째로 {tNewWhole}(다시 읽음 · 기호 전체) · 전 판 셈 ≈ 통째로 + 저장 {tSave}");
+        sb.AppendLine($"  바뀐 것만: 새 선 어림 {tSketch}(선이 닿는 순간 · 캐드 쪽) · 손 뗀 뒤 온전한 보내기 {tFull} 가운데 EPANET 것과 견줌 {tCmp}(묶음 {dLines}줄 — RELOAD 대신)");
 
         // ── 다음 크기를 위해 치운다
         EpaDockLink.ClearResults(db);

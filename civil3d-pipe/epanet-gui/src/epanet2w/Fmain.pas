@@ -376,7 +376,7 @@ implementation
 {$R mycurs32.res}  // Resource file containing custom cursors
 
 uses
-  DhLink,
+  DhLink, DhEdit,
   Fbrowser, Fcalib, Fcontour, Fenergy, Fgraph, Fmap, Fovmap, Fproped,
   Fsimul, Fstatus, Fsummary, Ftable, Dabout, Dcalib1, Dcalib2, Ddefault,
   Ddataexp, Dfind, Dgraph, Dgrouped, Dmapexp, Dprefers, Dquery,
@@ -2565,7 +2565,9 @@ begin
   // (PIN = 지도 · 브라우저 고정 켜고 끄기 — JACK 1205 «창 분리»)
   // (TIME = 보고 시각 맞추기 — 캐드는 이것이 있을 때만 TIME 을 보냄 · 1206)
   // (RELOADNO = 마지막 EXPORT 뒤 고친 것이 있으면 RELOAD 를 안 하고 알림 · 0.71)
-  DhLink.DhSend('CAPS RELOADRUN EXPORT PIN TIME RELOADNO EDIT');
+  // (ADD = 바뀐 것만 넣기 · 묶음(ADDJUNC · ADDPIPE · SETPIPE · SETJUNC · MOVENODE · DELLINK ·
+  //  DELNODE · MARK — DhEdit.pas) · 답 ADDOK · ADDFAIL — JACK 1211 «즉각»)
+  DhLink.DhSend('CAPS RELOADRUN EXPORT PIN TIME RELOADNO EDIT ADD');
   // 절점 크기(View > Options) — 캐드의 절점 기호도 같은 크기로(JACK 1210)
   DhLink.DhSend('NODESIZE ' + IntToStr(MapForm.Map.Options.NodeSize));
   DhLink.DhSend('LINKSIZE ' + IntToStr(MapForm.Map.Options.LinkSize));
@@ -2585,6 +2587,12 @@ var
   P: Integer;
   Bad: Boolean;
 begin
+  // ★[JACK 1211 «즉각»] 바뀐 것만 넣는 묶음(여러 줄 = 한 묶음 · 한 줄 편집 명령도) — DhEdit.pas
+  if Pos(#10, Cmd) > 0 then
+  begin
+    DhEdit.DhApplyBatch(Cmd);
+    Exit;
+  end;
   P := Pos(' ', Cmd);
   if P > 0 then
   begin
@@ -2597,6 +2605,7 @@ begin
     Arg := '';
   end;
   if Verb = 'PING' then DhLink.DhSend('PONG')
+  else if DhEdit.DhIsEditVerb(Verb) then DhEdit.DhApplyBatch(Cmd)
   else if Verb = 'SELECT' then
   begin
     P := Pos(' ', Arg);

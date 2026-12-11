@@ -195,7 +195,123 @@ public class ServiceTreeTests
             }
             Assert.True(ends >= 1, $"계량기({mt.At.X:0.0}, {mt.At.Y:0.0})가 어느 선의 끝점도 아님");
         }
-        foreach (var l in r.Links) Assert.True(RawPipe.DistPublic(l.Path[0], l.Path[1]) >= 0.5 - 1e-6, "첫 토막(분기관)이 0.5 m 보다 짧음");
+        foreach (var l in r.Links) Assert.True(RawPipe.DistPublic(l.Path[0], l.Path[1]) >= 0.2, "첫 토막(분기관)이 너무 짧음");      // 선 곁의 계량기는 직각 그대로(짧아도)
+    }
+
+    [Fact]
+    public void 앞_계량기의_첫머리에_붙으면_앞_계량기는_직각_가지로_붙는다()
+    {
+        // [JACK 1211 스샷 «눕지 않고 직각으로»] 길가의 계량기 H(50, 30)의 뒤쪽 멀리 길 없는 계량기 P(50, 85) — P 의 선이 H 곁 0.5 m 를 지나고 H 는 그 선에 직각으로
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (200, 0)));
+        net.RoadAreas.Add(Rect(0, -10, 200, 10));
+        net.Meters.Add(new RawMeter { At = new P2(50, 30), Demand = 1 });
+        net.Meters.Add(new RawMeter { At = new P2(50, 85), Demand = 1 });
+        var r = ServiceTree.Build(net, new RepairOptions());
+        Assert.Equal(2, r.Links.Count);
+        var h = r.Links.Single(l => l.Meter == 0).Path; var pth = r.Links.Single(l => l.Meter == 1).Path;
+        P2 q = h[1];
+        Assert.Equal(0.5, RawPipe.DistPublic(h[0], q), 3);
+        Assert.Contains(pth, v => RawPipe.DistPublic(v, q) < 1e-6);      // P 의 선이 그 자리를 지남
+        double ax = h[0].X - q.X, ay = h[0].Y - q.Y, bx = pth[0].X - q.X, by = pth[0].Y - q.Y;
+        double cos = (ax * bx + ay * by) / (Math.Sqrt(ax * ax + ay * ay) * Math.Sqrt(bx * bx + by * by));
+        Assert.InRange(cos, -0.02, 0.02);      // 직각
+        foreach (var pl in NetRepair.ServicePolys(r.Links))
+            for (int k = 1; k + 1 < pl.Count; k++) Assert.False(RawPipe.DistPublic(pl[k], h[0]) < 0.02, "앞 계량기가 선의 가운데 꼭짓점");
+    }
+
+    [Fact]
+    public void 직각_가지로_바꿔도_같은_자리의_계량기는_같은_길을_간다()
+    {
+        // [독립 검토 1211 높음 (가)] H 와 같은 자리의 계량기(계량기함)가 H 의 첫 점에 붙어 있을 때 H 의 선을 꺾으면 — 둘의 길이 갈라져 작은 고리가 생겼다
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (200, 0)));
+        net.RoadAreas.Add(Rect(0, -10, 200, 10));
+        net.Meters.Add(new RawMeter { At = new P2(50, 30), Demand = 1 });
+        net.Meters.Add(new RawMeter { At = new P2(50, 30), Demand = 1 });      // 같은 자리
+        net.Meters.Add(new RawMeter { At = new P2(50, 85), Demand = 1 });
+        var r = ServiceTree.Build(net, new RepairOptions());
+        Assert.Equal(3, r.Links.Count);
+        var h = r.Links.Single(l => l.Meter == 0).Path; var twin = r.Links.Single(l => l.Meter == 1).Path;
+        Assert.Equal(h.Count, twin.Count);
+        for (int k = 0; k < h.Count; k++) Assert.True(RawPipe.DistPublic(h[k], twin[k]) < 1e-6, $"{k}번째 꼭짓점이 다름");
+    }
+
+    [Fact]
+    public void 곧게_가면_건물에_막히면_길을_따라_간다()
+    {
+        // [JACK 1211 스샷 «건물 다 가로질러서 작성되는 급수관»] 가까운 배수관(y = 260)과 계량기 사이를 긴 건물이 막음 → 곧게 긋지 않고 길로 돌아감
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (200, 0)));
+        net.RoadAreas.Add(Rect(0, -10, 200, 10));
+        net.RoadAreas.Add(Rect(196, 10, 200, 300));
+        net.RoadAreas.Add(Rect(0, 296, 200, 300));
+        net.Pipes.Add(P(100, (20, 260), (60, 260)));
+        net.Buildings.Add(Rect(-300, 270, 150, 280));      // 둘레 30 m 안으로는 돌아갈 수 없는 긴 건물
+        net.Meters.Add(new RawMeter { At = new P2(20, 290), Demand = 1 });
+        var r = ServiceTree.Build(net, new RepairOptions());
+        var l = Assert.Single(r.Links);
+        Assert.Equal(0, l.Pipe);      // 길을 따라 큰길의 배수관으로
+        for (int k = 0; k + 1 < l.Path.Count; k++)
+            for (int q = 0; q <= 20; q++)
+            {
+                double x = l.Path[k].X + (l.Path[k + 1].X - l.Path[k].X) * q / 20, y = l.Path[k].Y + (l.Path[k + 1].Y - l.Path[k].Y) * q / 20;
+                Assert.False(x > -299 && x < 149 && y > 271 && y < 279, $"건물 안을 지남 ({x:0.0}, {y:0.0})");
+            }
+        Assert.Contains(r.Notes, n => n.Contains("길을 따라 감"));
+    }
+
+    [Theory]
+    [InlineData(3.0, 30)]
+    [InlineData(3.0, 45)]
+    [InlineData(2.6, 20)]
+    [InlineData(4.0, 60)]
+    public void 좁고_비스듬한_길도_따라간다(double width, double deg)
+    {
+        // [JACK 1211 스샷 «분명 인근 도로가 있는데도 아래 수용가 급수관에서 따 온 것으로»] 폭 3 m 쯤의 비스듬한 길 — 칸(2.5 m)으로 바꾸면 대각선으로만 이어져 «못 가는 길»이 됐다
+        double ang = deg * Math.PI / 180, ux = Math.Cos(ang), uy = Math.Sin(ang), nx = -uy, ny = ux, h = width / 2;
+        var road = new RoadArea { Rings = { new List<P2> { new(-nx * h, -ny * h), new(ux * 150 - nx * h, uy * 150 - ny * h), new(ux * 150 + nx * h, uy * 150 + ny * h), new(nx * h, ny * h) } } };
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (nx * 40, ny * 40), (-nx * 40, -ny * 40)));          // 길 어귀(원점)를 가로지르는 배수관
+        net.RoadAreas.Add(road);
+        net.Meters.Add(new RawMeter { At = new P2(ux * 140 + nx * 6, uy * 140 + ny * 6), Demand = 1 });
+        var r = ServiceTree.Build(net, new RepairOptions());
+        var l = Assert.Single(r.Links);
+        Assert.True(l.ByRoad, string.Join(" · ", r.Notes));
+        // 길을 따라감 = 모든 꼭짓점(계량기 빼고)이 길 중심선에서 폭 안
+        foreach (var v in l.Path.Skip(1)) Assert.True(Math.Abs(v.X * nx + v.Y * ny) <= h + 2.0, $"길 밖 ({v.X:0.0}, {v.Y:0.0})");
+        Assert.DoesNotContain(r.Notes, n => n.Contains("도로로 못 이어") || n.Contains("외딴"));
+    }
+
+    [Fact]
+    public void 좁은_길을_따라_오고_거쳐가는_수용가는_직각으로_붙는다()
+    {
+        // [JACK 1211 스샷(빨간 선으로 그린 것)] 큰길의 배수관 → 좁은 길(폭 3 m · 비스듬)을 따라 옴 → 길가 수용가 H 는 짧은 가지로 ·
+        //   길에서 먼 수용가 P 는 H 의 선 쪽으로 곧게 오되 H 를 꼭짓점으로 지나지 않음 · 길 끝 너머의 수용가 E 도 길을 따라
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, -50), (0, 50)));
+        net.RoadAreas.Add(Rect(-5, -50, 5, 50));
+        double ex = 200, ey = -60, len = Math.Sqrt(ex * ex + ey * ey), ux = ex / len, uy = ey / len, nx = -uy, ny = ux, hw = 1.5;
+        net.RoadAreas.Add(new RoadArea { Rings = { new List<P2> { new(-nx * hw, -ny * hw), new(ex - nx * hw, ey - ny * hw), new(ex + nx * hw, ey + ny * hw), new(nx * hw, ny * hw) } } });
+        P2 On(double along, double off) => new(ux * along + nx * off, uy * along + ny * off);
+        var h = On(150, 7); var far = On(165, 110); var end = On(212, -6);
+        net.Meters.Add(new RawMeter { At = h, Demand = 1 });
+        net.Meters.Add(new RawMeter { At = far, Demand = 1 });
+        net.Meters.Add(new RawMeter { At = end, Demand = 1 });
+        var r = ServiceTree.Build(net, new RepairOptions());
+        Assert.Equal(3, r.Links.Count);
+        Assert.All(r.Links, l => Assert.Equal(0, l.Pipe));
+        double Off(P2 v) => v.X * nx + v.Y * ny;      // 길 중심선에서 떨어진 거리(부호)
+        double Along(P2 v) => v.X * ux + v.Y * uy;
+        // 셋 다 좁은 길을 따라 큰길까지: 길 위(중심선 ±3.5 m)의 꼭짓점이 길의 앞쪽(20 m 안)과 뒤쪽(120 m 밖)에 모두 있음
+        foreach (var l in r.Links)
+        {
+            var onRoad = l.Path.Where(v => Math.Abs(Off(v)) <= 3.5 && Along(v) > 6 && Along(v) < 201).ToList();
+            Assert.True(onRoad.Any(v => Along(v) < 30) && onRoad.Any(v => Along(v) > 120), $"계량기 {l.Meter}: 길을 안 따름 — " + string.Join(" ", l.Path.Select(v => $"({Along(v):0},{Off(v):0})")));
+        }
+        // 거쳐가는 수용가 H 는 어느 이어진 선의 가운데 꼭짓점도 아님
+        foreach (var pl in NetRepair.ServicePolys(r.Links))
+            for (int k = 1; k + 1 < pl.Count; k++) Assert.False(RawPipe.DistPublic(pl[k], h) < 0.02, "거쳐가는 수용가가 선의 가운데 꼭짓점");
     }
 
     [Fact]
@@ -344,7 +460,7 @@ public class ServiceTreeTests
         net.Meters.Add(new RawMeter { At = new P2(ux * 190 + nx * 8, uy * 190 + ny * 8), Demand = 1 });
         var l = Assert.Single(ServiceTree.Build(net, new RepairOptions()).Links);
         Assert.True(l.ByRoad);
-        Assert.True(l.Path.Count <= 6, $"꺾인 점 {l.Path.Count}개");                 // 계단이면 수십 개
+        Assert.True(l.Path.Count <= 16, $"꺾인 점 {l.Path.Count}개");      // [1211] 꺾인 자리를 둥글게 깎아 점이 조금 늘었다(모서리마다 최대 4점) — 계단이면 수십 개                 // 계단이면 수십 개
         // 길이 = 거의 곧은 거리(계단이면 약 1.2배)
         double straight = RawPipe.DistPublic(l.Path[1], l.Path[^1]);
         Assert.InRange(Len(l.Path.Skip(1).ToList()), straight, straight * 1.03);
