@@ -597,6 +597,9 @@ internal static class EpaDock
                     // ★[시각 맞추기 1206] EPANET 에서 시각을 바꿈 → 칸의 시간 고르기 · 도면을 그 시각으로(한가할 때 · DHEPADOCKTIME = 다시 안 보냄)
                     if (EpaDockTools.TimeIn(arg)) TimeTry();
                     break;
+                case "PONG":
+                    ReloadClocked();      // ★[JACK 1211] RELOAD 뒤 보낸 PING 의 답 — 다시 읽기에 걸린 시간 기록(위 ReloadClock)
+                    break;
             }
         }
 
@@ -733,7 +736,7 @@ internal static class EpaDock
                         PipeLog.Line($"[EPANET 도킹] 통로 RELOAD 거절 → 주 창을 다시 찾아 보냄({(r == 1 ? "받음" : r < 0 ? "바쁨" : "또 안 받음")})");
                     }
                 }
-                if (r == 1) { _retryN = 0; _reloadLostN = 0; if (run && !_capReloadRun) RunWhenFree(); return; }
+                if (r == 1) { _retryN = 0; _reloadLostN = 0; if (run && !_capReloadRun) RunWhenFree(); if (!run) ReloadClock(path); return; }
                 // 바쁨(다시 읽기 · 해석 · 그리기 중) = 죽이지 않고 1.5초 뒤 다시 — 커스텀의 다시 읽기 + 해석은 길 수 있어(관 6만 ≈ 14초) 90초까지.
                 //   그래도 바쁘면 그만(죽이지 않음 — 검토 1204: 바쁨을 죽일 까닭으로 보지 말 것)
                 if (r < 0)
@@ -779,6 +782,42 @@ internal static class EpaDock
 
         private bool _retryRun;
         private void RetryTick(object? s, EventArgs e) { _retryT?.Stop(); Safe("다시 적용", () => Reload(_retryPath, _retryRun)); }
+
+        // ★[JACK 1211 · 계획_연동_즉각반영 3단계 «먼저 잴 것: 지금 전체 다시 읽기가 몇 초인지»] EPANET 이 RELOAD 를 다 읽는 데 걸린 시간을 기록에 한 줄.
+        //   RELOAD 를 받은(1 답) 뒤 다른 실(thread)에서 PING 을 보내 두면 EPANET 의 명령 줄(DhLink.pas ProcessQueue)에서 RELOAD 다음 차례라 다 읽은 뒤 PONG 이 온다
+        //   (해석 · 대화 창 · 지도 손짓 중이면 PING 만 먼저 답하므로 그때는 짧게 나옴 — 기록에 그대로 둠).
+        //   캐드 화면 실은 안 기다린다: 보내기와 그 기다림은 다른 실 · PONG 은 통로 창(화면 실)이 받아 기록만. 못 보내면 기록만 하고 재지 않음.
+        private long _reloadTick;
+        private string _reloadName = "";
+
+        private void ReloadClock(string path)
+        {
+            IntPtr to = _hw, from = _link?.Handle ?? IntPtr.Zero;
+            if (to == IntPtr.Zero || from == IntPtr.Zero) return;
+            _reloadTick = Stopwatch.GetTimestamp(); _reloadName = Path.GetFileName(path);
+            System.Threading.Tasks.Task.Run(() =>
+            {
+                byte[] b = Encoding.UTF8.GetBytes("PING");
+                IntPtr mem = Marshal.AllocHGlobal(b.Length);
+                try
+                {
+                    Marshal.Copy(b, 0, mem, b.Length);
+                    var cds = new W.COPYDATASTRUCT { dwData = new IntPtr(DhTag), cbData = b.Length, lpData = mem };
+                    if (W.SendCopyDataWait(to, from, ref cds, 120000) != 1) PipeLog.Line("[EPANET 도킹] 다시 읽기 시간 — PING 을 못 보냄(안 잼)");
+                }
+                catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 다시 읽기 시간 — " + ex.Message); }
+                finally { Marshal.FreeHGlobal(mem); }
+            });
+        }
+
+        /// <summary>PONG — 재던 RELOAD 가 있으면 걸린 시간을 기록에 한 줄(한 번만).</summary>
+        private void ReloadClocked()
+        {
+            if (_reloadTick == 0) return;
+            double ms = (Stopwatch.GetTimestamp() - _reloadTick) * 1000.0 / Stopwatch.Frequency;
+            _reloadTick = 0;
+            PipeLog.Line($"[EPANET 도킹] EPANET 다시 읽기(RELOAD → PONG) {ms:0} ms — {_reloadName}");
+        }
 
         private int _runTry;
         private DispatcherTimer? _runT;
@@ -942,6 +981,7 @@ internal static class EpaDock
         private void Reset()
         {
             _findT.Stop(); _follow.Stop(); _arrange.Stop(); _poll.Stop();
+            _othersSeen = int.MaxValue; _unlinkDue = false;      // 다시 켤 때는 그때 떠 있는 창을 기준으로(독립 검토 1211 — 옛 기준이 남아 켜자마자 분리되던 것)
             _seek?.Stop(); _hide?.Stop(); _runT?.Stop(); _retryT?.Stop(); _goT?.Stop(); _expT?.Stop();      // 앞 프로세스의 다시 보내기 · 자동 Run 이 다음 프로세스로 넘어가지 않게(검토 1204)
             _capExport = false; _capPin = false; _pinSent = -1; _pinTried = -1;
             EpaDockLink.Caps("");      // 새 EPANET 은 CAPS 를 다시 보낼 때까지 옛 판으로 봄
@@ -1018,6 +1058,7 @@ internal static class EpaDock
             if (Free == free) return;
             if (!free && IsAlive && !_dressed && !_closing) WatchFree(now: true);      // 붙이기 전에 분리 창 자리를 기억(다음 분리 때 그 자리로)
             Free = free;
+            if (!free) _othersSeen = int.MaxValue;
             PipeSettings.SaveInt(FreeKey, free ? 1 : 0);
             _freeBtn.Visibility = free ? Visibility.Collapsed : Visibility.Visible;
             _modeDirty = _hw != IntPtr.Zero;      // 아직 주 창을 못 찾았으면 찾을 때(FindTick) 처음부터 이 상태로 놓는다
@@ -1494,8 +1535,49 @@ internal static class EpaDock
         }
 
         // ── 고른 것 · 해석 지켜보기
+        /// <summary>지난번에 보인 다른 DH 도킹 창 수(늘어난 순간을 잡는다).</summary>
+        private int _othersSeen = int.MaxValue;      // 처음 · 붙인 직후 한 번은 «그때 떠 있던 창»을 기준으로만 삼는다(3D 보기가 떠 있는 채 붙여도 바로 떼지 않게)
+        /// <summary>
+        /// ★[JACK 1211 «EPANET 이 도킹팝업에 붙은 상태에서 원지반 가져오기나 다른 도킹팝업을 부르면 겹쳐져서 이상해지는데 —
+        ///   이 경우에는 자동연동을 끄고 EPANET 을 자동으로 분리시켜»] 붙어 있는 동안 다른 DH 도킹 창(부지정지 것 포함 — 두 애드인이 함께 쓰는 목록)이
+        /// 새로 보이면 연동을 끄고 창 분리로 바꾼다. 이미 분리면 아무것도 안 함. 다시 붙이기 · 연동 켜기는 사람이.
+        /// </summary>
+        private void OtherDockCheck()
+        {
+            int n = 0; string who = "";
+            try
+            {
+                if (AppDomain.CurrentDomain.GetData("DH.Dock.All") is List<(PaletteSet Ps, string Name)> all)
+                    foreach (var o in all.ToArray())
+                    {
+                        if (ReferenceEquals(o.Ps, _ps) || o.Name == "3D 보기") continue;      // 3D 보기는 옆에 나란히 붙어 안 겹친다(DhDock.Keep3D)
+                        try { if (o.Ps.Visible) { n++; who = o.Name; } } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                    }
+            }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+            bool grew = n > _othersSeen;
+            _othersSeen = n;
+            if (grew && !Free && !_closing)
+            {
+                PipeLog.Line($"[EPANET 도킹] 다른 도킹 창 «{who}» 열림 → 창 분리 · 연동 끔");
+                SetFree(true);      // 창만 옮김(도면을 안 건드림) — 바로
+                _unlinkDue = EpaDockLink.Linked;
+                Say($"«{who}» 열림 → EPANET 창 분리" + (_unlinkDue ? " · 연동 끔" : ""));
+            }
+            // [독립 검토 1211] 연동 끄기는 도면을 건드린다(위성지도 · 기호 걷기) — 다른 명령이 점을 묻는 도중에는 미루고, 단추와 똑같이 걷기 명령까지
+            //   (아직 안 넣은 새 선을 관 자료에 넣고 결과 · 절점 기호를 걷음 — JACK 1207 «연동을 끄면 관망해석 객체를 걷음»)
+            if (!_unlinkDue) return;
+            if (!EpaDockLink.Linked) { _unlinkDue = false; return; }
+            try { if (Convert.ToInt32(AcadApp.GetSystemVariable("CMDACTIVE")) != 0) return; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); return; }
+            _unlinkDue = false;
+            EpaDockLink.SetLinked(false);
+            ShowLink();
+            EpaDockCards.Send("DHEPADOCKCLEAN");
+        }
+        private bool _unlinkDue;
         private void Poll()
         {
+            OtherDockCheck();
             if (!Alive || _hw == IntPtr.Zero) return;
             if (Free && !_modeDirty && !_closing) WatchFree(now: false);      // ★[JACK 1205 창 분리] 사용자가 바꾼 창 크기 → 지도 · 브라우저 다시 깔기 · 자리 기억
             Pin();      // 바쁨으로 못 보낸 고정 풀기 · 걸기를 다시(이미 받아졌으면 아무것도 안 함)
@@ -1822,6 +1904,14 @@ internal static class EpaDock
         }
 
         /// <summary>글 보내기 — 상대가 멈췄거나 1초 안에 답이 없으면 그만(캐드가 안 멈춤). 돌려줌 = 1 받음 · 0 거절(모르는 상대) · -1 바쁨(시간 넘김 · 응답 없음).</summary>
+        /// <summary>★[JACK 1211] 다른 실에서 오래 기다려도 되는 보내기(SMTO_NORMAL — 다시 읽는 동안 «응답 없음»으로 끊기지 않게) · 화면 실에서는 쓰지 말 것.</summary>
+        public static int SendCopyDataWait(IntPtr to, IntPtr from, ref COPYDATASTRUCT cds, uint waitMs)
+        {
+            IntPtr ok = SendMessageTimeoutCds(to, 0x004A, from, ref cds, 0x0 /*SMTO_NORMAL*/, waitMs, out IntPtr res);
+            if (ok == IntPtr.Zero) return Marshal.GetLastWin32Error() is 1460 /*ERROR_TIMEOUT*/ or 0 ? -1 : 0;
+            return res != IntPtr.Zero ? 1 : 0;
+        }
+
         public static int SendCopyData(IntPtr to, IntPtr from, ref COPYDATASTRUCT cds, uint waitMs = 1000)
         {
             IntPtr ok = SendMessageTimeoutCds(to, 0x004A, from, ref cds, 0x2 /*SMTO_ABORTIFHUNG*/, waitMs, out IntPtr res);

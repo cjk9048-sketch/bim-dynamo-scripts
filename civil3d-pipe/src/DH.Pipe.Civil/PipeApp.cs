@@ -131,9 +131,8 @@ public sealed class PipeApp : IExtensionApplication
             // ★[JACK 1203 «노선계획 카테고리(원지반 작성 · 위성지도 켜기/끄기 · 관망해석) · 실시설계 카테고리(평면도 · 종평면도 · 현황 · 횡단면도)»]
             Panel(tab, "노선계획",
                 GroundSplit(),
-                _bSat = Btn("위성지도\n켜기", "DHPIPESAT", "원지반의 범위에 위성지도를 깔고, 다시 누르면 지웁니다.", "sat"),
-                // ★[JACK 1204 «관망해석 → 신설관 수리검토 · 누르면 EPANET 모드로 가지 말고 설계 모드인 채 관망도 작성기»] EPANET 모드로는 작성기의 [INP 생성]에서 넘어간다
-                Btn("신설관\n수리검토", "DHPIPENET", "관망해석 작성기를 엽니다(설계 모드 그대로): 도면에서 관 고르기 · 검증 · 지반고 · 사용량 · [INP 생성]을 누르면 오른쪽 도킹 창의 EPANET 으로 열려 해석합니다(결과는 도면에).", "epanet"));
+                _bSat = Btn("위성지도\n켜기", "DHPIPESAT", "원지반의 범위에 위성지도를 깔고, 다시 누르면 지웁니다.", "sat"));
+            // ★[JACK 1211 «관망해석이 관로설계의 신설관 수리검토를 눌러야 뜨는데 홈탭으로 옮기고 이름을 관망해석이라고»] 그 단추는 홈으로 감(AddEpaHome) — 명령 DHPIPENET 은 그대로
             Panel(tab, "실시설계",
                 _bPlan = WinBtn("평면도", PipeStage.Plan, "route", "평면도 창을 엽니다: 계획노선 · 측점 · 굽은 점 · 분기 · 밸브 자리 · 포장 구역 · 매개변수."),
                 _bProf = WinBtn("종평면도", PipeStage.Prof, "profsheet", "종평면도 창을 엽니다: 종단(토피) · 수평 · 수직곡관 라벨 · 밸브 자리 · 종평면도 그리기 · 매개변수."),
@@ -346,10 +345,13 @@ public sealed class PipeApp : IExtensionApplication
             var home = ComponentManager.Ribbon?.FindTab(DH.Grading.Civil.DhHome.HomeTabId);
             var src = home?.Panels.FirstOrDefault()?.Source;
             if (src == null) return;
-            foreach (var it in src.Items) if (it.Id == "DH_HOME_EPANET") return;
+            // ★[JACK 1211 «홈탭으로 옮기고 이름을 관망해석이라고 해서 새로 만들고 기존 홈탭의 EPANET 은 없애 — EPANET 모드는 안 쓸 거야.
+            //   그냥 버리긴 아까우니까 코드로만 간직하고 이번 설계에선 없애»] 홈의 단추 = «관망해석»(작성기 DHPIPENET).
+            //   EPANET 모드(DHEPAHOME · EpaMode)는 코드 · 명령만 남기고 단추를 없앴다.
+            foreach (var it in src.Items) if (it.Id == "DH_HOME_NET") return;
             src.Items.Add(new RibbonSeparator { SeparatorStyle = RibbonSeparatorStyle.Spacer });
-            var b = Btn("EPANET", "DHEPAHOME", "EPANET 만 쓰기 — 기존 관 SHP · 계량기 · 도면의 선 · INP 를 불러와 관망해석. 켜면 리본 «EPANET» 탭이 생깁니다.", "epanet");
-            b.Id = "DH_HOME_EPANET"; b.MinWidth = 64;
+            var b = Btn("관망해석", "DHPIPENET", "관망해석 작성기를 엽니다: 관 불러오기 · 검증 · 지반고 · 사용량 · [INP 생성] → EPANET 으로 해석(결과는 도면에).", "epanet");
+            b.Id = "DH_HOME_NET"; b.MinWidth = 64;
             src.Items.Add(b);
         }
         catch (System.Exception ex) { PipeLog.Line("[홈] EPANET 단추 — " + ex.Message); }

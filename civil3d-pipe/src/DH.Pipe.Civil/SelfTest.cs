@@ -4167,6 +4167,7 @@ public sealed partial class SelfTest
         DockTools(doc, db);      // ★[JACK 1206] EPANET 도킹 칸 단추들 — SelfTest.EpaDockTools.cs
         DockDemand(doc, db);     // ★[0.72] 수요 배분 · 누수 배분 · 패턴 만들기(도킹 칸 카드)
         DockSym(doc, db);        // ★[JACK 1206] 펌프 · 밸브 기호 · 절점 · 펌프 · 밸브 지우기 · 관망에 닿은 새 선 — SelfTest.EpaDockSym.cs
+        DockQuick(doc, db);      // ★[JACK 1211] 연동 즉각 반영(이어 쓰기 · 저장 한 번 · 기호 새것만 = 통째로와 같음) — SelfTest.EpaDockQuick.cs
         DockLoad(doc, db);       // ★[JACK 1206] [INP 불러오기] — SelfTest.EpaDockLoad.cs
         Finish(dir);
     }

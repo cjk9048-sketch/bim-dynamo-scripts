@@ -213,6 +213,8 @@ public sealed class RawNet
     public List<RoadArea> RoadAreas { get; } = new();
     /// <summary>[JACK 1210 «건물 경계도 가져와서 — 계량기에서 가장 가까운 도로까지 이을 때 건물 경계는 침범하지 않게»] 건물 경계 면(급수관 인입선이 피해 갈 것).</summary>
     public List<RoadArea> Buildings { get; } = new();
+    /// <summary>★[JACK 1211 «임상도도 반영해서 임목구간은 피해서 작성 — 나무가 심어진 곳 아래로 관을 매설하지는 않으니까»] 나무가 선 땅의 면(임상도 · 구멍 고리 포함) — 급수관 인입선이 피해 갈 것.</summary>
+    public List<RoadArea> Forests { get; } = new();
     public List<RawMeter> Meters { get; } = new();
     public List<RoadLine> Roads { get; } = new();
     public List<RawSource> Sources { get; } = new();
@@ -1330,7 +1332,7 @@ public static class NetRepair
         foreach (var q in routes) net.Pipes.Add(Copy(q));
         SplitRings(net, first, o);
         net.Meters.AddRange(stored.Meters); net.Roads.AddRange(stored.Roads); net.Sources.AddRange(stored.Sources);
-        net.Services.AddRange(stored.Services); net.RoadAreas.AddRange(stored.RoadAreas); net.Buildings.AddRange(stored.Buildings);      // [JACK 1210] 급수관 나뭇가지(ServiceTree)가 쓸 것도 함께
+        net.Services.AddRange(stored.Services); net.RoadAreas.AddRange(stored.RoadAreas); net.Buildings.AddRange(stored.Buildings); net.Forests.AddRange(stored.Forests);      // [JACK 1210] 급수관 나뭇가지(ServiceTree)가 쓸 것도 함께
         if (net.Pipes.Count == first && !o.SplitStored) return (net, res, book);
         var grid = new Grid(net.Pipes, CellSize(net));
         // ① 노선의 끝 붙이기
@@ -1631,6 +1633,38 @@ public static class NetRepair
             }
         }
         return (trunks, stubs);
+    }
+
+    /// <summary>
+    /// ★[JACK 1211 «급수관이 꺾인 부분마다 모두 끊어져 있는데 최대한 다 연결관으로 — 객체의 절대 개수를 줄여 · 가지 급수관은 가장 긴 관을 하나의 관으로 연결하고 나머지는 거기에 닿는 식»]
+    /// 급수관 나무를 이어진 선(꺾은선)으로 — 긴 길부터 한 줄로 긋고, 그 뒤의 길은 이미 그은 선에 닿는 데까지만 한 줄로.
+    /// </summary>
+    public static List<List<P2>> ServicePolys(IEnumerable<MeterLink> links) => ServicePolysOf(links).Select(q => q.Pts).ToList();
+
+    /// <summary>이어진 선마다 — 그 선이 딸린 배수관(번호).</summary>
+    public static List<(List<P2> Pts, int Pipe)> ServicePolysOf(IEnumerable<MeterLink> links)
+    {
+        static double Len(List<P2> q) { double s = 0; for (int k = 0; k + 1 < q.Count; k++) s += RawPipe.Dist(q[k], q[k + 1]); return s; }
+        var seen = new HashSet<(long, long, long, long)>();
+        var res = new List<(List<P2> Pts, int Pipe)>();
+        foreach (var (l, _, main) in links.Where(q => q.Path.Count >= 2).Select(q => (q.Path, L: Len(q.Path), q.Pipe)).OrderByDescending(q => q.L))
+        {
+            List<P2>? run = null;
+            for (int k = 0; k + 1 < l.Count; k++)
+            {
+                P2 a = l[k], b2 = l[k + 1];
+                if (RawPipe.Dist(a, b2) < 1e-9) continue;
+                // [검토 1211 낮음 8] 차례는 cm 로 반올림한 값으로 견준다(날값으로 견주면 거의 세로인 토막이 (A,B) / (B,A) 로 갈려 두 번 그어질 수 있음)
+                long ax = (long)Math.Round(a.X * 100), ay = (long)Math.Round(a.Y * 100), bx = (long)Math.Round(b2.X * 100), by = (long)Math.Round(b2.Y * 100);
+                if (ax == bx && ay == by) continue;
+                var key = ax < bx || (ax == bx && ay <= by) ? (ax, ay, bx, by) : (bx, by, ax, ay);
+                if (!seen.Add(key)) { if (run != null) { res.Add((run, main)); run = null; } continue; }      // 이미 그은 토막 — 여기서 닿고 끝
+                if (run == null) run = new List<P2> { a };
+                run.Add(b2);
+            }
+            if (run != null) res.Add((run, main));
+        }
+        return res;
     }
 
     /// <summary>만든 관망 + 원본과의 짝(관망 관 → 불러온 관 번호 · 절점 → 자리).</summary>

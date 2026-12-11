@@ -23,6 +23,9 @@ public sealed partial class PipeCommands
             if (!PipeLog.Headless) EpaDock.Status(wait);
             return;
         }
+        // ★[JACK 1211 즉각 반영] 연동 중 손을 떼기를 기다리던 새 선(임시 절점 기호)도 함께 — 전: 이 보내기가 모은 새 선을 비워(Use) 그 선이 관 자료에서 빠졌다
+        //   (기다림이 0.3 → 0.8초로 길어져 그 틈에 [다시 보내기]를 누를 수 있음 · DHEPADOCKSYNC 와 같이)
+        if (EpaDockLink.Linked && ReferenceEquals(EpaDockLink.Doc, doc)) EpaDockLink.TakeNewLines(doc);
         string path = EpaDockLink.Prepare(doc, out string summary);
         Say($"INP 생성 — {summary}\n  {path}");
         if (PipeLog.Headless) return;
@@ -166,6 +169,9 @@ public sealed partial class PipeCommands
     {
         if (EpaDockLink.Linked && ReferenceEquals(EpaDockLink.Doc, doc)) { Say("연동 중 — 걷지 않음(연동을 끈 뒤에)"); return; }
         var db = doc.Database;
+        // ★[JACK 1211 즉각 반영 · 계획 2단계 «연동을 끄면 밀린 것을 먼저 끝내고»] 끄기 바로 전에 그려 아직 관 자료에 안 넣은 새 선 — 걷기 전에 관 자료에 넣음
+        //   (같은 명령 = U 한 번 · EPANET 에는 [다시 보내기] 때 · 못 넣으면 기록하고 걷기는 계속 — 다시 연동하면 받음)
+        EpaDockLink.FlushNewLines(doc);
         int res = EpaDockLink.ClearResults(db) + EpaDockTools.ClearLegend(db);
         EpaDockLink.ClearHighlight();
         // ★[중간 점검 1209 독립 검토 L-2] 관망 자료를 못 읽은 도면(LoadFail)이면 Hide 가 블록을 지우기 전에 거절한다(전: 빈 자료라 저장 없이 블록만 지우고 커밋) — 그 글은 Run 이 명령 줄에
@@ -195,7 +201,7 @@ public sealed partial class PipeCommands
         var touched = EpaDockLink.DotHandles();
         var moved = EpaNodeDots.Moved(db, 0.011, touched);
         EpaDockLink.DotMovedTaken(touched);
-        if (moved.Count == 0) { if (touched.Count > 0) { EpaNodeDots.Sync(db); Say("절점 기호 — 옮긴 거리가 너무 짧음(1 cm 안) · 제자리로"); } return; }
+        if (moved.Count == 0) { if (touched.Count > 0) { EpaNodeDots.Sync(db, full: true); Say("절점 기호 — 옮긴 거리가 너무 짧음(1 cm 안) · 제자리로"); } return; }
         // ★[검토 1207 M3] 다른 절점 자리에 놓으면 캐드는 두 절점을 하나로 잇는다(선 끝이 겹침) — 알림에 적음
         var cur0 = EpaDockLink.Cur;
         int onto = moved.Count(m => cur0.Nodes.Any(n => n.Id != m.Id && Math.Abs(n.X - m.To.X) <= 0.011 && Math.Abs(n.Y - m.To.Y) <= 0.011));

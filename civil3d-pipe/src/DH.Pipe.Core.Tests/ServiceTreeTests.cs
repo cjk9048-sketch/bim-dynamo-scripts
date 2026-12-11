@@ -118,9 +118,100 @@ public class ServiceTreeTests
         net.Meters.Add(new RawMeter { At = new P2(20, 95), Demand = 1 });      // 도로(골목 x = 98 · 큰길 y = 10)에서 78 m · 85 m — 인입 한도 60 m 밖
         var r = ServiceTree.Build(net, new RepairOptions());
         var l = Assert.Single(r.Links);
-        Assert.False(l.ByRoad);
-        Assert.Equal(2, l.Path.Count);
+        Assert.True(l.ByRoad);      // 길에 들어선 뒤로는 길을 따라 닿았으므로 «길 경유»(닿은 자리 기준으로 수요를 실음)
+        // [JACK 1211] 곧게 가다 길(물이 닿는 칸)에 들어서면 거기서부터는 길의 줄기를 따른다 — 배수관까지 곧은 선으로 길을 가로지르지 않음
+        Assert.True(l.Path.Count >= 2);
+        Assert.InRange(l.Path[1].X, 18, 23);      // 첫 토막은 배수관 쪽으로 곧게(닿는 자리 = 길 칸의 가운데라 2.5 m 칸 안에서 조금 옆)
+        Assert.InRange(l.Path[1].Y, 5, 12);      // 큰길 가장자리(y = 10)에서 멈춤
         Assert.Contains(r.Notes, n => n.Contains("도로로 못 이어"));
+    }
+
+    [Fact]
+    public void 길로_가면_세_배_넘게_돌아가면_가까운_배수관으로_곧게_간다()
+    {
+        // [JACK 1211 스샷] 큰길(y = 0)의 배수관에서 골목(x = 198) → 윗길(y = 298)로 돌아 480 m 쯤 · 길 밖 배수관은 계량기에서 30 m
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (200, 0)));
+        net.RoadAreas.Add(Rect(0, -10, 200, 10));
+        net.RoadAreas.Add(Rect(196, 10, 200, 300));
+        net.RoadAreas.Add(Rect(0, 296, 200, 300));
+        net.Meters.Add(new RawMeter { At = new P2(20, 290), Demand = 1 });
+        var far = Assert.Single(ServiceTree.Build(net, new RepairOptions()).Links);
+        Assert.Equal(0, far.Pipe);      // 가까운 배수관이 없으면 길을 따라 돈다(전과 같음)
+        net.Pipes.Add(P(100, (20, 260), (60, 260)));
+        var r = ServiceTree.Build(net, new RepairOptions());
+        var l = Assert.Single(r.Links);
+        Assert.Equal(1, l.Pipe);
+        double len = 0;
+        for (int k = 0; k + 1 < l.Path.Count; k++) len += RawPipe.Dist(l.Path[k], l.Path[k + 1]);
+        Assert.InRange(len, 29, 35);
+        Assert.Contains(r.Notes, n => n.Contains("돌아가"));
+    }
+
+    [Fact]
+    public void 인입선은_임목지를_지나지_않고_돌아간다()
+    {
+        // [JACK 1211 «임목구간은 피해서»] 배수관(y = 0)과 계량기(50, 40) 사이에 숲(x 30 ~ 70 · y 10 ~ 30) · 숲 안의 빈터(구멍)는 숲이 아님
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (200, 0)));
+        net.Meters.Add(new RawMeter { At = new P2(50, 40), Demand = 1 });
+        var straight = Assert.Single(ServiceTree.Build(net, new RepairOptions()).Links);
+        Assert.Equal(2, straight.Path.Count);
+        var wood = Rect(30, 10, 70, 30);
+        net.Forests.Add(wood);
+        var r = ServiceTree.Build(net, new RepairOptions());
+        var l = Assert.Single(r.Links);
+        Assert.True(l.Path.Count > 2);
+        for (int k = 0; k + 1 < l.Path.Count; k++)
+            for (int q = 0; q <= 20; q++)
+            {
+                double x = l.Path[k].X + (l.Path[k + 1].X - l.Path[k].X) * q / 20, y = l.Path[k].Y + (l.Path[k + 1].Y - l.Path[k].Y) * q / 20;
+                Assert.False(x > 31 && x < 69 && y > 11 && y < 29, $"숲 안을 지남 ({x:0.0}, {y:0.0})");
+            }
+        Assert.Contains(r.Notes, n => n.Contains("임목지"));
+        // 숲 안에 든 계량기는 제 숲을 지나 나온다(곧게)
+        net.Meters[0] = new RawMeter { At = new P2(50, 20), Demand = 1 };
+        Assert.Equal(2, Assert.Single(ServiceTree.Build(net, new RepairOptions()).Links).Path.Count);
+    }
+
+    [Fact]
+    public void 계량기는_늘_선의_끝점이고_분기관은_반_미터_넘는다()
+    {
+        // [JACK 1211 스샷] 배수관(y = 0)에서 먼 순서로 줄지은 계량기 — 앞 계량기의 자리에 그대로 붙어 이어진 선이 계량기를 꼭짓점으로 지나갔다
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (200, 0)));
+        foreach (double y in new[] { 9.0, 7.0, 5.0, 3.0 }) net.Meters.Add(new RawMeter { At = new P2(50 + (9 - y) * 0.4, y), Demand = 1 });
+        net.Meters.Add(new RawMeter { At = new P2(50.2, 8.9), Demand = 1 });      // 앞 계량기 바로 곁(0.22 m)
+        var r = ServiceTree.Build(net, new RepairOptions());
+        Assert.Equal(net.Meters.Count, r.Links.Count);
+        var lines = NetRepair.ServicePolys(r.Links);
+        foreach (var mt in net.Meters)
+        {
+            int ends = 0;
+            foreach (var pl in lines)
+            {
+                for (int k = 1; k + 1 < pl.Count; k++) Assert.False(RawPipe.DistPublic(pl[k], mt.At) < 0.02, $"계량기({mt.At.X:0.0}, {mt.At.Y:0.0})가 선의 가운데 꼭짓점");
+                if (RawPipe.DistPublic(pl[0], mt.At) < 0.02 || RawPipe.DistPublic(pl[^1], mt.At) < 0.02) ends++;
+            }
+            Assert.True(ends >= 1, $"계량기({mt.At.X:0.0}, {mt.At.Y:0.0})가 어느 선의 끝점도 아님");
+        }
+        foreach (var l in r.Links) Assert.True(RawPipe.DistPublic(l.Path[0], l.Path[1]) >= 0.5 - 1e-6, "첫 토막(분기관)이 0.5 m 보다 짧음");
+    }
+
+    [Fact]
+    public void 외딴_계량기는_삼백_미터_안의_가장_가까운_선에_붙는다()
+    {
+        // [JACK 1211 스샷 «안 들어간 수용가»] 길 60 m · 배수관 100 m 밖의 계량기 — 전에는 못 붙임
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (200, 0)));
+        net.RoadAreas.Add(Rect(0, -10, 200, 10));
+        net.Meters.Add(new RawMeter { At = new P2(100, 250), Demand = 1 });
+        net.Meters.Add(new RawMeter { At = new P2(100, 700), Demand = 1 });      // 배수관 · 앞 계량기의 선 모두 300 m 밖 — 그대로 못 붙임
+        var r = ServiceTree.Build(net, new RepairOptions());
+        var l = Assert.Single(r.Links);
+        Assert.Equal(0, l.Meter);
+        Assert.Contains(r.Notes, n => n.Contains("외딴 계량기 1개"));
+        Assert.Contains(r.Notes, n => n.Contains("1개는 못 붙임"));
     }
 
     [Fact]
@@ -328,5 +419,89 @@ public class ServiceTreeTests
         var own = new RoadArea(); own.Rings.Add(new List<P2> { new(44, 2), new(56, 2), new(56, 12), new(44, 12) });
         n2.Buildings.Add(own);
         Assert.Equal(2, Assert.Single(ServiceTree.Build(n2, new RepairOptions()).Links).Path.Count);
+    }
+
+    private static bool Crosses(P2 p0, P2 p1, P2 a, P2 b, double eps = 1e-3)
+    {
+        double rx = p1.X - p0.X, ry = p1.Y - p0.Y, sx = b.X - a.X, sy = b.Y - a.Y, den = rx * sy - ry * sx;
+        if (Math.Abs(den) < 1e-12) return false;
+        double u = ((a.X - p0.X) * sy - (a.Y - p0.Y) * sx) / den, v = ((a.X - p0.X) * ry - (a.Y - p0.Y) * rx) / den;
+        double lu = Math.Sqrt(rx * rx + ry * ry), lv = Math.Sqrt(sx * sx + sy * sy);
+        return u * lu > eps && (1 - u) * lu > eps && v * lv > eps && (1 - v) * lv > eps;      // 두 토막 모두의 속에서 만남(끝에서 닿는 것은 가지)
+    }
+
+    /// <summary>[JACK 1211] 흩어진 계량기 — 급수관끼리 가로지르지 않고 · 배수관을 가로질러 건너가지 않는다(길이 있을 때 · 없을 때).</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void 급수관은_서로_가로지르지_않고_배수관을_건너가지_않는다(bool roads)
+    {
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (300, 0)));
+        net.Pipes.Add(P(100, (150, 0), (150, 200)));
+        if (roads) { net.RoadAreas.Add(Rect(0, -6, 300, 6)); net.RoadAreas.Add(Rect(146, 6, 154, 200)); net.RoadAreas.Add(Rect(40, 6, 44, 150)); net.RoadAreas.Add(Rect(44, 96, 146, 100)); }
+        uint seed = 12345;
+        double Rnd() { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / 16777216.0; }
+        for (int k = 0; k < 120; k++) net.Meters.Add(new RawMeter { At = new P2(5 + Rnd() * 290, 8 + Rnd() * 85), Demand = 1 });
+        var r = ServiceTree.Build(net, new RepairOptions());
+        Assert.True(r.Links.Count >= 100, $"붙은 계량기 {r.Links.Count}");
+        var polys = NetRepair.ServicePolys(r.Links);
+        var segs = polys.SelectMany((q, id) => Enumerable.Range(0, q.Count - 1).Select(k => (A: q[k], B: q[k + 1], Id: id))).ToList();
+        for (int i = 0; i < segs.Count; i++)
+            for (int j = i + 1; j < segs.Count; j++)
+                Assert.False(Crosses(segs[i].A, segs[i].B, segs[j].A, segs[j].B), $"가로지름 {segs[i].A.X:0.0},{segs[i].A.Y:0.0} ~ {segs[i].B.X:0.0},{segs[i].B.Y:0.0} × {segs[j].A.X:0.0},{segs[j].A.Y:0.0} ~ {segs[j].B.X:0.0},{segs[j].B.Y:0.0}");
+        foreach (var sg in segs)
+            foreach (var mp in net.Pipes)
+                for (int k = 0; k + 1 < mp.Pts.Count; k++)
+                    Assert.False(Crosses(sg.A, sg.B, mp.Pts[k], mp.Pts[k + 1]), $"배수관을 건넘 {sg.A.X:0.0},{sg.A.Y:0.0} ~ {sg.B.X:0.0},{sg.B.Y:0.0}");
+    }
+
+    /// <summary>[JACK 1211] 급수관 = 이어진 선 — 긴 길부터 한 줄 · 선 수는 계량기 수를 넘지 않고 · 길이의 합은 토막으로 셀 때와 같다.</summary>
+    [Fact]
+    public void 급수관은_이어진_선으로_묶인다()
+    {
+        var net = Alley();
+        foreach (var (x, y) in new[] { (92.0, 30.0), (108.0, 60.0), (92.0, 90.0), (108.0, 110.0) }) net.Meters.Add(new RawMeter { At = new P2(x, y), Demand = 1 });
+        var r = ServiceTree.Build(net, new RepairOptions());
+        var polys = NetRepair.ServicePolys(r.Links);
+        var (trunks, stubs) = NetRepair.ServiceLines(r.Links);
+        Assert.True(polys.Count <= 4, $"선 {polys.Count}개");
+        Assert.Equal(trunks.Concat(stubs).Sum(t => RawPipe.DistPublic(t.A, t.B)), polys.Sum(q => Len(q)), 3);
+        Assert.Equal(r.Links.Max(l => Len(l.Path)), polys.Max(q => Len(q)), 3);      // 가장 긴 길이 한 줄
+    }
+
+    /// <summary>[JACK 1211 스샷] 먼저 놓인 인입선을 가로지르게 되는 인입선은 만난 자리에서 멈춰 거기에 붙는다(가지) — 건너가지 않는다.</summary>
+    [Fact]
+    public void 먼저_놓인_인입선을_만나면_거기에_붙는다()
+    {
+        // 건물(가로로 긴 네모) 때문에 A 의 인입선이 건물을 돌아 비스듬히 내려온다 → B 의 곧은 인입선이 그 선과 만나게 됨
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (200, 0)));
+        net.Buildings.Add(Rect(60, 20, 140, 30));
+        net.Meters.Add(new RawMeter { At = new P2(100, 45), Demand = 1 });      // A — 건물 뒤(돌아감)
+        net.Meters.Add(new RawMeter { At = new P2(150, 38), Demand = 1 });      // B
+        net.Meters.Add(new RawMeter { At = new P2(50, 38), Demand = 1 });       // C
+        var r = ServiceTree.Build(net, new RepairOptions());
+        Assert.Equal(3, r.Links.Count);
+        var polys = NetRepair.ServicePolys(r.Links);
+        var segs = polys.SelectMany(q => Enumerable.Range(0, q.Count - 1).Select(k => (A: q[k], B: q[k + 1]))).ToList();
+        for (int i = 0; i < segs.Count; i++)
+            for (int j = i + 1; j < segs.Count; j++)
+                Assert.False(Crosses(segs[i].A, segs[i].B, segs[j].A, segs[j].B), "가로지름");
+    }
+
+    /// <summary>[JACK 1211] 같은 배수관의 가까운 자리(3 m 안)에 닿는 인입선들은 한 분기점으로 모인다 — 배수관 양쪽의 계량기.</summary>
+    [Fact]
+    public void 가까운_자리에_닿는_인입선은_한_분기점으로_모인다()
+    {
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (200, 0)));
+        net.Meters.Add(new RawMeter { At = new P2(100, 8), Demand = 1 });      // 위쪽
+        net.Meters.Add(new RawMeter { At = new P2(101.5, -7), Demand = 1 });   // 아래쪽 — 닿을 자리가 1.5 m 옆
+        net.Meters.Add(new RawMeter { At = new P2(120, 6), Demand = 1 });      // 20 m 떨어진 것은 따로
+        var r = ServiceTree.Build(net, new RepairOptions());
+        Assert.Equal(3, r.Links.Count);
+        Assert.Equal(2, r.Taps.Count);
+        Assert.Contains(r.Taps, t => t.Meters == 2);
     }
 }

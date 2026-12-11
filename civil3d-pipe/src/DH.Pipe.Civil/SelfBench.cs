@@ -180,6 +180,25 @@ public sealed class SelfBench
         }
         bool dirty = EpaDockLink.Dirty;
         long tSync = T(() => new Commands.PipeCommands().EpaDockSync());
+        // ── ★[JACK 1211 즉각 반영] 연동 중 새 선 하나(배수지 절점에서) → 다시 보내기 — 지금(관 자료 이어 씀 · 저장 한 번 · 절점 기호 새것만) ·
+        //   견줌: 통째로(이어 쓸 자료를 버려 도면에서 다시 읽음 · 기호 전체 훑기 — 전 판은 여기에 저장이 한 번 더)
+        long NewLine(double dx, bool whole)
+        {
+            using (var tr = db.TransactionManager.StartTransaction())
+            {
+                var layId = CivilUtil.EnsureLayer(db, tr, Lay, 2);
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                var pl = new AcPolyline { LayerId = layId };
+                pl.AddVertexAt(0, new Point2d(X0, Y0), 0, 0, 0); pl.AddVertexAt(1, new Point2d(X0 - dx, Y0 - 30), 0, 0, 0);
+                ids.Add(ms.AppendEntity(pl)); tr.AddNewlyCreatedDBObject(pl, true);
+                tr.Commit();
+            }
+            if (whole) { EpaDockLink.DropKept(); EpaNodeDots.NeedFull(); }
+            return T(() => new Commands.PipeCommands().EpaDockSync());
+        }
+        long tNew = NewLine(10, whole: false);
+        string newHow = $"{EpaDockLink.LastTakeSrc} · 기호 {(EpaNodeDots.LastQuick ? "새것만" : "전체")}";
+        long tNewWhole = NewLine(20, whole: true);
         EpaDockLink.SetLinked(false);
 
         sb.AppendLine($"관 {net.Pipes.Count:N0} · 절점 {net.Nodes.Count:N0}");
@@ -187,6 +206,7 @@ public sealed class SelfBench
         sb.AppendLine($"  저장의 조각: 글 {json.Length:N0}자 · {chunks:N0}조각 · 하나씩 붙여 만들기 {tAdd} · 배열로 한 번에 만들기 {tArr} · 도면에 쓰기 {tSet} · 읽기 {tGet}");
         sb.AppendLine($"  결과 받기 {tApply} = 읽기 {tRead + tResult} + 판정 {tJudge} + 그리기 {tDraw2}(처음 {tDraw1} · 객체 {drawn:N0})");
         sb.AppendLine($"  연동 중 관 하나 고친 뒤 다시 보내기 {tSync}(바뀜 감지 {(dirty ? "됨" : "안 됨")}) · 참고: 도우미 해석 {tEngine}");
+        sb.AppendLine($"  연동 중 새 선 하나 → 다시 보내기 {tNew}({newHow}) · 통째로 {tNewWhole}(다시 읽음 · 기호 전체) · 전 판 셈 ≈ 통째로 + 저장 {tSave}");
 
         // ── 다음 크기를 위해 치운다
         EpaDockLink.ClearResults(db);

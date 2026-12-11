@@ -215,6 +215,9 @@ internal sealed class HydroNetView : FrameworkElement
     }
 
     /// <summary>그 점이 가운데에 오게 확대하고 고리로 표시한다(목록의 줄을 눌렀을 때).</summary>
+    /// <summary>★[JACK 1211 스샷 «원 위치가 실제 문제점 위치하고 안 맞아»] 화면 가운데(관 모양의 가운데)와 고리 자리(문제 자리)가 다를 때 — 고리는 문제 자리에.</summary>
+    internal void Focus(P2 center, double span, P2 mark) { Focus(center, span); if (_mark != null) { _mark = mark; InvalidateVisual(); } }
+
     internal void Focus(P2 at, double span)
     {
         if (Lines.Count == 0 || ActualWidth < 20) return;
@@ -232,7 +235,6 @@ internal sealed class HydroNetView : FrameworkElement
     // [1210] 멀리서 볼 때의 한 덩어리 그림 — 색 · 굵기별 하나(창에 맞춘 좌표 · 확대 1 · 옮김 0) · 선 목록이나 창 크기가 바뀌면 다시
     private const int MergeAbove = 2500;
     private const double MergeZoomMax = 400;
-    private readonly List<(Color C, double W, StreamGeometry G)> _merged = new();
     private List<(List<P2> Pts, Color C, double W)>? _mergedFor;
     private double _mergedW, _mergedH;
     private static readonly Dictionary<Color, SolidColorBrush> _brushes = new();
@@ -241,23 +243,44 @@ internal sealed class HydroNetView : FrameworkElement
         if (!_brushes.TryGetValue(c, out var br)) { br = new SolidColorBrush(c); br.Freeze(); if (_brushes.Count > 512) _brushes.Clear(); _brushes[c] = br; }
         return br;
     }
-    private void Merge((double X0, double Y0, double K, double Ox, double Oy) b)
+    // ★[JACK 1211 스샷 «급수관 작성 후 뷰 창이 엄청 버벅이고 느려져»] 급수관을 만들면 선이 도로(7만여 줄) + 급수관 토막까지 십수만 줄로 는다.
+    //   우리 그리기 함수는 빨랐다(기록에 40 ms 넘는 줄 없음) → 느린 곳은 그 뒤 화면에 칠하는 쪽으로 보임(한 덩어리 그림의 마디 수에 비례).
+    //   고침: 확대 단계(2 · 6 · 18 · 54 · 162 · 400배)마다 덩어리 그림을 따로 — 그 단계에서 화면의 0.7 화소보다 작은 선은 빼고, 0.5 화소보다 촘촘한 꼭짓점은 건너뛴다.
+    private static readonly double[] MergeLevels = { 2, 6, 18, 54, 162, 400 };
+    private readonly Dictionary<double, List<(Color C, double W, StreamGeometry G)>> _mergedBy = new();
+    private List<(Color C, double W, StreamGeometry G)> Merge((double X0, double Y0, double K, double Ox, double Oy) b)
     {
-        if (ReferenceEquals(_mergedFor, Lines) && _mergedW == ActualWidth && _mergedH == ActualHeight) return;
-        _mergedFor = Lines; _mergedW = ActualWidth; _mergedH = ActualHeight;
-        _merged.Clear();
+        if (!(ReferenceEquals(_mergedFor, Lines) && _mergedW == ActualWidth && _mergedH == ActualHeight)) { _mergedBy.Clear(); _mergedFor = Lines; _mergedW = ActualWidth; _mergedH = ActualHeight; }
+        double level = MergeLevels[^1];
+        foreach (double lv in MergeLevels) if (_zoom <= lv) { level = lv; break; }
+        if (_mergedBy.TryGetValue(level, out var have)) return have;
+        var res = new List<(Color C, double W, StreamGeometry G)>();
         var open = new Dictionary<(Color, double), (StreamGeometry G, StreamGeometryContext X)>();
         var keys = new List<(Color, double)>();
         double hgt = ActualHeight;
+        double tiny = 0.7 / level / Math.Max(b.K, 1e-12), step = 0.5 / level;      // tiny = 도면 길이(m) · step = 창 화소
+        int kept = 0, nodes = 0;
         foreach (int li in _order)      // 가는 선 먼저(전과 같은 차례)
         {
             var it = Lines[li];
             if (it.Pts.Count < 2) continue;
+            var bx = _boxes[li];
+            if (bx.X1 - bx.X0 < tiny && bx.Y1 - bx.Y0 < tiny) continue;      // 이 단계에서 점보다 작은 선
             if (!open.TryGetValue((it.C, it.W), out var o)) { var ng = new StreamGeometry(); o = (ng, ng.Open()); open[(it.C, it.W)] = o; keys.Add((it.C, it.W)); }
-            o.X.BeginFigure(new Point(b.Ox + (it.Pts[0].X - b.X0) * b.K, hgt - (b.Oy + (it.Pts[0].Y - b.Y0) * b.K)), false, false);
-            for (int i = 1; i < it.Pts.Count; i++) o.X.LineTo(new Point(b.Ox + (it.Pts[i].X - b.X0) * b.K, hgt - (b.Oy + (it.Pts[i].Y - b.Y0) * b.K)), true, false);
+            var last = new Point(b.Ox + (it.Pts[0].X - b.X0) * b.K, hgt - (b.Oy + (it.Pts[0].Y - b.Y0) * b.K));
+            o.X.BeginFigure(last, false, false);
+            kept++; nodes++;
+            for (int i = 1; i < it.Pts.Count; i++)
+            {
+                var pt = new Point(b.Ox + (it.Pts[i].X - b.X0) * b.K, hgt - (b.Oy + (it.Pts[i].Y - b.Y0) * b.K));
+                if (i < it.Pts.Count - 1 && Math.Abs(pt.X - last.X) < step && Math.Abs(pt.Y - last.Y) < step) continue;      // 끝점은 늘 넣는다
+                o.X.LineTo(pt, true, false); last = pt; nodes++;
+            }
         }
-        foreach (var k in keys) { var o = open[k]; o.X.Close(); o.G.Freeze(); _merged.Add((k.Item1, k.Item2, o.G)); }
+        foreach (var k in keys) { var o = open[k]; o.X.Close(); o.G.Freeze(); res.Add((k.Item1, k.Item2, o.G)); }
+        _mergedBy[level] = res;
+        DH.Pipe.Civil.PipeLog.Line($"[관망] 뷰 덩어리 그림 — 확대 단계 {level:0} · 선 {Lines.Count:N0} 가운데 {kept:N0} · 마디 {nodes:N0}");
+        return res;
     }
 
     private static int _slowSaid;
@@ -314,11 +337,11 @@ internal sealed class HydroNetView : FrameworkElement
         bool merged = _zoom <= MergeZoomMax && seen > MergeAbove;
         if (merged)
         {
-            Merge(b);
+            var mergedNow = Merge(b);
             dc.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)));
             var mt = new MatrixTransform(_zoom, 0, 0, _zoom, cx - cx * _zoom + _px, cy - cy * _zoom + _py); mt.Freeze();
             dc.PushTransform(mt);
-            foreach (var (c, w, g) in _merged)
+            foreach (var (c, w, g) in mergedNow)
             {
                 var pen = new Pen(BrushOf(c), w / _zoom) { LineJoin = PenLineJoin.Round }; pen.Freeze();      // 변환이 굵기도 키우므로 나눠 둔다(화면에서는 늘 w)
                 dc.DrawGeometry(null, pen, g);
@@ -369,12 +392,21 @@ internal sealed class HydroNetView : FrameworkElement
             }
             else dc.DrawEllipse(BrushOf(d.C), null, T(d.At), d.R * dotK, d.R * dotK);
         }
+        // ★[JACK 1211 «계량기 불러와도 뷰 창에 안 떠»] 계량기가 8,000개를 넘으면 아예 안 그리던 한도를 없앰 — 대신 색마다 한 덩어리 그림으로 한 번에 그린다(만 개가 넘어도 한 번)
+        var sqGeo = new Dictionary<Color, (StreamGeometry G, StreamGeometryContext X)>();
         foreach (var q in Squares)
         {
             if (q.At.X < vx0 || q.At.X > vx1 || q.At.Y < vy0 || q.At.Y > vy1) continue;
-            if (!ringPens.TryGetValue(q.C, out var sp)) { sp = new Pen(BrushOf(q.C), 1.3); sp.Freeze(); ringPens[q.C] = sp; }
+            if (!sqGeo.TryGetValue(q.C, out var sg)) { var g = new StreamGeometry(); sg = (g, g.Open()); sqGeo[q.C] = sg; }
             var at = T(q.At); double hr = q.R * Math.Clamp(Math.Sqrt(_zoom) * 0.6, 1, 2.2);
-            dc.DrawRectangle(null, sp, new Rect(at.X - hr, at.Y - hr, hr * 2, hr * 2));
+            sg.X.BeginFigure(new Point(at.X - hr, at.Y - hr), false, true);
+            sg.X.PolyLineTo(new[] { new Point(at.X + hr, at.Y - hr), new Point(at.X + hr, at.Y + hr), new Point(at.X - hr, at.Y + hr) }, true, false);
+        }
+        foreach (var kv in sqGeo)
+        {
+            kv.Value.X.Close(); kv.Value.G.Freeze();
+            if (!ringPens.TryGetValue(kv.Key, out var sp)) { sp = new Pen(BrushOf(kv.Key), 1.3); sp.Freeze(); ringPens[kv.Key] = sp; }
+            dc.DrawGeometry(null, sp, kv.Value.G);
         }
         double markR = 5.5 * Math.Clamp(Math.Sqrt(_zoom) * 0.6, 1, 1.8);
         foreach (var q in Marks)

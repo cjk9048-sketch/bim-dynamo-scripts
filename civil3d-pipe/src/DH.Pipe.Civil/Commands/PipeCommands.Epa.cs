@@ -48,7 +48,7 @@ public sealed partial class PipeCommands
         if (standalone && !HydroOps.IsHome(doc.Database) && !PipeLog.Headless) { OpenHome(); return; }
         bool on = EpaMode.Of(doc) != null;
         EpaMode.Standalone = standalone || HydroOps.IsHome(doc.Database);
-        string name = EpaMode.Standalone ? "EPANET" : "신설관 수리검토";
+        string name = EpaMode.Standalone ? "EPANET" : "관망해석";
         if (on) { EpaMode.Off(doc); Say(name + " 끔"); PipeApp.UpdateStages(true); return; }
         if (!PipeLog.Headless) PipeApp.CloseDesignDocks();
         EpaMode.On(doc);

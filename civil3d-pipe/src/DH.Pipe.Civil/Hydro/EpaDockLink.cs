@@ -253,13 +253,35 @@ internal static class EpaDockLink
     /// </param>
     internal static string Prepare(Document doc, out string summary, bool live = false)
     {
+        // ★[JACK 1211 «즉각 되게» · 계획_연동_즉각반영 1단계 (다) 저장 한 번으로] 새 선 받기(TakeNewLines)는 이제 저장하지 않고, 새 관을 더한 관 자료(메모리)를
+        //   이 보내기에 건넨다 — 이 보내기의 저장 한 번에 함께 들어간다(전: 새 선 받기 저장 0.40 s + 보내기 저장 0.35 s · 1211 11:03 잰 값).
+        //   ★[중간 점검 1209]의 보장(저장 실패를 삼킨 채 모은 새 선(_newIds) · 물려받을 값(_heirs)을 비워 새 관이 관망에서 영영 빠지지 않게)은 여기서 지킨다:
+        //   저장이 그 관 자료를 담고 끝났을 때만 받은 것을 확정(Commit — 물려받을 값 지움 · 기록) · 아니면(저장 실패 · 그 앞의 예외 · 건넨 자료를 못 받음)
+        //   모은 새 선 · 되돌리기 뒤 다시 넣을 선(_undoRescan)을 되돌린다(TakeBack). Use 가 모은 새 선을 비운 뒤라 finally 에서 — 실패면 전처럼 저절로 보내기를 막음
+        //   (_holdN · 캐드에서 고치거나 [다시 보내기]로 다시) · 보내기는 됐는데 새 관만 빠졌으면 곧 다시(잇달아 두 번째부터는 막음 — 같은 까닭으로 화면이 거듭 멈추지 않게).
+        var take = _take; _take = null;
+        _takeSaved = false;
+        bool ok = false;
+        try { string path = PrepareCore(doc, out summary, live, take); ok = true; return path; }
+        finally { if (take != null && !_takeSaved) TakeBack(take, hold: !ok, ok ? "보낸 관망에 안 들어감" : "보내기 실패"); }
+    }
+
+    private static string PrepareCore(Document doc, out string summary, bool live, TakeRec? take)
+    {
         // ★[검토 1204] 모형 탭 EPANET 모드가 켜진 도면은 그 모드가 자료를 메모리에 쥐고 있어 둘이 갈린다 → 거절
         if (EpaMode.Of(doc) != null) throw new InvalidOperationException("EPANET 모드가 켜져 있음 → 모드를 끄고 다시");
         if (ReferenceEquals(doc, Doc)) TakeRefusal();      // ★[검토 1206 조건 1] 거절된 보내기 — EPANET 이 가진 것부터 되돌린 뒤(이 보내기도 거절되면 거기로)
         var db = doc.Database;
         var sw = System.Diagnostics.Stopwatch.StartNew();
         // 도면 객체를 다시 읽어 바뀐 것은 바로 아래에서 한 번에 저장한다(읽을 때 따로 저장하지 않음 — 큰 관망에서 저장이 두 번이던 것 · 1204 잰 값)
-        var s = new EpaMode.State { P = HydroOps.LoadHanded(db, saveSynced: false) };      // [JACK 1210] 바로 앞의 새 선 받기가 저장한 자료면 그대로 받음
+        // [JACK 1210] 바로 앞의 새 선 받기가 건넨 자료면 그대로 받음 · ★[JACK 1211 즉각 반영 (나)] 건넨 것이 없으면 앞 보내기가 끝낸 관 자료를 이어 씀
+        //   (연동 중 이 도면의 저절로 보내기만 · 그 뒤 지켜보는 선의 고침 · 지움 · 되돌리기 · 관 자료 쓰기가 없었을 때 — Kept) · 둘 다 아니면 전처럼 도면에서 읽음
+        var handed = HydroOps.Handed(db);
+        var kept = handed == null && live && Linked && ReferenceEquals(Doc, doc) ? Kept(db, take: true) : null;
+        _kept = null;      // 이 보내기가 끝나면 새로 둔다(아래 Keep)
+        string src = handed != null ? "건네받음" : kept != null ? "이어 씀" : "읽음";
+        var s = new EpaMode.State { P = handed ?? kept ?? HydroOps.Load(db, saveSynced: false) };
+        if (take != null && !ReferenceEquals(s.P, take.P)) PipeLog.Line("[EPANET 도킹] 새 선 받기가 건넨 관 자료를 못 받음 — 새 관은 보낸 뒤 다시 모음");
         // ★[중간 점검 1209 독립 검토 L-1] 저장된 관망 자료를 못 읽은 도면(LoadFail — 빈 자료를 받음)에서도 아래 기호 맞추기(PumpBlocks.Sync)가 돌아
         //   빈 자료라 «주인 없는 기호»로 보고 펌프 · 밸브 기호 블록을 모두 지운 뒤 커밋했다(저장 거절보다 먼저 — 관 자료는 그대로인데 도면 기호만 사라짐).
         //   → 읽기 실패면 도면을 건드리기 전에 멈춘다(그 글로 알림) · 연동 중인 이 도면이면 저장 실패 때와 같이 저절로 보내기를 막음(5초마다 같은 실패를 되풀이하지 않게 — 캐드에서 고치거나 [다시 보내기]로)
@@ -288,6 +310,7 @@ internal static class EpaDockLink
             {
                 PipeLog.Line("[EPANET 도킹] 분기 자리에서 캐드 선 자르기 못 함(관 자료 다시 읽음) — " + ex.Message);      // 기록은 까닭만(검토 1205 보통 3 — 보낼 때마다 긴 스택이 쌓였다)
                 s.P = HydroOps.Load(db, saveSynced: false); HydroOps.TakeSyncNotes();
+                if (take != null) ReAdd(db, s.P, take);      // ★[JACK 1211 즉각 반영 (다)] 새 선 받기가 더한 새 관을 다시 더함(전: 새 선 받기가 먼저 저장해 다시 읽어도 있었음)
                 LastCutNote = "분기 자리에서 캐드 선을 못 자름(실사용 기록) — 관망만 나눔";
             }
             AfterCutForTest?.Invoke();
@@ -303,6 +326,7 @@ internal static class EpaDockLink
             {
                 PipeLog.Line("[EPANET 도킹] 펌프 · 밸브 기호 맞추기 못 함(관 자료 다시 읽음) — " + ex.Message);
                 s.P = HydroOps.Load(db, saveSynced: false); HydroOps.TakeSyncNotes();
+                if (take != null) ReAdd(db, s.P, take);      // ★[JACK 1211 즉각 반영 (다)] 위와 같음
                 LastSymNote = "펌프 · 밸브 기호를 못 맞춤(실사용 기록)";
             }
         }
@@ -373,12 +397,15 @@ internal static class EpaDockLink
             throw new InvalidOperationException(msg, ex);
         }
         if (undoNoCut) _undoBase = _undoNext;      // ★[검토 1205 N1 · F4] 되돌리기 뒤 다시 보낸 것 — 그것만 되돌린 U 는 자료가 이 지문으로 돌아온다(또 안 보냄) · 저장 바로 뒤에(뒤에서 실패해도)
+        // ★[JACK 1211 즉각 반영 (다)] 새 선 받기가 더한 새 관이 이 저장에 들어갔다 — 확정(물려받을 값 지움 · 기록) · 뒤에서 실패해도 관 자료에는 들어갔으니 되돌리지 않음
+        if (take != null && ReferenceEquals(s.P, take.P)) { _takeSaved = true; Commit(take); }
+        long verSaved = PipeStore.TextVer;
         long tSave = sw.ElapsedMilliseconds; sw.Restart();
         var b = s.Built!;
         var net = b.Net;
         // ★[JACK 1205 «모형에서 전체를 지워도 INP 에서 지워지지 않아» — 기록: «실시간 적용 못 함 — 관 없음»] 연동 중에는 관이 0개여도 빈 관망을 그대로 보낸다
         //   (EPANET 도 비워져야 같다). 사람이 누른 [INP 생성] · [다시 보내기]는 전처럼 알림.
-        if (net.Pipes.Count == 0 && !live) throw new InvalidOperationException("관 없음 → 신설관 수리검토 작성기에서 관부터 고르기");
+        if (net.Pipes.Count == 0 && !live) throw new InvalidOperationException("관 없음 → 관망해석 작성기에서 관부터 고르기");
         var map = new Map { Token = Guid.NewGuid().ToString("N")[..12], Drawing = db.Filename ?? "", Units = HydroOptions.UnitName(net.Options.FlowUnits), Made = DateTime.Now };
         var nodeAt = new Dictionary<string, P2>();
         foreach (var n in net.Nodes) nodeAt[n.Id] = new P2(n.X, n.Y);
@@ -482,19 +509,32 @@ internal static class EpaDockLink
             + (odIn > 0 ? $" · OD 에서 고친 값 {odIn}칸 받음" : "") + (odOut > 0 ? $" · OD 적음 {odOut}개" : "") + (warn.Length > 0 ? " · 확인: " + warn : "")
             + (LastSyncNote.Length > 0 ? " · " + LastSyncNote : "") + (LastCutNote.Length > 0 ? " · " + LastCutNote : "") + (cutLog.Length > 0 ? " · " + cutLog : "")
             + (LastSymNote.Length > 0 ? " · " + LastSymNote : "");
-        // ★[1204 «단계마다 로그»] 어디가 느린지 실사용 기록으로 보게 걸린 시간을 남긴다
-        PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary} · 걸린 시간: 자료 읽기 {tLoad} ms · 관망 만들기 {tBuild} ms · 알림 세기 {tWarn} ms · 저장 {tSave} ms · INP · 짝 표 {sw.ElapsedMilliseconds} ms");
+        long tInp = sw.ElapsedMilliseconds; sw.Restart();
         // ★[JACK 1207 «연동모드일 때는 캐드 관망도에 절점도 생성되게»] 연동 중인 이 도면 — 절점 기호를 보낸 관망대로 맞춤(임시 객체 · 연동을 끄면 걷음)
+        //   ★[JACK 1211 즉각 반영 (가)] 새것만(새 절점 만듦 · 없어진 절점 지움 · 옮긴 절점만 엶 — EpaNodeDots.Sync) · 통째로 훑기는 [다시 보내기](live 아님) · 연동 켤 때 · 되돌리기 뒤
+        string dotsHow = "";
         if (Linked && ReferenceEquals(Doc, doc))
         {
             try
             {
-                var swDots = System.Diagnostics.Stopwatch.StartNew();
-                var (dm, dv, de) = EpaNodeDots.Sync(doc.Database, DotHandles());
-                if (dm + dv + de > 0 || swDots.ElapsedMilliseconds > 200) PipeLog.Line($"[EPANET 도킹] 절점 기호 — 만듦 {dm} · 자리 맞춤 {dv} · 지움 {de} · {swDots.ElapsedMilliseconds} ms");
+                var (dm, dv, de) = EpaNodeDots.Sync(doc.Database, DotHandles(), full: !live);
+                dotsHow = EpaNodeDots.LastQuick ? "새것만" : "전체";
+                if (dm + dv + de > 0 || sw.ElapsedMilliseconds > 200) PipeLog.Line($"[EPANET 도킹] 절점 기호({dotsHow}) — 만듦 {dm} · 자리 맞춤 {dv} · 지움 {de} · {sw.ElapsedMilliseconds} ms");
             }
             catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 절점 기호 맞추기 못 함 — " + ex.Message); }
+            // ★[JACK 1211 즉각 반영 2단계] 새 선의 임시 기호(화면 그림) → 진짜 기호로 바뀜 · 아직 못 넣은 새 선(되돌림)은 한가할 때 다시 그림
+            TmpClear();
+            // ★[JACK 1211 즉각 반영 (나)] 이 관 자료 = 방금 저장한 것 — 다음 새 선 받기 · 저절로 보내기가 도면에서 다시 읽지 않고 이어 씀(그 뒤 글 쓰기가 끼었으면 안 둠)
+            if (PipeStore.TextVer == verSaved) Keep(db, s.P);
         }
+        long tDots = sw.ElapsedMilliseconds;
+        // ★[1204 «단계마다 로그»] 어디가 느린지 실사용 기록으로 보게 걸린 시간을 남긴다 —
+        //   ★[JACK 1211] 새 선 받기 몫 · 자료를 어디서(건네받음 · 이어 씀 · 읽음) · 절점 기호(새것만 · 전체) · 합도 한 줄에(전 · 후 견주기)
+        long tTake = _takeMs;
+        _takeMs = -1;
+        PipeLog.Line($"[EPANET 도킹] 보냄 — {path} · 표식 {map.Token} · {summary} · 걸린 시간: " + (tTake >= 0 ? $"새 선 받기 {tTake} ms({_takeSrc}) · " : "")
+            + $"자료 {src} {tLoad} ms · 관망 만들기 {tBuild} ms · 알림 세기 {tWarn} ms · 저장 {tSave} ms · INP · 짝 표 {tInp} ms"
+            + (dotsHow.Length > 0 ? $" · 절점 기호({dotsHow}) {tDots} ms" : "") + $" · 합 {Math.Max(tTake, 0) + tLoad + tBuild + tWarn + tSave + tInp + tDots} ms");
         if (ShapeTouched) { ShapeTouched = false; RasterBelow(doc); }      // ★[JACK 1207] 자른 선 · 새 기호가 위성지도에 가리지 않게
         return path;
     }
@@ -737,6 +777,9 @@ internal static class EpaDockLink
         bool inUndo = _inUndo;
         _inUndo = false;
         if (!Linked || !ReferenceEquals(d, Doc) || !IsUndo(cmd)) return;
+        // ★[JACK 1211 즉각 반영] 되돌리기(U · REDO)는 글 판 번호(PipeStore.TextVer)를 안 올린다 → 이어 쓸 관 자료를 버림(다음 보내기는 도면에서 다시 읽음) ·
+        //   보내기가 만든 · 지운 절점 기호도 되살아나거나 사라짐 → 다음 맞추기는 통째로 · 새 선이 빠졌으면 그 임시 기호도 걷게 한가할 때 다시 셈
+        _kept = null; EpaNodeDots.NeedFull(); _tmpAgain = true;
         _odNodeBase.Clear(); _odNodeSel.Clear(); _odNodeCheck = false;      // [독립 검토 1210] 절점 OD — 되돌린 옛 줄을 사람 고침으로 받지 않게
         var touched = _undoTouched.ToList();
         _undoTouched.Clear();
@@ -855,6 +898,102 @@ internal static class EpaDockLink
         _marksDoc = null;
         try { d?.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }      // 명령 밖([연동 끊기] · 알림이 0 이 됨)에서도 지운 표시가 바로 사라지게(검토 1205)
     }
+
+    // ───────────────────────────────────────────────────────── 새 선의 임시 절점 기호(바로 보이기)
+    // ★[JACK 1211 «즉각 되게 해 주고 사용자가 눈치 채지 않는 방법으로 업데이트되는 식으로 가자» · 계획_연동_즉각반영 2단계 «바로 보이기»]
+    //   새 선이 관망에 붙은 것을 알아챈 그 자리(한가할 때 — 관망 레이어에 그린 새 선 · 관망에 닿아 받은 선)에서 그 선의 양 끝에 절점 기호를 곧바로 붙인다
+    //   (보낸 관망의 절점과 겹친 끝 · 다른 새 선과 겹친 끝은 건너뜀). 화면 그림(transient)이라 도면 객체가 아니다 — 되돌리기 · 저장 · 도면 닫기와 얽히지 않는다.
+    //   크기 · 색은 진짜 절점 기호와 같게(EpaNodeDots.NowRadius) — 사람에겐 «벌써 반영됨»으로 보인다.
+    //   무거운 일(관 자료 저장 · 관망 만들기 · INP · EPANET 다시 읽기)은 손을 뗀 사이 묶어서(OnIdle · HandsOff) — 그 보내기가 끝나면 진짜 기호로 바뀌고 이것은 걷는다(Prepare 끝).
+    //   남는 때: 저장 실패(«못 넣음» 알림 · 다음 차례에) · EPANET 고침이 오는 중(ExportBusy · _refused · SyncHeld — 받은 뒤 보냄) · 작성기 창이 열림(닫으면 이어서).
+    //   걷는 때: U · 지우기로 그 선이 빠짐(한가할 때 다시 셈) · 연동 끔(SetLinked) · 도면 닫음(_orphans 로 붙들어 둠 — 강조 · 표시와 같은 규칙).
+    private static readonly List<Entity> _tmp = new();
+    private static Document? _tmpDoc;
+    private static List<P2> _tmpPts = new();
+    private static double _tmpR;
+    private static DateTime _tmpAt;
+    private static bool _tmpAgain;
+
+    /// <summary>모아 둔 새 선(_newIds)의 양 끝 가운데 보낸 관망의 절점이 없는 자리(겹친 끝은 하나) — 임시 기호를 붙일 곳.</summary>
+    private static List<P2> TmpWant(Database db)
+    {
+        var res = new List<P2>();
+        List<ObjectId> ids;
+        lock (_newIds) ids = _newIds.Distinct().ToList();
+        if (ids.Count == 0) return res;
+        double tol = Math.Max(_netTol, 1e-6);
+        using var tr = db.TransactionManager.StartOpenCloseTransaction();
+        foreach (var id in ids)
+        {
+            if (id.IsNull || id.IsErased || id.Database != db) continue;
+            try
+            {
+                if (tr.GetObject(id, OpenMode.ForRead) is not Curve c) continue;
+                var pts = CurvePts(c);
+                if (pts.Count < 2) continue;
+                foreach (var e in new[] { pts[0], pts[^1] })
+                {
+                    if (res.Any(q => Dist(q, e) <= tol)) continue;
+                    if (_nodes.Values.Any(n => Math.Abs(n.X - e.X) <= tol && Math.Abs(n.Y - e.Y) <= tol)) continue;      // 이미 절점(진짜 기호가 있음)
+                    res.Add(e);
+                }
+            }
+            catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        }
+        return res;
+    }
+
+    /// <summary>임시 기호를 지금 모아 둔 새 선에 맞춘다 — 한가할 때(연동 중 · 이 도면 · 명령 없음). 바뀐 것이 없으면 그대로(0.25초마다 다시 셈 · 화면 배율이 바뀌면 크기도).</summary>
+    private static void TmpRefresh(Document doc)
+    {
+        if (PipeLog.Headless) return;
+        bool force = _tmpAgain;
+        _tmpAgain = false;
+        if (PendingNew == 0) { if (_tmp.Count > 0) TmpClear(); return; }
+        if (!force && (DateTime.UtcNow - _tmpAt).TotalSeconds < 0.25) return;
+        _tmpAt = DateTime.UtcNow;
+        try
+        {
+            var want = TmpWant(doc.Database);
+            double r = EpaNodeDots.NowRadius();
+            bool same = !force && _tmp.Count > 0 && want.Count == _tmpPts.Count && Math.Abs(r / Math.Max(_tmpR, 1e-12) - 1) < 0.02
+                && want.Zip(_tmpPts).All(t => Dist(t.First, t.Second) < 1e-9);
+            if (same) return;
+            int was = _tmpPts.Count;
+            if (_tmp.Count > 0) TmpClear();
+            if (want.Count == 0 || !(r > 0)) return;
+            var tm = Autodesk.AutoCAD.GraphicsInterface.TransientManager.CurrentTransientManager;
+            _tmpDoc = doc;      // 그리기 전에(중간에 실패해도 지울 때 그린 도면을 안다 — 표시와 같음)
+            foreach (var q in want.Take(MaxMarks))
+            {
+                // 진짜 접합점 기호와 같은 꼴 — 채운 점(가운데 선 반지름 r/2 · 굵기 r = 반지름 r 인 채운 원)
+                var pl = new Polyline { Closed = true, ColorIndex = 7 };
+                pl.AddVertexAt(0, new Point2d(q.X - r / 2, q.Y), 1, r, r);
+                pl.AddVertexAt(1, new Point2d(q.X + r / 2, q.Y), 1, r, r);
+                _tmp.Add(pl);
+                tm.AddTransient(pl, Autodesk.AutoCAD.GraphicsInterface.TransientDrawingMode.DirectTopmost, 128, new IntegerCollection());
+            }
+            _tmpPts = want; _tmpR = r;
+            doc.Editor.UpdateScreen();
+            if (want.Count != was) PipeLog.Line($"[EPANET 도킹] 연동 — 새 선 {PendingNew}개 · 임시 절점 기호 {_tmp.Count}개(손을 떼면 EPANET 에 넣음)");      // 개수가 바뀔 때만(확대 · 축소로 다시 그릴 때는 안 남김)
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 임시 절점 기호 — " + ex.Message); }
+    }
+
+    /// <summary>임시 기호를 걷는다 — 그린 도면이 앞이면 바로, 아니면 그 도면이 앞에 올 때(표시 · 강조와 같은 규칙).</summary>
+    private static void TmpClear()
+    {
+        _tmpPts = new(); _tmpR = 0;
+        if (_tmp.Count == 0) return;
+        if (_tmpDoc != null && !ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, _tmpDoc)) { _stale.Add((_tmpDoc, _tmp.ToList())); _tmp.Clear(); _tmpDoc = null; return; }
+        var d = _tmpDoc;
+        EraseNow(_tmp);
+        _tmpDoc = null;
+        try { d?.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+    }
+
+    /// <summary>시험용 — 지금 그려 둔 임시 절점 기호 수.</summary>
+    internal static int TmpCount => _tmp.Count;
 
     /// <summary>공급 점과 안 이어진 관의 모양(<see cref="WarnCut"/> 와 같은 차례).</summary>
     internal static List<List<P2>> WarnCutLines { get; private set; } = new();
@@ -1139,19 +1278,71 @@ internal static class EpaDockLink
     private static readonly HashSet<ObjectId> _drawn = new();
     private static readonly Queue<ObjectId> _drawnOrder = new();
     private const int MaxDrawn = 20000;
-    private static void ClearDrawn()
+    /// <param name="keepPending">
+    /// ★[JACK 1211 즉각 반영 · 계획 2단계 «연동을 끄면 밀린 것을 먼저 끝내고»] 연동을 끌 때 — 아직 관 자료에 안 넣은 새 선(_newIds — 손을 떼기를 기다리던 것)의
+    /// «닿아서 받은» 표시 · 물려받을 값은 남긴다(끈 뒤 걷기 명령이 관 자료에 넣음 · FlushNewLines — 전: 지워 그 선이 관망 레이어로 올라가거나 넣은 값을 잃을 수 있었다).
+    /// </param>
+    private static void ClearDrawn(bool keepPending = false)
     {
+        HashSet<ObjectId>? pend = null;
+        if (keepPending) lock (_newIds) pend = new HashSet<ObjectId>(_newIds);
         lock (_drawn) { _drawn.Clear(); _drawnOrder.Clear(); }
         lock (_maybeIds) { _maybeIds.Clear(); _maybeWait.Clear(); _waitAge.Clear(); }
-        lock (_touchIds) _touchIds.Clear();
+        lock (_touchIds) { if (pend == null) _touchIds.Clear(); else _touchIds.RemoveWhere(i => !pend.Contains(i)); }
         _touchSaid.Clear(); _dataGrid = default;
-        _cmdDepth = 0; _cmdOn = false; _cmdGrip = false; lock (_endTouched) _endTouched.Clear(); _cmdEdited.Clear(); lock (_cmdNew) _cmdNew.Clear(); lock (_heirs) _heirs.Clear();
+        _cmdDepth = 0; _cmdOn = false; _cmdGrip = false; lock (_endTouched) _endTouched.Clear(); _cmdEdited.Clear(); lock (_cmdNew) _cmdNew.Clear();
+        lock (_heirs) { if (pend == null) _heirs.Clear(); else foreach (var k in _heirs.Keys.Where(k => !pend.Contains(k)).ToList()) _heirs.Remove(k); }
     }
     private static Database? _watchDb;
     private static bool _dirty, _syncAsked;
     private static DateTime _syncAt, _dirtyAtV;
-    /// <summary>도면이 바뀐 때(1초 뒤 SYNC) — ★[검토 1206 P11] 적을 때마다 바뀜 순번(_dirtyN)도 늘린다(SYNC 막음 견주기는 순번으로 · 적는 자리는 그대로).</summary>
-    private static DateTime _dirtyAt { get => _dirtyAtV; set { _dirtyAtV = value; _dirtyN++; } }
+    /// <summary>
+    /// 도면이 바뀐 때(1초 뒤 SYNC) — ★[검토 1206 P11] 적을 때마다 바뀜 순번(_dirtyN)도 늘린다(SYNC 막음 견주기는 순번으로 · 적는 자리는 그대로).
+    /// ★[JACK 1211 즉각 반영 (나)] 고침 순번(_editN)도 — 새 선이 붙은 것(NewLineAt)만 빼고 모든 바뀜이 이어 쓸 관 자료(_kept)를 버리게(보수적으로).
+    /// </summary>
+    private static DateTime _dirtyAt { get => _dirtyAtV; set { _dirtyAtV = value; _dirtyN++; _editN++; } }
+    /// <summary>
+    /// ★[JACK 1211 «즉각 되게» · 계획_연동_즉각반영 1단계 (나)] 새 선이 붙음(관망 레이어의 새 선 · 관망에 닿아 받은 선) — 바뀜 순번은 올리되(SYNC 막음 풂 · N2)
+    /// 고침 순번(_editN)은 안 올린다: 새 선은 관 자료에 아직 없는 선이라 이어 쓸 관 자료가 도면과 어긋나지 않는다(새 선 받기가 그 자료에 더함).
+    /// </summary>
+    private static void NewLineAt() { _dirtyAtV = DateTime.UtcNow; _dirtyN++; }
+    /// <summary>지켜보는 선 · 기호의 고침 · 지움 · 되살림과 그 밖의 바뀜 순번(새 선 붙음은 안 셈) — 이어 쓸 관 자료(_kept)가 도면과 그대로 맞는지 견줌.</summary>
+    private static long _editN;
+    /// <summary>★[JACK 1211 즉각 반영 2단계] 마지막으로 명령이 돌던 때(한가할 때 IsQuiescent 가 거짓) — 손을 뗀 때를 재는 기준(HandsOff).</summary>
+    private static DateTime _busyAt;
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)] private struct LastInput { public uint Size; public uint Tick; }
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool GetLastInputInfo(ref LastInput p);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
+
+    /// <summary>마지막 입력(글쇠 · 마우스 움직임 · 단추 · 휠 — 윈도우 전체)에서 지난 초 · 못 읽으면 아주 큼(막지 않음).</summary>
+    private static double InputIdle()
+    {
+        var li = new LastInput { Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<LastInput>() };
+        try { return GetLastInputInfo(ref li) ? unchecked((uint)Environment.TickCount - li.Tick) / 1000.0 : double.MaxValue; }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); return double.MaxValue; }
+    }
+
+    /// <summary>마우스 단추(왼쪽 · 오른쪽 · 가운데)를 누르고 있나 — 끌기 · 창 고르기 · 가운데 단추로 옮기는 중.</summary>
+    private static bool MouseDown()
+    {
+        try { return (GetAsyncKeyState(0x01) & 0x8000) != 0 || (GetAsyncKeyState(0x02) & 0x8000) != 0 || (GetAsyncKeyState(0x04) & 0x8000) != 0; }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); return false; }
+    }
+
+    /// <summary>
+    /// ★[JACK 1211 «즉각 되게 해 주고 사용자가 눈치 채지 않는 방법으로 업데이트» · 계획_연동_즉각반영 2단계 «뒤에서 맞추기»] 저절로 보내기(SYNC — 무거운 일)를 할 때인가:
+    /// 마지막 바뀜 · 마지막 명령 · 마지막 입력에서 새 선이 기다리면 0.8초 · 그 밖(선 고침 · 지움 …)은 0.3초가 지났고 마우스 단추를 안 누른 때.
+    /// 잇달아 그리는 동안은 안 보내고(임시 기호만 붙음) 멈추면 모두 함께 한 번. 입력이 끊이지 않아도(마우스를 계속 움직임) 바뀐 지 5초가 넘으면 명령 · 단추만 본다.
+    /// </summary>
+    private static bool HandsOff()
+    {
+        var now = DateTime.UtcNow;
+        double wait = PendingNew > 0 ? 0.8 : 0.3;
+        var from = _dirtyAt > _busyAt ? _dirtyAt : _busyAt;
+        if ((now - from).TotalSeconds <= wait || MouseDown()) return false;
+        return (now - _dirtyAt).TotalSeconds > 5 || InputIdle() > wait;
+    }
 
     /// <summary>
     /// ★[JACK 1210 «연동모드에서 모형탭의 관을 누르면 EPANET 에서도 선택 · 더블클릭하면 EPANET 속성창 — 안 돼»]
@@ -1197,15 +1388,18 @@ internal static class EpaDockLink
     internal static void SetLinked(bool on)
     {
         Linked = on;
+        _kept = null;      // ★[JACK 1211 즉각 반영 (나)] 켜고 끌 때 이어 쓸 관 자료를 버림(끈 사이의 고침은 지켜보지 않았다)
+        if (on) EpaNodeDots.NeedFull();      // ★(가) 켤 때는 절점 기호를 통째로 맞춤(끈 사이 걷었거나 사람이 고쳤을 수 있음)
         if (on) EpaInput.Hook();      // 연동 중 두 번 누르기 = EPANET 속성 창
         if (on) EpaNodeDots.FixedOn(); else EpaNodeDots.FixedOff();
         if (!on) { try { EpaSat.Off(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }      // [JACK 1210] 절점 기호 = 화면 크기 고정 그리기
         if (!on) { lock (_dotHandles) _dotHandles.Clear(); _dotMoved = false; _odNodeBase.Clear(); _odState = null; _odNodeCheck = false; }      // ★[검토 1207 L3] 끌던 절점 기호 표시도 버림
         if (!on) lock (_addOns) _addOns.Clear();      // 끊으면 받아 둔 관 위 넣기(ADDON)도 버림(다시 켤 때 옛 부탁이 들어가지 않게)
-        if (!on) { ClearDrawn(); _undoRescan = _inUndo = false; _dataDb = IntPtr.Zero; _undoBase = 0; }      // ★[검토 1205 낮음 L1] 연동 중 그린 선 목록도(되돌리기 뒤 다시 찾기는 연동 중에만)
-        PipeLog.Line("[EPANET 도킹] 연동 " + (on ? "켬" : "끔"));
+        // ★[검토 1205 낮음 L1] 연동 중 그린 선 목록도(되돌리기 뒤 다시 찾기는 연동 중에만) · ★[JACK 1211] 아직 안 넣은 새 선의 표시 · 물려받을 값은 남김(끈 뒤 걷기가 넣음)
+        if (!on) { ClearDrawn(keepPending: true); _undoRescan = _inUndo = false; _dataDb = IntPtr.Zero; _undoBase = 0; }
+        PipeLog.Line("[EPANET 도킹] 연동 " + (on ? "켬" : "끔") + (!on && PendingNew > 0 ? $" · 아직 안 넣은 새 선 {PendingNew}개(걷기 명령이 관 자료에 넣음)" : ""));
         EpaDockBadge.Update();      // ★[JACK 1205] 모형 탭 왼쪽 위 «EPANET 연동 모드 작성 중»
-        if (!on && !PipeLog.Headless) ClearMarks();      // 일반 캐드로 — 확인할 곳 표시도 걷는다
+        if (!on && !PipeLog.Headless) { ClearMarks(); TmpClear(); }      // 일반 캐드로 — 확인할 곳 표시 · 새 선의 임시 기호도 걷는다
         if (on && Doc != null && !PipeLog.Headless) { _dirty = true; _dirtyAt = DateTime.UtcNow.AddSeconds(-5); _holdN = -1; }      // 켜는 순간 한 번 맞춤(표시도 그때)
     }
 
@@ -1281,6 +1475,8 @@ internal static class EpaDockLink
             if (ent.OwnerId != SymbolUtilityServices.GetBlockModelSpaceId(ent.Database)) return;      // 블록 안 · 종이 공간
             if (ent is BlockReference)
             {
+                // ★[JACK 1211 즉각 반영 (가)] 절점 기호의 복사본(COPY · 붙여넣기 · 같은 이름이 둘) — 새것만 맞추기는 겹친 기호를 모름 → 다음 맞추기는 통째로(전처럼 지움)
+                if (EpaNodeDots.IsDot(ent)) EpaNodeDots.NeedFull();
                 // ★[JACK 1206] 펌프 · 밸브 기호 블록의 복사본 — 다음 보내기의 맞추기가 지움
                 using var xd = ent.GetXDataForApplication(PumpBlocks.App);
                 if (xd != null) { _dirty = true; _dirtyAt = DateTime.UtcNow; }
@@ -1298,7 +1494,7 @@ internal static class EpaDockLink
                 return;
             }
             Accept(ent.ObjectId);
-            _dirty = true; _dirtyAt = DateTime.UtcNow;
+            _dirty = true; NewLineAt();      // ★[JACK 1211 즉각 반영 (나)] 새 선은 이어 쓸 관 자료를 안 버림(고침 순번 그대로)
         }
         catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
@@ -1311,7 +1507,13 @@ internal static class EpaDockLink
             if (!Linked) return;
             var o = e.DBObject;
             bool isBlk = o is BlockReference;
-            if (!isBlk && !IsLineLike(o)) return;      // ★[검토 1206 L9] 종류(선 · 블록)부터 — 손잡이 글은 그 뒤(고칠 때마다 모든 객체의 손잡이 글을 만들지 않게)
+            if (!isBlk && !IsLineLike(o))
+            {
+                // ★[JACK 1211 즉각 반영 (나)] 관으로 들인 호 · 스플라인 · Civil 객체 같은 선(선 · 폴리선이 아님)을 고침 — 다시 보내기는 전처럼 안 부르되(그대로)
+                //   이어 쓸 관 자료는 버린다(다음 보내기가 도면에서 다시 읽어 맞춤 — 전에 늘 읽던 것과 같은 결과). 손잡이 글은 도면 객체일 때만(사전 · 표 기록은 안 봄 — 검토 1206 L9)
+                if (o is Entity && _srcHandles.Count > 0 && !o.IsErased && _srcHandles.Contains(o.Handle.ToString())) _editN++;
+                return;      // ★[검토 1206 L9] 종류(선 · 블록)부터 — 손잡이 글은 그 뒤(고칠 때마다 모든 객체의 손잡이 글을 만들지 않게)
+            }
             if (o.IsErased) return;
             string h = o.Handle.ToString();
             // ★[JACK 1206] 펌프 · 밸브 기호 블록을 옮김 — 다음 보내기의 맞추기가 제자리로(되돌리기 안은 안 봄 — 관 자료 지문이 맡음)
@@ -1373,7 +1575,7 @@ internal static class EpaDockLink
     /// ★[검토 1207 H1 · M2] 사람이 옮긴 기호의 손잡이 — 맞추기(Sync)는 이 기호를 절점 자리로 되돌리지 않고(받기를 기다리는 사이 끈 것이 사라지지 않게)
     /// 옮기기 명령은 이 기호만 넣는다(지난 일로 어긋나 있던 다른 기호가 함께 들어가지 않게). 연동을 끄면 비움.
     private static readonly HashSet<string> _dotHandles = new(StringComparer.OrdinalIgnoreCase);
-    internal static void DotTouched(string handle) { lock (_dotHandles) _dotHandles.Add(handle); _dotMoved = true; _dotAsked = false; }
+    internal static void DotTouched(string handle) { lock (_dotHandles) _dotHandles.Add(handle); _dotMoved = true; _dotAsked = false; EpaNodeDots.Touched(handle); }      // ★[JACK 1211 (가)] 새것만 맞추기가 이 기호는 열어 견줌
     internal static HashSet<string> DotHandles() { lock (_dotHandles) return new HashSet<string>(_dotHandles, StringComparer.OrdinalIgnoreCase); }
     /// <summary>옮긴 기호를 넣음(명령이 부름) — 넣은 손잡이를 비움.</summary>
     internal static void DotMovedTaken(IEnumerable<string>? done = null) { lock (_dotHandles) { if (done == null) _dotHandles.Clear(); else foreach (string h in done) _dotHandles.Remove(h); _dotMoved = _dotHandles.Count > 0; } _dotAsked = false; }
@@ -1729,7 +1931,8 @@ internal static class EpaDockLink
         var g = _dataGrid;
         if (g.Db == db.UnmanagedObject && g.Ver == ver && g.Grid != null) return g.Grid;
         var grid = new TouchGrid(_netTol);
-        foreach (var q in HydroOps.Peek(db).Pipes) if (q.Pts.Count >= 2) grid.AddPath(q.Pts, ends: true);
+        // ★[JACK 1211 즉각 반영 (나)] 이어 쓸 관 자료(= 저장된 글과 같은 것)가 있으면 그것으로 — 보낸 뒤 처음 새 선 닿음을 볼 때 글 3천만 자를 다시 풀어 멈추지 않게
+        foreach (var q in (Kept(db, take: false) ?? HydroOps.Peek(db)).Pipes) if (q.Pts.Count >= 2) grid.AddPath(q.Pts, ends: true);
         _dataGrid = (db.UnmanagedObject, ver, grid);
         return grid;
     }
@@ -1807,44 +2010,116 @@ internal static class EpaDockLink
         }
     }
 
-    /// <summary>
-    /// 모아 둔 «새 선»(관망 레이어에 그린 것)을 관으로 넣는다 — DHEPADOCKSYNC 안. 돌려줌 = 넣은 관 수.
-    /// 되돌리기 뒤 첫 번이면(_undoRescan) 연동 중 관망 레이어에 그린 선 가운데 아직 있는데 관 자료에 없는 것도 다시 넣는다(검토 1205 보통 1).
-    /// </summary>
-    internal static int TakeNewLines(Document doc)
+    // ★[JACK 1211 «즉각 되게» · 계획_연동_즉각반영 1단계 (나)] 보내기가 끝낸 관 자료(방금 저장한 것) — 다음 새 선 받기 · 저절로 보내기가 도면에서 다시 읽지 않고 이어 쓴다
+    //   (전: 새 선 하나에도 글 3천만 자 풀기 + 도면 객체 다시 읽기 0.37 s).
+    //   이어 쓰는 조건(하나라도 어긋나면 전처럼 읽음): 연동 중 · 같은 도면 · 그 뒤 글 값을 아무도 안 씀(PipeStore.TextVer) · 지켜보는 선의 고침 · 지움 · 되살림 ·
+    //   펌프 · 밸브 기호 · OD 고침이 없음(고침 순번 _editN — 새 선이 붙은 것만 빼고 모든 바뀜이 올림) · 읽기 실패 자료가 아님.
+    //   되돌리기(U · REDO)는 글 판 번호를 안 올리므로 AfterUndo 가 버림 · 연동 켜고 끔 · 도면 닫기도 버림.
+    //   Load 가 하던 «도면 객체 다시 읽기»(바뀐 선 맞추기)는 위 조건이 «그 뒤 바뀐 선 없음»을 지켜 줘서 필요 없다(호 · 스플라인 같은 선의 고침도 순번을 올림 — OnModified).
+    private static (IntPtr Db, long Ver, long EditN, HydroProject P)? _kept;
+    private static void Keep(Database db, HydroProject p) => _kept = (db.UnmanagedObject, PipeStore.TextVer, _editN, p);
+    /// <summary>이어 쓸 관 자료(조건이 맞을 때 · take = 꺼내며 비움) — 없으면 null.</summary>
+    private static HydroProject? Kept(Database db, bool take)
     {
-        if (ReferenceEquals(doc, Doc)) TakeTouching(doc.Database);      // ★[JACK 1206] 관망 레이어가 아닌데 관망에 닿은 새 선도
-        List<ObjectId> ids;
-        lock (_newIds) { ids = _newIds.Where(i => !i.IsNull && !i.IsErased).Distinct().ToList(); _newIds.Clear(); }
-        _dirty = false; _syncAsked = false;
-        var db = doc.Database;
-        var again = new List<ObjectId>();
-        if (_undoRescan && ReferenceEquals(doc, Doc))
-        {
-            _undoRescan = false;
-            var msId = SymbolUtilityServices.GetBlockModelSpaceId(db);
-            var fresh = new HashSet<ObjectId>(ids);      // ★[검토 1205 낮음 L1] 목록 견주기를 해시로(전: 목록 · 목록 = 곱)
-            lock (_drawn) again = _drawn.Where(i => !i.IsNull && !i.IsErased && i.Database == db && !fresh.Contains(i)).ToList();      // 지운 선은 쓸 때 거름(N5)
-            if (again.Count > 0)
-                using (var tr = db.TransactionManager.StartOpenCloseTransaction())
-                {
-                    var ents = again.Where(i => tr.GetObject(i, OpenMode.ForRead) is Entity en && en.OwnerId == msId).ToList();
-                    var onNet = ents.Where(i => _netLayers.Contains(((Entity)tr.GetObject(i, OpenMode.ForRead)).Layer)).ToList();
-                    // ★[JACK 1206] 관망 레이어가 아닌 선 = 새 선 받기와 같은 기준(끝이 관망 · 받은 선에 닿음) · 닿아서 받은 표시도
-                    var touchAgain = Touching(tr, ents.Except(onNet).ToList());
-                    lock (_touchIds) foreach (var i in touchAgain) _touchIds.Add(i);
-                    again = onNet.Concat(touchAgain).ToList();
-                }
-        }
-        if (ids.Count + again.Count == 0) return 0;
-        var p = HydroOps.Load(db);
+        var k = _kept;
+        if (take) _kept = null;
+        if (k is not { } x || !Linked || Doc == null || x.P.LoadFail.Length > 0 || x.Ver != PipeStore.TextVer || x.EditN != _editN) return null;
+        try { return x.Db == db.UnmanagedObject && Doc.Database.UnmanagedObject == x.Db ? x.P : null; }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); return null; }
+    }
+    /// <summary>시험용 — 이어 쓸 관 자료를 버린다(다음 보내기가 도면에서 다시 읽음 = «통째로 다시 보낸 것»과 견주기).</summary>
+    internal static void DropKept() => _kept = null;
+    /// <summary>시험용 — 마지막 새 선 받기가 관 자료를 어디서(«자료 이어 씀» · «자료 읽음» · 받을 것이 없으면 "").</summary>
+    internal static string LastTakeSrc => _takeSrc;
+
+    /// <summary>
+    /// ★[JACK 1211 즉각 반영 (다)] 새 선 받기가 관 자료(메모리)에 더하고 아직 저장 안 한 것 — 곧바로 이어지는 보내기(Prepare)가 저장 뒤 확정(Commit) · 못 하면 되돌림(TakeBack).
+    /// Ids · Again = 받은 새 선 · 되돌리기 뒤 다시 넣은 선(되돌릴 때 그대로 모은 새 선으로) · Used = 더한 관의 원본(물려받을 값을 지울 것).
+    /// </summary>
+    private sealed class TakeRec
+    {
+        public IntPtr Db;
+        public List<ObjectId> Ids = new(), Again = new();
+        public HydroProject P = null!;
+        public int Added, AgainN, Inherited;
+        public HashSet<string> Used = new();
+    }
+    private static TakeRec? _take;
+    private static bool _takeSaved;
+    /// <summary>잇달아 되돌린 수(확정하면 0) — 두 번째부터는 저절로 보내기를 막는다(같은 까닭의 되풀이로 화면이 거듭 멈추지 않게).</summary>
+    private static int _takeBackN;
+    /// <summary>마지막 새 선 받기에 걸린 시간 · 자료를 어디서 — 보내기의 «보냄» 기록 한 줄에 함께(-1 = 이번 명령에 새 선 받기 없음).</summary>
+    private static long _takeMs = -1;
+    private static string _takeSrc = "";
+
+    /// <summary>받은 새 선을 모은 새 선으로 되돌린다 — 저장 실패 · 보내기 실패(hold = 전처럼 저절로 보내기를 막음 · 캐드에서 고치거나 [다시 보내기]로) · 보낸 관망에 안 들어감(곧 다시).</summary>
+    private static void TakeBack(TakeRec t, bool hold, string why)
+    {
+        lock (_newIds) _newIds.AddRange(t.Ids.Where(i => !i.IsNull && !i.IsErased));
+        if (t.Again.Count > 0) _undoRescan = true;
+        _dirty = true;
+        bool held = hold || ++_takeBackN >= 2;
+        if (held) _holdN = _dirtyN;
+        PipeLog.Line($"[EPANET 도킹] 연동 — 새 관 {t.Added}개를 관 자료에 못 넣음({why}) → 모은 새 선으로 되돌림 · " + (held ? "캐드에서 고치거나 [다시 보내기]로 다시" : "곧 다시"));
+    }
+
+    /// <summary>받은 새 선이 관 자료에 저장됨 — 물려받을 값을 지우고 기록(전: 새 선 받기의 저장 바로 뒤에 하던 것).</summary>
+    private static void Commit(TakeRec t)
+    {
+        _takeBackN = 0;
+        if (t.Inherited > 0 || t.Used.Count > 0)
+            lock (_heirs) foreach (var k in _heirs.Keys.Where(i => i.IsNull || t.Used.Contains("DWG:" + i.Handle)).ToList()) _heirs.Remove(k);
+        if (t.Added == 0) return;
+        PipeLog.Line($"[EPANET 도킹] 연동 — 새 관 {t.Added}개 넣음(관경 = 객체 속성 → 레이어 이름의 숫자 → 기본값)"
+            + (t.AgainN > 0 ? $" · 되돌리기로 관 자료에서 빠진 새 선 {t.AgainN}개 다시 넣음" : "")
+            + (t.Inherited > 0 ? $" · 편집 명령으로 생긴 선 {t.Inherited}개는 고친 · 지운 관의 넣은 값을 물려받음" : ""));
+    }
+
+    /// <summary>
+    /// 보내기가 관 자료를 다시 읽었을 때(분기 자리 자르기 · 펌프 · 밸브 기호 맞추기 실패 — 메모리 자료가 반쯤 바뀌었을 수 있어 버림) — 받은 새 선을 다시 읽은 자료에 다시 더한다
+    /// (이미 저장된 것은 그대로 · 전: 새 선 받기가 먼저 저장해 다시 읽어도 들어 있었다). 더한 원본은 앞의 것과 합침(물려받을 값을 지울 것).
+    /// </summary>
+    private static void ReAdd(Database db, HydroProject p, TakeRec t)
+    {
+        var r = AddNew(db, p, t.Ids, t.Again);
+        t.P = p; t.Added = r?.Added ?? 0; t.AgainN = r?.AgainN ?? 0; t.Inherited = r?.Inherited ?? 0;
+        if (r != null) t.Used.UnionWith(r.Used);
+        PipeLog.Line($"[EPANET 도킹] 연동 — 다시 읽은 관 자료에 새 관 {t.Added}개 다시 더함");
+    }
+
+    /// <summary>
+    /// ★[JACK 1211 즉각 반영 · 계획 2단계 «연동을 끄면 밀린 것을 먼저 끝내고»] 연동을 끄기 바로 전에 그려 아직 관 자료에 안 넣은 새 선(손을 떼기를 기다리던 것)을
+    /// 관 자료에 넣는다 — 연동을 끈 뒤 걷기 명령(DHEPADOCKCLEAN) 안에서(되돌리기 한 묶음 · 화면 스레드에서 한 번에). EPANET 에는 안 보냄(연동을 껐으니 [다시 보내기] 때 —
+    /// 끈 뒤의 약속과 같음). 저장이 안 되면 모은 새 선으로 되돌려 둔다(다시 연동하면 받음 · 기록). 돌려줌 = 넣은 관 수.
+    /// </summary>
+    internal static int FlushNewLines(Document doc)
+    {
+        if (Linked || !ReferenceEquals(doc, Doc) || PendingNew == 0) return 0;
+        TakeNewLines(doc);
+        var t = _take;
+        _take = null;
+        if (t == null) { ClearDrawn(); return 0; }
+        try { HydroOps.Save(doc.Database, t.P, rethrow: true); }
+        catch (System.Exception ex) { TakeBack(t, hold: true, "연동 끔 · 저장 실패 — " + ex.Message); return 0; }
+        Commit(t);
+        ClearDrawn();
+        PipeLog.Line($"[EPANET 도킹] 연동 끔 — 끄기 전에 그린 새 관 {t.Added}개를 관 자료에 넣음(EPANET 에는 [다시 보내기] 때)");
+        return t.Added;
+    }
+
+    /// <summary>
+    /// 새 선들을 관으로 만들어 p 에 더한다 — 관 자료에 이미 있는 선 · 지운 선은 뺌 · 닿아서 받은 표시 · 편집 명령으로 생긴 선의 물려받을 값.
+    /// 더한 것이 없으면 null(p 는 그대로).
+    /// </summary>
+    private static TakeRec? AddNew(Database db, HydroProject p, List<ObjectId> ids, List<ObjectId> again)
+    {
         var have = new HashSet<string>(p.Pipes.Select(q => q.Source));
-        bool Missing(ObjectId i) => !have.Contains("DWG:" + i.Handle);
-        again = again.Where(Missing).ToList();
-        var take = ids.Where(Missing).Concat(again).ToList();
-        if (take.Count == 0) return 0;
+        bool Missing(ObjectId i) => !i.IsNull && !i.IsErased && !have.Contains("DWG:" + i.Handle);
+        var again2 = again.Where(Missing).ToList();
+        var take = ids.Where(Missing).Concat(again2).Distinct().ToList();
+        if (take.Count == 0) return null;
         var add = HydroOps.FromEntities(db, take, p.Defaults.PipeDia > 0 ? p.Defaults.PipeDia : 150);
-        if (add.Count == 0) return 0;
+        if (add.Count == 0) return null;
         // ★[검토 1206 H1] 관망 레이어가 아닌데 닿아서 받은 선 — 관 자료에 표시(그 레이어를 관망 레이어로 안 올림)
         HashSet<string> touched;
         lock (_touchIds) touched = new HashSet<string>(_touchIds.Where(i => !i.IsNull).Select(i => "DWG:" + i.Handle), StringComparer.OrdinalIgnoreCase);
@@ -1887,34 +2162,69 @@ internal static class EpaDockLink
                 };
             }
         }
+        return new TakeRec { Db = db.UnmanagedObject, Ids = ids, Again = again, P = p, Added = add.Count, AgainN = again2.Count, Inherited = inherited, Used = new HashSet<string>(add.Select(q => q.Source)) };
+    }
+
+    /// <summary>
+    /// 모아 둔 «새 선»(관망 레이어에 그린 것)을 관으로 넣는다 — DHEPADOCKSYNC 안. 돌려줌 = 넣은 관 수.
+    /// 되돌리기 뒤 첫 번이면(_undoRescan) 연동 중 관망 레이어에 그린 선 가운데 아직 있는데 관 자료에 없는 것도 다시 넣는다(검토 1205 보통 1).
+    /// ★[JACK 1211 «즉각 되게» · 계획_연동_즉각반영 1단계 (나) · (다)]
+    ///   · 관 자료는 앞 보내기가 끝낸 것을 이어 쓴다(Kept — 위 조건) · 아니면 전처럼 도면에서 읽음.
+    ///   · 저장하지 않는다 — 새 관을 더한 관 자료를 곧바로 이어지는 보내기(Prepare)에 건네(Hand) 그 저장 한 번에 함께 들어간다.
+    ///     받은 것은 _take 에 적어 두고 Prepare 가 저장 뒤 확정 · 못 하면 되돌린다(★중간 점검 1209 의 보장 — Prepare 머리 주석).
+    ///     보내기 없이 끝나면(그 사이 예외 — 드묾) 다음 새 선 받기 · 한가할 때가 되돌린다.
+    /// </summary>
+    internal static int TakeNewLines(Document doc)
+    {
+        var swTake = System.Diagnostics.Stopwatch.StartNew();
+        _takeMs = -1; _takeSrc = "";
+        if (_take is { } stale) { _take = null; TakeBack(stale, hold: false, "보내기까지 못 감"); }      // 아래에서 다시 받음
+        if (ReferenceEquals(doc, Doc)) TakeTouching(doc.Database);      // ★[JACK 1206] 관망 레이어가 아닌데 관망에 닿은 새 선도
+        List<ObjectId> ids;
+        lock (_newIds) { ids = _newIds.Where(i => !i.IsNull && !i.IsErased).Distinct().ToList(); _newIds.Clear(); }
+        _dirty = false; _syncAsked = false;
+        var db = doc.Database;
+        var again = new List<ObjectId>();
+        if (_undoRescan && ReferenceEquals(doc, Doc))
+        {
+            _undoRescan = false;
+            var msId = SymbolUtilityServices.GetBlockModelSpaceId(db);
+            var fresh = new HashSet<ObjectId>(ids);      // ★[검토 1205 낮음 L1] 목록 견주기를 해시로(전: 목록 · 목록 = 곱)
+            lock (_drawn) again = _drawn.Where(i => !i.IsNull && !i.IsErased && i.Database == db && !fresh.Contains(i)).ToList();      // 지운 선은 쓸 때 거름(N5)
+            if (again.Count > 0)
+                using (var tr = db.TransactionManager.StartOpenCloseTransaction())
+                {
+                    var ents = again.Where(i => tr.GetObject(i, OpenMode.ForRead) is Entity en && en.OwnerId == msId).ToList();
+                    var onNet = ents.Where(i => _netLayers.Contains(((Entity)tr.GetObject(i, OpenMode.ForRead)).Layer)).ToList();
+                    // ★[JACK 1206] 관망 레이어가 아닌 선 = 새 선 받기와 같은 기준(끝이 관망 · 받은 선에 닿음) · 닿아서 받은 표시도
+                    var touchAgain = Touching(tr, ents.Except(onNet).ToList());
+                    lock (_touchIds) foreach (var i in touchAgain) _touchIds.Add(i);
+                    again = onNet.Concat(touchAgain).ToList();
+                }
+        }
+        if (ids.Count + again.Count == 0) return 0;
+        // ★[JACK 1211 즉각 반영 (나)] 앞 보내기가 끝낸 관 자료를 이어 씀(그 뒤 고침이 없을 때) · 아니면 전처럼 읽음 —
+        //   도면 객체를 다시 읽어 바뀐 것은 이어지는 보내기가 한 번에 저장(Prepare 와 같은 까닭 · 여기서 따로 저장하지 않음)
+        var kept = Kept(db, take: true);
+        var p = kept ?? HydroOps.Load(db, saveSynced: false);
+        _takeSrc = kept != null ? "자료 이어 씀" : "자료 읽음";
         // ★[중간 점검 1209] 저장 실패를 삼켜 모은 새 선(_newIds) · 물려받을 값(_heirs)을 비운 채 보내 새 관이 관망에서 영영 빠졌다 —
-        //   실패하면 모은 것을 되돌리고(물려받을 값은 저장 뒤에만 지움) 예외로 보내기를 멈춘다(Sent 그대로 · 저절로 보내기는 캐드에서 고칠 때까지 멈춤).
-        try { HydroOps.Save(db, p, rethrow: true); }
-        catch (System.Exception ex)
-        {
-            lock (_newIds) _newIds.AddRange(ids);
-            if (again.Count > 0) _undoRescan = true;
-            _dirty = true; _holdN = _dirtyN;
-            string msg = $"관 자료 저장 실패 — 새 관 {add.Count}개를 못 넣어 EPANET 에 안 보냄({ex.Message}) · 캐드에서 고치거나 [다시 보내기]로 다시";
-            EpaDock.Status(msg);
-            throw new InvalidOperationException(msg, ex);
-        }
-        HydroOps.Hand(db, p);      // [JACK 1210] 곧바로 이어지는 보내기(Prepare)가 이 자료를 다시 읽지 않게
-        if (inherited > 0)
-        {
-            var used = new HashSet<string>(add.Select(q => q.Source));
-            lock (_heirs) foreach (var k in _heirs.Keys.Where(i => i.IsNull || used.Contains("DWG:" + i.Handle)).ToList()) _heirs.Remove(k);
-        }
-        PipeLog.Line($"[EPANET 도킹] 연동 — 새 관 {add.Count}개 넣음(관경 = 객체 속성 → 레이어 이름의 숫자 → 기본값)"
-            + (again.Count > 0 ? $" · 되돌리기로 관 자료에서 빠진 새 선 {again.Count}개 다시 넣음" : "")
-            + (inherited > 0 ? $" · 편집 명령으로 생긴 선 {inherited}개는 고친 · 지운 관의 넣은 값을 물려받음" : ""));
-        return add.Count;
+        //   ★[JACK 1211 (다)] 이제 여기서는 저장하지 않으므로 그 보장은 이어지는 보내기가 지킨다: 받은 것을 _take 에 적어 두고 Prepare 가 저장 뒤 확정 ·
+        //   못 하면 모은 새 선 · 다시 넣을 선을 되돌림(물려받을 값은 확정 뒤에만 지움) · 실패면 저절로 보내기는 캐드에서 고칠 때까지 멈춤(전과 같음).
+        var t = AddNew(db, p, ids, again);
+        HydroOps.Hand(db, p);      // [JACK 1210] 곧바로 이어지는 보내기(Prepare)가 이 자료를 다시 읽지 않게(새 관이 없어도 — 읽은 것을 버리지 않게)
+        _takeMs = swTake.ElapsedMilliseconds;
+        if (t == null) return 0;
+        _take = t;
+        return t.Added;
     }
 
     /// <summary>연동을 끊는다(도면을 닫을 때).</summary>
     internal static void Forget()
     {
         EpaNodeDots.Forget();      // [검토 1208] 닫힌 도면의 기호 목록을 들고 있지 않게
+        // ★[JACK 1211 즉각 반영] 닫는 도면의 이어 쓸 관 자료 · 받고 아직 안 넣은 새 관(그 도면의 것 — 버림) · 임시 기호(닫을 때는 위 DocumentToBeDestroyed 가 _orphans 로)
+        _kept = null; _take = null; _takeBackN = 0; TmpClear();
         _resendOwed = false;
         Doc = null; Cur = null; Sent = null; _cadSent = null; _links.Clear(); _nodes.Clear(); _byHandle.Clear(); _odBase.Clear(); _selWatch.Clear();
         _epaKnown.Clear(); _lastPull = null; _runAfter = false;
@@ -5017,6 +5327,7 @@ internal static class EpaDockLink
             // 닫히는 도면의 화면 그림은 건드리지 않는다(지우기 · 버리기 모두) — 놓아 두면 GC 가 다른 스레드에서 지우므로 붙들어 둔다(검토 1205 · 수가 적음)
             if (ReferenceEquals(e.Document, _hlDoc)) { _orphans.AddRange(_hl); _hl.Clear(); _hlDoc = null; }
             if (ReferenceEquals(e.Document, _marksDoc)) { _orphans.AddRange(_marks); _marks.Clear(); _marksDoc = null; }
+            if (ReferenceEquals(e.Document, _tmpDoc)) { _orphans.AddRange(_tmp); _tmp.Clear(); _tmpDoc = null; }      // ★[JACK 1211] 새 선의 임시 절점 기호도 같은 규칙
             foreach (var x in _stale.Where(x => ReferenceEquals(x.D, e.Document))) _orphans.AddRange(x.E);
             _stale.RemoveAll(x => ReferenceEquals(x.D, e.Document));
             // ★[중간 점검 1209] 닫히는 도면의 Database 처리기를 db 가 살아 있는 지금 푼다(전: 안 풀어 다음 연동의 WatchDb 가 파괴된 Database 에 -= — 접근 위반)
@@ -5068,8 +5379,10 @@ internal static class EpaDockLink
             if (!ReferenceEquals(AcadApp.DocumentManager.MdiActiveDocument, doc)) return;
             bool quiet;
             try { quiet = doc.Editor.IsQuiescent; } catch { return; }
-            if (!quiet) return;
-            if (_marksAgain) { _marksAgain = false; if (WarnLoose.Count + WarnTouch.Count > 0) DrawMarks(doc); }      // 명령 뒤 표시 다시 그리기(위 Watch)
+            if (!quiet) { _busyAt = DateTime.UtcNow; return; }      // ★[JACK 1211 즉각 반영 2단계] 명령 중 — 손을 뗀 때를 재는 기준(HandsOff)
+            // ★[JACK 1211 즉각 반영 (다)] 받고 보내기까지 못 간 새 관(그 명령의 예외 — 드묾) — 모은 새 선으로 되돌림(실패와 같이 저절로 보내기는 막음 · 임시 기호는 남음)
+            if (_take is { } lost) { _take = null; TakeBack(lost, hold: true, "보내기까지 못 감"); }
+            if (_marksAgain) { _marksAgain = false; _tmpAgain = true; if (WarnLoose.Count + WarnTouch.Count > 0) DrawMarks(doc); }      // 명령 뒤 표시 · 임시 기호 다시 그리기(위 Watch)
             // ★[JACK 1208 작성기 = 띄운 채 쓰는 창] 작성기가 열린 동안 받기 · 반영 · 보내기는 미룬다(작성기가 쥔 자료를 닫을 때 저장 — 그사이 받은 것이 덮이지 않게). 닫으면 이어서
             //   [검토 1208 보통 3] 절점 기호 크기 맞춤은 자료를 안 건드린다 — 창을 둔 채 확대 · 축소해도 따라오게 미루지 않는다
             if (HydroStudio.IsOpen) { if (Linked && !_dotMoved && ReferenceEquals(doc, Doc)) EpaNodeDots.ResizeIfZoomed(doc); return; }
@@ -5092,7 +5405,9 @@ internal static class EpaDockLink
                 using (doc.LockDocument()) OdCheck(doc, hs);
             }
             // ★[JACK 1206 «새로 그린 선»] 관망 레이어가 아닌 레이어에 그린 새 선 — 끝이 관망에 닿았으면 새 선으로(아래 저절로 보내기가 받음 · 안 닿으면 버림)
-            if (Linked && MaybePending && ReferenceEquals(doc, Doc) && TakeTouching(doc.Database) > 0) { _dirty = true; _dirtyAt = DateTime.UtcNow; }
+            if (Linked && MaybePending && ReferenceEquals(doc, Doc) && TakeTouching(doc.Database) > 0) { _dirty = true; NewLineAt(); }
+            // ★[JACK 1211 «즉각 되게» · 계획 2단계 «바로 보이기»] 새 선이 관망에 붙은 것을 알아챈 그 자리에서 양 끝에 임시 절점 기호(화면 그림 — 위 TmpRefresh)
+            if (Linked && ReferenceEquals(doc, Doc)) TmpRefresh(doc);
             // ★[JACK 1205] EPANET 에서 고친 것(EXPORTED) — 먼저 받는다(받기 전에 캐드 모양을 다시 보내면 EPANET 에서 고친 것이 덮인다)
             if (_pullPath != null)
             {
@@ -5111,7 +5426,11 @@ internal static class EpaDockLink
             // 실시간 연동: 도면이 바뀌고 1초가 지났으면(명령이 끝나 한가함) EPANET 에 다시 적용 — 보낸 명령이 묻히면 5초 뒤 다시
             //   ★[검토 1206 칸 재검토] EPANET 에서 고친 것이 오는 중(CHANGED · RELOADNO 뒤)이면 기다림 — 받기 전에 보내면 EPANET 고침을 덮는다
             //   ★[검토 1206 N2] EXPORT 를 못 받은 뒤(SyncHeld)는 저절로 안 보냄 — 캐드에서 고치거나 [다시 보내기] · [해석 돌리기]로
-            else if (Linked && _dirty && !ExportBusy && !_refused && !SyncHeld && (DateTime.UtcNow - _dirtyAt).TotalSeconds > 1 && (!_syncAsked || (DateTime.UtcNow - _syncAt).TotalSeconds > 5))
+            //   ★[JACK 1211 «연동 후 추가도 했는데 너무 느려 · 즉각적으로 반영이 안 되니 사용성이 떨어져»] 기다림 1초 → 0.3초(명령이 끝났는지는 위 IsQuiescent 가 이미 봄).
+            //   잰 값(1211 11:03 · 관 8,664): 기다림 1.0 s + 자료 읽기 0.37 + 저장 0.40 + 관망 만들기 0.41 + 저장 0.35 + INP 0.15 + 절점 기호 0.38 ≈ 3.1 s(+ EPANET 다시 읽기)
+            //   ★[JACK 1211 «사용자가 눈치 채지 않는 방법으로 업데이트» · 계획 2단계 «뒤에서 맞추기»] 언제 보낼지 = HandsOff(손을 뗀 사이 — 새 선이면 0.8초 · 그 밖 0.3초 ·
+            //   마지막 명령 · 입력에서 · 마우스 단추 안 누름). 새 선은 그동안 임시 기호로 이미 보이고, 잇달아 그리면 멈췄을 때 모두 함께 한 번.
+            else if (Linked && _dirty && !ExportBusy && !_refused && !SyncHeld && HandsOff() && (!_syncAsked || (DateTime.UtcNow - _syncAt).TotalSeconds > 5))
             {
                 _syncAsked = true; _syncAt = DateTime.UtcNow;
                 doc.SendStringToExecute("DHEPADOCKSYNC ", true, false, false);

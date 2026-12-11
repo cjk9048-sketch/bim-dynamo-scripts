@@ -133,7 +133,7 @@ internal static class EpaUndo
                 if (p == null) { Say(doc, "기록을 못 읽음"); return; }
                 // 보기는 지금 것 그대로(되돌리기는 관망 자료만)
                 p.NodeView = s.P.NodeView; p.LinkView = s.P.LinkView; p.Legends = s.P.Legends; p.Map = s.P.Map; p.Prefs = s.P.Prefs; p.AutoJoin = s.P.AutoJoin;
-                p.RoadAreas = s.P.RoadAreas; p.Buildings = s.P.Buildings;      // [독립 검토 1210] 도로 경계 면은 사본에 없다(따로 저장) — 지금 것을 그대로
+                p.RoadAreas = s.P.RoadAreas; p.Buildings = s.P.Buildings; p.Forests = s.P.Forests;      // [독립 검토 1210] 도로 경계 면은 사본에 없다(따로 저장) — 지금 것을 그대로
                 s.P = p;
                 s.Res = null; s.Status = "";
                 s.Moved.Clear(); s.Reverted = false; s.Erased.Clear(); s.NewEnts.Clear(); s.LinkTouched.Clear();

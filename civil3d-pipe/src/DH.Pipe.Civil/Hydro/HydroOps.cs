@@ -70,6 +70,8 @@ internal sealed class HydroProject
     [System.Text.Json.Serialization.JsonIgnore] public List<RoadArea> RoadAreas { get; set; } = new();
     /// <summary>★[JACK 1210 «건물 경계도 가져와서 — 인입선이 건물 경계를 침범하지 않게»] 건물 경계 면(브이월드 lt_c_bldginfo) — 도로 경계처럼 따로 저장한다.</summary>
     [System.Text.Json.Serialization.JsonIgnore] public List<RoadArea> Buildings { get; set; } = new();
+    /// <summary>★[JACK 1211 «임상도도 반영해서 임목구간은 피해서»] 나무가 선 땅의 면(회사 API 임상도) — 건물처럼 따로 저장한다(ForestFetch).</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public List<RoadArea> Forests { get; set; } = new();
     public List<RawSource> Sources { get; set; } = new();
     public RepairOptions Options { get; set; } = new();
     public HydroCriteria Criteria { get; set; } = new();
@@ -187,7 +189,7 @@ internal sealed class HydroProject
     public RawNet ToRaw()
     {
         var n = new RawNet { NextUid = NextUid };
-        n.Pipes.AddRange(Pipes.Where(p => !Held(p))); n.Meters.AddRange(Meters); if (UseRoads) { n.Roads.AddRange(Roads); n.RoadAreas.AddRange(RoadAreas); n.Buildings.AddRange(Buildings); } n.Sources.AddRange(Sources);
+        n.Pipes.AddRange(Pipes.Where(p => !Held(p))); n.Meters.AddRange(Meters); if (UseRoads) { n.Roads.AddRange(Roads); n.RoadAreas.AddRange(RoadAreas); n.Buildings.AddRange(Buildings); n.Forests.AddRange(Forests); } n.Sources.AddRange(Sources);
         n.Services.AddRange(Pipes.Where(Held));      // [JACK 1210] 급수관은 해석에 안 넣고 계량기 수요를 배수관으로 보내는 길로만
         n.EnsureUids();
         NextUid = n.NextUid;
@@ -227,14 +229,17 @@ internal static class HydroOps
     //   새 선 받기가 저장한 그 자료를 보내기가 그대로 쓴다(관 3만 개의 글 풀기 + 도면 객체 3만 개 다시 읽기 한 번이 빠짐).
     //   건넨 뒤 도면의 글을 누가 한 번이라도 적었으면(PipeStore.TextVer) 안 받고 전처럼 읽는다 · 한 번 받으면 비운다.
     //   건넨 지 3초가 넘었어도 안 받는다(같은 명령의 바로 다음 걸음만 — 그사이 사람이 도면 선을 고쳤을 수 있다).
+    // ★[JACK 1211 «즉각 되게» · 계획_연동_즉각반영 1단계 (다)] 새 선 받기는 이제 저장하지 않고 «새 관을 더한 저장 전 자료»를 건넨다 — 보내기의 저장 한 번에 함께 들어감
+    //   (저장 · 되돌리기는 EpaDockLink.Prepare 가 맡음). 못 받으면 null — 부르는 쪽이 이어 쓸 자료 · 읽기를 고른다.
     private static (IntPtr Db, long Ver, HydroProject P, DateTime At)? _hand;
     internal static void Hand(Database db, HydroProject p) => _hand = (db.UnmanagedObject, PipeStore.TextVer, p, DateTime.UtcNow);
-    internal static HydroProject LoadHanded(Database db, bool saveSynced = true)
+    internal static HydroProject? Handed(Database db)
     {
         var h = _hand; _hand = null;
-        if (h is { } x && x.Db == db.UnmanagedObject && x.Ver == PipeStore.TextVer && x.P.LoadFail.Length == 0 && (DateTime.UtcNow - x.At).TotalSeconds < 3) return x.P;
-        return Load(db, saveSynced);
+        return h is { } x && x.Db == db.UnmanagedObject && x.Ver == PipeStore.TextVer && x.P.LoadFail.Length == 0 && (DateTime.UtcNow - x.At).TotalSeconds < 3 ? x.P : null;
     }
+    /// <summary>시험용 — 이 글이 있으면 관 자료 저장을 그 까닭으로 실패시킨다(저장 실패 때 새 선이 되돌아가는지 재려고). 실사용에서는 늘 null.</summary>
+    internal static string? SaveFailForTest;
 
     /// <param name="saveSynced">도면 객체를 다시 읽어 바뀐 것이 있으면 바로 저장한다. 부르는 쪽이 곧이어 저장하면 false(큰 관망에서 저장을 두 번 하지 않게 — EpaDockLink.Prepare).</param>
     internal static HydroProject Load(Database db, bool saveSynced = true)
@@ -263,6 +268,7 @@ internal static class HydroOps
                 ToCmd(p);
                 p.RoadAreas = LoadRoadAreas(db);
                 p.Buildings = LoadBuildings(db);
+                p.Forests = ForestFetch.Load(db);
                 if (IsHome(db)) p.IncludeRoutes = false;      // 홈 EPANET 도면 — 설계의 신설 노선을 안 받는다
                 long tSync = clock.ElapsedMilliseconds; clock.Restart();
                 EpaUndo.Loaded(db, p);      // 되돌리기의 출발점
@@ -939,6 +945,7 @@ internal static class HydroOps
         {
             // ★[중간 점검 1209 W1] 못 읽은 자료 대신 받은 빈 자료로 원문을 덮지 않는다(설계 평면선 연동보다 먼저) — rethrow 면 부르는 쪽에 올라가고 아니면 아래 catch 가 기록
             if (p.LoadFail.Length > 0) throw new InvalidOperationException("저장 거절 — " + p.LoadFail);
+            if (SaveFailForTest is { } failWhy) throw new InvalidOperationException(failWhy);
             // ★[JACK 1204 «신설관 수리검토는 항시 설계 모드와 연동»] EPANET 모드의 자료를 저장할 때마다 관 모양을 설계 평면선에(홈 EPANET 도면 · 모드 밖 저장은 안 함)
             try
             {
@@ -1207,6 +1214,7 @@ internal static class HydroOps
         // [JACK 1210] 받아 둔 도로 경계 면은 옛 좌표계의 것 → 비운다(다시 받음)
         if (p.RoadAreas.Count > 0) { p.RoadAreas = new List<RoadArea>(); SaveRoadAreas(db, p.RoadAreas); }
         if (p.Buildings.Count > 0) { p.Buildings = new List<RoadArea>(); SaveBuildings(db, p.Buildings); }
+        if (p.Forests.Count > 0) { p.Forests = new List<RoadArea>(); ForestFetch.Save(db, p.Forests); }
         if (NewOriginOf(from) == to) { ShiftAll(p, 0, 100000); SetEpsg(db, p, 0); p.Epsg = 0; return ""; }
         if (NewOriginOf(to) == from) { ShiftAll(p, 0, -100000); SetEpsg(db, p, 0); p.Epsg = 0; return ""; }
         var all = new List<P2>();
@@ -1854,9 +1862,19 @@ internal static class HydroOps
         {
             // ★[JACK 1210 «급수관을 가져온 것(원본)과 프로그램이 만들어낸 것을 별도로 구분»] 만든 급수관 = «DHP-관망-급수관(자동)»(노랑) · 가져온 급수관 = «DHP-관망-급수관»(하늘)
             ObjectId ls = CivilUtil.EnsureLayer(db, tr, LServiceAuto, 2);
-            var (trunks, stubs) = NetRepair.ServiceLines(links ?? Array.Empty<NetRepair.MeterLink>());
-            foreach (var (a, b2) in trunks.Concat(stubs))
-                Put(new Line(new Point3d(a.X, a.Y, 0), new Point3d(b2.X, b2.Y, 0)), ls, 256);
+            // [JACK 1211] 토막마다 선 하나 → 이어진 폴리선(긴 길부터 한 줄 · 나머지는 닿는 데까지)
+            // ★[JACK 1211 «만들어진 급수관에도 OD 를 급수관자동이라는 이름으로 — 관리번호 자동 · 상수관용도 = 급수관 · 상수관번호 = 모 배수관 관리번호 · 나머지는 빈칸»]
+            using var svcOd = ServiceOd.Open(db);
+            int odNo = 0, odOk = 0;
+            foreach (var (sp, main) in NetRepair.ServicePolysOf(links ?? Array.Empty<NetRepair.MeterLink>()))
+            {
+                var spl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                for (int k = 0; k < sp.Count; k++) spl.AddVertexAt(k, new Point2d(sp[k].X, sp[k].Y), 0, 0, 0);
+                Put(spl, ls, 256);
+                string mainId = main >= 0 && main < raw.Pipes.Count && raw.Pipes[main].Props.TryGetValue(NetRepair.IdKey, out string? mid) ? mid : "";
+                if (svcOd != null && ServiceOd.Put(svcOd, spl, $"SA{++odNo:00000}", mainId)) odOk++;
+            }
+            if (svcOd != null) PipeLog.Line($"[관망] 급수관(자동) {odNo:N0}줄 · 객체 자료(OD) «급수관자동» {odOk:N0}줄");
             if (joins != null)
                 foreach (var j in joins)
                 {
@@ -1878,9 +1896,12 @@ internal static class HydroOps
         // 급수관: 도로를 따라 뻗은 줄기(여러 계량기가 함께 쓰는 토막은 한 번만) + 계량기에서 줄기까지의 인입선
         if (built != null)
         {
-            var (trunks, stubs) = NetRepair.ServiceLines(built.Links);
-            foreach (var (a2, b3) in trunks) Put(new Line(new Point3d(a2.X, a2.Y, 0), new Point3d(b3.X, b3.Y, 0)), lm, 140);
-            foreach (var (a2, b3) in stubs) Put(new Line(new Point3d(a2.X, a2.Y, 0), new Point3d(b3.X, b3.Y, 0)), lm, 252);
+            foreach (var sp in NetRepair.ServicePolys(built.Links))
+            {
+                var spl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
+                for (int k = 0; k < sp.Count; k++) spl.AddVertexAt(k, new Point2d(sp[k].X, sp[k].Y), 0, 0, 0);
+                Put(spl, lm, 140);
+            }
         }
         // 검증에서 나온 자리(고리)
         if (issues != null)

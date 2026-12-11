@@ -117,7 +117,7 @@ internal static class EpaNodeDots
     }
 
     /// <summary>도면을 닫음 — 기호 목록 · 색인을 버린다(닫힌 도면의 객체를 건드리지 않게).</summary>
-    internal static void Forget() { _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear(); _layerOff = false; _seenView = 0; }
+    internal static void Forget() { _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear(); _layerOff = false; _seenView = 0; _fx.Clear(); _fxAll = 0; _fixView = 0; _fixHw = 0; _fixHh = 0; _tag.Clear(); _want.Clear(); _synced = false; lock (_check) _check.Clear(); }
 
     /// <summary>화면 둘레의 기호를 한 번에 1,500개씩 맞춘다(한가할 때마다 이어서).</summary>
     private static void RingStep(Autodesk.AutoCAD.ApplicationServices.Document doc, double r)
@@ -298,19 +298,140 @@ internal static class EpaNodeDots
         if (_jId != j0) _regen = true;
     }
 
+    // ★[JACK 1211 스샷 «노드크기가 이상해» — 확대하니 절점 원이 관을 덮을 만큼 커짐]
+    //   원인(코드 · 로그): 화면 크기 고정 그리기(DotDraw)는 «그려지는 순간»의 화면 배율로 반지름을 정하는데, 휠로 확대 · 축소한 뒤에는 캐드가 기호를 다시 그리지 않아
+    //   멀리서 그려 둔 그림이 그대로 커진 것으로 보인다(다시 그리게 하던 곳 = 크기 설정이 바뀔 때 한 번뿐 · 오류 기록 없음).
+    //   고침: 화면이 바뀌고 멈추면(0.15초) 화면 둘레(2배)의 기호만 «그림이 바뀜»으로 알려 다시 그리게 한다 — 도면 값(배율 · 자리)은 안 고친다.
+    //   화면 둘레의 기호가 FixedLimit 를 넘으면(아주 멀리서 봄) 한 번 통째로 다시 그린다. 기호마다 «마지막으로 그린 화면 높이»를 기억해 이미 맞는 것은 건너뛴다.
+    private const int FixedLimit = 6000;
+    private static readonly Dictionary<ObjectId, double> _fx = new();
+    private static double _fxAll, _fixView, _fixX, _fixY, _fixHw, _fixHh, _fixPend;
+    private static System.Windows.Threading.DispatcherTimer? _fixTimer;
+
+    /// <summary>지금 화면 — 높이 · 가운데 · 반폭 · 반높이(돌아간 화면은 감싸는 네모). 못 읽으면 false.</summary>
+    private static bool ViewBox(Autodesk.AutoCAD.ApplicationServices.Document doc, out double view, out double cx, out double cy, out double hw, out double hh)
+    {
+        view = ViewSize(); cx = cy = hw = hh = 0;
+        if (view <= 0) return false;
+        try
+        {
+            var ctr = (Point3d)Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("VIEWCTR");
+            var w = ctr.TransformBy(doc.Editor.CurrentUserCoordinateSystem);
+            cx = w.X; cy = w.Y;
+            double aspect = 2;
+            var ss = (Point2d)Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("SCREENSIZE");
+            if (ss.Y > 1) aspect = Math.Max(0.2, ss.X / ss.Y);
+            hw = view * aspect / 2; hh = view / 2;
+            double tw = Convert.ToDouble(Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("VIEWTWIST"), CultureInfo.InvariantCulture);
+            double ct = Math.Abs(Math.Cos(tw)), st = Math.Abs(Math.Sin(tw));
+            (hw, hh) = (hw * ct + hh * st, hw * st + hh * ct);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>화면 크기 고정 그리기 중 — 화면이 바뀌었으면(배율 2 % · 다시 그려 둔 범위 밖) 잠깐 뒤 화면 둘레의 기호를 다시 그리게 한다.</summary>
+    private static void FixedIfMoved(Autodesk.AutoCAD.ApplicationServices.Document doc)
+    {
+        if (_ids.Count == 0 || _at.Count != _ids.Count) return;
+        if (_ids[0].Database != doc.Database) return;
+        if (!ViewBox(doc, out double view, out double cx, out double cy, out double hw, out double hh)) return;
+        bool zoomed = !(_fixView > 0) || Math.Abs(view / _fixView - 1) > 0.02;
+        bool outside = cx - hw < _fixX - _fixHw || cx + hw > _fixX + _fixHw || cy - hh < _fixY - _fixHh || cy + hh > _fixY + _fixHh;
+        if (!zoomed && !outside) return;
+        _fixPend = view;
+        if (_fixTimer == null)
+        {
+            _fixTimer = new System.Windows.Threading.DispatcherTimer(System.Windows.Threading.DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(150) };
+            _fixTimer.Tick += (_, _) =>
+            {
+                try
+                {
+                    var d = Autodesk.AutoCAD.ApplicationServices.Core.Application.DocumentManager.MdiActiveDocument;
+                    if (d == null || _draw == null || _ids.Count == 0 || _ids[0].Database != d.Database) { _fixTimer!.Stop(); return; }
+                    if (Convert.ToInt32(Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("CMDACTIVE"), CultureInfo.InvariantCulture) != 0) return;      // 명령 중 — 다음 박자에
+                    double now = ViewSize();
+                    if (now > 0 && Math.Abs(now / Math.Max(_fixPend, 1e-9) - 1) > 0.02) { _fixPend = now; return; }      // 아직 움직이는 중 — 멈춘 뒤에
+                    _fixTimer!.Stop();
+                    FixedRedraw(d);
+                }
+                catch (System.Exception ex) { _fixTimer!.Stop(); PipeLog.Line("[EPANET 도킹] 절점 기호 다시 그리기 박자 — " + ex.Message); }
+            };
+        }
+        if (!_fixTimer.IsEnabled) _fixTimer.Start();
+    }
+
+    /// <summary>화면 둘레(2배)의 기호 가운데 지금 화면 높이로 안 그려진 것만 다시 그리게 한다(도면 값은 그대로).</summary>
+    private static void FixedRedraw(Autodesk.AutoCAD.ApplicationServices.Document doc)
+    {
+        if (!ViewBox(doc, out double view, out double cx, out double cy, out double hw, out double hh)) return;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var db = doc.Database;
+        double bw = hw * 2, bh = hh * 2;
+        var list = _at.Count == _ids.Count ? InView(cx - bw, cy - bh, cx + bw, cy + bh, FixedLimit) : null;
+        int n = 0; bool whole = list == null;
+        bool was = EpaDockLink.Cutting, undoOff = false;
+        EpaDockLink.Cutting = true;      // 우리가 건드리는 것 — «사람이 기호를 옮김»으로 보지 않게
+        try
+        {
+            if (whole)
+            {
+                doc.Editor.Regen();
+                _fx.Clear(); _fxAll = view; _fixHw = double.MaxValue; _fixHh = double.MaxValue;
+            }
+            else
+            {
+                var todo = new List<int>();
+                foreach (int i in list!)
+                {
+                    double drawn = _fx.TryGetValue(_ids[i], out double v) ? v : _fxAll;
+                    if (!(drawn > 0) || Math.Abs(drawn / view - 1) > 0.05) todo.Add(i);
+                }
+                if (todo.Count > 0)
+                {
+                    using var _lock = doc.LockDocument();
+                    try { db.DisableUndoRecording(true); undoOff = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                    using var tr = db.TransactionManager.StartTransaction();
+                    foreach (int i in todo)
+                    {
+                        var id = _ids[i];
+                        if (id.IsNull || id.IsErased) continue;
+                        if (tr.GetObject(id, OpenMode.ForRead, false, true) is not BlockReference br || Locked(tr, br)) continue;
+                        br.UpgradeOpen();
+                        br.RecordGraphicsModified(true);
+                        _fx[id] = view; n++;
+                    }
+                    tr.Commit();
+                }
+                _fixHw = bw; _fixHh = bh;
+            }
+            _fixView = view; _fixX = cx; _fixY = cy;
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 절점 기호 다시 그리기 — " + ex.Message); _fixView = view; _fixX = cx; _fixY = cy; _fixHw = bw; _fixHh = bh; }
+        finally { if (undoOff) try { db.DisableUndoRecording(false); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } EpaDockLink.Cutting = was; }
+        if (sw.ElapsedMilliseconds >= 50 || whole)
+            PipeLog.Line($"[EPANET 도킹] 절점 기호 다시 그리기 {sw.ElapsedMilliseconds} ms — 절점 {_ids.Count:N0} · " + (whole ? "화면 둘레가 많아 통째로" : $"화면 둘레 {list!.Count:N0} · 다시 그린 기호 {n:N0}"));
+    }
+
     /// <summary>화면이 바뀌었으면 절점 기호를 화면에 맞춘다(멀리서 = 끔 · 가까이서 = 화면 안의 것만 배율) — 한가할 때 부른다(문서 잠금은 여기서).</summary>
     internal static void ResizeIfZoomed(Autodesk.AutoCAD.ApplicationServices.Document doc)
     {
         if (_draw != null)
         {
             // [JACK 1210] 화면 크기 고정 그리기가 켜져 있으면 도면의 배율을 고칠 일이 없다 · [독립 검토 1210] 크기 · 굵기 · 기호 정의가 바뀌었으면 한가할 때 한 번 다시 그린다
-            if (_regen && doc.Editor.IsQuiescent) { _regen = false; try { doc.Editor.Regen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }
+            if (_regen && doc.Editor.IsQuiescent)
+            {
+                _regen = false;
+                try { doc.Editor.Regen(); _fxAll = ViewSize(); _fx.Clear(); _fixView = _fxAll; _fixHw = double.MaxValue; _fixHh = double.MaxValue; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                return;
+            }
+            FixedIfMoved(doc);
             return;
         }
         double view = ViewSize();
         if (view <= 0 || _ids.Count == 0) return;
         var db = doc.Database;
-        if (_ids[0].Database != db) { _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); return; }
+        if (_ids[0].Database != db) { _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _tag.Clear(); _want.Clear(); _synced = false; return; }
         if (_at.Count != _ids.Count) return;      // 색인이 아직 없음(다음 맞추기가 채움)
         double cx, cy, aspect = 2;
         try
@@ -456,19 +577,147 @@ internal static class EpaNodeDots
         return Math.Clamp(diag / 300, 0.3, 6);
     }
 
+    // ★[JACK 1211 «즉각 되게» · 계획_연동_즉각반영 1단계 (가) 절점 기호는 새것만] 전: 보낼 때마다 모형 공간 전체(관 8,664 도면 — 기호 8,528개 + 다른 객체)를
+    //   훑어 0.38 s(1211 11:03 잰 값 · 만듦 2). 지금: 마지막 맞추기가 남긴 목록(절점 이름 · 기호 · 자리 · 종류 — _tag · _ids · _at · _want)과 보낸 관망을 견줘
+    //   새 절점 = 만듦 · 없어진 절점 = 지움 · 자리가 바뀐 절점 = 옮김 · 그대로인 것은 안 엶(Quick).
+    //   전과 같게 지키는 것: 사람이 지운 기호(지워짐 표시 — 열지 않고 앎) = 다시 만듦 · 사람이 옮긴 기호(DotTouched → _check) = 열어 견줘 절점 자리로(keep 은 그대로 —
+    //   검토 1207 H1) · 잠긴 레이어의 기호는 그대로 · 종류가 바뀐 절점(접합점 ↔ 배수지 · 탱크) = 지우고 새로.
+    //   통째로 훑기(전의 방식 · Full)는: 연동을 켤 때 · [다시 보내기](live 아님) · 되돌리기 뒤(U · REDO — 기호가 되살아나거나 사라짐) · 기호가 복사됨(같은 이름 둘) ·
+    //   다른 도면 · 걷은 뒤 · 새것만 맞추기가 실패했을 때(그 자리에서 통째로 다시).
+    private static readonly List<string> _tag = new(), _want = new();
+    private static IntPtr _syncDb;
+    private static bool _synced, _needFull = true;
+    private static readonly HashSet<string> _check = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>다음 맞추기는 통째로(연동 켬 · 되돌리기 · 기호 복사).</summary>
+    internal static void NeedFull() => _needFull = true;
+    /// <summary>사람이 옮긴 기호(손잡이) — 새것만 맞추기가 열어 견줌.</summary>
+    internal static void Touched(string handle) { lock (_check) _check.Add(handle); }
+    /// <summary>마지막 맞추기가 새것만이었나(기록 · 시험).</summary>
+    internal static bool LastQuick { get; private set; }
+
+    /// <summary>지금 화면에서 절점 기호의 반지름(도면 단위) — 새 선의 임시 기호를 진짜 기호와 같은 크기로(화면 크기 고정 = DotPx 화소 · 아니면 화면 높이 비율). 못 재면 0.</summary>
+    internal static double NowRadius()
+    {
+        double view = ViewSize();
+        if (!(view > 0)) return 0;
+        if (_draw == null) return view * NodeRatio;
+        try
+        {
+            var ss = (Point2d)Autodesk.AutoCAD.ApplicationServices.Core.Application.GetSystemVariable("SCREENSIZE");
+            return ss.Y > 1 ? DotPx * view / ss.Y : view * NodeRatio;
+        }
+        catch (System.Exception ignored) { PipeLog.Swallow(ignored); return view * NodeRatio; }
+    }
+
     /// <summary>
     /// 맞추기 — 보낸 관망(EpaDockLink.Cur)의 절점대로. 돌려줌 = (만든 수 · 옮긴 수 · 지운 수). 잠긴 레이어의 기호는 그대로 둔다.
     /// 열린 명령 안(보내기 끝)에서 부른다 — 우리가 고치는 것이라 지켜보기는 끈 채(Cutting).
+    /// ★[JACK 1211 (가)] 할 수 있으면 새것만(Quick) · full 이거나 통째로 할 까닭이 있으면 전처럼 모형 공간을 훑음(Full).
     /// </summary>
     /// <param name="keep">사람이 옮겨 아직 안 넣은 기호(손잡이) — 자리를 되돌리지 않는다(검토 1207 H1).</param>
-    internal static (int Made, int Moved, int Erased) Sync(Database db, ISet<string>? keep = null)
+    /// <param name="full">통째로 훑기([다시 보내기] · 옮긴 거리가 짧아 제자리로).</param>
+    internal static (int Made, int Moved, int Erased) Sync(Database db, ISet<string>? keep = null, bool full = false)
     {
         var cur = EpaDockLink.Cur;
+        LastQuick = false;
         if (cur == null) return (0, 0, 0);
-        int made = 0, moved = 0, erased = 0;
         bool was = EpaDockLink.Cutting;
         EpaDockLink.Cutting = true;
         try
+        {
+            if (!full && !_needFull && _synced && _syncDb == db.UnmanagedObject && _tag.Count == _ids.Count && _want.Count == _ids.Count && _at.Count == _ids.Count && _sc.Count == _ids.Count)
+            {
+                try
+                {
+                    var r = Quick(db, cur, keep);
+                    LastQuick = true;
+                    if (r.Made + r.Erased > 0) EpaDockLink.ShapeTouched = true;
+                    return r;
+                }
+                catch (System.Exception ex) { _synced = false; PipeLog.Line("[EPANET 도킹] 절점 기호 새것만 맞추기 못 함(통째로 다시) — " + ex.Message); }
+            }
+            return Full(db, cur, keep);
+        }
+        finally { EpaDockLink.Cutting = was; }
+    }
+
+    /// <summary>★[JACK 1211 (가)] 새것만 맞추기 — 위 주석. 트랜잭션 하나 · 끝까지 되면 목록을 바꿈(중간에 예외면 목록 · 도면 그대로 → 부르는 쪽이 통째로).</summary>
+    private static (int Made, int Moved, int Erased) Quick(Database db, EpaDockLink.Map cur, ISet<string>? keep)
+    {
+        int made = 0, moved = 0, erased = 0;
+        var old = new Dictionary<string, int>(_tag.Count, StringComparer.Ordinal);
+        for (int i = 0; i < _tag.Count; i++) old[_tag[i]] = i;
+        var used = new bool[_ids.Count];
+        int n0 = cur.Nodes.Count;
+        var nIds = new List<ObjectId>(n0); var nAt = new List<(double X, double Y)>(n0); var nSc = new List<double>(n0); var nTag = new List<string>(n0); var nWant = new List<string>(n0);
+        HashSet<string> check;
+        lock (_check) check = new HashSet<string>(_check, StringComparer.OrdinalIgnoreCase);
+        double view = ViewSize();
+        double rad = Radius(cur.Nodes, view);
+        using var tr = db.TransactionManager.StartTransaction();
+        try { Learn(db, tr); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        BlockTableRecord? ms = null;
+        ObjectId lay = ObjectId.Null;
+        foreach (var n in cur.Nodes)
+        {
+            string want = n.Kind == "Junction" ? JuncName : n.Kind == "Tank" ? TankName : ResName;
+            if (old.TryGetValue(n.Id, out int i) && !used[i] && _want[i] == want && !_ids[i].IsNull && !_ids[i].IsErased && _ids[i].Database == db)
+            {
+                used[i] = true;
+                var id = _ids[i];
+                bool shifted = Math.Abs(_at[i].X - n.X) > 1e-6 || Math.Abs(_at[i].Y - n.Y) > 1e-6;
+                // 옮겨야 할 수 있는 것만 연다(절점이 옮겨짐 · 사람이 옮긴 기호) — 사람이 옮겨 아직 안 넣은 것(keep)은 그대로(Full 과 같음) · 손잡이 글은 그때만
+                if (shifted || check.Count > 0)
+                {
+                    string h = id.Handle.ToString();
+                    if ((shifted || check.Contains(h)) && (keep == null || !keep.Contains(h)) && tr.GetObject(id, OpenMode.ForRead) is BlockReference br
+                        && (Math.Abs(br.Position.X - n.X) > 1e-6 || Math.Abs(br.Position.Y - n.Y) > 1e-6 || Math.Abs(br.Position.Z) > 1e-6) && !Locked(tr, br))
+                    {
+                        br.UpgradeOpen();
+                        br.Position = new Point3d(n.X, n.Y, 0);
+                        moved++;
+                    }
+                }
+                nIds.Add(id); nAt.Add((n.X, n.Y)); nSc.Add(_sc[i]); nTag.Add(n.Id); nWant.Add(want);
+                continue;
+            }
+            if (ms == null)
+            {
+                ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForWrite);
+                lay = CivilUtil.EnsureLayer(db, tr, Layer, 7);
+                var rat = (RegAppTable)tr.GetObject(db.RegAppTableId, OpenMode.ForRead);
+                if (!rat.Has(EpaDockLink.XApp)) { rat.UpgradeOpen(); var rec = new RegAppTableRecord { Name = EpaDockLink.XApp }; rat.Add(rec); tr.AddNewlyCreatedDBObject(rec, true); }
+            }
+            var nb = new BlockReference(new Point3d(n.X, n.Y, 0), Def(db, tr, want, lay)) { ScaleFactors = new Scale3d(rad), LayerId = lay, ColorIndex = 256 };
+            ms.AppendEntity(nb); tr.AddNewlyCreatedDBObject(nb, true);
+            using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, EpaDockLink.XApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, "N:" + n.Id))) nb.XData = rb;
+            nIds.Add(nb.ObjectId); nAt.Add((n.X, n.Y)); nSc.Add(rad); nTag.Add(n.Id); nWant.Add(want);
+            made++;
+        }
+        // 없어진 절점 · 종류가 바뀐 절점의 옛 기호 — 지움(잠긴 레이어 · 이미 지워진 것은 둠)
+        for (int i = 0; i < _ids.Count; i++)
+        {
+            if (used[i]) continue;
+            var id = _ids[i];
+            if (id.IsNull || id.IsErased || id.Database != db) continue;
+            if (tr.GetObject(id, OpenMode.ForRead) is not BlockReference br || Locked(tr, br)) continue;
+            br.UpgradeOpen(); br.Erase(); erased++;
+        }
+        if (made > 0) { try { Learn(db, tr); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }      // 이번에 처음 만든 블록 정의도
+        tr.Commit();
+        _ids.Clear(); _ids.AddRange(nIds); _at.Clear(); _at.AddRange(nAt); _sc.Clear(); _sc.AddRange(nSc); _tag.Clear(); _tag.AddRange(nTag); _want.Clear(); _want.AddRange(nWant);
+        _ring.Clear();
+        _drawnView = view;
+        Reindex();
+        lock (_check) _check.RemoveWhere(h => keep == null || !keep.Contains(h));      // 견준 것은 비움 · 아직 안 넣은 것(keep)은 다음에도 견줌
+        return (made, moved, erased);
+    }
+
+    /// <summary>통째로 맞추기(전의 방식) — 모형 공간의 우리 기호를 모두 훑어 보낸 관망대로.</summary>
+    private static (int Made, int Moved, int Erased) Full(Database db, EpaDockLink.Map cur, ISet<string>? keep)
+    {
+        int made = 0, moved = 0, erased = 0;
+        _synced = false;
         {
             using var tr = db.TransactionManager.StartTransaction();
             var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
@@ -482,10 +731,16 @@ internal static class EpaNodeDots
                 string tag = TagOf(br);
                 if (tag.Length == 0 || have.ContainsKey(tag)) extra.Add(br); else have[tag] = br;
             }
-            if (cur.Nodes.Count == 0 && have.Count == 0 && extra.Count == 0) return (0, 0, 0);
+            if (cur.Nodes.Count == 0 && have.Count == 0 && extra.Count == 0)
+            {
+                // 빈 관망 · 기호 없음 — 목록도 비어 있어야 다음 새것만 맞추기가 맞다([JACK 1211 (가)])
+                _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear(); _tag.Clear(); _want.Clear();
+                Synced(db, keep);
+                return (0, 0, 0);
+            }
             double view = ViewSize();
             double rad = Radius(cur.Nodes, view);
-            _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear();      // [검토 1208] 도중에 예외가 나도 옛 색인이 남지 않게
+            _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear(); _tag.Clear(); _want.Clear();      // [검토 1208] 도중에 예외가 나도 옛 색인이 남지 않게
             ObjectId lay = CivilUtil.EnsureLayer(db, tr, Layer, 7);
             // [검토 1208] 레이어가 꺼진 채 남은 도면(멀리서 본 채 저장 · 연동 끔)이면 켜고 시작 — 화면에 맞추기가 다시 판단한다
             if (tr.GetObject(lay, OpenMode.ForRead) is LayerTableRecord { IsOff: true } lrec) { lrec.UpgradeOpen(); lrec.IsOff = false; }
@@ -504,11 +759,11 @@ internal static class EpaNodeDots
                     var nb = new BlockReference(new Point3d(n.X, n.Y, 0), Def(db, tr, want, lay)) { ScaleFactors = new Scale3d(rad), LayerId = lay, ColorIndex = 256 };
                     ms.AppendEntity(nb); tr.AddNewlyCreatedDBObject(nb, true);
                     using (var rb = new ResultBuffer(new TypedValue((int)DxfCode.ExtendedDataRegAppName, EpaDockLink.XApp), new TypedValue((int)DxfCode.ExtendedDataAsciiString, "N:" + n.Id))) nb.XData = rb;
-                    _ids.Add(nb.ObjectId); _at.Add((n.X, n.Y)); _sc.Add(rad);
+                    _ids.Add(nb.ObjectId); _at.Add((n.X, n.Y)); _sc.Add(rad); _tag.Add(n.Id); _want.Add(want);
                     made++;
                     continue;
                 }
-                _ids.Add(br.ObjectId); _at.Add((n.X, n.Y)); _sc.Add(br.ScaleFactors.X);
+                _ids.Add(br.ObjectId); _at.Add((n.X, n.Y)); _sc.Add(br.ScaleFactors.X); _tag.Add(n.Id); _want.Add(want);
                 // [1208] 배율은 여기서 다 맞추지 않는다 — 화면에 든 것만 한가할 때 맞춤(ResizeIfZoomed · 3만 개를 보낼 때마다 고치지 않게)
                 if (keep != null && keep.Contains(br.Handle.ToString())) continue;
                 if ((Math.Abs(br.Position.X - n.X) > 1e-6 || Math.Abs(br.Position.Y - n.Y) > 1e-6 || Math.Abs(br.Position.Z) > 1e-6) && !Locked(tr, br))
@@ -529,16 +784,23 @@ internal static class EpaNodeDots
             _drawnView = view;
             Reindex();
         }
-        finally { EpaDockLink.Cutting = was; }
+        Synced(db, keep);
         if (made + erased > 0) EpaDockLink.ShapeTouched = true;
         return (made, moved, erased);
+    }
+
+    /// <summary>통째로 맞춘 뒤 — 목록이 도면과 맞음(다음은 새것만 할 수 있음) · 견준 옮긴 기호는 비움(아직 안 넣은 것 = keep 은 남김).</summary>
+    private static void Synced(Database db, ISet<string>? keep)
+    {
+        _syncDb = db.UnmanagedObject; _synced = true; _needFull = false;
+        lock (_check) _check.RemoveWhere(h => keep == null || !keep.Contains(h));
     }
 
     /// <summary>절점 기호를 모두 걷는다(연동 끔 · 잠긴 레이어의 것은 둠). 돌려줌 = 걷은 수.</summary>
     internal static int Hide(Database db)
     {
         int n = 0;
-        _layerOff = false; _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear();
+        _layerOff = false; _ids.Clear(); _at.Clear(); _sc.Clear(); _grid.Clear(); _ring.Clear(); _tag.Clear(); _want.Clear(); _synced = false;
         bool was = EpaDockLink.Cutting;
         EpaDockLink.Cutting = true;
         try
