@@ -250,6 +250,119 @@ public sealed partial class SelfTest
             }
         });
         DockDelta3(doc, db);
+        DockDelta4(doc, db);
+    }
+
+    /// <summary>
+    /// ★[JACK 1211 «그리는 것과 EPANET 반영은 즉각 돼 · 그런데 (캐드의) 관로가 끊어지는 게 늦어»] 어림 순간 모형 그림 선(SHP 관)도 캐드에서 바로 나눔 ·
+    /// 온전한 보내기가 진짜 이름으로 바꿈 · 사람의 도면 선을 나누는 어림이면 «도면 선 나눔» 표시(손 뗀 사이 1초 · 2.5초 — 화면이 있어야 재므로 표시만 봄).
+    /// </summary>
+    private void DockDelta4(Document doc, Database db)
+    {
+        var cmd = new Commands.PipeCommands();
+        var enc = HydroRunner.InpEncoding();
+        Step("㊿-즉4 어림 순간 모형 관 선(SHP)도 나눔 · 온전한 보내기가 진짜 이름으로 · 도면 선 나눔이면 손 뗀 사이 짧게", () =>
+        {
+            var before = HydroOps.Load(db, saveSynced: false);
+            const string lay = "DHP시험_바뀐것만4";
+            var junk = new List<ObjectId>();
+            ObjectId Pl(params (double X, double Y)[] v) { var id = MakePl(db, lay, v); junk.Add(id); return id; }
+            var fe = new FakeEpa(enc);
+            // 모형 그림 선(«DHP-관망-관») — (이름표 · 왼쪽 X · 오른쪽 X)
+            List<(string Tag, double X0, double X1)> Model()
+            {
+                var res = new List<(string, double, double)>();
+                using var tr = db.TransactionManager.StartOpenCloseTransaction();
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                foreach (ObjectId oid in ms)
+                {
+                    if (tr.GetObject(oid, OpenMode.ForRead) is not Autodesk.AutoCAD.DatabaseServices.Polyline pl || pl.Layer != "DHP-관망-관") continue;
+                    var a = pl.GetPoint2dAt(0); var b = pl.GetPoint2dAt(pl.NumberOfVertices - 1);
+                    if (Math.Min(a.Y, b.Y) < 92900 || Math.Max(a.Y, b.Y) > 93100 || Math.Min(a.X, b.X) < 92900) continue;      // 이 시험의 자리만
+                    string tag = "";
+                    using (var xd = pl.GetXDataForApplication(CivilUtil.TagApp))
+                        if (xd != null)
+                            foreach (TypedValue tv in xd)
+                                if (tv.Value is string t && t.StartsWith("L:", StringComparison.Ordinal)) tag = t[2..];
+                    res.Add((tag, Math.Min(a.X, b.X), Math.Max(a.X, b.X)));
+                }
+                return res;
+            }
+            static bool Piece(List<(string Tag, double X0, double X1)> m, double x0, double x1) => m.Any(q => Math.Abs(q.X0 - x0) < 1e-6 && Math.Abs(q.X1 - x1) < 1e-6);
+            try
+            {
+                // 관망: SHP 관(93000 → 93200 · 도면 선 없음 — 모형 그림 선만) + 도면 선 B(93200 → 93400) · 배수지 = 93000 · 자동 분할 켬
+                var shpL = Pl((93000, 93000), (93200, 93000));
+                var bId = Pl((93200, 93000), (93400, 93000));
+                var p = new HydroProject { IncludeRoutes = false, AutoJoin = true };
+                var made = HydroOps.FromEntities(db, new[] { shpL, bId }, 200);
+                var shp = made.First(q => q.Source == "DWG:" + shpL.Handle);
+                shp.Source = "SHP:91"; shp.Layer = "SAA004시험";
+                p.Pipes.AddRange(made);
+                p.Sources.Add(new RawSource { At = new P2(93000, 93000), Head = 60 });
+                using (var tr = db.TransactionManager.StartTransaction()) { tr.GetObject(shpL, OpenMode.ForWrite).Erase(); tr.Commit(); }
+                HydroOps.Save(db, p);
+                EpaDockLink.SetLinked(false);
+                EpaDockLink.Prepare(doc, out _);
+                HydroOps.Draw(doc, HydroOps.Load(db, saveSynced: false).ToRaw(), null, null, null, null, 1000);      // 모형 그림(작성기처럼 — SHP 관 한 줄 = 선 하나)
+                EpaDockLink.SetLinked(true);
+                EpaDockLink.CapAddForTest = true;
+                EpaDockLink.SendForTest = fe.Hook;
+                EpaDockLink.Prepare(doc, out _, live: true);
+                fe.Push();
+                var m0 = Model();
+
+                // ① SHP 관 가운데(93080)에서 아래로 그림 → 어림 순간(온전한 보내기 전) 모형 선이 93080 에서 둘 · 뒤 토막 = 임시 이름 · «도면 선 나눔» 아님
+                var c1 = Pl((93080, 93000), (93080, 92950));
+                int s1 = EpaDockLink.SketchForTest(doc);
+                fe.Flush();
+                var m1 = Model();
+                bool now1 = s1 == 1 && m0.Count == 1 && m1.Count == 2 && Piece(m1, 93000, 93080) && Piece(m1, 93080, 93200) && m1.Count(q => EpaDockDelta.IsTmp(q.Tag)) == 1
+                    && !EpaDockLink.SketchSplitDwg;
+                cmd.EpaDockSync();
+                string h1 = fe.Push();
+                var m2 = Model();
+                bool real1 = m2.Count == 2 && Piece(m2, 93000, 93080) && Piece(m2, 93080, 93200) && !m2.Any(q => EpaDockDelta.IsTmp(q.Tag) || q.Tag.Length == 0) && fe.SameAsCad();
+                Check("㊿-즉4 ① SHP 관 가운데에서 그린 선 — 어림 순간 캐드의 모형 관 선도 둘로(뒤 토막 = 임시 이름) · 온전한 보내기 뒤 진짜 이름 · EPANET = 캐드 INP",
+                    now1 && real1 && h1 == "묶음", $"선 {m0.Count} → 어림 {m1.Count}({string.Join(",", m1.Select(q => q.Tag))}) → 보낸 뒤 {m2.Count}({string.Join(",", m2.Select(q => q.Tag))}) · «{h1}» · 같음 {fe.SameAsCad()}");
+
+                // ② 도면 선 B 가운데(93300)에서 위로 → 어림이 도면 선의 관을 나눔 → «도면 선 나눔»(손 뗀 사이 짧게) · 모형 선은 그대로 · 온전한 보내기 뒤 표시 풂
+                var c2 = Pl((93300, 93000), (93300, 93050));
+                int s2 = EpaDockLink.SketchForTest(doc);
+                fe.Flush();
+                bool dwg2 = s2 == 1 && EpaDockLink.SketchSplitDwg && Model().Count == m2.Count;
+                cmd.EpaDockSync();
+                string h2 = fe.Push();
+                bool done2 = !EpaDockLink.SketchSplitDwg && InLayer(db, lay) >= 4 && fe.SameAsCad();
+                Check("㊿-즉4 ② 도면 선의 관을 나누는 어림 — «도면 선 나눔» 표시(손 뗀 사이 1초 · 2.5초) · 모형 선 그대로 · 온전한 보내기가 자른 뒤 표시 풂 · EPANET = 캐드 INP",
+                    dwg2 && h2 == "묶음" && done2, $"어림 {s2} · 표시 {dwg2} · «{h2}» · 풂 {done2} · 도면 선 {InLayer(db, lay)}");
+            }
+            finally
+            {
+                EpaDockLink.SendForTest = null;
+                EpaDockLink.CapAddForTest = false;
+                EpaDockLink.SetLinked(false);
+                try { EpaDockLink.ClearResults(db); EpaNodeDots.Hide(db); } catch (System.Exception ex) { PipeLog.Line("[자가 시험] ㊿-즉4 걷기 — " + ex.Message); }
+                using (var tr = db.TransactionManager.StartTransaction())
+                {
+                    foreach (var id in junk) if (!id.IsErased) tr.GetObject(id, OpenMode.ForWrite).Erase();
+                    tr.Commit();
+                }
+                HydroOps.ModelLinksForget();
+                EpaDockLink.Forget();
+                HydroOps.Save(db, before);
+            }
+        });
+    }
+
+    /// <summary>시험용 — 그 레이어의 곡선 수(모형 공간).</summary>
+    private static int InLayer(Database db, string layer)
+    {
+        using var tr = db.TransactionManager.StartOpenCloseTransaction();
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+        int n = 0;
+        foreach (ObjectId oid in ms) if (tr.GetObject(oid, OpenMode.ForRead) is Curve c && c.Layer == layer) n++;
+        return n;
     }
 
     /// <summary>

@@ -138,13 +138,13 @@ public class ServiceTreeTests
         net.Meters.Add(new RawMeter { At = new P2(20, 290), Demand = 1 });
         var far = Assert.Single(ServiceTree.Build(net, new RepairOptions()).Links);
         Assert.Equal(0, far.Pipe);      // 가까운 배수관이 없으면 길을 따라 돈다(전과 같음)
-        net.Pipes.Add(P(100, (20, 260), (60, 260)));
+        net.Pipes.Add(P(100, (20, 275), (60, 275)));      // 계량기에서 15 m(지름길은 20 m 안일 때만)
         var r = ServiceTree.Build(net, new RepairOptions());
         var l = Assert.Single(r.Links);
         Assert.Equal(1, l.Pipe);
         double len = 0;
         for (int k = 0; k + 1 < l.Path.Count; k++) len += RawPipe.Dist(l.Path[k], l.Path[k + 1]);
-        Assert.InRange(len, 29, 35);
+        Assert.InRange(len, 14, 20);
         Assert.Contains(r.Notes, n => n.Contains("돌아가"));
     }
 

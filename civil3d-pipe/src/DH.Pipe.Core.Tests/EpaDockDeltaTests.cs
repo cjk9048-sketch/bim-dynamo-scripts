@@ -154,6 +154,8 @@ Headloss	H-W
         Assert.False(s.Post.Verts.ContainsKey("~P2"));
         Assert.Equal(new P2(250, 0), s.Post.Coords["~N1"]);
         Assert.Equal(98.875, s.Post.Junctions["~N1"].Elev, 3);                  // 100 → 98.5 의 0.75
+        Assert.Equal("P2", s.Parent["~P2"]);                                       // 뒤 토막은 P2 의 원본을 물려받음(캐드 모형 선 맞춤)
+        Assert.Equal(new[] { "~P4" }, s.NewPipes);                                 // 새 선의 관 = 사람의 도면 선
         SameNet(s.Post, EpaDockDelta.Apply(has, s.Cmds));
         // 나누기 끔 — 관 가운데라도 새 절점만
         int seq2 = 0;

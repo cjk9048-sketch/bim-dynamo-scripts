@@ -1239,6 +1239,7 @@ internal static class EpaDockLink
         // ★[JACK 1211 즉각] 온전한 보내기 — 새 선 어림(임시 이름)의 사슬은 여기서 끝(이 보내기가 임시 것을 진짜로 바꿈) · 받기가 늦게 온 임시 표식을 걷어 내는 기록(_provOf)은 남김
         _chain = null;
         lock (_sketched) _sketched.Clear();
+        _tmpSrc.Clear(); _sketchDwgSplit = false;      // ★[JACK 1211 «관로가 끊어지는 게 늦어»] 어림의 임시 관 원본 · 도면 선 나눔 표시도 끝
         _editNSent = _editN;
         if (!sameDoc) { _refused = false; _epaKnown.Clear(); _lastPull = null; _runAfter = false; }
         Know(map.Token, Sent);
@@ -1413,7 +1414,9 @@ internal static class EpaDockLink
         // ★[JACK 1211 «즉각» · 계획 v2 B ②] 기다리는 새 선이 모두 어림(임시 이름)으로 EPANET 에 이미 보이면 온전한 보내기(관망 만들기 · 저장 · INP ≈ 1 s 캐드 멈춤)는
         //   손을 2초 뗀 뒤로(그리는 동안 멈추지 않게) · 마우스를 계속 움직여도 5초면 보냄. 그 밖(선 고침 · 지움 · 어림 못 함)은 전처럼 0.3초.
         bool late = SketchCovers();
-        double wait = late ? 2.0 : 0.3, cap = late ? 5.0 : 1.0;
+        // ★[JACK 1211 «관로가 끊어지는 게 늦어»] 어림이 사람의 도면 선(DWG)의 관을 나눴으면 그 선은 온전한 보내기가 잘라야 캐드에서 나뉘어 보인다 → 1초 · 2.5초
+        //   (모형 그림 선만 나뉜 것은 어림 순간에 이미 나뉘어 보임 — ModelSketch — 그대로 2초 · 5초)
+        double wait = late ? (_sketchDwgSplit ? 1.0 : 2.0) : 0.3, cap = late ? (_sketchDwgSplit ? 2.5 : 5.0) : 1.0;
         var from = _dirtyAt > _busyAt ? _dirtyAt : _busyAt;
         if ((now - from).TotalSeconds <= wait || MouseDown()) return false;
         return (now - _dirtyAt).TotalSeconds > cap || InputIdle() > wait;
@@ -2184,6 +2187,12 @@ internal static class EpaDockLink
     private static int _tmpSeq;
     /// <summary>★[검토 1211 L1] 새 선 어림을 마지막으로 못 보낸 때(EPANET 바쁨) — 1초 안에는 다시 안 함.</summary>
     private static DateTime _sketchFailAt;
+    /// <summary>★[JACK 1211 «관로가 끊어지는 게 늦어»] 어림 사슬의 임시 관 → 원본(«DWG:…» 사람의 도면 선 · 그 밖 = SHP 등 모형 그림 선) — 모형 관 선 맞춤에 씀(온전한 보내기가 비움).</summary>
+    private static readonly Dictionary<string, string> _tmpSrc = new();
+    /// <summary>어림 사슬이 도면 선(DWG)의 관을 나눴음 — 그 선은 온전한 보내기가 잘라서 손 뗀 사이를 짧게(HandsOff 1초 · 2.5초).</summary>
+    private static bool _sketchDwgSplit;
+    /// <summary>시험용 — 어림 사슬이 도면 선의 관을 나눴는가.</summary>
+    internal static bool SketchSplitDwg => _sketchDwgSplit;
     /// <summary>마지막 온전한 보내기 때의 고침 순번 — 그 뒤 새 선 말고 다른 고침이 있으면 손 뗀 사이를 짧게(HandsOff).</summary>
     private static long _editNSent = -1;
     private static double _defDia = 150, _defRough = 110;
@@ -2269,6 +2278,7 @@ internal static class EpaDockLink
     {
         bool had = _pend.Count > 0 || _chain != null;
         _noDelta = true; _pend.Clear(); _chain = null; _delta = null;
+        _tmpSrc.Clear(); _sketchDwgSplit = false;
         lock (_sketched) _sketched.Clear();
         if (why.Length > 0 && had) PipeLog.Line("[EPANET 도킹] 바뀐 것만 보내기 상태 비움(" + why + ") — 다음 보내기는 통째로");
     }
@@ -2319,7 +2329,68 @@ internal static class EpaDockLink
         Know(tok, _chain.Pre);      // 받기의 견줌 기준 = 임시 묶음을 걷어 낸 관망(Pull 이 Unapply 로 맞춤)
         LastSketch = text;
         PipeLog.Line($"[EPANET 도킹] 새 선 {ids.Count}개 → EPANET 에 바로(임시 이름) — 관 {sk.Pipes} · 절점 {sk.Nodes} · 나눈 관 {sk.Splits} · {ms} ms · 표식 {tok}(진짜 이름 · 지반고는 손을 뗀 뒤 바뀐 것만)");
+        ModelSketch(doc, sk);
         return ids.Count;
+    }
+
+    /// <summary>
+    /// ★[JACK 1211 «그리는 것과 EPANET 반영은 즉각 돼 · 그런데 (캐드의) 관로가 끊어지는 게 늦어»] 어림이 나눈 관 가운데 모형 그림 선(SHP 등 — 우리가 그린
+    /// «DHP-관망-관» 선)은 그 순간 캐드에서도 나눈다: 어림을 얹은 관망(임시 이름 포함)으로 HydroOps.SyncModelLinks — 나뉜 관의 선은 앞 토막으로 · 뒤 토막은 임시 이름 선.
+    /// 온전한 보내기의 맞춤이 진짜 이름으로 바꾼다(없는 이름의 선은 지우고 새 이름 선을 그림). 그림만 고치는 일이라 한가할 때 · 되돌리기 기록에 안 남김(절점 기호 · 위성지도와 같은 규칙 —
+    /// U 로 그 새 선을 되돌리면 다음 보내기의 맞춤이 그림을 관망대로 되돌림) · 지켜보기가 «사람이 선을 고침»으로 안 보게(Cutting).
+    /// 사람의 도면 선(«DWG:»)은 여기서 안 자른다 — 관 자료 나눔 · OD · 저장(실도면 약 0.5 s — 1211 16:05 «자르기(도면 선 · 관 자료 저장) 525 ms»)과 한 묶음이라
+    /// 온전한 보내기가 자르고, 그 경우는 손 뗀 사이를 짧게 한다(HandsOff).
+    /// </summary>
+    private static void ModelSketch(Document doc, EpaDockDelta.SketchResult sk)
+    {
+        string SrcOf(string id) => _links.TryGetValue(id, out var lm) ? lm.Src : _tmpSrc.TryGetValue(id, out var s) ? s : "DWG:";
+        foreach (string np in sk.NewPipes) _tmpSrc[np] = "DWG:";      // 새로 그린 선 = 사람의 도면 선(제 선이 있음)
+        for (int pass = 0; pass < 2; pass++)      // 같은 어림 안에서 뒤 토막을 또 나눈 것도(부모가 임시 이름)
+            foreach (var (tail, parent) in sk.Parent) _tmpSrc[tail] = SrcOf(parent);
+        if (sk.Parent.Values.Any(p => SrcOf(p).StartsWith("DWG:", StringComparison.Ordinal))) _sketchDwgSplit = true;
+        if (_chain == null || Cur == null) return;
+        // 어림 사슬이 바꾼 관(나뉜 앞 토막) · 만든 관(임시 이름) — 그 밖은 보낸 그대로(짝 표의 점 — 모양 지문이 그대로라 안 고침)
+        var touched = new HashSet<string>(_chain.Cmds.Where(c => c.StartsWith("SETPIPE ", StringComparison.Ordinal)).Select(c => EpaDockDelta.Parse(c).Id));
+        touched.UnionWith(sk.Post.Pipes.Keys.Where(EpaDockDelta.IsTmp));
+        if (!touched.Any(id => !SrcOf(id).StartsWith("DWG:", StringComparison.Ordinal))) return;      // 모형 그림 선을 건드릴 것이 없음
+        var post = sk.Post;
+        List<double[]>? PtsOf(string id)
+        {
+            if (!post.Pipes.TryGetValue(id, out var pp) || !post.Coords.TryGetValue(pp.N1, out var a) || !post.Coords.TryGetValue(pp.N2, out var b)) return null;
+            var r = new List<double[]> { new[] { a.X, a.Y } };
+            if (post.Verts.TryGetValue(id, out var vs)) r.AddRange(vs.Select(v => new[] { v.X, v.Y }));
+            r.Add(new[] { b.X, b.Y });
+            return r;
+        }
+        var links = new List<(string Id, string Src, List<double[]> Pts)>();
+        foreach (var l in Cur.Links)
+        {
+            if (l.Kind != "Pipe") continue;
+            links.Add(touched.Contains(l.Id) && PtsOf(l.Id) is { } np ? (l.Id, l.Src, np) : (l.Id, l.Src, l.Pts));
+        }
+        foreach (string id in post.Pipes.Keys.Where(EpaDockDelta.IsTmp))
+            if (PtsOf(id) is { } tp) links.Add((id, SrcOf(id), tp));
+        var db = doc.Database;
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        bool was = _cutting, undoOff = false;
+        _cutting = true;
+        try
+        {
+            using (PipeLog.Headless ? null : doc.LockDocument())
+            {
+                try { db.DisableUndoRecording(true); undoOff = true; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                var (mf, mn, mg) = HydroOps.SyncModelLinks(db, links);
+                if (mf + mn + mg > 0) ShapeTouched = true;      // 다음 온전한 보내기 끝에 위성지도를 맨 아래로(REGEN 은 여기서 안 함 — 무거움)
+                PipeLog.Line($"[EPANET 도킹] 모형 관 선 맞춤(어림) — 고침 {mf} · 새로 {mn} · 지움 {mg} · {sw.ElapsedMilliseconds} ms");
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[EPANET 도킹] 모형 관 선 맞춤(어림) 못 함(온전한 보내기 때 맞춤) — " + ex.Message); HydroOps.ModelLinksForget(); }
+        finally
+        {
+            if (undoOff) try { db.DisableUndoRecording(false); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+            _cutting = was;
+        }
+        if (!PipeLog.Headless) try { doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
     }
 
     /// <summary>시험용 — 한가할 때의 새 선 어림을 지금(화면 없는 시험).</summary>

@@ -500,6 +500,10 @@ public static class EpaDockDelta
         public List<string> Cmds { get; } = new();
         public EpaDockInp.Data Post { get; set; } = new();
         public int Pipes, Nodes, Splits;
+        /// <summary>나눠 생긴 뒤 토막(임시 이름) → 나뉜 관(앞 토막 이름) — 그 원본(도면 선 · SHP)을 물려받는다(만든 차례).</summary>
+        public Dictionary<string, string> Parent { get; } = new();
+        /// <summary>새로 그린 선의 관(임시 이름) — 사람의 도면 선 그대로.</summary>
+        public List<string> NewPipes { get; } = new();
     }
 
     /// <summary>
@@ -578,6 +582,7 @@ public static class EpaDockDelta
                 string tid = NewId("P");
                 r.Cmds.Add($"ADDPIPE {tid} {nid} {p.N2} {Fmt(Math.Round(l2, 3))} {Fmt(p.Dia)} {Fmt(p.Rough)} {Verts(back)} {Fmt(p.Loss)} {p.Status}");
                 d.Pipes[tid] = new EpaDockInp.Pipe(tid, nid, p.N2, Math.Round(l2, 3), p.Dia, p.Rough, p.Loss, p.Status); d.Ends[tid] = (nid, p.N2); SetVerts(d, tid, back);
+                r.Parent[tid] = pid;
                 r.Nodes++; r.Splits++;
                 return nid;
             }
@@ -602,6 +607,7 @@ public static class EpaDockDelta
             string pid = NewId("P");
             r.Cmds.Add($"ADDPIPE {pid} {n1} {n2} {Fmt(Math.Round(len, 3))} {Fmt(dia)} {Fmt(rough)} {Verts(inner)} 0 Open");
             d.Pipes[pid] = new EpaDockInp.Pipe(pid, n1, n2, Math.Round(len, 3), dia, rough, 0, "Open"); d.Ends[pid] = (n1, n2); SetVerts(d, pid, inner);
+            r.NewPipes.Add(pid);
             r.Pipes++;
         }
         if (r.Cmds.Count == 0) return null;
