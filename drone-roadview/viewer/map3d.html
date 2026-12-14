@@ -208,9 +208,18 @@ body.sideOn #rvDlg { right: calc(var(--sideW, 300px) + 12px); }
 .gdGo b { font-weight: 700; color: var(--ink); }
 .gdGo span { color: var(--sub); }
 .gdGo:hover b { color: var(--dh); }
-#gdSet { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px 8px; background: var(--wall); border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--line); }
-#gdSet .numbox input[type=number] { width: 64px; }
-#gdSet .numbox .pb2 { height: 24px; padding: 0 8px; }
+/* 설정 칸 = 줄 맞춘 격자 (이름 | − | 값 | + | 단위) — 단위가 있든 없든 값 칸이 같은 자리 (JACK 1214) */
+#gdSet { display: grid; grid-template-columns: minmax(0, 1fr) 26px 70px 26px 16px; gap: 5px 5px; align-items: center; padding: 8px 8px 9px; background: var(--wall); border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--line); }
+#gdSet .gdNm { color: var(--sub); font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#gdSet .gdUn { color: var(--sub); font-size: 12px; }
+#gdSet input[type=number] { width: 100%; height: 26px; box-sizing: border-box; text-align: right; }
+#gdSet input[type=number]::-webkit-inner-spin-button, #gdSet input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+#gdSet button.cb { width: 26px; height: 26px; padding: 0; font-size: 15px; line-height: 1; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+#gdSet button.cb:hover:not(:disabled) { border-color: var(--dh); }
+#gdSet button.cb:disabled { opacity: .45; cursor: default; }
+#gdSet .gdSel { grid-column: 2 / -1; height: 26px; min-width: 0; }
+#gdSet .gdWide { grid-column: 1 / -1; }
+#gdSet .pb2.gdWide { justify-self: end; height: 24px; padding: 0 10px; }
 #gdSet input:disabled { opacity: .6; }
 /* AI 부대공 (JACK 1126 · 결과 = data/ai_budae.js · 종류 단추 = 보이기 + 개수 · 후보 줄 = 두 줄 (이름 · 값 / 맞음 · 아님 · 종류 · 사진)) */
 #aiNone { padding: 2px 2px 0; }
@@ -1004,7 +1013,7 @@ html.pcForced #mBack { display: inline-block; }
   <div class="dlgHead"><b>터파기 설정</b><span id="secTag" class="tag"></span><button id="secX" class="dlgX" type="button" title="닫기">×</button></div>
   <div class="dlgBody">
     <div class="secTop"><label>관경<select id="secDia"></select></label><label title="포장 종류 (개략공사비 관로 단가 · 개략공사비 칸 «포장» 과 같은 값)">포장<select id="secPave"><option value="asphalt">아스팔트</option><option value="concrete">콘크리트</option><option value="soil">토사</option></select></label><label class="chk"><input id="secOn" type="checkbox">터파기 형상</label></div>
-    <svg id="secSvg" viewBox="0 0 380 260" role="img" aria-label="단면 그림"></svg>
+    <svg id="secSvg" viewBox="0 0 380 300" role="img" aria-label="단면 그림"></svg>
     <div id="secRows"></div>
   </div>
   <div class="dlgFoot"><button id="secDef" type="button" title="가시화 기본값 (SAC)">기본값</button><button id="secClose" class="primary" type="button">닫기</button></div>

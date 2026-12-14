@@ -95,6 +95,7 @@
     gd_cut: [['gcut', 'gd_cut']], gd_fill: [['gfill', 'gd_fill']],
     gd_borrow_h: [['ghaul_in', 'gd_borrow_h']], gd_borrow_m: [['gsoil', 'gd_borrow_m']], gd_spoil: [['ghaul_out', 'gd_spoil']],
     gd_rpave: [['rpave', 'gd_rpave']],                                // 도로 포장 면적 (차로 + 길어깨)
+    gd_rwalk: [['walk', 'gd_rwalk']], gd_rcurb: [['curb', 'gd_rcurb']],   // 도로의 보도 (블록 포장) · 경계석 = 부대공과 같은 단가
   };
   const SUB_NOTE = { rv_exc: '수직구 줄에 포함', rv_dam: '톤마대 · 시트파일 줄로', bd_wall: '석축 면적 줄로' };
   const EXTRA = ['tlen', 'sh_hpN', 'sh_hpA', 'sh_spN', 'rv_spN'];

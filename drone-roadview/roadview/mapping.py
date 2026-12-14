@@ -536,6 +536,123 @@ def crop_points(E, N, poly, cell=0.1):
     return out
 
 
+def _poly_in(E, N, P):
+    """점마다 다각형 안인지 — 정확한 셈 (격자 아님 · 변마다 반직선 건너기)."""
+    E = np.asarray(E, float); N = np.asarray(N, float)
+    out = np.zeros(len(E), bool)
+    n = len(P)
+    for i in range(n):
+        x1, y1 = P[i]; x2, y2 = P[(i + 1) % n]
+        if y1 == y2:
+            continue
+        c = ((y1 > N) != (y2 > N)) & (E < (x2 - x1) * (N - y1) / (y2 - y1) + x1)
+        out ^= c
+    return out
+
+
+def _ear_tris(P):
+    """다각형 (반시계) → 세모들 (귀 자르기 · 오목해도 됨 · 꼭짓점 수십 개 정도)."""
+    idx = list(range(len(P)))
+    out = []
+    cr = lambda a, b, c: (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])   # noqa: E731
+    guard = 0
+    while len(idx) > 3 and guard < 10000:
+        guard += 1
+        done = False
+        for k in range(len(idx)):
+            a, b, c = P[idx[k - 1]], P[idx[k]], P[idx[(k + 1) % len(idx)]]
+            if cr(a, b, c) <= 1e-12:
+                continue
+            if any(cr(a, b, P[j]) >= 0 and cr(b, c, P[j]) >= 0 and cr(c, a, P[j]) >= 0
+                   for j in idx if j not in (idx[k - 1], idx[k], idx[(k + 1) % len(idx)])):
+                continue
+            out.append((a, b, c)); idx.pop(k); done = True
+            break
+        if not done:                                     # 겹친 점 · 일직선 → 남은 것을 부채꼴로
+            break
+    for k in range(1, len(idx) - 1):
+        out.append((P[idx[0]], P[idx[k]], P[idx[k + 1]]))
+    return out
+
+
+def _clip_convex(sub, tri):
+    """볼록 다각형 sub ([[E, N, H, u, v], …]) 를 세모 tri (반시계) 안쪽만 남기게 자름 (Sutherland–Hodgman · 값은 선형 보간)."""
+    for i in range(3):
+        if not sub:
+            return sub
+        ax, ay = tri[i]; bx, by = tri[(i + 1) % 3]
+        dx, dy = bx - ax, by - ay
+        res = []
+        prev = sub[-1]; dp = dx * (prev[1] - ay) - dy * (prev[0] - ax)
+        for cur in sub:
+            dc = dx * (cur[1] - ay) - dy * (cur[0] - ax)
+            if (dp >= 0) != (dc >= 0):
+                tt = dp / (dp - dc)
+                res.append([prev[j] + (cur[j] - prev[j]) * tt for j in range(5)])
+            if dc >= 0:
+                res.append(cur)
+            prev, dp = cur, dc
+        sub = res
+    return sub
+
+
+def crop_clip(E, N, H, F, tc, TN, poly):
+    """잘라내기 = 경계선을 따라 세모를 자름 (JACK 1214 «단면이 톱니처럼 잘림» — 전에는 세모 가운데가 안인 것만 통째로 남겨 경계가 들쭉날쭉).
+    꼭짓점 셋이 다 안 = 그대로 · 다 밖 = 버림 · 걸친 세모 = 다각형으로 잘라 새 세모 (높이 · 질감 좌표는 선형 보간).
+    E · N · H = 꼭짓점 · F = (nf, 3) · tc = (nf, 3, 2) · TN = (nf,) → (E, N, H, F, tc, TN) (새 꼭짓점은 뒤에 붙음)."""
+    P = [(float(a), float(b)) for a, b in poly]
+    if sum(P[i][0] * P[(i + 1) % len(P)][1] - P[(i + 1) % len(P)][0] * P[i][1] for i in range(len(P))) < 0:
+        P = P[::-1]                                      # 반시계로
+    tc = np.asarray(tc).reshape(len(F), 3, 2)
+    vin = _poly_in(E, N, P)
+    cnt = vin[F].sum(1)
+    full = cnt == 3
+    mixed = (cnt > 0) & ~full
+    # 꼭짓점이 다 밖이어도 다각형 모서리를 품은 세모 (모서리 자리의 작은 빈틈) → 걸친 것으로
+    px = np.array([q[0] for q in P]); py = np.array([q[1] for q in P])
+    out_ix = np.nonzero(cnt == 0)[0]
+    if len(out_ix):
+        fe, fn_ = E[F[out_ix]], N[F[out_ix]]
+        near = np.zeros(len(out_ix), bool)
+        for x, y in zip(px, py):
+            near |= (fe.min(1) <= x) & (fe.max(1) >= x) & (fn_.min(1) <= y) & (fn_.max(1) >= y)
+        mixed[out_ix[near]] = True
+    pieces = _ear_tris(P)
+    pb = [(min(q[0] for q in t), max(q[0] for q in t), min(q[1] for q in t), max(q[1] for q in t)) for t in pieces]
+    nE, nN, nH, nF, nT, nK = [], [], [], [], [], []
+    base = len(E)
+    Ef, Nf, Hf = E[F[mixed]], N[F[mixed]], H[F[mixed]]
+    Tm, Km = tc[mixed], np.asarray(TN)[mixed]
+    for i in range(len(Ef)):
+        sub0 = [[float(Ef[i, j]), float(Nf[i, j]), float(Hf[i, j]), float(Tm[i, j, 0]), float(Tm[i, j, 1])] for j in range(3)]
+        if (sub0[1][0] - sub0[0][0]) * (sub0[2][1] - sub0[0][1]) - (sub0[1][1] - sub0[0][1]) * (sub0[2][0] - sub0[0][0]) < 0:
+            flip = True
+        else:
+            flip = False
+        x0, x1 = min(q[0] for q in sub0), max(q[0] for q in sub0); y0, y1 = min(q[1] for q in sub0), max(q[1] for q in sub0)
+        for t, bb in zip(pieces, pb):
+            if x1 < bb[0] or x0 > bb[1] or y1 < bb[2] or y0 > bb[3]:
+                continue
+            poly2 = _clip_convex(sub0, t)
+            if len(poly2) < 3:
+                continue
+            for k in range(1, len(poly2) - 1):
+                a, b2, c = poly2[0], poly2[k], poly2[k + 1]
+                ar = (b2[0] - a[0]) * (c[1] - a[1]) - (b2[1] - a[1]) * (c[0] - a[0])
+                if abs(ar) < 1e-8:                        # 넓이 없는 조각
+                    continue
+                tri = (a, b2, c) if (ar > 0) != flip else (a, c, b2)   # 원래 세모의 감는 방향 그대로
+                v = base + len(nE)
+                for q in tri:
+                    nE.append(q[0]); nN.append(q[1]); nH.append(q[2])
+                nF.append((v, v + 1, v + 2)); nT.append([[q[3], q[4]] for q in tri]); nK.append(Km[i])
+    F2 = F[full]; T2 = tc[full]; K2 = np.asarray(TN)[full]
+    if nF:
+        E = np.concatenate([E, np.array(nE, E.dtype)]); N = np.concatenate([N, np.array(nN, N.dtype)]); H = np.concatenate([H, np.array(nH, H.dtype)])
+        F2 = np.concatenate([F2, np.array(nF, F.dtype)]); T2 = np.concatenate([T2, np.array(nT, tc.dtype)]); K2 = np.concatenate([K2, np.array(nK, K2.dtype)])
+    return E, N, H, F2, T2, K2
+
+
 def crop_grid(poly, x0, y1, cell, shape):
     """격자(서쪽 끝 x0 · 북쪽 끝 y1 · cell · shape) 칸마다 다각형 안인지."""
     import cv2
@@ -1309,8 +1426,10 @@ def tiles_to_web(tex_dirs, s, R, t, out, max_tex=MAX_TEX, origin=None, max_hi=MA
     fit = lambda im, cap: im if max(im.size) <= cap else im.resize(           # noqa: E731
         (max(1, int(im.size[0] * cap / max(im.size))), max(1, int(im.size[1] * cap / max(im.size)))), Image.LANCZOS)
     for (V, fi, tc, tn, texs), (E, N, H) in zip(parts, conv):
+        if crop:                                          # 잘라내기 = 경계선을 따라 세모를 자름 (톱니 없이 · 1214)
+            E, N, H, fi, tc, tn = crop_clip(E, N, H, fi, tc, tn, crop)
         vpos = np.stack([E - o[0], N - o[1], H - o[2]], 1).astype(np.float32)
-        keep = crop_points(E[fi].mean(1), N[fi].mean(1), crop) if crop else np.ones(len(fi), bool)   # 잘라내기 = 세모 가운데가 안인 것만
+        keep = np.ones(len(fi), bool)
         for q in np.unique(tn):
             sel = (tn == q) & keep; k = len(tiles)
             if not sel.any():
@@ -1352,7 +1471,7 @@ def export_mesh(tex_dirs, s, R, t, outs, formats, crop=None):
     """질감 3D (work/tex_tiles 조각) → 결과물 좌표 (CRS · EGM2008 표고 · m · 원점 안 뺌) 한 덩어리 파일 (매핑 화면 3D 메시 «파일 형식»):
       ply = 3D_model.ply (이진 · 꼭짓점 double · 세모마다 질감 좌표 + texnumber · comment TextureFile — MeshLab · CloudCompare)
       obj = 3D_model.obj + 3D_model.mtl (질감 그림마다 재질 — Blender · 3ds Max · Civil 3D/InfraWorks 3D 모델 가져오기)
-    질감 그림은 3D_model_tex 폴더에 그대로 복사 (다시 누르지 않음). 잘라내기(crop) = 세모 가운데가 안인 것만. 옛 내보내기는 먼저 지움.
+    질감 그림은 3D_model_tex 폴더에 그대로 복사 (다시 누르지 않음). 잘라내기(crop) = 경계선을 따라 세모를 자름. 옛 내보내기는 먼저 지움.
     → {'faces', 'verts', 'tex', 'files'} 또는 None (고른 형식 없음 · 세모 없음)."""
     tdir = os.path.join(outs, MESH_X + '_tex')
     shutil.rmtree(tdir, ignore_errors=True)
@@ -1367,9 +1486,8 @@ def export_mesh(tex_dirs, s, R, t, outs, formats, crop=None):
     for i, d in enumerate(tex_dirs):
         V, F, tc, TN, texs = read_textured_ply(d)
         E, N, H = to_5186_h(s * (V @ R.T) + t)
-        if crop:
-            keep = crop_points(E[F].mean(1), N[F].mean(1), crop)
-            F, tc, TN = F[keep], tc[keep], TN[keep]
+        if crop:                                          # 경계선을 따라 세모를 자름 (보기 화면과 같은 꼴)
+            E, N, H, F, tc, TN = crop_clip(E, N, H, F, tc, TN, crop)
         if not len(F):
             continue
         remap = np.full(len(texs), -1, np.int64)

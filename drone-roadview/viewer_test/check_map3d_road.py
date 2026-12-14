@@ -130,6 +130,46 @@ def main():
             J("__map3d.gd.pick(%d, true)" % i)
             ed.pump(2.5)
             ed.screenshot(os.path.join(shots, "road_3d.png"))
+        # ---- 보도 · 차선 · 교차로 (JACK 1214): 십자 (+) 와 삼거리 (ㅗ) 를 새로 그려 봄 (앞 시험 도로는 그대로 둠)
+        base = len(J("__map3d.gd.sites()"))
+        ax, ay = px + 40, py + 60                                           # 앞 시험 도로에서 떨어진 자리
+        ra = J("__map3d.gd.addRoad({ pts: [[%f,%f],[%f,%f]], name: '본선' })" % (ax - 70, ay, ax + 70, ay))
+        rb = J("__map3d.gd.addRoad({ pts: [[%f,%f],[%f,%f]], name: '가로지름' })" % (ax - 20, ay - 50, ax - 20, ay + 50))
+        rc = J("__map3d.gd.addRoad({ pts: [[%f,%f],[%f,%f]], name: '가지' })" % (ax + 30, ay + 55, ax + 30, ay + 3))   # 끝이 본선 중심선 3 m 못 미침
+        time.sleep(1.0)
+        ia, ib, ic = base, base + 1, base + 2
+        J("__map3d.gd.pick(%d)" % ia)
+        J("(() => { const s = document.getElementById('rd_walk'); s.value = '1'; s.dispatchEvent(new Event('change')); })()")
+        time.sleep(0.6)
+        Sa = J("__map3d.gd.sites()[%d]" % ia)
+        ok("보도 = 양쪽 → 폭 2 m · 폭 칸 생김", Sa.get('wk') == 2 and J("!!document.getElementById('rd_wk')"), Sa.get('wk'))
+        X = J("__map3d.gd.junc()")
+        ok("엇갈림 찾음: 사거리 1 · 삼거리 1", X and X['cross'] == 1 and X['tee'] == 1, X)
+        zz = J("__map3d.gd.juncZ()")
+        ok("엇갈린 점에서 두 도로 높이 같음 (5 cm 안)", zz and all(abs(d) < 0.05 for d in zz), zz and [round(d, 3) for d in zz])
+        ok("가지 끝이 본선 중심선까지 늘어남", X and X.get('moved') == 1, X)
+        txt = ''
+        J("document.getElementById('qkGrade').click()")
+        time.sleep(1.0)
+        txt = J("(() => { const e = document.getElementById('qkGrade').closest('.cat'); return e ? e.innerText : ''; })()") or ''
+        ok("개략공사비 = 보도 포장 (블록) · 도로 경계석 줄", '보도 포장' in txt and '도로 경계석' in txt)
+        ok("그물 오류 없음", not J("window.__rdErr || ''") and not J("__map3d.gd.err()") and J("__map3d.gd.tris()") > 1000, J("window.__rdErr || ''"))
+        if shots:
+            J("__map3d.gd.pick(%d, true)" % ia)
+            J("(() => { const v = __map3d.V; v.d = 150; v.el = 62; v.az = 20; __map3d.redraw(); })()")
+            ed.pump(2.5)
+            ed.screenshot(os.path.join(shots, "road_junction.png"))
+            J("__map3d.gd.pick(%d, true)" % ib)                               # 가로지르는 도로 가운데 = 사거리
+            J("(() => { const v = __map3d.V; v.d = 42; v.el = 55; v.az = 30; __map3d.redraw(); })()")
+            ed.pump(2.0)
+            ed.screenshot(os.path.join(shots, "road_junction_near.png"))
+            J("__map3d.gd.pick(%d, true)" % ic)                               # 가지 = 삼거리
+            J("(() => { const v = __map3d.V; v.d = 75; v.el = 50; v.az = 200; __map3d.redraw(); })()")
+            ed.pump(2.0)
+            ed.screenshot(os.path.join(shots, "road_tee.png"))
+        for k in (ic, ib, ia):
+            J("__map3d.gd.del(%d)" % k)
+        time.sleep(0.5)
         # 지우기 → 원래 땅
         J("(() => { const S = __map3d.gd.sites(); document.querySelectorAll('#gdList .gdRow')[%d].querySelector('.shDel').click(); })()" % i)
         time.sleep(0.3)

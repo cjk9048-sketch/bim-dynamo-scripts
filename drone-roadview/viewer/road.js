@@ -1,15 +1,22 @@
 /* 드론 로드뷰 — 간이 도로 셈 (JACK 1214 «부지정지 안 도로 작성 · 선 + 종류만 고르면 기준 값으로 도로 · 개략 확인용»)
- * 화면과 떼어 둔 셈만: 중심선 둥글림 · 종단 높이 · 횡단 (차로 · 길어깨 · 사면 · 소단) · 그물 · 수량 · 알림. 계획 = 계획_간이도로.md.
+ * 화면과 떼어 둔 셈만: 중심선 둥글림 · 종단 높이 · 횡단 (차로 · 길어깨 · 연석 · 보도 · 사면 · 소단) · 그물 · 수량 · 알림 · 교차로 도움. 계획 = 계획_간이도로.md.
  * 3D 매핑 화면 (viewer/map3d.js) 이 부름 · node 로도 시험 (module.exports · viewer_test/check_road_calc.js).
  *
  * 접점:
  *   RV_ROAD.TYPES · ORDER · BASIS          → 도로 종류 표 (계획서 2장) · 고르는 차례 · 근거 글 (화면 한 줄)
- *   RV_ROAD.defaults(typeKey)              → 매개변수 묶음 (종류 값 + 공통 기본값 · 모르는 열쇠 = 국지도로)
+ *   RV_ROAD.WALK_DEF · CURB_H · CURB_W     → 보도 권장 폭 2 m (규칙 2015 시행본 보도 유효폭 최소) · 연석 높이 0.15 · 연석 가로 0.02
+ *   RV_ROAD.defaults(typeKey)              → 매개변수 묶음 (종류 값 + 공통 기본값 · 모르는 열쇠 = 국지도로 · walk = 0)
  *   RV_ROAD.clean(prm)                     → {ok, msg, prm} 빈 값 = 종류 기본값 · 범위 밖 = 끝값 · 숫자 아님 = ok:false
  *   RV_ROAD.build(pts, prm, ground, opt)   → 도로 (pts = 중심선 [[E, N], …] · ground(e, n) = 땅 표고 · 없으면 NaN/null)
- *                                            opt = {step (단면 간격 m · 기본 2), org ([E, N] · mesh.pos 를 이 점 기준으로)}
+ *                                            opt = {step (단면 간격 m · 기본 2), org ([E, N] · mesh.pos 를 이 점 기준으로),
+ *                                                   pins ([{e, n, z}] · 종단이 그 자리에서 z 를 지나게 · 앞뒤 25 m 코사인으로 녹임 · 둘레 ±20 m 단면 0.5 m),
+ *                                                   over ((e, n) → 참 = 다른 도로 차도 안 · 그 쪽 길어깨 · 연석 · 보도를 차로 꼴로 · 가운데가 참이면 차선 끔)}
  *   RV_ROAD.heightAt(res, e, n)            → 그 자리 계획면 높이 (도로 · 사면 밖 = NaN) · 처음 부를 때 격자를 만들어 둠
+ *   RV_ROAD.surfAt(res, e, n)              → {z, kind} (그 자리 세모의 갈래) · 밖 = null · heightAt 과 같은 격자
+ *   RV_ROAD.cross(resA, resB)              → 두 도로 중심선이 만나는 점 [{e, n, sA, sB, tee, end, who}] (삼거리 = 끝이 상대 반폭 + 5 m 안 · end 'start' | 'end' · who 'A' | 'B')
  * 좌표 = E (동) · N (북) · Z (표고) m 그대로. mesh.pos 만 mesh.org 를 뺀 값 (Float32 에 큰 좌표를 담으면 6 cm 씩 뭉개져서).
+ * mesh.kind (세모마다) = 0 차로 · 1 길어깨 · 2 절토 사면 · 3 성토 사면 · 4 보도 · 5 연석 (KIND_NAME).
+ * mesh.at (꼭짓점마다 4) = [s 측점, d 중심선에서 가로 거리 (왼쪽 +), half 중심선 → 차로 끝, mark 1 차선 그림 / 0 안 그림] — 셰이더 차선 · 보도 블록 무늬용.
  * 예외를 던지지 않음: 못 셈 = {ok:false, msg} (나머지 칸은 빈 꼴 그대로 · 부르는 쪽이 그냥 안 그리면 됨).
  */
 (function (root) {
@@ -28,12 +35,13 @@
   const ORDER = ['mgmt', 'access', 'local', 'collector', 'custom'];
   const DEF_TYPE = 'local';
   const PROFILES = ['terrain', 'ends', 'points'];
-  const NUM = ['lanes', 'laneW', 'shoulder', 'cross', 'cutSlope', 'fillSlope', 'benchH', 'benchW', 'radius', 'maxGrade'];
+  const NUM = ['lanes', 'laneW', 'shoulder', 'cross', 'cutSlope', 'fillSlope', 'benchH', 'benchW', 'radius', 'maxGrade', 'walk'];
   const LABEL = { lanes: '차로 수', laneW: '차로 폭', shoulder: '길어깨', cross: '횡단경사', cutSlope: '절토 사면', fillSlope: '성토 사면',
-    benchH: '소단 높이', benchW: '소단 폭', radius: '반지름', maxGrade: '최대 종단경사' };
-  // 범위 밖 = 끝값으로 (차로 = 1 · 2 만 · 4차로 이상은 계획서 범위 밖 · 소단 높이 0 = 소단 없음 · 반지름 0 = 둥글림 없음)
+    benchH: '소단 높이', benchW: '소단 폭', radius: '반지름', maxGrade: '최대 종단경사', walk: '보도 폭' };
+  // 범위 밖 = 끝값으로 (차로 = 1 · 2 만 · 4차로 이상은 계획서 범위 밖 · 소단 높이 0 = 소단 없음 · 반지름 0 = 둥글림 없음 · 보도 0 = 없음)
   const LIM = { lanes: [1, 2], laneW: [1, 6], shoulder: [0, 5], cross: [0, 10], cutSlope: [0.1, 10], fillSlope: [0.1, 10],
-    benchH: [0, 50], benchW: [0, 20], radius: [0, 3000], maxGrade: [0.5, 50] };
+    benchH: [0, 50], benchW: [0, 20], radius: [0, 3000], maxGrade: [0.5, 50], walk: [0, 10] };
+  const KIND_NAME = ['차로', '길어깨', '절토 사면', '성토 사면', '보도', '연석'];
 
   const MIN_TURN = 0.5 * Math.PI / 180;   // 이보다 덜 꺾인 꼭짓점 = 둥글림 없음
   const DUP = 0.01;                       // m, 이웃 점이 이보다 가까우면 같은 점 (하나로)
@@ -46,6 +54,14 @@
   const MAXW = 60;                        // m, 사면 가로 한도 (넘으면 거기서 자름)
   const QSTEP = 0.25;                     // m, 단면 넓이 띠 폭 (부지정지 수량 격자와 같은 굵기)
   const HCELL = 4;                        // m, heightAt 격자 칸
+  const WALK_DEF = 2.0;                   // m, 보도 권장 폭 (규칙 2015 시행본 · 보도 유효폭 최소 2 m)
+  const CURB_H = 0.15;                    // m, 연석 높이 (길어깨 끝 → 보도)
+  const CURB_W = 0.02;                    // m, 연석 면 가로 (거의 수직 · 그물 세모가 위에서 넓이를 갖게)
+  const WALK_CS = 2;                      // %, 보도 횡단경사 (도로 쪽으로 내림 · 물이 차도 쪽으로)
+  const PIN_W = 25;                       // m, 핀 높이 차를 녹이는 거리 (코사인 1 → 0)
+  const PIN_DENSE = 20;                   // m, 핀 둘레 촘촘한 단면 구간 (앞뒤)
+  const PIN_STEP = 0.5;                   // m, 그 구간 단면 간격 (교차로 둘레 모양이 거칠지 않게)
+  const RANK = [0, 1, 4, 5, 2, 3];        // 겹친 곳 고르는 차례 (갈래 → 순위): 차로 · 길어깨 · 보도 · 연석 · 절토 · 성토
   const R2D = 180 / Math.PI;
 
   const isNum = (v) => (typeof v === 'number' ? Number.isFinite(v) : typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
@@ -58,7 +74,7 @@
   function defaults(key) {
     const k = TYPES[key] ? key : DEF_TYPE, t = TYPES[k].custom ? TYPES[DEF_TYPE] : TYPES[k];
     return { type: k, lanes: t.lanes, laneW: t.laneW, shoulder: t.shoulder, cross: 2, cutSlope: 1.0, fillSlope: 1.5, benchH: 5, benchW: 1,
-      radius: t.radius, maxGrade: t.gradeMnt, profile: 'terrain', z0: null, z1: null, zs: [] };
+      radius: t.radius, maxGrade: t.gradeMnt, walk: 0, profile: 'terrain', z0: null, z1: null, zs: [] };
   }
   // 빈 칸 = 종류 기본값 · 범위 밖 = 끝값 · 숫자 아님 (NaN · 글자) = ok:false. 높이 (z0 · z1 · zs) 는 고르는 값이라 비면 null (= 땅 높이 씀)
   function clean(p) {
@@ -93,6 +109,16 @@
     if (prev < 0) return null;
     for (let j = prev + 1; j < N; j++) o[j] = v[prev];
     return o;
+  }
+  // 측점 줄 s · 값 v 에서 x 자리 값 (사이 직선 · 밖은 끝 값)
+  function interp(s, v, x) {
+    const N = s.length;
+    if (x <= s[0]) return v[0];
+    if (x >= s[N - 1]) return v[N - 1];
+    let lo = 0, hi = N - 1;
+    while (hi - lo > 1) { const md = (lo + hi) >> 1; if (s[md] <= x) lo = md; else hi = md; }
+    const ds = s[hi] - s[lo];
+    return ds > 0 ? v[lo] + (v[hi] - v[lo]) * (x - s[lo]) / ds : v[lo];
   }
   // 이동 평균 (창 W m · 간격이 고르지 않아 누적 적분 차로 셈 · 끝은 창이 잘린 만큼만)
   function smooth(s, g, W) {
@@ -138,7 +164,7 @@
   }
 
   // ---------------------------------------------------------------- 사면 (부지정지 gdProf · gdRay 와 같은 셈)
-  // 길어깨 끝에서 d m 나간 곳의 사면 높이 차 (1:n · bh 높이마다 bw 평평한 소단) → [높이 차, 소단 위?]
+  // 사면 시작점에서 d m 나간 곳의 사면 높이 차 (1:n · bh 높이마다 bw 평평한 소단) → [높이 차, 소단 위?]
   function prof(d, n, bh, bw) {
     if (!(bh > 0 && bw > 0)) return [d / n, false];
     const s = bh * n, k = Math.floor(d / (s + bw)), r = d - k * (s + bw);
@@ -147,9 +173,9 @@
 
   // ---------------------------------------------------------------- 빈 결과 (못 셈)
   function empty(msg) {
-    return { ok: false, msg: msg, axis: [], fillets: [], sections: [],
-      mesh: { pos: new Float32Array(0), idx: new Uint32Array(0), kind: new Uint8Array(0), org: [0, 0] },
-      lines: [], edge: [], qty: { len: 0, pave: 0, cut: 0, fill: 0, area: 0, cutSlopeArea: 0, fillSlopeArea: 0 }, warns: [] };
+    return { ok: false, msg: msg, axis: [], fillets: [], sections: [], pins: [],
+      mesh: { pos: new Float32Array(0), idx: new Uint32Array(0), kind: new Uint8Array(0), at: new Float32Array(0), org: [0, 0] },
+      lines: [], edge: [], qty: { len: 0, pave: 0, cut: 0, fill: 0, area: 0, cutSlopeArea: 0, fillSlopeArea: 0, walk: 0, curb: 0 }, warns: [] };
   }
 
   // ---------------------------------------------------------------- 도로 만들기
@@ -175,6 +201,7 @@
     if (V.length < 2) return empty('길이 0');
     const st = isNum(opt.step) ? clamp(Number(opt.step), 0.25, 50) : STEP;
     const G = (e, n) => { let v; try { v = ground(e, n); } catch (_) { return NaN; } return typeof v === 'number' && Number.isFinite(v) ? v : NaN; };
+    const OV = typeof opt.over === 'function' ? (e, n) => { try { return !!opt.over(e, n); } catch (_) { return false; } } : null;
     const warns = [];
 
     // ---- 굽은 곳: 꼭짓점마다 원호 (접선 길이 T = r tan(꺾임/2) · 양옆 직선의 반 안에 안 들어가면 들어가는 만큼 r 을 줄임)
@@ -215,23 +242,50 @@
         cdir = k < m ? unit(u[0] + sU[k][0], u[1] + sU[k][1], sU[k][0], sU[k][1]) : null;
       }
     }
-    // ---- 축 측점: 직선 = step · 원호 = min(step/2, 3°) · 요소 시작점은 늘 넣음 · vs = 꼭짓점 측점 (원호 가운데 · 둥글림 없으면 그 점)
-    const AX = [], vs = new Float64Array(m + 1);
     let S = 0;
-    for (const el of EL) {
-      if (el.v0 >= 0) vs[el.v0] = S;
-      if (el.k === 1) { vs[el.v] = S + el.len / 2; FL[el.v].mid = at(el, el.len / 2); }
-      if (el.len < 1e-3) { S += el.len; continue; }            // 원호 사이 길이 0 직선 등
-      const h = el.k === 1 ? Math.min(st / 2, Math.max(0.2, el.r * ARC_DA)) : st, nn = Math.max(1, Math.ceil(el.len / h - 1e-9));
-      for (let j = 0; j < nn; j++) {
-        const a = el.len * j / nn, p = at(el, a);
-        AX.push({ s: S + a, e: p[0], n: p[1], dir: j === 0 && el.cdir ? el.cdir : [p[2], p[3]] });
+    for (const el of EL) { el.s0 = S; S += el.len; }
+    const L = S;
+    // ---- 핀 (교차로): 그 점에서 가장 가까운 중심선 자리 측점 (직선 = 수선 발 · 원호 = 중심에서 본 각) · 요소 끝은 이웃 요소가 맡음
+    const project = (pe, pn) => {
+      let best = Infinity, bs = 0;
+      for (const el of EL) {
+        let lo;
+        if (el.k === 0) lo = clamp((pe - el.p0[0]) * el.u[0] + (pn - el.p0[1]) * el.u[1], 0, el.len);
+        else {
+          const wx = el.p0[0] - el.cx, wy = el.p0[1] - el.cy, qx = pe - el.cx, qy = pn - el.cy;
+          lo = clamp(Math.atan2(wx * qy - wy * qx, wx * qx + wy * qy) * el.sg * el.r, 0, el.len);
+        }
+        const p = at(el, lo), d = Math.hypot(p[0] - pe, p[1] - pn);
+        if (d < best) { best = d; bs = el.s0 + lo; }
       }
-      S += el.len;
+      return bs;
+    };
+    const PINS = [];
+    if (Array.isArray(opt.pins)) for (const p of opt.pins) if (p && isNum(p.e) && isNum(p.n) && isNum(p.z)) PINS.push({ s: project(Number(p.e), Number(p.n)), z: Number(p.z) });
+    // ---- 축 측점: 직선 = step · 원호 = min(step/2, 3°) · 핀 ±20 m = 0.5 m (핀 측점은 꼭 넣음) · 요소 시작점은 늘 넣음
+    //      vs = 꼭짓점 측점 (원호 가운데 · 둥글림 없으면 그 점) · 요소 안 자리는 요소 시작에서 잰 길이로 (핀 없으면 예전과 같은 값)
+    const AX = [], vs = new Float64Array(m + 1);
+    for (const el of EL) {
+      if (el.v0 >= 0) vs[el.v0] = el.s0;
+      if (el.k === 1) { vs[el.v] = el.s0 + el.len / 2; FL[el.v].mid = at(el, el.len / 2); }
+      if (el.len < 1e-3) continue;                           // 원호 사이 길이 0 직선 등
+      const h = el.k === 1 ? Math.min(st / 2, Math.max(0.2, el.r * ARC_DA)) : st, cuts = [0, el.len];
+      for (const p of PINS) for (const cs0 of [p.s - PIN_DENSE, p.s, p.s + PIN_DENSE]) { const lc = cs0 - el.s0; if (lc > 1e-3 && lc < el.len - 1e-3) cuts.push(lc); }
+      if (cuts.length > 2) cuts.sort((x, y) => x - y);
+      for (let q = 0; q + 1 < cuts.length; q++) {
+        const c0 = cuts[q], len = cuts[q + 1] - c0;
+        if (len < 1e-3) continue;
+        const md = el.s0 + c0 + len / 2, hh = PINS.some((p) => Math.abs(md - p.s) < PIN_DENSE) ? Math.min(h, PIN_STEP) : h;
+        const nn = Math.max(1, Math.ceil(len / hh - 1e-9));
+        for (let j = 0; j < nn; j++) {
+          const lo = c0 + len * j / nn, p = at(el, lo);
+          AX.push({ s: el.s0 + lo, e: p[0], n: p[1], dir: q === 0 && j === 0 && el.cdir ? el.cdir : [p[2], p[3]] });
+        }
+      }
     }
-    AX.push({ s: S, e: V[m][0], n: V[m][1], dir: sU[m - 1].slice() });
-    vs[m] = S;
-    const N = AX.length, L = S, sA = new Float64Array(N), gA = new Float64Array(N);
+    AX.push({ s: L, e: V[m][0], n: V[m][1], dir: sU[m - 1].slice() });
+    vs[m] = L;
+    const N = AX.length, sA = new Float64Array(N), gA = new Float64Array(N);
     for (let i = 0; i < N; i++) { sA[i] = AX[i].s; gA[i] = G(AX[i].e, AX[i].n); }
     for (let k = 1; k < m; k++) {
       const f = FL[k];
@@ -263,10 +317,17 @@
       if (!zf) return empty('꼭짓점 높이 없음');
       zA = sA.map((s) => vcurve(vs, zf, s));
     }
+    // 핀: 종단을 다 정한 뒤 차례로 · 핀 측점 높이 차를 앞뒤 25 m 에서 코사인으로 녹임 (핀 자리 = 1 · 25 m = 0 · 기울기도 0 으로 매끈하게)
+    const pins = [];
+    for (const p of PINS) {
+      const dz = p.z - interp(sA, zA, p.s);
+      for (let i = 0; i < N; i++) { const d = Math.abs(sA[i] - p.s); if (d < PIN_W) zA[i] += dz * 0.5 * (1 + Math.cos(Math.PI * d / PIN_W)); }
+      pins.push({ s: p.s, z: p.z, dz: dz });
+    }
     const grA = new Float64Array(N);                         // 측점 i → i+1 경사 % (끝 = 앞 구간)
     for (let i = 0; i + 1 < N; i++) { const ds = sA[i + 1] - sA[i]; grA[i] = ds > 1e-9 ? (zA[i + 1] - zA[i]) / ds * 100 : (i ? grA[i - 1] : 0); }
     if (N > 1) grA[N - 1] = grA[N - 2];
-    // 경사 알림 = 기준을 넘는 구간마다 하나 (가장 급한 자리)
+    // 경사 알림 = 기준을 넘는 구간마다 하나 (가장 급한 자리 · 핀 넣은 뒤 값)
     const glim = P.maxGrade + 0.005;
     for (let i = 0; i + 1 < N;) {
       if (Math.abs(grA[i]) <= glim) { i++; continue; }
@@ -277,11 +338,18 @@
     }
     const axis = AX.map((a, i) => ({ s: a.s, e: a.e, n: a.n, z: zA[i], g: gA[i], dir: a.dir, grade: grA[i] }));
 
-    // ---- 횡단: 템플릿 [u (왼쪽 +), 가운데 대비 높이] — 가운데 · 차로 끝 · 길어깨 끝
+    // ---- 횡단: 한쪽 점 = 가운데 · 차로 끝 · 길어깨 끝 (+ 보도가 있으면 연석 위 · 보도 바깥 끝) → 그다음 사면
     // 2차로 = 가운데가 높은 양쪽 내림 · 1차로 = 가운데 = 차로 가운데 · 오른쪽으로 한 번에 내림. 길어깨도 같은 경사.
+    // 연석 = 길어깨 끝에서 0.15 m 올라섬 (가로 0.02) · 보도 = 바깥으로 2 % 오름 (도로 쪽 내림).
+    // 다른 도로 차도 안 (over) 쪽 = 길어깨 · 연석 · 보도를 차로 경사 그대로 이어 평평한 차로 꼴 (연석 높이 0 · 점 수는 같게 → 이웃 단면 사이 자연히 경사로)
     const hl = P.lanes * P.laneW / 2, ws = hl + P.shoulder, cs = P.cross / 100, one = P.lanes === 1;
-    const TPL = [[[0, 0], [hl, one ? cs * hl : -cs * hl], [ws, one ? cs * ws : -cs * ws]], [[0, 0], [-hl, -cs * hl], [-ws, -cs * ws]]];
-    // 사면 하나: 길어깨 끝 (ox, oy, oz) 에서 바깥 (dx, dy) 으로 · 땅이 높으면 절토 (1:cutSlope 올라감) · 낮으면 성토 (1:fillSlope 내려감)
+    const wk = P.walk, hasW = wk > 1e-6, uC = ws + CURB_W, uW = uC + wk;
+    const UL = hasW ? [0, hl, ws, uC, uW] : [0, hl, ws], NP = UL.length;   // 한쪽 포장 점의 가로 거리 (바깥 +)
+    const laneDz = (u, sd) => (one && sd === 0 ? cs * u : -cs * u);        // 차로 경사로 u m 나간 곳 높이 차 (sd 0 왼쪽 · 1 오른쪽)
+    const TZ = [0, 1].map((sd) => [false, true].map((ov) => UL.map((u, j) => (j <= 2 || ov ? laneDz(u, sd) : laneDz(ws, sd) + CURB_H + (j === 4 ? WALK_CS / 100 * wk : 0)))));
+    const BK = [0, 1, 5, 4];                                 // 띠 갈래: 가운데 → 차로 끝 · → 길어깨 끝 · 연석 · 보도
+    const uS = (hl + ws) / 2, uWm = uC + wk / 2;             // over 묻는 자리: 길어깨 가운데 · 보도 가운데
+    // 사면 하나: 시작점 (ox, oy, oz) 에서 바깥 (dx, dy) 으로 · 땅이 높으면 절토 (1:cutSlope 올라감) · 낮으면 성토 (1:fillSlope 내려감)
     // 0.25 m 걸음 → 부호가 바뀌면 이분법 · 60 m 까지 못 만나면 자름 (trunc) · 땅 모름 = 사면 없음 / 거기서 멈춤 (nog)
     const slope = (ox, oy, oz, dx, dy) => {
       const g0 = G(ox, oy);
@@ -324,38 +392,49 @@
       }
       return [cA, fA];
     };
-    const sections = [], SD = [];                            // SD[i] = 좌우 [{side, t}] (그물 지퍼용)
-    let cut = 0, fill = 0, gWarn = false;
+    const sections = [], SD = [];                            // SD[i] = 좌우 [{side, t, trunc, ov}] (그물 지퍼 · 보도 수량용)
+    let cut = 0, fill = 0, gWarn = false, wLen = 0;          // wLen = 보도 · 연석이 선 길이 (좌우 합 · 중심선 길이로)
     const prevTr = [false, false];
     for (let i = 0; i < N; i++) {
       const a = AX[i], nx = -a.dir[1], ny = a.dir[0], z = zA[i], lr = [], sd2 = [];
+      const ovC = OV ? OV(a.e, a.n) : false;
       let cA = 0, fA = 0;
       for (let sd = 0; sd < 2; sd++) {
-        const pl = TPL[sd].map((q) => [a.e + nx * q[0], a.n + ny * q[0], z + q[1]]), se = pl[2], sg = sd === 0 ? 1 : -1;
-        const r = slope(se[0], se[1], se[2], nx * sg, ny * sg);
+        const sg = sd === 0 ? 1 : -1, ox = nx * sg, oy = ny * sg;
+        const ov = OV ? OV(a.e + ox * uS, a.n + oy * uS) || (hasW && OV(a.e + ox * uWm, a.n + oy * uWm)) : false;
+        const tz = TZ[sd][ov ? 1 : 0];
+        const pl = UL.map((u, j) => [a.e + ox * u, a.n + oy * u, z + tz[j]]), se = pl[NP - 1];
+        const r = slope(se[0], se[1], se[2], ox, oy);
         for (const q of r.pts) pl.push(q);
         if (r.nog && !gWarn) { gWarn = true; warns.push({ kind: 'ground', s: a.s, e: se[0], n: se[1], text: '땅 높이 없음 · 포장만' }); }
         if (r.trunc && !prevTr[sd]) { const q = r.pts[r.pts.length - 1]; warns.push({ kind: 'slope', s: a.s, e: q[0], n: q[1], text: '사면 ' + MAXW + ' m 넘음 · 잘림' }); }
         prevTr[sd] = r.trunc;
         const ar = area(pl);
         cA += ar[0]; fA += ar[1];
-        lr.push(pl); sd2.push({ side: r.side, t: [0].concat(r.t), trunc: r.trunc });
+        lr.push(pl); sd2.push({ side: r.side, t: [0].concat(r.t), trunc: r.trunc, ov: ov });
       }
-      if (i) { const ds = sA[i] - sA[i - 1]; cut += (sections[i - 1].cut + cA) / 2 * ds; fill += (sections[i - 1].fill + fA) / 2 * ds; }   // 양단면 평균법
-      sections.push({ s: a.s, left: lr[0], right: lr[1], side: [sd2[0].side, sd2[1].side], trunc: [sd2[0].trunc, sd2[1].trunc], cut: cA, fill: fA });
+      if (i) {
+        const ds = sA[i] - sA[i - 1];
+        cut += (sections[i - 1].cut + cA) / 2 * ds; fill += (sections[i - 1].fill + fA) / 2 * ds;   // 양단면 평균법
+        if (hasW) for (let sd = 0; sd < 2; sd++) wLen += ((SD[i - 1][sd].ov ? 0 : 1) + (sd2[sd].ov ? 0 : 1)) / 2 * ds;
+      }
+      sections.push({ s: a.s, left: lr[0], right: lr[1], side: [sd2[0].side, sd2[1].side], trunc: [sd2[0].trunc, sd2[1].trunc], cut: cA, fill: fA,
+        over: [sd2[0].ov, sd2[1].ov], mark: ovC ? 0 : 1 });
       SD.push(sd2);
     }
 
-    // ---- 그물: 단면마다 꼭짓점 (가운데 하나 + 좌우 나머지) · 포장 = 이웃 단면 같은 번호끼리 네모 · 사면 = 길어깨 끝에서 거리 (t) 순 지퍼
+    // ---- 그물: 단면마다 꼭짓점 (가운데 하나 + 좌우 나머지) · 포장 = 이웃 단면 같은 번호끼리 네모 · 사면 = 사면 시작점에서 거리 (t) 순 지퍼
     const org = Array.isArray(opt.org) && isNum(opt.org[0]) && isNum(opt.org[1]) ? [Number(opt.org[0]), Number(opt.org[1])] : [Math.round(V[0][0]), Math.round(V[0][1])];
-    const POS = [], IDX = [], KIND = [], ROW = [];
-    const vtx = (p) => { POS.push(p[0] - org[0], p[1] - org[1], p[2]); return POS.length / 3 - 1; };
-    for (const sec of sections) {
-      const c0 = vtx(sec.left[0]), row = [[c0], [c0]];
-      for (let k = 1; k < sec.left.length; k++) row[0].push(vtx(sec.left[k]));
-      for (let k = 1; k < sec.right.length; k++) row[1].push(vtx(sec.right[k]));
+    const POS = [], AT = [], IDX = [], KIND = [], ROW = [];
+    const vtx = (p, s, d, mk) => { POS.push(p[0] - org[0], p[1] - org[1], p[2]); AT.push(s, d, hl, mk); return POS.length / 3 - 1; };
+    sections.forEach((sec, i) => {
+      const mk = sec.mark, c0 = vtx(sec.left[0], sec.s, 0, mk), row = [[c0], [c0]];
+      for (let sd = 0; sd < 2; sd++) {
+        const pl = sd === 0 ? sec.left : sec.right, sg = sd === 0 ? 1 : -1, t = SD[i][sd].t;
+        for (let k = 1; k < pl.length; k++) row[sd].push(vtx(pl[k], sec.s, sg * (k < NP ? UL[k] : UL[NP - 1] + t[k - NP + 1]), mk));
+      }
       ROW.push(row);
-    }
+    });
     let pArea = 0, cSA = 0, fSA = 0;
     // 세모 하나: 위에서 봐 반시계로 맞춤 (화면 조명용) · 위에서 넓이 0 (길어깨 0 등) = 뺌
     const tri = (a, b, c, k) => {
@@ -365,7 +444,7 @@
       if (cr > 0) IDX.push(a, b, c); else IDX.push(a, c, b);
       KIND.push(k);
       pArea += Math.abs(cr) / 2;
-      if (k >= 2) {                                          // 사면 넓이 = 비탈 면 그대로 (위에서 본 넓이 아님 · 사면 보호공 수량용)
+      if (k === 2 || k === 3) {                              // 사면 넓이 = 비탈 면 그대로 (위에서 본 넓이 아님 · 사면 보호공 수량용)
         const x = by * cz - bz * cy, y = bz * cx - bx * cz, a3 = Math.hypot(x, y, cr) / 2;
         if (k === 2) cSA += a3; else fSA += a3;
       }
@@ -373,19 +452,18 @@
     const quad = (a, b, c, d, k) => { tri(a, b, c, k); tri(a, c, d, k); };
     for (let i = 0; i + 1 < N; i++) {
       for (let sd = 0; sd < 2; sd++) {
-        const A = ROW[i][sd], B = ROW[i + 1][sd];
-        quad(A[0], A[1], B[1], B[0], 0);
-        quad(A[1], A[2], B[2], B[1], 1);
+        const A = ROW[i][sd], B = ROW[i + 1][sd], ov = SD[i][sd].ov || SD[i + 1][sd].ov;   // 한쪽이라도 over = 차로 (연석 → 0 경사로도 아스팔트로)
+        for (let j = 0; j + 1 < NP; j++) quad(A[j], A[j + 1], B[j + 1], B[j], ov ? 0 : BK[j]);
         const ta = SD[i][sd].t, tb = SD[i + 1][sd].t, ka = SD[i][sd].side > 0 ? 2 : 3, kb = SD[i + 1][sd].side > 0 ? 2 : 3;
-        const na = ta.length, nb = tb.length;
+        const na = ta.length, nb = tb.length, o = NP - 1;
         let p = 0, q = 0;
         while (p < na - 1 || q < nb - 1) {
-          if (q >= nb - 1 || (p < na - 1 && ta[p + 1] <= tb[q + 1])) { tri(A[2 + p], A[3 + p], B[2 + q], ka); p++; }
-          else { tri(A[2 + p], B[3 + q], B[2 + q], kb); q++; }
+          if (q >= nb - 1 || (p < na - 1 && ta[p + 1] <= tb[q + 1])) { tri(A[o + p], A[o + 1 + p], B[o + q], ka); p++; }
+          else { tri(A[o + p], B[o + 1 + q], B[o + q], kb); q++; }
         }
       }
     }
-    const mesh = { pos: Float32Array.from(POS), idx: Uint32Array.from(IDX), kind: Uint8Array.from(KIND), org: org };
+    const mesh = { pos: Float32Array.from(POS), idx: Uint32Array.from(IDX), kind: Uint8Array.from(KIND), at: Float32Array.from(AT), org: org };
 
     // ---- 그리기 선 · 바깥 테두리 (왼쪽 사면 끝 시점 → 종점 · 오른쪽 사면 끝 종점 → 시점 · 첫 점으로 닫음)
     const lineOf = (key, j) => sections.map((sc) => sc[key][j]);
@@ -396,13 +474,13 @@
     edge.push(edge[0]);
 
     warns.sort((x, y) => x.s - y.s);
-    return { ok: true, msg: '', basis: BASIS, prm: P, need: need, width: 2 * ws,
-      axis: axis, fillets: fillets, sections: sections, mesh: mesh, lines: lines, edge: edge,
-      qty: { len: L, pave: 2 * ws * L, cut: cut, fill: fill, area: pArea, cutSlopeArea: cSA, fillSlopeArea: fSA }, warns: warns };
+    return { ok: true, msg: '', basis: BASIS, prm: P, need: need, width: 2 * (hasW ? uW : ws),
+      axis: axis, fillets: fillets, sections: sections, pins: pins, mesh: mesh, lines: lines, edge: edge,
+      qty: { len: L, pave: 2 * ws * L, cut: cut, fill: fill, area: pArea, cutSlopeArea: cSA, fillSlopeArea: fSA, walk: wk * wLen, curb: hasW ? wLen : 0 }, warns: warns };
   }
 
-  // ---------------------------------------------------------------- 그 자리 계획면 높이 (도로 위 관로 · 땅 높이)
-  // 그물 세모를 4 m 칸에 미리 나눠 둠 (처음 부를 때 · 그물마다 한 번) · 겹친 곳 (급한 굽이 안쪽 사면) = 차로 · 길어깨 먼저 · 그다음 먼저 나온 세모
+  // ---------------------------------------------------------------- 그 자리 계획면 (도로 위 관로 · 땅 높이 · 교차로 땅 함수)
+  // 그물 세모를 4 m 칸에 미리 나눠 둠 (처음 부를 때 · 그물마다 한 번) · 겹친 곳 (급한 굽이 안쪽 · 교차로) = RANK 순 (차로 · 길어깨 · 보도 · 연석 · 사면) · 같으면 먼저 나온 세모
   const HZ = typeof WeakMap === 'function' ? new WeakMap() : null;
   function hIndex(M) {
     const pos = M.pos, idx = M.idx, nt = idx.length / 3;
@@ -424,32 +502,107 @@
     for (let t = 0; t < nt; t++) each(t, (cl) => { list[fillAt[cl]++] = t; });
     return { x0: x0, y0: y0, c: c, nx: nx, ny: ny, start: start, list: list };
   }
-  function heightAt(res, e, n) {
-    if (!res || !res.ok || !res.mesh || !res.mesh.idx || !res.mesh.idx.length || !Number.isFinite(e) || !Number.isFinite(n)) return NaN;
+  function surfAt(res, e, n) {
+    if (!res || !res.ok || !res.mesh || !res.mesh.idx || !res.mesh.idx.length || !Number.isFinite(e) || !Number.isFinite(n)) return null;
     const M = res.mesh;
     let H = HZ ? HZ.get(M) : M._hz;
     if (!H) { H = hIndex(M); if (HZ) HZ.set(M, H); else M._hz = H; }
     const x = e - M.org[0], y = n - M.org[1], i = Math.floor((x - H.x0) / H.c), j = Math.floor((y - H.y0) / H.c);
-    if (i < 0 || j < 0 || i >= H.nx || j >= H.ny) return NaN;
+    if (i < 0 || j < 0 || i >= H.nx || j >= H.ny) return null;
     const pos = M.pos, idx = M.idx, kd = M.kind, cl = j * H.nx + i, EPS = 1e-6;
-    let best = NaN, bk = 99;
+    let bz = NaN, bk = -1, br = 99;
     for (let q = H.start[cl]; q < H.start[cl + 1]; q++) {
-      const t = H.list[q];
-      if (kd[t] >= bk) continue;
+      const t = H.list[q], k = kd[t], rk = RANK[k] !== undefined ? RANK[k] : 9;
+      if (rk >= br) continue;
       const a = 3 * idx[3 * t], b = 3 * idx[3 * t + 1], d = 3 * idx[3 * t + 2];
       const ax = pos[a], ay = pos[a + 1], bx = pos[b], by = pos[b + 1], dx = pos[d], dy = pos[d + 1];
       const den = (by - dy) * (ax - dx) + (dx - bx) * (ay - dy);
       if (Math.abs(den) < 1e-12) continue;
       const w0 = ((by - dy) * (x - dx) + (dx - bx) * (y - dy)) / den, w1 = ((dy - ay) * (x - dx) + (ax - dx) * (y - dy)) / den, w2 = 1 - w0 - w1;
       if (w0 < -EPS || w1 < -EPS || w2 < -EPS) continue;
-      best = w0 * pos[a + 2] + w1 * pos[b + 2] + w2 * pos[d + 2]; bk = kd[t];
+      bz = w0 * pos[a + 2] + w1 * pos[b + 2] + w2 * pos[d + 2]; bk = k; br = rk;
+    }
+    return bk < 0 ? null : { z: bz, kind: bk };
+  }
+  function heightAt(res, e, n) { const h = surfAt(res, e, n); return h ? h.z : NaN; }
+
+  // ---------------------------------------------------------------- 두 도로 중심선이 만나는 점 (교차로 자리 찾기 · JACK 1214 «교차로는 ㅗ + 모두 대응»)
+  // 축 꺾은선끼리 선분 교차 (16 마디 묶음 상자로 먼저 거름) → 십자 {tee: false, end: '', who: ''}.
+  // 삼거리 (ㅗ) = 한 도로 끝이 상대 중심선에서 «상대 반폭 (res.width / 2 · 차로 + 길어깨 + 보도) + 5 m» 안 (끝을 조금 못 미치게 · 넘게 그려도 붙게)
+  //   · 끝이 조금 넘음 = 십자로 잡힌 점이 그 끝에서 (측점으로) 상대 반폭 + 5 m 안 → 십자 대신 tee 하나 (점 = 그 교차점 · 끝 방향 그대로 잘림)
+  //   · 닿음 · 못 미침 = 끝점에서 상대 중심선 위 가장 가까운 점
+  //   {e, n, sA, sB, tee: true, end: 'start' | 'end' (끝나는 도로의 시점 / 종점), who: 'A' | 'B' (끝나는 도로)} · 끝 하나에 tee 하나 · 두 끝이 한자리 (꺾인 곳) = 하나만
+  const TEE_GAP = 5;                      // m, 삼거리로 붙이는 여유 (상대 반폭에 더함)
+  function nearOn(P, e, n) {
+    let best = { d: Infinity, e: P[0].e, n: P[0].n, s: P[0].s };
+    for (let i = 0; i + 1 < P.length; i++) {
+      const a = P[i], b = P[i + 1], dx = b.e - a.e, dy = b.n - a.n, l2 = dx * dx + dy * dy;
+      const t = l2 > 0 ? clamp(((e - a.e) * dx + (n - a.n) * dy) / l2, 0, 1) : 0, x = a.e + dx * t, y = a.n + dy * t, d = Math.hypot(x - e, y - n);
+      if (d < best.d) best = { d: d, e: x, n: y, s: a.s + (b.s - a.s) * t };
     }
     return best;
   }
+  function cross(A, B) {
+    if (!A || !B || !A.ok || !B.ok || !Array.isArray(A.axis) || !Array.isArray(B.axis) || A.axis.length < 2 || B.axis.length < 2) return [];
+    const pa = A.axis, pb = B.axis, LA = pa[pa.length - 1].s, LB = pb[pb.length - 1].s, CH = 16;
+    const gA = (A.width || 0) / 2 + TEE_GAP, gB = (B.width || 0) / 2 + TEE_GAP, raw = [], out = [], done = {};
+    const boxes = (P) => {
+      const o = [];
+      for (let i = 0; i + 1 < P.length; i += CH) {
+        const j1 = Math.min(P.length - 1, i + CH);
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (let k = i; k <= j1; k++) { const p = P[k]; if (p.e < x0) x0 = p.e; if (p.e > x1) x1 = p.e; if (p.n < y0) y0 = p.n; if (p.n > y1) y1 = p.n; }
+        o.push([i, j1, x0, y0, x1, y1]);
+      }
+      return o;
+    };
+    const BA = boxes(pa), BB = boxes(pb);
+    for (const ba of BA) for (const bb of BB) {
+      if (ba[4] < bb[2] || bb[4] < ba[2] || ba[5] < bb[3] || bb[5] < ba[3]) continue;
+      for (let i = ba[0]; i < ba[1]; i++) for (let j = bb[0]; j < bb[1]; j++) {
+        const p1 = pa[i], p2 = pa[i + 1], q1 = pb[j], q2 = pb[j + 1];
+        const rx = p2.e - p1.e, ry = p2.n - p1.n, sx = q2.e - q1.e, sy = q2.n - q1.n, den = rx * sy - ry * sx;
+        if (Math.abs(den) < 1e-12) continue;                 // 나란함
+        const qx = q1.e - p1.e, qy = q1.n - p1.n, t = (qx * sy - qy * sx) / den, u = (qx * ry - qy * rx) / den;
+        if (t < -1e-9 || t > 1 + 1e-9 || u < -1e-9 || u > 1 + 1e-9) continue;
+        const e = p1.e + rx * t, n = p1.n + ry * t;
+        if (raw.some((o) => Math.hypot(o.e - e, o.n - n) < 0.01)) continue;   // 마디 끝 겹침
+        raw.push({ e: e, n: n, sA: p1.s + (p2.s - p1.s) * t, sB: q1.s + (q2.s - q1.s) * u });
+      }
+    }
+    // 십자로 잡힌 점: 끝에서 상대 반폭 + 5 m 안이면 끝이 조금 넘은 삼거리 (가장 가까운 끝 · 이미 쓴 끝은 건너뜀 · 다 썼으면 그 끝의 겹친 점이라 버림)
+    for (const c of raw) {
+      const cand = [];
+      if (c.sA <= gB + 1e-9) cand.push(['A', 'start', c.sA]);
+      if (LA - c.sA <= gB + 1e-9) cand.push(['A', 'end', LA - c.sA]);
+      if (c.sB <= gA + 1e-9) cand.push(['B', 'start', c.sB]);
+      if (LB - c.sB <= gA + 1e-9) cand.push(['B', 'end', LB - c.sB]);
+      if (!cand.length) { out.push({ e: c.e, n: c.n, sA: c.sA, sB: c.sB, tee: false, end: '', who: '' }); continue; }
+      cand.sort((x, y) => x[2] - y[2]);
+      const k = cand.find((q) => !done[q[0] + q[1]]);
+      if (!k) continue;
+      done[k[0] + k[1]] = true;
+      out.push({ e: c.e, n: c.n, sA: c.sA, sB: c.sB, tee: true, end: k[1], who: k[0] });
+    }
+    // 끝점이 상대 중심선에 닿음 · 못 미침: 상대 중심선 위 가장 가까운 점 (이미 tee 가 된 끝 · 한자리에 이미 tee 가 있으면 건너뜀)
+    const touch = (P1, P2, g, who) => {
+      for (const [p, end] of [[P1[0], 'start'], [P1[P1.length - 1], 'end']]) {
+        if (done[who + end]) continue;
+        const c = nearOn(P2, p.e, p.n);
+        if (!(c.d <= g + 1e-9) || out.some((o) => o.tee && Math.hypot(o.e - c.e, o.n - c.n) <= g)) continue;
+        done[who + end] = true;
+        out.push(who === 'A' ? { e: c.e, n: c.n, sA: p.s, sB: c.s, tee: true, end: end, who: who } : { e: c.e, n: c.n, sA: c.s, sB: p.s, tee: true, end: end, who: who });
+      }
+    };
+    touch(pa, pb, gB, 'A');
+    touch(pb, pa, gA, 'B');
+    out.sort((x, y) => x.sA - y.sA);
+    return out;
+  }
 
   const API = { BASIS: BASIS, TYPES: TYPES, ORDER: ORDER, DEF_TYPE: DEF_TYPE, PROFILES: PROFILES, LIM: LIM, LABEL: LABEL, MAXW: MAXW,
-    KIND_NAME: ['차로', '길어깨', '절토 사면', '성토 사면'],
-    defaults: defaults, clean: clean, build: build, heightAt: heightAt };
+    WALK_DEF: WALK_DEF, CURB_H: CURB_H, CURB_W: CURB_W, PIN_W: PIN_W, TEE_GAP: TEE_GAP, KIND_NAME: KIND_NAME,
+    defaults: defaults, clean: clean, build: build, heightAt: heightAt, surfAt: surfAt, cross: cross };
   root.RV_ROAD = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
 })(typeof window !== 'undefined' ? window : globalThis);

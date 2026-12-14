@@ -3517,9 +3517,10 @@
     const x = sectAt(D, 0, zc, 0, sh ? 0 : undefined, o.sw || 0), pb = zc - D / 2, zb = x.zb, wb = x.wb, zt = x.zt, wv = x.wv, zm = Math.max(zt, zb);
     const X = Object.assign({}, x, { g: 0, zc: zc, D: D, zp: protTop(x, zc, D) });
     const wAt = (z) => (z >= zt ? wv : wb + x.n * Math.max(0, z - zb));
-    const pl = 72, pr = el != null ? 104 : 80, ptop = 40, pbot = 38, half = wv + 0.45, zl = zb - 0.25;
-    const sc = Math.min((W - pl - pr) / (2 * half), (300 - ptop - pbot) / -zl); // 높이는 그림에 맞춤 (300 까지)
-    const H = Math.max(150, Math.ceil(ptop + pbot - zl * sc));
+    const pl = 72, pr = el != null ? 104 : 80, pt0 = 40, pbot = 38, half = wv + 0.45, zl = zb - 0.25;
+    const sc = Math.min((W - pl - pr) / (2 * half), (300 - pt0 - pbot) / -zl);
+    // 그림 칸 높이 = 늘 300 (JACK 1214 «창이 그림에 따라 크기가 바뀌어 불편» → 창 크기 고정 · 그림을 칸에 맞춰 가운데에)
+    const H = 300, ptop = pt0 + Math.max(0, (H - (pt0 + pbot - zl * sc)) / 2);
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     const cx = pl + (W - pl - pr) / 2, Xs = (v) => cx + v * sc, Y = (z) => ptop - z * sc;
     const n1 = (v) => v.toFixed(1), f2 = (v) => v.toFixed(2);

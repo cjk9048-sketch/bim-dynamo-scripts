@@ -2403,7 +2403,7 @@
     return [cx - h, cy - h, cx + h, cy + h];
   }
   function dcKey() {
-    return [S.mode, S.pipes, SHOW.tmp, SHOW.perm, TR.tp, TR.n, TR.margin, TR.bed, TR.prot, trOn(), S.cover, pipeGen, selGen, edSel(), obGen, obOn, lines.length, TX, TY, aiKey(), gdKey()].join('|');
+    return [S.mode, S.pipes, SHOW.tmp, SHOW.perm, TR.tp, TR.n, TR.margin, TR.bed, TR.prot, trOn(), S.cover, pipeGen, selGen, edSel(), obGen, obOn, xray, lines.length, TX, TY, aiKey(), gdKey()].join('|');
   }
   function decalSync() {
     if (!DC.g) { DC.g = dcMake(); DC.l = dcMake(); }
@@ -2534,7 +2534,8 @@
         }
       }
     }
-    if (obShow()) {
+    // 지장물의 땅 위 노선 표시 = 투시를 껐을 때만 (JACK 1214: 투시 = 땅속 관이 보이므로 위의 선은 숨김 · 투시 끔 = 땅 위 선으로 자리 표시)
+    if (obShow() && !xray) {
       for (const L of obst) {
         if (!S.depth) {
           const pg = bandPoly(L.pts, L.bi, Math.max(L.hw, px));
@@ -3424,9 +3425,10 @@
     const x = sectAt(D, 0, zc, 0, sh ? 0 : undefined, o.sw || 0), pb = zc - D / 2, zb = x.zb, wb = x.wb, zt = x.zt, wv = x.wv, zm = Math.max(zt, zb);
     const X = Object.assign({}, x, { g: 0, zc: zc, D: D, zp: protTop(x, zc, D) });
     const wAt = (z) => (z >= zt ? wv : wb + x.n * Math.max(0, z - zb));
-    const pl = 72, pr = el != null ? 104 : 80, ptop = 40, pbot = 38, half = wv + 0.45, zl = zb - 0.25;
-    const sc = Math.min((W - pl - pr) / (2 * half), (300 - ptop - pbot) / -zl);
-    const H = Math.max(150, Math.ceil(ptop + pbot - zl * sc));
+    const pl = 72, pr = el != null ? 104 : 80, pt0 = 40, pbot = 38, half = wv + 0.45, zl = zb - 0.25;
+    const sc = Math.min((W - pl - pr) / (2 * half), (300 - pt0 - pbot) / -zl);
+    // 그림 칸 높이 = 늘 300 (JACK 1214 «창이 그림에 따라 크기가 바뀌어 불편» → 창 크기 고정 · 그림을 칸에 맞춰 가운데에)
+    const H = 300, ptop = pt0 + Math.max(0, (H - (pt0 + pbot - zl * sc)) / 2);
     svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
     const cx = pl + (W - pl - pr) / 2, Xs = (v) => cx + v * sc, Y = (z) => ptop - z * sc;
     const n1 = (v) => v.toFixed(1), f2b = (v) => v.toFixed(2);
@@ -5482,13 +5484,13 @@
   // 흙 수지 (JACK 1214 «정지 공사비가 너무 쌈» — 흙쌓기 단가는 펴고 다지는 품뿐): 모자란 흙 = 순성토 (성토 − 절토) → 운반 + 흙 값 · 남는 흙 = 사토 (절토 − 성토) → 운반
   //   토량 환산 (흐트러진 · 다져진 상태 부피 차이) 은 안 넣음 = 초기 검토용 · 전체 칸은 부지를 모두 합친 흙으로 다시 셈 (한 부지의 남는 흙을 다른 부지에 씀)
   const GD_Q = [['gd_cut', '절토', 'm³'], ['gd_fill', '성토', 'm³'], ['gd_borrow_h', '순성토 운반', 'm³'], ['gd_borrow_m', '순성토 재료 (흙 값)', 'm³'], ['gd_spoil', '사토 운반', 'm³'],
-    ['gd_pad', '평탄면', 'm²'], ['gd_area', '정지 면적', 'm²'], ['gd_rlen', '도로 연장', 'm'], ['gd_rpave', '도로 포장', 'm²']];
+    ['gd_pad', '평탄면', 'm²'], ['gd_area', '정지 면적', 'm²'], ['gd_rlen', '도로 연장', 'm'], ['gd_rpave', '도로 포장', 'm²'], ['gd_rwalk', '보도 포장 (블록)', 'm²'], ['gd_rcurb', '도로 경계석', 'm']];
   const gdBal = (q) => { const c = q.gd_cut < 0.05 ? 0 : q.gd_cut, f = q.gd_fill < 0.05 ? 0 : q.gd_fill, b = Math.max(0, f - c);   // 0.05 m³ 아래 = 0 (수량 0.0 인데 금액만 찍히지 않게)
     q.gd_cut = c; q.gd_fill = f; q.gd_borrow_h = b; q.gd_borrow_m = b; q.gd_spoil = Math.max(0, c - f); return q; };
   const GD_F = [['el', '계획고 EL', 0.1, 'm', '평탄면 높이 (표고)'], ['cs', '절토 사면 1:', 0.1, '', '절토 사면 구배 (수직 1 : 수평 n)'], ['fs', '성토 사면 1:', 0.1, '', '성토 사면 구배 (수직 1 : 수평 n)'],
     ['bh', '소단 높이마다', 0.5, 'm', '사면 높이 이만큼마다 소단 (0 = 없음)'], ['bw', '소단 폭', 0.1, 'm', '소단 평평한 폭 (0 = 없음)']];
   const GD = { sites: [], sel: -1, nid: 1, gen: 0, show: true, saveT: 0, memo: new Map(), mh: new Map(), mk: '', tex: null, rect: null, tn: [1, 1], dummy: null, sig: '', setK: '',
-    txTried: false, txc: null, txn: null, txd: null, rdrag: -1, rmoved: false, keep: [] };
+    txTried: false, txc: null, txn: null, txd: null, rdrag: -1, rmoved: false, keep: [], rsolve: null };
   const GD_IN = {};
   GD_READY = true;
   // 부지정지 면 높이 (관로 좌표 → 절대 표고) · 정지 범위 밖 · 숨김 · 부지 없음 = NaN (수량 격자 gdRes().G 를 그대로 읽음)
@@ -5686,9 +5688,15 @@
   }
   // 정지 셈 (벡터): 평탄면 세모 + 사면 세모 (광선 사이 지퍼) · 광선 끝 (치마) → 수량 격자 Q (z 절대 · cls 0 그대로 · 1 평탄면 · 2 절토 · 3 성토 · 4 소단 · g 땅)
   function gdRes(s) {
+    if (s.kind === 'road') {                                             // 도로 = 같은 결과 꼴 (아래 «도로 작성») · 엇갈린 도로끼리 함께 풂
+      const sol = gdRoadsSolve(), m0 = GD.memo.get(s.id);
+      if (m0 && m0.key === sol.key) return m0;
+      const rr = gdRoadRes(s, sol.key, sol);
+      GD.memo.set(s.id, rr);
+      return rr;
+    }
     const key = s.v + '|' + (DEM ? 'd' : 'h' + HM.ver), m = GD.memo.get(s.id);
     if (m && m.key === key) return m;
-    if (s.kind === 'road') { const rr = gdRoadRes(s, key); GD.memo.set(s.id, rr); return rr; }   // 도로 = 같은 결과 꼴 (아래 «도로 작성»)
     let P = gdW(s);
     if (area2(P) < 0) P = P.slice().reverse();                          // 반시계로
     const E = gdEdges(P), zp = s.el, T = [], BD = [];                   // BD = 정지 범위 바깥 변 (부호 거리 질감)
@@ -5739,12 +5747,12 @@
   const RD_F = [['lanes', 'lanes', 1, ''], ['lw', 'laneW', 0.05, 'm'], ['sh', 'shoulder', 0.05, 'm'], ['cr', 'cross', 0.5, '%'], ['rad', 'radius', 5, 'm'], ['mg', 'maxGrade', 0.5, '%'],
     ['cs', 'cutSlope', 0.1, ''], ['fs', 'fillSlope', 0.1, ''], ['bh', 'benchH', 0.5, 'm'], ['bw', 'benchW', 0.1, 'm']];   // [부지 칸 이름, RV_ROAD 이름, 걸음, 단위]
   const RD_PF = { terrain: '지형 따라', ends: '시점 · 종점 높이', points: '점마다 높이' };
-  const RD_COL = [[0.5, 0.5, 0.53], [0.8, 0.8, 0.8]];                   // 차로 = 어두운 아스팔트 빛 · 길어깨 (평탄면 결에 곱함)
   const gdRoadPrm = (s) => ({ type: s.rt, lanes: s.lanes, laneW: s.lw, shoulder: s.sh, cross: s.cr, cutSlope: s.cs, fillSlope: s.fs, benchH: s.bh, benchW: s.bw,
-    radius: s.rad, maxGrade: s.mg, profile: s.pf, z0: s.z0, z1: s.z1, zs: Array.isArray(s.zs) ? s.zs : [] });
+    radius: s.rad, maxGrade: s.mg, profile: s.pf, z0: s.z0, z1: s.z1, zs: Array.isArray(s.zs) ? s.zs : [], walk: s.wk || 0 });
   function gdRoadPut(s, p) {                                             // RV_ROAD 값 묶음 → 도로 줄
     s.rt = p.type; s.lanes = p.lanes; s.lw = p.laneW; s.sh = p.shoulder; s.cr = p.cross; s.cs = p.cutSlope; s.fs = p.fillSlope; s.bh = p.benchH; s.bw = p.benchW;
     s.rad = p.radius; s.mg = p.maxGrade; s.pf = p.profile; s.z0 = p.z0; s.z1 = p.z1; s.zs = Array.isArray(p.zs) ? p.zs.slice() : [];
+    s.wk = isNum(p.walk) ? Number(p.walk) : 0;                           // 보도 폭 (0 = 없음)
   }
   // 파일 · 그린 것 → 도로 (점 둘 이상 · 5 m 이상 · 값은 RV_ROAD.clean 이 한도 안으로)
   function gdRoadClean(q, i) {
@@ -5762,6 +5770,7 @@
     RD_F.forEach(([k, rk]) => { raw[rk] = isNum(q[k]) ? Number(q[k]) : d[rk]; });
     raw.type = type; raw.profile = RD.PROFILES.includes(q.pf) ? q.pf : d.profile;
     raw.z0 = isNum(q.z0) ? Number(q.z0) : null; raw.z1 = isNum(q.z1) ? Number(q.z1) : null;
+    raw.walk = isNum(q.wk) ? Number(q.wk) : 0;
     raw.zs = zk.map((v) => (isNum(v) ? Number(v) : null));
     const c = RD.clean(raw);
     if (!c || !c.ok) return null;
@@ -5769,21 +5778,70 @@
     gdRoadPut(s, c.prm);
     return s;
   }
+  // 도로 한꺼번에 풀기 (JACK 1214 «도로가 엇갈리면 자연스럽게 교차로»): ① 저마다 셈 ② 나중 도로의 종단을 먼저 도로 높이에 맞춤 (엇갈리는 점에 핀)
+  //   ③ 다른 도로의 차도를 «땅» 으로 보고 다시 셈 → 그 안에서는 사면이 안 생기고, 길어깨 · 보도 · 연석이 평평한 차로가 되며 차선이 끊김 (over)
+  //   도로 하나만 바뀌어도 엇갈린 도로가 함께 바뀌므로 열쇠 = 모든 도로의 판 번호
+  function gdRoadsSolve() {
+    const roads = GD.sites.filter((q) => q.kind === 'road');
+    const key = roads.map((q) => q.id + ':' + q.v).join(',') + '|' + (DEM ? 'd' : 'h' + HM.ver);
+    if (GD.rsolve && GD.rsolve.key === key) return GD.rsolve;
+    const P = roads.map(gdW), prm = roads.map(gdRoadPrm), ok = (b) => !!(b && b.ok && b.mesh.idx.length);
+    const bld = (i, opt) => { try { return RD.build(P[i], prm[i], (opt && opt.ground) || gdG, Object.assign({ org: [0, 0] }, opt || {})); } catch (e) { window.__rdErr = String(e && e.message || e); return null; } };
+    let B = RD ? roads.map((q, i) => bld(i, null)) : roads.map(() => null);
+    const pins = roads.map(() => []), meet = roads.map(() => false), below = roads.map(() => []), moved = roads.map(() => false), stat = { cross: 0, tee: 0, moved: 0, pts: [] };
+    if (RD && roads.length > 1 && RD.cross && RD.surfAt) {
+      // 엇갈림 찾기: + (사거리) = 나중에 만든 도로가 먼저 도로 높이에 맞추고 그 아래로 · ㅗ (삼거리) = 끝이 닿은 도로 (가지) 가 상대 (본선) 에 맞추고 끝을 본선 중심선까지 늘림
+      for (let i = 0; i < roads.length; i++) for (let j = i + 1; j < roads.length; j++) {
+        if (!ok(B[i]) || !ok(B[j])) continue;
+        let X = [];
+        try { X = RD.cross(B[i], B[j]) || []; } catch (e) { X = []; }
+        X.forEach((c) => {
+          // 가지 (끝이 닿은 도로): who 'A' | 'B' (옛 꼴 = end 'A' | 'B') · 어느 끝인지 = end 'start' | 'end' (없으면 측점으로)
+          const wb = c.who === 'B' || c.end === 'B', br = c.tee ? (wb ? j : i) : j, mn = br === i ? j : i, h = RD.heightAt(B[mn], c.e, c.n);
+          if (!Number.isFinite(h)) return;
+          pins[br].push({ e: c.e, n: c.n, z: h }); meet[i] = meet[j] = true;
+          stat.pts.push({ i: i, j: j, e: c.e, n: c.n }); if (c.tee) stat.tee++; else stat.cross++;
+          if (!below[br].includes(mn)) below[br].push(mn);
+          const sb = br === i ? c.sA : c.sB, st = c.end === 'start' || (c.end !== 'end' && Number.isFinite(sb) && sb < B[br].qty.len / 2);
+          if (c.tee) { const q = P[br] = P[br].slice(), k = st ? 0 : q.length - 1, o = st ? q[1] : q[q.length - 2];
+            if (o && Math.hypot(o[0] - c.e, o[1] - c.n) > 1) { if (Math.hypot(q[k][0] - c.e, q[k][1] - c.n) > 0.05) stat.moved++; q[k] = [c.e, c.n]; moved[br] = true; } }   // 가지 끝 = 본선 중심선 위 (저장하는 점은 그대로)
+        });
+      }
+      for (let i = 0; i < roads.length; i++) if (pins[i].length || moved[i]) { const b2 = bld(i, { pins: pins[i] }); if (ok(b2)) B[i] = b2; }
+      const car = (i, x, y) => {                                         // 다른 도로의 차도 (차로 · 길어깨) 안이면 그 면
+        for (let j = 0; j < B.length; j++) { if (j === i || !ok(B[j])) continue; const q = RD.surfAt(B[j], x, y); if (q && (q.kind === 0 || q.kind === 1)) return q; }
+        return null;
+      };
+      B = B.map((b0, i) => {
+        if (!meet[i] || !ok(b0)) return b0;
+        const b2 = bld(i, { pins: pins[i], ground: (x, y) => { const q = car(i, x, y); return q ? q.z : gdG(x, y); }, over: (x, y) => !!car(i, x, y) });
+        return ok(b2) ? b2 : b0;
+      });
+    }
+    const map = new Map();
+    roads.forEach((q, i) => map.set(q.id, { b: B[i], i: i, meet: meet[i], below: below[i] }));
+    GD.rsolve = { key: key, map: map, B: B, ids: roads.map((q) => q.id), ok: ok, stat: stat };
+    return GD.rsolve;
+  }
   const gdEmptyG = () => ({ c: 1, X0: 0, Y0: 0, nx: 0, ny: 0, z: new Float32Array(0), cls: new Uint8Array(0), g: new Float32Array(0) });
   // 도로 셈 → 부지와 같은 결과 꼴 (T 세모 [x, y, z 절대] · k 0 포장 · 1 절토 · 2 성토 · BD 바깥 변 · G 수량 격자) + road (RV_ROAD 결과: 선 · 알림 · 수량)
-  function gdRoadRes(s, key) {
-    const P = gdW(s), T = [], BD = [];
-    let b = null;
-    try { b = RD ? RD.build(P, gdRoadPrm(s), gdG, { org: [0, 0] }) : null; } catch (e) { b = null; window.__rdErr = String(e && e.message || e); }
+  function gdRoadRes(s, key, sol) {
+    const P = gdW(s), T = [], BD = [], me = sol.map.get(s.id), b = me ? me.b : null;
     if (!b || !b.ok || !b.mesh.idx.length) {
       return { key: key, P: P, T: T, R: [], BD: BD, G: gdEmptyG(), cut: 0, fill: 0, pad: 0, area: 0, trunc: false, c: 1, road: b, len: 0, bad: (b && b.msg) || '도로 셈 실패' };
     }
-    const pos = b.mesh.pos, idx = b.mesh.idx, kd = b.mesh.kind, KK = [0, 0, 1, 2];
-    const V3 = (i) => [pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]];
+    // 갈래: 0 차로 · 1 길어깨 · 2 절토 사면 · 3 성토 사면 · 4 보도 · 5 연석 → 정지 면 갈래 k (0 포장 · 1 절토 · 2 성토) + 셰이더 번호 rc
+    const pos = b.mesh.pos, idx = b.mesh.idx, kd = b.mesh.kind, at = b.mesh.at || null, KK = [0, 0, 1, 2, 0, 0], two = s.lanes > 1;
+    // 엇갈린 곳: 위에 놓일 도로 (사거리 = 먼저 만든 것 · 삼거리 = 본선) 의 차도 안에 든 꼭짓점은 그 면 3 cm 아래로 (같은 높이의 두 면이 겹쳐 깜박이지 않게)
+    const under = me && me.meet && RD.surfAt ? me.below.map((j) => sol.B[j]).filter(sol.ok) : [];
+    const zOf = (i) => { let z = pos[i * 3 + 2]; for (const o of under) { const q = RD.surfAt(o, pos[i * 3], pos[i * 3 + 1]); if (q && (q.kind === 0 || q.kind === 1) && z > q.z - 0.03) z = q.z - 0.03; } return z; };
+    const V3 = (i) => [pos[i * 3], pos[i * 3 + 1], under.length ? zOf(i) : pos[i * 3 + 2], at ? at[i * 4] : 0, at ? at[i * 4 + 1] : 0];
     for (let t = 0; t < kd.length; t++) {
-      const a = V3(idx[t * 3]), q = V3(idx[t * 3 + 1]), d = V3(idx[t * 3 + 2]);
-      if (Math.abs((q[0] - a[0]) * (d[1] - a[1]) - (q[1] - a[1]) * (d[0] - a[0])) <= 1e-10) continue;
-      T.push({ p: [a, q, d], k: KK[kd[t]] || 0, rk: kd[t] });
+      const i0 = idx[t * 3], i1 = idx[t * 3 + 1], i2 = idx[t * 3 + 2], a = V3(i0), q = V3(i1), d = V3(i2), kk = kd[t];
+      if (kk === 5 ? Math.hypot(q[0] - a[0], q[1] - a[1], q[2] - a[2]) < 1e-6 : Math.abs((q[0] - a[0]) * (d[1] - a[1]) - (q[1] - a[1]) * (d[0] - a[0])) <= 1e-10) continue;   // 연석 = 선 면 (위에서 본 넓이 ≈ 0)
+      const mark = at ? Math.min(at[i0 * 4 + 3], at[i1 * 4 + 3], at[i2 * 4 + 3]) > 0.5 : false;
+      const rc = kk === 0 ? (at && mark ? (two ? 2 : 7) : 6) : kk === 1 ? 3 : kk === 4 ? 4 : kk === 5 ? 5 : 0;
+      T.push({ p: [a, q, d], k: KK[kk] || 0, rk: kk, rc: rc, hw: at ? at[i0 * 4 + 2] : 0 });
     }
     // 바깥 변 = 한 세모에만 든 변 (도로는 포장 끝도 바깥일 수 있음 · 사면 없는 곳) → 모델 버리는 범위 · 치마
     const ek = new Map(), pk = (p) => Math.round(p[0] * 1000) + ',' + Math.round(p[1] * 1000);
@@ -5815,6 +5873,28 @@
     s.el = b.axis.length ? zs / b.axis.length : H0;                      // 그쪽 보기 · 이름표 높이 (계획고 평균)
     return { key: key, P: P, T: T, R: [], BD: BD, G: G, cut: cut, fill: fill, pad: b.qty.pave, area: area, trunc: b.warns.some((w) => w.kind === 'slope'), c: c, road: b, len: b.qty.len, bad: '' };
   }
+  // 도로 그릴 때 기존 도로 중심선에 붙기 (JACK 1214 «중심선에 스냅되면 ㅗ 분기 · 그냥 가로지르면 교차로»): 화면 12 px 안 가장 가까운 중심선 점 · Alt = 끔
+  function gdRoadSnap(x, y, skip) {
+    if (!GD.show) return null;
+    let best = null, bd = 12;
+    for (const q of GD.sites) {
+      if (q.kind !== 'road' || q === skip) continue;
+      let b0; try { b0 = gdRes(q).road; } catch (e) { continue; }
+      if (!b0 || !b0.ok) continue;
+      const A = b0.axis;
+      let pv = null;
+      for (let k = 0; k < A.length; k++) {
+        const w = [A[k].e, A[k].n, A[k].z - H0], c = wScr(w);
+        if (c && pv) {                                                   // 이웃 두 축 점 사이 화면 선분에 내린 발
+          const dx = c[0] - pv.c[0], dy = c[1] - pv.c[1], L2 = dx * dx + dy * dy, t = L2 > 0 ? clamp(((x - pv.c[0]) * dx + (y - pv.c[1]) * dy) / L2, 0, 1) : 0;
+          const d = Math.hypot(pv.c[0] + dx * t - x, pv.c[1] + dy * t - y);
+          if (d < bd) { bd = d; best = { kind: 'mid', name: q.name, w: [pv.w[0] + (w[0] - pv.w[0]) * t, pv.w[1] + (w[1] - pv.w[1]) * t, pv.w[2] + (w[2] - pv.w[2]) * t] }; }
+        }
+        pv = c ? { c: c, w: w } : null;
+      }
+    }
+    return best;
+  }
   function gdRoadName() { const used = new Set(GD.sites.map((s) => s.name)); let n = 1; while (used.has('도로 ' + n)) n++; return '도로 ' + n; }
   function gdRoadAdd(q, quiet) {
     const s = gdRoadClean(Object.assign({}, q, { name: (q && q.name) || gdRoadName() }), GD.sites.length);
@@ -5841,6 +5921,8 @@
     if (k === 'type') { if (!RD.TYPES[v]) return; const d = RD.defaults(v); p.type = v;
       if (!RD.TYPES[v].custom) { p.lanes = d.lanes; p.laneW = d.laneW; p.shoulder = d.shoulder; p.radius = d.radius; p.maxGrade = d.maxGrade; }
     } else if (k === 'profile') { if (!RD.PROFILES.includes(v)) return; p.profile = v; if (v !== 'terrain') { const a = gdRes(s).road; gdRoadSeed(s, p, a); } }
+    else if (k === 'walkOn') p.walk = v === '1' ? (s.wk > 0 ? s.wk : (RD.WALK_DEF || 2)) : 0;
+    else if (k === 'wk') { if (!Number.isFinite(v)) return; p.walk = Math.max(0.5, v); }
     else if (k === 'z0' || k === 'z1') { if (!Number.isFinite(v)) return; p[k] = round(clamp(v, GD_LIM.el[0], GD_LIM.el[1]), 3); }
     else if (k === 'zs') { if (!Array.isArray(v)) return; p.zs = v; }
     else { const f = RD_F.find((q) => q[0] === k); if (!f || !Number.isFinite(v)) return; p[f[1]] = v; }
@@ -5879,7 +5961,7 @@
   function gdRoadDrag(x, y) {
     const s = GD.sites[GD.sel], i = GD.rdrag;
     if (!s || s.kind !== 'road' || !(i >= 0)) return;
-    const h = pickAt(x, y), w = h ? h.p : rayZ(x, y, s.el - H0);
+    const sn = gdRoadSnap(x, y, s), h = sn ? null : pickAt(x, y), w = sn ? sn.w : h ? h.p : rayZ(x, y, s.el - H0);   // 다른 도로 중심선에 붙음 (끝 점 = 삼거리)
     if (!w) return;
     const e = round(w[0] + ORG[0], 3), n = round(w[1] + ORG[1], 3), pv = s.pts[i - 1], nx = s.pts[i + 1];
     if ((pv && Math.hypot(pv[0] - e, pv[1] - n) < 0.5) || (nx && Math.hypot(nx[0] - e, nx[1] - n) < 0.5)) return;   // 이웃 점과 겹치지 않게
@@ -5905,11 +5987,8 @@
       if (!any) return;
       ov.setLineDash(dash || []); ov.strokeStyle = col; ov.lineWidth = w; ov.stroke(); ov.setLineDash([]);
     };
-    if (b && b.ok) b.lines.forEach((L) => {
-      if (L.k === 'center') stroke(L.pts, 'rgba(250, 204, 21, 0.95)', on ? 1.8 : 1.3, s.lanes > 1 ? [] : [7, 7]);
-      else if (L.k === 'lane') stroke(L.pts, 'rgba(255, 255, 255, 0.9)', 1.2);
-      else stroke(L.pts, on ? '#ffd166' : 'rgba(255, 221, 140, 0.7)', on ? 1.8 : 1.1);
-    });
+    // 차선은 면에 직접 그림 (셰이더 · 교차로 안에서 끊김) → 여기서는 고른 도로의 길어깨 끝 테두리만 (어느 도로를 골랐는지)
+    if (on && b && b.ok) b.lines.forEach((L) => { if (L.k === 'shoulder') stroke(L.pts, '#ffd166', 1.6); });
     if (!on) return;
     const V2 = gdRoadVz(s);
     V2.forEach((p, i) => {                                               // 손잡이 (끌어 옮김)
@@ -5932,38 +6011,33 @@
   function gdRoadSetUI(box, s, host) {
     const mk = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
     const sel = (id, opts, val, title, on) => {
-      const lab = mk('label', 'numbox'); lab.title = title; lab.appendChild(document.createTextNode(opts.name));
-      const c = document.createElement('select'); c.id = id; c.disabled = !host; c.style.marginLeft = 'auto';
+      const nm = mk('span', 'gdNm', opts.name); nm.title = title;
+      const c = document.createElement('select'); c.id = id; c.disabled = !host; c.className = 'gdSel'; c.title = title; c.setAttribute('aria-label', opts.name);
       opts.list.forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; c.appendChild(o); });
       c.value = val; c.addEventListener('change', () => on(c.value));
-      lab.appendChild(c); box.appendChild(lab);
+      box.append(nm, c);
       return c;
     };
-    const num = (id, name, step, unit, title, val, on, lim) => {
-      const lab = mk('label', 'numbox'); lab.title = title; lab.appendChild(document.createTextNode(name));
-      const inp = document.createElement('input'); inp.type = 'number'; inp.step = String(step); inp.id = id; inp.inputMode = 'decimal'; inp.disabled = !host;
-      if (lim) { inp.min = String(lim[0]); inp.max = String(lim[1]); }
-      inp.value = val == null ? '' : String(round(val, 3));
-      inp.addEventListener('input', () => { if (isNum(inp.value)) on(Number(inp.value)); });
-      lab.appendChild(inp); if (unit) lab.appendChild(document.createTextNode(unit));
-      box.appendChild(lab);
-      return inp;
-    };
+    const num = (id, name, step, unit, title, val, on, lim, cur) => gdNumRow(box, id, name, step, unit, title, val, on, lim, host, cur);
     GD_IN.rt = sel('rd_type', { name: '도로 종류', list: RD.ORDER.map((k) => [k, RD.TYPES[k].name]) }, s.rt, '종류를 고르면 차로 · 폭 · 반지름 · 종단경사 기준이 들어감', (v) => gdRoadSet('type', v));
     RD_F.forEach(([k, rk, step, unit]) => {
       const name = RD.LABEL[rk] + (k === 'cs' || k === 'fs' ? ' 1:' : ''), tt = k === 'rad' ? '굽은 곳 반지름 (기준보다 작으면 ⚠)' : k === 'mg' ? '최대 종단경사 (지형 따라 = 이 값까지 눌러 맞춤)' : RD.LABEL[rk];
-      GD_IN[k] = num('rd_' + k, name, step, unit, tt, s[k], (v) => gdRoadSet(k, v), RD.LIM[rk]);
+      GD_IN[k] = num('rd_' + k, name, step, unit, tt, s[k], (v) => gdRoadSet(k, v), RD.LIM[rk], () => { const c = GD.sites[GD.sel]; return c ? c[k] : null; });
     });
+    if (RD.LIM && RD.LIM.walk) {                                         // 보도 (JACK 1214 «보도 유무»): 없음 / 양쪽 · 있으면 폭 (기본 2 m)
+      GD_IN.wkOn = sel('rd_walk', { name: '보도', list: [['0', '없음'], ['1', '양쪽']] }, s.wk > 0 ? '1' : '0', '보도 (연석 0.15 m 턱 · 블록 포장) 양쪽에 두기', (v) => gdRoadSet('walkOn', v));
+      if (s.wk > 0) GD_IN.wk = num('rd_wk', '보도 폭', 0.5, 'm', '보도 폭 (한쪽)', s.wk, (v) => gdRoadSet('wk', v), [0.5, RD.LIM.walk[1]], () => { const c = GD.sites[GD.sel]; return c ? c.wk : null; });
+    }
     GD_IN.pf = sel('rd_pf', { name: '높이', list: RD.PROFILES.map((k) => [k, RD_PF[k] || k]) }, s.pf, '계획고 정하는 법', (v) => gdRoadSet('profile', v));
     if (s.pf === 'ends') {
-      GD_IN.z0 = num('rd_z0', '시점 EL', 0.1, 'm', '시점 계획고 (표고)', s.z0, (v) => gdRoadSet('z0', v), GD_LIM.el);
-      GD_IN.z1 = num('rd_z1', '종점 EL', 0.1, 'm', '종점 계획고 (표고)', s.z1, (v) => gdRoadSet('z1', v), GD_LIM.el);
+      GD_IN.z0 = num('rd_z0', '시점 EL', 0.1, 'm', '시점 계획고 (표고)', s.z0, (v) => gdRoadSet('z0', v), GD_LIM.el, () => { const c = GD.sites[GD.sel]; return c ? c.z0 : null; });
+      GD_IN.z1 = num('rd_z1', '종점 EL', 0.1, 'm', '종점 계획고 (표고)', s.z1, (v) => gdRoadSet('z1', v), GD_LIM.el, () => { const c = GD.sites[GD.sel]; return c ? c.z1 : null; });
     } else if (s.pf === 'points') {
       s.pts.forEach((p, i) => num('rd_zs' + i, '점 ' + (i + 1) + ' EL', 0.1, 'm', '중심선 점 ' + (i + 1) + ' 계획고 (표고)', s.zs[i], (v) => {
-        const c = GD.sites[GD.sel]; if (!c) return; const zs = s.pts.map((q, k) => (isNum(c.zs[k]) ? c.zs[k] : null)); zs[i] = round(clamp(v, GD_LIM.el[0], GD_LIM.el[1]), 3); gdRoadSet('zs', zs); }, GD_LIM.el));
+        const c = GD.sites[GD.sel]; if (!c) return; const zs = s.pts.map((q, k) => (isNum(c.zs[k]) ? c.zs[k] : null)); zs[i] = round(clamp(v, GD_LIM.el[0], GD_LIM.el[1]), 3); gdRoadSet('zs', zs); }, GD_LIM.el, () => { const c = GD.sites[GD.sel]; return c && isNum(c.zs[i]) ? c.zs[i] : null; }));
     }
-    const w = mk('div', 'dimTxt'); w.id = 'rdWarn'; box.appendChild(w);
-    const n = mk('div', 'dimTxt', RD.BASIS + (RD.TYPES[s.rt].note ? ' · ' + RD.TYPES[s.rt].note : '')); n.id = 'rdBasis'; box.appendChild(n);
+    const w = mk('div', 'dimTxt gdWide'); w.id = 'rdWarn'; box.appendChild(w);
+    const n = mk('div', 'dimTxt gdWide', RD.BASIS + (RD.TYPES[s.rt].note ? ' · ' + RD.TYPES[s.rt].note : '')); n.id = 'rdBasis'; box.appendChild(n);
   }
   function gdRoadWarnUI(s) {
     const el = $('rdWarn');
@@ -5983,7 +6057,8 @@
     GD_Q.forEach(([k]) => { tot[k] = 0; });
     let sel = null, trunc = false;
     GD.sites.forEach((s, i) => {
-      const rd = s.kind === 'road', r = gdRes(s), q = gdBal({ gd_cut: r.cut, gd_fill: r.fill, gd_pad: rd ? 0 : r.pad, gd_area: r.area, gd_rlen: rd ? r.len : 0, gd_rpave: rd ? r.pad : 0 });
+      const rd = s.kind === 'road', r = gdRes(s), q = gdBal({ gd_cut: r.cut, gd_fill: r.fill, gd_pad: rd ? 0 : r.pad, gd_area: r.area, gd_rlen: rd ? r.len : 0, gd_rpave: rd ? r.pad : 0,
+        gd_rwalk: rd && r.road && r.road.ok ? (r.road.qty.walk || 0) : 0, gd_rcurb: rd && r.road && r.road.ok ? (r.road.qty.curb || 0) : 0 });
       GD_Q.forEach(([k]) => { tot[k] += q[k]; });
       if (i === GD.sel) sel = q;
       trunc = trunc || r.trunc;
@@ -6014,6 +6089,16 @@
     '  c *= 1.0 + 0.2 * (nz(W, 0.3, 5.1) - 0.5) + 0.32 * (nz(W, 0.035, 7.3) - 0.5) + 0.26 * (nz(W, 0.011, 9.9) - 0.5);\n' +
     '  return mix(c, vec3(0.56, 0.49, 0.33), smoothstep(0.74, 0.8, nz(W, 0.45, 12.1)) * 0.35); }\n' +
     'vec3 berm(vec3 W){ return vec3(0.39, 0.37, 0.34) * (1.0 + 0.14 * (nz(W, 0.35, 3.9) - 0.5) + 0.26 * (nz(W, 0.03, 6.2) - 0.5)); }\n' +   // 소단 = 어두운 띠
+    // 도로 (JACK 1214 «차로가 자갈 → 아스팔트 · 차선 · 보도 블록»): v_aux.x = 1 부지 평탄면 · 2 차로 (2차로 = 중앙선 + 끝선) · 7 차로 (1차로 = 끝선만) · 6 차로 (교차로 안 = 차선 없음)
+    //   3 길어깨 · 4 보도 (블록) · 5 연석 · v_col = (측점 s, 중심선에서 가로 거리 d, 중심선 → 차로 끝 거리) m
+    'vec3 asph(vec3 W){ float g = nz(W, 0.02, 3.1), m = nz(W, 0.7, 7.7), b = nz(W, 5.0, 1.3);\n' +
+    '  return vec3(0.200, 0.203, 0.213) * (0.84 + 0.26 * g + 0.12 * (m - 0.5) + 0.16 * (b - 0.5)); }\n' +
+    'vec3 blockc(vec2 q){\n' +                                                      // 보도 블록 0.2 × 0.1 m 엇갈려 쌓기 · 멀면 무늬 흐림
+    '  vec2 u = vec2(q.x / 0.2, q.y / 0.1); u.x += mod(floor(u.y), 2.0) * 0.5; vec2 id = floor(u), f = fract(u);\n' +
+    '  float h = fract(sin(dot(id, vec2(127.1, 311.7))) * 43758.5453);\n' +
+    '  vec3 c = mix(vec3(0.62, 0.59, 0.57), vec3(0.67, 0.49, 0.42), step(0.7, h)) * (0.9 + 0.2 * fract(h * 7.3));\n' +
+    '  float j = smoothstep(0.0, 0.07 + FW / 0.2, min(f.x, 1.0 - f.x)) * smoothstep(0.0, 0.12 + FW / 0.1, min(f.y, 1.0 - f.y));\n' +
+    '  return mix(vec3(0.60, 0.55, 0.51), c * mix(0.6, 1.0, j), clamp(1.0 - FW / 0.07, 0.0, 1.0)); }\n' +
     'const vec4 SC = vec4(2.2, 2.6, 2.0, 1.7);\n' +                                   // 층마다 질감 한 장 = m (쇄석 · 흙 · 풀 · 소단 자갈)
     'void main(){\n' +
     '  vec3 W = v_rel + u_cam;\n' +
@@ -6028,8 +6113,24 @@
     '    vec3 t1 = texture(tn, vec3(u1, float(L))).xyz * 2.0 - 1.0;\n' +
     '    if (abs(N.z) > 0.3) { vec3 T = normalize(vec3(1.0, 0.0, 0.0) - N * N.x), B = normalize(cross(N, T)); Np = normalize(T * t1.x + B * t1.y + N * max(t1.z, 0.3)); }\n' +
     '  } else c = L == 0 ? grav(W) : L == 1 ? soil(W, N) : L == 2 ? grass(W) : berm(W);\n' +
+    '  float rc = v_aux.x;\n' +
+    '  if (L == 0 && rc > 1.5) {\n' +
+    '    Np = N;\n' +
+    '    if (rc > 3.5 && rc < 4.5) c = blockc(v_col.xy);\n' +
+    '    else if (rc > 4.5 && rc < 5.5) c = vec3(0.70, 0.70, 0.68) * (0.92 + 0.16 * nz(W, 0.3, 2.2));\n' +
+    '    else {\n' +
+    '      c = asph(W) * (rc > 2.5 && rc < 3.5 ? 1.10 : 1.0);\n' +
+    '      if (rc < 2.5 || rc > 6.5) {\n' +                                         // 차선 (폭 0.15 m): 끝선 흰색 = 차로 끝 0.15 m 안쪽 · 중앙선 황색 (2차로)
+    '        float d = v_col.y, hw = v_col.z, aa = fwidth(d) * 0.75 + 1e-4;\n' +
+    '        float fade = clamp(1.4 - aa / 0.15, 0.0, 1.0);\n' +                    // 선이 화소보다 가늘어지면 옅게
+    '        float e = (1.0 - smoothstep(0.075 - aa, 0.075 + aa, abs(abs(d) - (hw - 0.15)))) * fade;\n' +
+    '        c = mix(c, vec3(0.90, 0.90, 0.88), e);\n' +
+    '        if (rc < 2.5) { float m = (1.0 - smoothstep(0.075 - aa, 0.075 + aa, abs(d))) * fade; c = mix(c, vec3(0.93, 0.72, 0.10), m); }\n' +
+    '      }\n' +
+    '    }\n' +
+    '  }\n' +
     '  float li = 0.46 + 0.6 * max(dot(Np, SUN), 0.0) + 0.06 * Np.z;\n' +
-    '  o = vec4(min(c * v_col * li, vec3(1.0)), 1.0); }\n';                    // v_col = 1 (부지) · 도로 포장만 어둡게
+    '  o = vec4(min(c * li, vec3(1.0)), 1.0); }\n';
   let GDP = null;
   try { GDP = progRaw(PVS, GFS); } catch (e) { GDP = null; window.__gdErr = String(e); }
   const gdM = meshInit(meshNew());
@@ -6075,20 +6176,19 @@
   function gdBuild() {
     const o = MO.slice(), VB = [], IB = [];
     if (!GD.show) return { o: o, v: new Float32Array(0), i: new Uint32Array(0) };
-    const put = (a, b, d, k, hint, col) => {                                // 세모 하나 (꼭짓점 따로 · 면 법선 = 갈래 경계 · 꺾임이 샤프)
+    const put = (a, b, d, k, hint, rc, hw) => {                                // 세모 하나 (꼭짓점 따로 · 면 법선 = 갈래 경계 · 꺾임이 샤프)
       const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
       let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
       const l = Math.hypot(nx, ny, nz);
       if (l < 1e-9) return;
       if (nx * hint[0] + ny * hint[1] + nz * hint[2] < 0) { nx = -nx; ny = -ny; nz = -nz; }
       const b0 = VB.length / VF;
-      const cc = col || [1, 1, 1];
-      for (const p of [a, b, d]) VB.push(p[0] - TX - o[0], p[1] - TY - o[1], p[2] - o[2], nx / l, ny / l, nz / l, cc[0], cc[1], cc[2], k === 0 ? 1 : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0, k === 3 ? 1 : 0);
+      for (const p of [a, b, d]) VB.push(p[0] - TX - o[0], p[1] - TY - o[1], p[2] - o[2], nx / l, ny / l, nz / l, rc ? p[3] : 1, rc ? p[4] : 1, rc ? hw : 1, k === 0 ? (rc || 1) : 0, k === 1 ? 1 : 0, k === 2 ? 1 : 0, k === 3 ? 1 : 0);
       IB.push(b0, b0 + 1, b0 + 2);
     };
     for (const s of GD.sites) {
       const r = gdRes(s);
-      for (const t of r.T) put(t.p[0], t.p[1], t.p[2], t.k, [0, 0, 1], t.rk === 0 ? RD_COL[0] : t.rk === 1 ? RD_COL[1] : null);
+      for (const t of r.T) put(t.p[0], t.p[1], t.p[2], t.k, [0, 0, 1], t.rc || 0, t.hw || 0);
       // 치마: 정지 범위 바깥 변 (r.BD) 마다 정지 면 끝 → 그 자리 3D 모델 면 (둘레 0.25 m 가장 높은 곳 · 땅 + 3 m 까지) 벽
       //   맨땅 ≠ 모델 면인 곳 (풀 · 수풀 · 절토 ↔ 성토 바뀌는 모서리) 에서 모델을 버린 곳 아래 빈 곳이 안 보이게 (맨땅 보기 = 땅 그대로라 없음)
       const mh = DT.on || GD.rdrag >= 0 ? null : gdMH(s, r);              // 도로 점 끄는 중 = 치마 벽 생략 (모델 높이 재기는 손 뗄 때)
@@ -6304,59 +6404,62 @@
     }
     return false;
   }
+  // 숫자 줄 하나 (JACK 1214 «값마다 눌러 올리고 내리기 · 단위 때문에 칸이 들쑥날쑥 → 줄 맞춤»): 이름 | − | 값 | + | 단위 (터파기 설정 창과 같은 꼴)
+  //   − + = 한 걸음 · 누르고 있으면 계속 (0.4 초 뒤부터 0.1 초마다) · cur() = 지금 값 (다듬어진 값으로 칸을 되씀)
+  function gdNumRow(box, id, name, step, unit, title, val, on, lim, host, cur, ids) {
+    const nm = document.createElement('span'); nm.className = 'gdNm'; nm.textContent = name; nm.title = title || name;
+    const inp = document.createElement('input');
+    inp.type = 'number'; inp.step = String(step); inp.id = id; inp.inputMode = 'decimal'; inp.disabled = !host; inp.title = title || name; inp.setAttribute('aria-label', name);
+    if (lim) { inp.min = String(lim[0]); inp.max = String(lim[1]); }
+    inp.value = val == null ? '' : String(round(val, 3));
+    inp.addEventListener('input', () => { if (isNum(inp.value)) on(Number(inp.value)); });
+    inp.addEventListener('change', () => { const v = cur ? cur() : null; if (v != null) inp.value = String(round(v, 3)); });
+    const mk = (dz, ch, tt, bid) => {
+      const sb = document.createElement('button');
+      sb.type = 'button'; sb.className = 'cb'; sb.textContent = ch; sb.title = name + ' ' + tt + ' (누르고 있으면 계속)'; sb.disabled = !host;
+      if (bid) sb.id = bid;
+      let t0 = 0, t1 = 0;
+      const one = () => {
+        const c = cur ? cur() : (isNum(inp.value) ? Number(inp.value) : null);
+        if (c == null) return;
+        on(round(Number(c) + dz, 3));
+        const v = cur ? cur() : null;
+        if (v != null) inp.value = String(round(v, 3));
+      };
+      const stop = () => { clearTimeout(t0); clearInterval(t1); t0 = t1 = 0; };
+      sb.addEventListener('pointerdown', (e) => { e.preventDefault(); if (sb.disabled) return; stop(); one(); t0 = setTimeout(() => { t1 = setInterval(one, 100); }, 400); });
+      ['pointerup', 'pointerleave', 'pointercancel', 'blur'].forEach((ev) => sb.addEventListener(ev, stop));
+      sb.addEventListener('click', (e) => e.preventDefault());
+      return sb;
+    };
+    const un = document.createElement('span'); un.className = 'gdUn'; un.textContent = unit || '';
+    box.append(nm, mk(-step, '−', '내리기', ids && ids.dn), inp, mk(step, '+', '올리기', ids && ids.up), un);
+    return inp;
+  }
   function gdSetUI() {
     const box = $('gdSet'), s = GD.sites[GD.sel], host = gdCan();
     if (!s) { box.hidden = true; GD.setK = ''; return; }
     box.hidden = false;
-    const rd = s.kind === 'road', sk = s.id + ':' + host + (rd ? ':r' + s.pf + s.pts.length : '');
+    const rd = s.kind === 'road', sk = s.id + ':' + host + (rd ? ':r' + s.pf + s.pts.length + (s.wk > 0 ? 'w' : '') : '');
     if (GD.setK !== sk) {
       GD.setK = sk;
       box.textContent = '';
       Object.keys(GD_IN).forEach((k) => { delete GD_IN[k]; });
       if (rd) gdRoadSetUI(box, s, host);
       else GD_F.forEach(([k, name, step, unit, title]) => {
-        const lab = document.createElement('label');
-        lab.className = 'numbox'; lab.title = title;
-        lab.appendChild(document.createTextNode(name));
-        const inp = document.createElement('input');
-        inp.type = 'number'; inp.step = String(step); inp.id = 'gd_' + k; inp.inputMode = 'decimal'; inp.disabled = !host;
-        inp.min = String(GD_LIM[k][0]); inp.max = String(GD_LIM[k][1]);
-        inp.addEventListener('input', () => { if (isNum(inp.value)) gdSetVal(k, Number(inp.value)); });
-        inp.addEventListener('change', () => { const c = GD.sites[GD.sel]; if (c) inp.value = String(round(c[k], 3)); });
+        const inp = gdNumRow(box, 'gd_' + k, name, step, unit, title, s[k], (v) => gdSetVal(k, v), GD_LIM[k], host, () => { const c = GD.sites[GD.sel]; return c ? c[k] : null; },
+          k === 'el' ? { dn: 'gdDn', up: 'gdUp' } : null);
         GD_IN[k] = inp;
-        lab.appendChild(inp);
-        if (unit) lab.appendChild(document.createTextNode(unit));
-        if (k === 'el' && host) {
-          // ▲ ▼ = 계획고 ±0.1 m · 누르고 있으면 계속 (0.4 초 뒤부터 0.1 초마다 · JACK 1127)
-          const sp = document.createElement('span');
-          sp.className = 'gdStep';
-          sp.style.cssText = 'display:inline-flex;flex-direction:column;gap:1px;margin:0 4px';
-          [[0.1, '▲', '계획고 0.1 m 올리기 (누르고 있으면 계속)'], [-0.1, '▼', '계획고 0.1 m 내리기 (누르고 있으면 계속)']].forEach(([dz, ch, tt]) => {
-            const sb = document.createElement('button');
-            sb.type = 'button'; sb.id = dz > 0 ? 'gdUp' : 'gdDn'; sb.textContent = ch; sb.title = tt;
-            sb.style.cssText = 'width:22px;height:13px;padding:0;font-size:8px;line-height:13px;border-radius:3px;border:1px solid #3b4250;background:#262b33;color:#cfd6df;cursor:pointer';
-            let t0 = 0, t1 = 0;
-            const step = () => { const c = GD.sites[GD.sel]; if (!c) return; gdSetVal('el', c.el + dz); inp.value = String(round(GD.sites[GD.sel].el, 3)); };
-            const stop = () => { clearTimeout(t0); clearInterval(t1); t0 = t1 = 0; };
-            sb.addEventListener('pointerdown', (e) => {
-              e.preventDefault(); stop(); step();
-              t0 = setTimeout(() => { t1 = setInterval(step, 100); }, 400);
-            });
-            ['pointerup', 'pointerleave', 'pointercancel', 'blur'].forEach((ev) => sb.addEventListener(ev, stop));
-            sb.addEventListener('click', (e) => e.preventDefault());           // 눌림은 pointerdown 에서 (라벨 안 단추 = 입력 칸으로 안 감)
-            sp.appendChild(sb);
-          });
-          lab.appendChild(sp);
+        if (k === 'el' && host) {                                         // [땅 평균] = 다각형 안 땅 높이 평균으로
           const b = document.createElement('button');
-          b.type = 'button'; b.className = 'pb2'; b.id = 'gdMean'; b.textContent = '땅 평균'; b.title = '다각형 안 땅 높이 평균으로';
+          b.type = 'button'; b.className = 'pb2 gdWide'; b.id = 'gdMean'; b.textContent = '땅 평균'; b.title = '다각형 안 땅 높이 평균으로';
           b.addEventListener('click', (e) => { e.preventDefault(); const c = GD.sites[GD.sel]; if (c) { gdSetVal('el', gdMean(c.pts)); inp.value = String(round(c.el, 3)); } });
-          lab.appendChild(b);
+          box.appendChild(b);
         }
-        box.appendChild(lab);
       });
     }
     if (rd) { gdRoadWarnUI(s); if (GD_IN.rt && GD_IN.rt.value !== s.rt) GD_IN.rt.value = s.rt; }
-    Object.keys(GD_IN).forEach((k) => { const inp = GD_IN[k]; if (k === 'rt' || k === 'pf' || document.activeElement === inp) return; const v = s[k]; inp.value = v == null ? '' : String(round(v, 3)); });
+    Object.keys(GD_IN).forEach((k) => { const inp = GD_IN[k]; if (k === 'rt' || k === 'pf' || k === 'wkOn' || document.activeElement === inp) return; const v = s[k]; inp.value = v == null ? '' : String(round(v, 3)); });
   }
   function gdUI() {
     const tg = $('gdTag'), tt = GD.sites.length ? String(GD.sites.length) : '';
@@ -6397,7 +6500,7 @@
     sites: GD.sites.filter((s) => s.kind !== 'road').map((s) => ({ name: s.name, el: round(s.el, 3), cs: s.cs, fs: s.fs, bh: s.bh, bw: s.bw, pts: s.pts })),
     // 도로 = 따로 (roads) — 옛 보기 화면이 다각형 부지로 잘못 읽지 않게 · 못 읽은 도로 (road.js 없음) 는 그대로 다시 적음
     roads: GD.sites.filter((s) => s.kind === 'road').map((s) => ({ kind: 'road', name: s.name, rt: s.rt, lanes: s.lanes, lw: s.lw, sh: s.sh, cr: s.cr, cs: s.cs, fs: s.fs, bh: s.bh, bw: s.bw,
-      rad: s.rad, mg: s.mg, pf: s.pf, z0: s.z0, z1: s.z1, zs: s.zs, pts: s.pts })).concat(GD.keep) }) + ';\n';
+      rad: s.rad, mg: s.mg, pf: s.pf, z0: s.z0, z1: s.z1, zs: s.zs, wk: s.wk || 0, pts: s.pts })).concat(GD.keep) }) + ';\n';
   function gdSaveSoon() { if (!gdHost()) return; clearTimeout(GD.saveT); GD.saveT = setTimeout(gdFlush, 800); }
   function gdFlush() {
     if (!GD.saveT) return Promise.resolve(null);
@@ -7045,6 +7148,10 @@
         toast(sn.kind === 'end' ? (MS.pts.length ? '연결 · «' + sn.name + '» 끝' : '이어 그리기 · «' + sn.name + '»') : '분기 · «' + sn.name + '» 에 붙임');
       }
     }
+    if (MS.kind === 'road' && !MS.alt) {                                 // 도로: 기존 중심선에 붙음 (끝이 붙으면 삼거리 · 가로지르면 사거리)
+      const sn = gdRoadSnap(x, y);
+      if (sn) { p = sn.w.slice(); toast('분기 · «' + sn.name + '» 중심선에 붙임'); }
+    }
     if (!p) { toast('모델 위 누르기'); return true; }
     const last = MS.pts[MS.pts.length - 1];
     if (last && Math.hypot(p[0] - last[0], p[1] - last[1], p[2] - last[2]) < 0.01) return true;   // 두 번 누르기의 둘째
@@ -7318,7 +7425,7 @@
       if (s) msTag('합계 ' + fM(r.plan), s[0], s[1] + 22, col);
     }
     MS.pts.forEach((p, i) => msDot(p, i === 0 && closed && !MS.done ? col : '#ffffff', k === 'crop' || k === 'ng' ? 5.5 : 4.5));
-    const sn = k === 'pipe' && !MS.done ? MS.snap : null, ss = sn ? wScr(sn.w) : null;   // 새 관 스냅: 끝점 = 청록 고리 · 관 위 = 청록 마름모 + 이름표
+    const sn = (k === 'pipe' || k === 'road') && !MS.done ? MS.snap : null, ss = sn ? wScr(sn.w) : null;   // 새 관 스냅: 끝점 = 청록 고리 · 관 위 = 청록 마름모 + 이름표
     if (ss) {
       ov.beginPath();
       if (sn.kind === 'end') ov.arc(ss[0], ss[1], 8, 0, 2 * Math.PI);
@@ -7839,7 +7946,7 @@
     if (!mesh) return;
     vwNow();
     if (MS.kind && !MS.done) {                                           // 재는 중: 마지막 점 → 마우스 (네모는 첫 구석 → 마우스) · 새 관 = 스냅 점에 붙음
-      MS.snap = MS.kind === 'pipe' && !MS.alt ? snapAt(x, y) : null;
+      MS.snap = MS.alt ? null : MS.kind === 'pipe' ? snapAt(x, y) : MS.kind === 'road' ? gdRoadSnap(x, y) : null;
       MS.hov = MS.snap ? MS.snap.w.slice() : msPoint(x, y); redraw(); return;
     }
     if (ED.on) { edHover('v', x, y); return; }
@@ -8096,6 +8203,7 @@
     $('lyRow').querySelector('.chips').appendChild(rb);
   })();
   window.__map3d = {
+    V: V,
     V, redraw, pickAt, S, ED, TR, SH, SHOW, CK, DC, LOD, PB, HM, hmMax,
     dev: () => ({ dev: DEV, mt: document.documentElement.dataset.mt || '', pin: !!pin, touches: TCH.size }),
     tr: () => TR, lines: () => lines, obst: () => obst, view: vwNow, camc, toScr, gAt, zcAt, groundAt, demAt: demP,
@@ -8119,6 +8227,9 @@
       tris: () => aiM.n / 3, set: aiSet, flush: aiFlush, zone: () => [...aiZone()], zonePolys: aiZonePolys },
     dt: () => ({ on: DT.on, parts: DT.parts ? DT.parts.length : 0, tris: DT.tris, mt: DT.mt, el: DT.el, ci: CT.minor, every: CT.every, keys: DT.parts ? DT.parts.map((p) => p.key) : [] }),
     gd: { addRoad: (q) => { const s = gdRoadAdd(q); return s ? s.id : null; }, roadSet: gdRoadSet, hAt: gdHAt,
+      junc: () => { const st = gdRoadsSolve().stat; return { cross: st.cross, tee: st.tee, moved: st.moved }; },      // 엇갈림 (시험)
+      juncZ: () => { const so = gdRoadsSolve(); return so.stat.pts.map((q) => RD.heightAt(so.B[q.i], q.e, q.n) - RD.heightAt(so.B[q.j], q.e, q.n)); },
+      del: (i) => { const s = GD.sites[i]; if (!s) return false; GD.sites.splice(i, 1); GD.memo.delete(s.id); GD.mh.delete(s.id); GD.sel = Math.min(GD.sel, GD.sites.length - 1); gdChanged(); return true; },
       roadHandles: () => { const s = GD.sites[GD.sel]; if (!s || s.kind !== 'road') return []; const rc = cv.getBoundingClientRect(); return gdRoadVz(s).map((p) => { const q = wScr(p); return q ? [q[0] + rc.left, q[1] + rc.top] : null; }); }, rdrag: () => GD.rdrag,
       road: (i) => { const s = GD.sites[i]; if (!s || s.kind !== 'road') return null; const r = gdRes(s), b = r.road; return { len: r.len, cut: r.cut, fill: r.fill, pave: r.pad, bad: r.bad, tris: r.T.length, warns: b && b.ok ? b.warns.map((w) => w.kind + ':' + w.text) : [], fillets: b && b.ok ? b.fillets : [], axis: b && b.ok ? b.axis.length : 0, z0: b && b.ok && b.axis.length ? b.axis[0].z : null }; },
       sites: () => GD.sites.map((s) => JSON.parse(JSON.stringify(s))), sel: () => GD.sel, show: () => GD.show, add: (q) => { const s = gdAdd(q); return s ? s.id : null; },   // 부지정지 (시험)

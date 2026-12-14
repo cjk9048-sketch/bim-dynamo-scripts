@@ -41,7 +41,7 @@ from check_map3d_ctx import calls  # noqa: E402
 
 WIN = (1600, 900)
 ZF = 34.0                         # 평평한 땅 표고 (data/dem_flat.js)
-GK = ['gd_cut', 'gd_fill', 'gd_borrow_h', 'gd_borrow_m', 'gd_spoil', 'gd_pad', 'gd_area', 'gd_rlen', 'gd_rpave']   # 정지 수량 아홉 줄 (도로 연장 · 도로 포장 포함 · 1214)
+GK = ['gd_cut', 'gd_fill', 'gd_borrow_h', 'gd_borrow_m', 'gd_spoil', 'gd_pad', 'gd_area', 'gd_rlen', 'gd_rpave', 'gd_rwalk', 'gd_rcurb']   # 정지 수량 열한 줄 (도로 연장 · 포장 · 보도 · 경계석 포함 · 1214)
 
 MOCK_JS = r"""(function () {
   const H = window.__host, api = window.pywebview && window.pywebview.api;
@@ -511,7 +511,7 @@ def main():
         rr = J(ed, '__map3d.gd.res(0)')
         okq = rows == GK and all(close(J(ed, "__g.q('%s')" % k), v, 1e-9, 1e-9) and close(J(ed, "__g.q('%s', 1)" % k), v, 1e-9, 1e-9)
                                  for k, v in (('gd_cut', rr['cut']), ('gd_fill', rr['fill']), ('gd_pad', rr['pad']), ('gd_area', rr['area'])))
-        report('q 수량 «정지» = 아홉 줄 · 고른 부지 · 전체 = 셈', okq and J(ed, "document.getElementById('qTab').children[1].textContent") == '고른 부지' and J(ed, "document.getElementById('qLine').textContent") == site['name'], str(rows))
+        report('q 수량 «정지» = 열한 줄 · 고른 부지 · 전체 = 셈', okq and J(ed, "document.getElementById('qTab').children[1].textContent") == '고른 부지' and J(ed, "document.getElementById('qLine').textContent") == site['name'], str(rows))
         img_q = shot(ed, SD, '03_정지_수량.png')
         ui_click(ed, inp, 'tgQty')
         rows_all = J(ed, '__g.rows()')

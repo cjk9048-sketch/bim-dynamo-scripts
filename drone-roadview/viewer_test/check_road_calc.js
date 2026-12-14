@@ -211,6 +211,187 @@ near('heightAt 중심선 = 축 계획고', R.heightAt(r, a40.e, a40.n), a40.z, 1
 chk('mesh.org 넣기', R.build(P2, ends100, flat(98), { org: [E0 - 500, N0 - 500] }).mesh.pos[0] === 500);
 near('opt.step 5 → 단면 21', R.build(P2, ends100, flat(98), { step: 5 }).sections.length, 21, 0);
 
+const hyp = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+const secAt = (res, s) => res.sections.reduce((b, x) => (Math.abs(x.s - s) < Math.abs(b.s - s) ? x : b));
+const P200 = [[E0, N0], [E0 + 200, N0]];
+
+console.log('== 보도 (walk 2 · 연석 0.15)');
+const pw = prm('local', { profile: 'ends', z0: 100, z1: 100, walk: 2 });
+r = R.build(P2, pw, flat(98));
+sc = r.sections[20]; L = sc.left;
+chk('단면 점 = 가운데 · 차로 끝 · 길어깨 끝 · 연석 위 · 보도 끝 · 땅', L.length === 6 && sc.right.length === 6, L.length);
+near('  연석 턱 0.15', L[3][2] - L[2][2], 0.15, 1e-9);
+near('  연석 가로 0.02', hyp(L[3], L[2]), 0.02, 1e-9);
+near('  보도 폭 2', hyp(L[4], L[3]), 2, 1e-9);
+near('  보도 = 바깥으로 2 % 오름 (도로 쪽 내림)', L[4][2] - L[3][2], 0.04, 1e-9);
+near('  사면은 보도 끝에서 (성토 가로 = (2 − 0.08 + 0.15 + 0.04) × 1.5)', hyp(L[5], L[4]), (2 - 0.08 + 0.15 + 0.04) * 1.5, 1e-3);
+near('  오른쪽도 연석 턱', sc.right[3][2] - sc.right[2][2], 0.15, 1e-9);
+near('보도 면적 = 2 × 2 × 100', r.qty.walk, 400, 1e-6);
+near('연석 길이 = 2 × 100', r.qty.curb, 200, 1e-6);
+near('포장 면적 = 차로 + 길어깨만 (8 × 100)', r.qty.pave, 800, 1e-9);
+near('전체 폭 = 8 + 2 × 2.02', r.width, 12.04, 1e-9);
+chk('kind 4 (보도) · 5 (연석) 있음', r.mesh.kind.indexOf(4) >= 0 && r.mesh.kind.indexOf(5) >= 0);
+chk('KIND_NAME 4 보도 · 5 연석 · WALK_DEF 2', R.KIND_NAME[4] === '보도' && R.KIND_NAME[5] === '연석' && R.WALK_DEF === 2 && R.CURB_H === 0.15);
+let sf = R.surfAt(r, E0 + 50.3, N0 + 5.02);
+chk('surfAt 보도 가운데 = 보도 (kind 4)', sf && sf.kind === 4, sf && sf.kind);
+near('  높이 = 99.92 + 0.15 + 0.02', sf ? sf.z : NaN, 100.09, 1e-4);
+near('차지한 넓이 = (12.04 + 2 × 3.165) × 100', r.qty.area, (12.04 + 2 * (2 - 0.08 + 0.15 + 0.04) * 1.5) * 100, 0.5);
+r = R.build(P2, prm('mgmt', { profile: 'ends', z0: 100, z1: 100, walk: 1.5 }), flat(100));
+sc = r.sections[20];
+chk('1차로도 양쪽 연석 · 보도', Math.abs(sc.left[3][2] - sc.left[2][2] - 0.15) < 1e-9 && Math.abs(sc.right[3][2] - sc.right[2][2] - 0.15) < 1e-9);
+near('  보도 면적 = 2 × 1.5 × 100', r.qty.walk, 300, 1e-6);
+const pNo = R.defaults('local'); delete pNo.walk;
+const rw0 = R.build(PC, Object.assign({}, pNo, { walk: 0 }), rolling), rnw = R.build(PC, pNo, rolling);
+chk('walk 0 = walk 없을 때와 수량 같음', JSON.stringify(rw0.qty) === JSON.stringify(rnw.qty), JSON.stringify(rw0.qty));
+chk('  그물도 같음', rw0.mesh.pos.length === rnw.mesh.pos.length && rw0.mesh.idx.every((v, i) => v === rnw.mesh.idx[i]) && rw0.mesh.pos.every((v, i) => v === rnw.mesh.pos[i]));
+chk('  보도 · 연석 0', rw0.qty.walk === 0 && rw0.qty.curb === 0 && rw0.mesh.kind.indexOf(4) < 0 && rw0.mesh.kind.indexOf(5) < 0);
+chk('  예전 값 그대로 (절토 2172.8 · 성토 2180.9)', Math.abs(rw0.qty.cut - 2172.8) < 0.05 && Math.abs(rw0.qty.fill - 2180.9) < 0.05);
+
+console.log('== 꼭짓점 값 (mesh.at = s · d · half · mark)');
+r = R.build(PC, prm('local'), rolling);
+let AT = r.mesh.at, nvA = r.mesh.pos.length / 3;
+chk('at 길이 = 꼭짓점 × 4', AT instanceof Float32Array && AT.length === 4 * nvA);
+near('첫 꼭짓점 (가운데) d = 0', AT[1], 0, 1e-9);
+near('  다음 꼭짓점 (왼쪽 차로 끝) d = half = 3', AT[5], 3, 1e-6);
+let dz0 = 0, hOK = true, mOK = true, smin = Infinity, smax = -Infinity, rLane = false;
+for (let v = 0; v < nvA; v++) {
+  const s = AT[4 * v], d = AT[4 * v + 1];
+  if (d === 0) dz0++;
+  if (Math.abs(d + 3) < 1e-5) rLane = true;
+  if (AT[4 * v + 2] !== 3) hOK = false;
+  if (AT[4 * v + 3] !== 1) mOK = false;
+  smin = Math.min(smin, s); smax = Math.max(smax, s);
+}
+chk('  d = 0 꼭짓점 수 = 단면 수 (가운데만)', dz0 === r.sections.length, dz0 + ' / ' + r.sections.length);
+chk('  오른쪽 차로 끝 d = −3 있음', rLane);
+chk('  half 모두 3 · mark 모두 1', hOK && mOK);
+chk('  s = 0 ~ 연장', Math.abs(smin) < 1e-6 && Math.abs(smax - r.qty.len) < 1e-3, smin + ' ~ ' + smax.toFixed(3));
+r = R.build(P2, prm('mgmt'), flat(100));
+near('1차로 half = 차로 폭 / 2', r.mesh.at[2], 1.5, 1e-9);
+near('  왼쪽 차로 끝 d = 1.5', r.mesh.at[5], 1.5, 1e-6);
+
+console.log('== 핀 (교차로 높이 맞춤)');
+r = R.build(P200, prm('local'), flat(100), { pins: [{ e: E0 + 100, n: N0 + 3, z: 101 }] });
+chk('ok · 핀 하나', r.ok && r.pins.length === 1, r.msg);
+near('  핀 측점 = 100 (가장 가까운 축 자리)', r.pins[0].s, 100, 1e-9);
+near('  dz = +1', r.pins[0].dz, 1, 1e-9);
+near('  핀 측점 계획고 = 핀 z', zAt(r, 100), 101, 1e-3);
+near('  12.5 m 옆 = 100 + ½(1 + cos(π/2))', zAt(r, 112.5), 100.5, 1e-9);
+near('  30 m 밖 (s = 70) 그대로', zAt(r, 70), 100, 1e-12);
+near('  30 m 밖 (s = 130) 그대로', zAt(r, 130), 100, 1e-12);
+let zone = r.axis.filter((a) => a.s >= 80 - 1e-9 && a.s <= 120 + 1e-9), gapMax = 0;
+for (let i = 1; i < zone.length; i++) gapMax = Math.max(gapMax, zone[i].s - zone[i - 1].s);
+chk('  핀 ±20 m 단면 0.5 m (81 개)', zone.length === 81 && gapMax <= 0.5 + 1e-9, zone.length + ' 개 · 가장 넓은 간격 ' + gapMax.toFixed(3));
+chk('  경고 없음 (경사 ≈ 6 %)', r.warns.length === 0, r.warns.map((w) => w.text).join(' / '));
+chk('핀 없음 = 단면 101 (예전 그대로)', R.build(P200, prm('local'), flat(100)).sections.length === 101 && R.build(P200, prm('local'), flat(100)).pins.length === 0);
+r = R.build(P200, prm('local'), flat(100), { pins: [{ e: E0 + 50, n: N0, z: 101 }, { e: E0 + 150, n: N0, z: 99 }] });
+chk('핀 둘 = 둘 다 지남', Math.abs(zAt(r, 50) - 101) < 1e-3 && Math.abs(zAt(r, 150) - 99) < 1e-3);
+r = R.build(P200, prm('local'), flat(100), { pins: [{ e: E0 + 100, n: N0, z: 110 }] });
+chk('핀 높이 차 10 m = 경사 경고 (핀 넣은 뒤 값)', cnt(r, 'grade') >= 1, r.warns.map((w) => w.text).join(' / '));
+r = R.build([[E0, N0], [E0 + 200, N0], [E0 + 200, N0 + 200]], prm('local', { profile: 'ends', z0: 100, z1: 100 }), flat(100),
+  { pins: [{ e: E0 + 140 + 60 * Math.SQRT1_2, n: N0 + 60 - 60 * Math.SQRT1_2, z: 100.5 }] });
+near('원호 위 핀 = 호 가운데 측점', r.pins[0].s, 140 + 60 * Math.PI / 4, 1e-6);
+near('  그 자리 계획고 = 100.5', zAt(r, r.pins[0].s), 100.5, 1e-3);
+chk('잘못된 핀은 버림', R.build(P200, prm('local'), flat(100), { pins: [{ e: E0, n: N0 }, null, { e: 'x', n: N0, z: 1 }] }).pins.length === 0);
+
+console.log('== 다른 도로 차도 안 (over)');
+const ovf = (e) => Math.abs(e - (E0 + 100)) <= 10;
+r = R.build(P200, pw, flat(98), { over: ovf });
+sc = secAt(r, 100);
+chk('가운데 단면 = 좌우 over · mark 0', sc.over[0] && sc.over[1] && sc.mark === 0);
+near('  연석 턱 없음 (차로 경사 이어 −0.02 × 0.02)', sc.left[3][2] - sc.left[2][2], -0.02 * 0.02, 1e-9);
+near('  보도도 차로 경사 (−0.02 × 2)', sc.left[4][2] - sc.left[3][2], -0.04, 1e-9);
+near('  오른쪽도', sc.right[4][2] - sc.right[2][2], -0.02 * 2.02, 1e-9);
+sf = R.surfAt(r, E0 + 100.3, N0 + 3.5);
+chk('  길어깨 가운데 = 차로 (kind 0)', sf && sf.kind === 0, sf && sf.kind);
+sf = R.surfAt(r, E0 + 100.3, N0 - 5.02);
+chk('  보도 가운데 = 차로 (kind 0)', sf && sf.kind === 0, sf && sf.kind);
+let m100 = true, m50 = true;
+for (let v = 0; v < r.mesh.pos.length / 3; v++) {
+  const s = r.mesh.at[4 * v];
+  if (Math.abs(s - 100) < 1e-6 && r.mesh.at[4 * v + 3] !== 0) m100 = false;
+  if (Math.abs(s - 50) < 1e-6 && r.mesh.at[4 * v + 3] !== 1) m50 = false;
+}
+chk('  s = 100 꼭짓점 mark 0 · s = 50 mark 1', m100 && m50);
+sc = secAt(r, 50);
+chk('구간 밖 (s = 50) = over 아님 · 연석 턱 그대로', !sc.over[0] && !sc.over[1] && sc.mark === 1 && Math.abs(sc.left[3][2] - sc.left[2][2] - 0.15) < 1e-9);
+sf = R.surfAt(r, E0 + 50.3, N0 + 3.5);
+chk('  길어깨 = kind 1', sf && sf.kind === 1, sf && sf.kind);
+sf = R.surfAt(r, E0 + 50.3, N0 + 5.02);
+chk('  보도 = kind 4', sf && sf.kind === 4, sf && sf.kind);
+near('보도 면적 = 2 × 2 × (200 − 20 − 2) (over 구간 · 이음 반 칸씩 뺌)', r.qty.walk, 2 * 2 * 178, 1e-6);
+near('연석 길이 = 2 × 178', r.qty.curb, 356, 1e-6);
+chk('그물 NaN 없음', r.mesh.pos.every(Number.isFinite) && r.mesh.at.every(Number.isFinite));
+const rOff = R.build(P200, pw, flat(98), { over: () => false }), rNo = R.build(P200, pw, flat(98));
+chk('over 늘 거짓 = over 없음과 같음', JSON.stringify(rOff.qty) === JSON.stringify(rNo.qty) && rOff.mesh.at.every((v, i) => v === rNo.mesh.at[i]));
+chk('over 함수가 예외 = 거짓으로', R.build(P200, pw, flat(98), { over: () => { throw new Error('x'); } }).ok);
+
+console.log('== surfAt');
+sf = R.surfAt(rF, E0 + 50, N0);
+chk('차로 가운데 = {z 100, kind 0}', sf && sf.kind === 0 && Math.abs(sf.z - 100) < 1e-4, sf && JSON.stringify(sf));
+sf = R.surfAt(rF, E0 + 50.3, N0 + 3.5);
+chk('길어깨 = kind 1', sf && sf.kind === 1);
+sf = R.surfAt(rF, E0 + 50.3, N0 + 5.44);
+chk('성토 사면 = kind 3 · 높이 98.96', sf && sf.kind === 3 && Math.abs(sf.z - 98.96) < 1e-4);
+sf = R.surfAt(R.build(P2, ends100, flat(102)), E0 + 50.3, N0 + 5);
+chk('절토 사면 = kind 2', sf && sf.kind === 2);
+chk('바깥 = null', R.surfAt(rF, E0 + 50, N0 + 20) === null && R.surfAt(null, E0, N0) === null);
+
+console.log('== cross (중심선 만나는 점)');
+const rA = R.build(P200, prm('local'), flat(100));                  // 반폭 4 → 삼거리 여유 = 4 + 5 = 9 m
+const road = (pts, o) => R.build(pts, prm('local', o), flat(100));
+const one1 = (X, who, end, e, n, sA, sB) => X.length === 1 && X[0].tee === true && X[0].who === who && X[0].end === end &&
+  Math.abs(X[0].e - e) < 1e-9 && Math.abs(X[0].n - n) < 1e-9 && Math.abs(X[0].sA - sA) < 1e-9 && Math.abs(X[0].sB - sB) < 1e-9;
+let X = R.cross(rA, road([[E0 + 100, N0 - 100], [E0 + 100, N0 + 100]]));
+chk('+ 십자 = 한 점 · tee 아님', X.length === 1 && X[0].tee === false && X[0].end === '' && X[0].who === '', JSON.stringify(X));
+near('  e', X[0].e, E0 + 100, 1e-9);
+near('  n', X[0].n, N0, 1e-9);
+near('  sA = 100', X[0].sA, 100, 1e-9);
+near('  sB = 100', X[0].sB, 100, 1e-9);
+X = R.cross(rA, road([[E0 + 100, N0], [E0 + 100, N0 + 100]]));
+chk('ㅗ 끝이 딱 닿음 = tee 하나 · who B · end start', one1(X, 'B', 'start', E0 + 100, N0, 100, 0), JSON.stringify(X));
+const rT = road([[E0 + 100, N0 + 3], [E0 + 100, N0 + 100]]);
+X = R.cross(rA, rT);
+chk('ㅗ 3 m 못 미침 = tee 하나 · 점 = A 중심선 위 · sB 0', one1(X, 'B', 'start', E0 + 100, N0, 100, 0), JSON.stringify(X));
+X = R.cross(rA, road([[E0 + 100, N0 + 8], [E0 + 100, N0 + 100]]));
+chk('ㅗ 8 m 못 미침 (차도 밖 · 반폭 + 5 안) = tee', one1(X, 'B', 'start', E0 + 100, N0, 100, 0), JSON.stringify(X));
+X = R.cross(rA, road([[E0 + 100, N0 - 2], [E0 + 100, N0 + 100]]));
+chk('ㅗ 2 m 넘음 = 십자 대신 tee 하나 · 점 = 교차점 · sB 2', one1(X, 'B', 'start', E0 + 100, N0, 100, 2), JSON.stringify(X));
+X = R.cross(rA, road([[E0 + 100, N0 + 100], [E0 + 100, N0 + 3]]));
+chk('ㅗ 종점이 3 m 못 미침 = end end · sB 97', one1(X, 'B', 'end', E0 + 100, N0, 100, 97), JSON.stringify(X));
+X = R.cross(rA, road([[E0 + 100, N0 + 100], [E0 + 100, N0 - 2]]));
+chk('ㅗ 종점이 2 m 넘음 = end end · sB 100 (교차점)', one1(X, 'B', 'end', E0 + 100, N0, 100, 100), JSON.stringify(X));
+X = R.cross(rT, rA);
+chk('순서 바꿈 = who A · end start · sA 0 · sB 100', one1(X, 'A', 'start', E0 + 100, N0, 0, 100), JSON.stringify(X));
+X = R.cross(rA, road([[E0 + 100 + 70.71, N0 + 70.71 + 3 * Math.SQRT2], [E0 + 100, N0 + 3 * Math.SQRT2]]));
+chk('비스듬한 ㅗ (45° · 중심선까지 4.24 m) = tee · 점 = 가장 가까운 점', X.length === 1 && X[0].tee && X[0].who === 'B' && X[0].end === 'end' &&
+  Math.abs(X[0].e - (E0 + 100)) < 1e-6 && Math.abs(X[0].n - N0) < 1e-6, JSON.stringify(X));
+X = R.cross(rA, road([[E0 + 100, N0 + 12], [E0 + 100, N0 + 100]]));
+chk('12 m 못 미침 (반폭 + 5 밖) = 빈 배열', X.length === 0, JSON.stringify(X));
+X = R.cross(R.build(P200, prm('local', { walk: 2 }), flat(100)), road([[E0 + 100, N0 + 10], [E0 + 100, N0 + 100]]));
+chk('보도 있는 도로 (반폭 6.02 + 5) 에 10 m 못 미침 = tee (반폭에 보도 들어감)', X.length === 1 && X[0].tee && X[0].who === 'B', JSON.stringify(X));
+X = R.cross(rA, road([[E0 + 200, N0], [E0 + 200, N0 + 100]]));
+chk('ㄱ 꺾인 곳 (두 끝이 한자리) = tee 하나만', X.length === 1 && X[0].tee, JSON.stringify(X));
+chk('평행 = 빈 배열', R.cross(rA, road([[E0, N0 + 50], [E0 + 200, N0 + 50]])).length === 0);
+X = R.cross(R.build(PC, prm('local'), rolling), R.build([[E0 + 200, N0 - 100], [E0 + 200, N0 + 100]], prm('local'), rolling));
+chk('굽은 도로 × 곧은 도로 = 십자 한 점', X.length === 1 && !X[0].tee, X.length);
+chk('잘못된 입력 = 빈 배열', R.cross(null, rA).length === 0 && R.cross(rA, R.build(null, {}, flat(1))).length === 0);
+
+console.log('== 삼거리 다시 만들기 (끝점이 상대 중심선 · 끝 단면이 상대 차도 안)');
+const rM = R.build(P200, prm('local', { walk: 2 }), flat(100));      // 지나가는 도로
+const zM = R.heightAt(rM, E0 + 100, N0);
+const gM = (e, n) => { const h = R.heightAt(rM, e, n); return Number.isFinite(h) ? h : 100; };   // 땅 = 지나가는 도로 면 · 밖은 원지형
+const ovM = (e, n) => { const h = R.surfAt(rM, e, n); return !!h && h.kind <= 1; };         // 차도 = 차로 · 길어깨
+r = R.build([[E0 + 100, N0 + 60], [E0 + 100, N0]], prm('local', { walk: 2 }), gM, { over: ovM, pins: [{ e: E0 + 100, n: N0, z: zM }] });
+const last = r.sections[r.sections.length - 1];
+chk('ok · NaN 없음', r.ok && r.mesh.pos.every(Number.isFinite) && r.mesh.at.every(Number.isFinite), r.msg);
+chk('끝 단면 = 좌우 over · mark 0', last.over[0] && last.over[1] && last.mark === 0);
+near('  끝 단면 연석 턱 없음', last.left[3][2] - last.left[2][2], -0.02 * 0.02, 1e-9);
+near('  끝 계획고 = 지나가는 도로 면 (핀)', r.axis[r.axis.length - 1].z, zM, 1e-3);
+chk('  끝 둘레 (s = 57 · 지나가는 도로 길어깨) = over', secAt(r, 57).over[0] && secAt(r, 57).mark === 0);
+chk('  먼 곳 (s = 20) = 보통 단면', !secAt(r, 20).over[0] && secAt(r, 20).mark === 1 && Math.abs(secAt(r, 20).left[3][2] - secAt(r, 20).left[2][2] - 0.15) < 1e-9);
+chk('  경사 경고 없음', cnt(r, 'grade') === 0, r.warns.map((w) => w.text).join(' / '));
+
 console.log('== 잘못된 입력 (예외 없이 ok:false)');
 const bad = [
   ['pts 없음', () => R.build(null, {}, flat(1))],
@@ -244,6 +425,13 @@ const med = times[3];
 console.log('   연장 %s m · 단면 %d · 세모 %d · build 가운데값 %s ms (가장 빠름 %s · 가장 느림 %s)', rk.qty.len.toFixed(1), rk.sections.length, rk.mesh.idx.length / 3,
   med.toFixed(1), times[0].toFixed(1), times[6].toFixed(1));
 chk('1 km build < 300 ms', rk.ok && med < 300, med.toFixed(1) + ' ms');
+const optX = { pins: [{ e: E0 + 300, n: N0 + 30, z: 105 }, { e: E0 + 700, n: N0 + 60, z: 98 }], over: (e) => Math.abs(e - (E0 + 300)) < 8 || Math.abs(e - (E0 + 700)) < 8 };
+const tx = [];
+let rx;
+for (let k = 0; k < 7; k++) { const t0 = process.hrtime.bigint(); rx = R.build(PK, prm('local', { walk: 2 }), hill, optX); tx.push(Number(process.hrtime.bigint() - t0) / 1e6); }
+tx.sort((a, b) => a - b);
+console.log('   보도 2 m · 핀 2 · over 켬: 단면 %d · 세모 %d · build 가운데값 %s ms', rx.sections.length, rx.mesh.idx.length / 3, tx[3].toFixed(1));
+chk('보도 · 핀 · over 1 km build < 300 ms', rx.ok && tx[3] < 300, tx[3].toFixed(1) + ' ms');
 let t0 = process.hrtime.bigint(), hits = 0;
 for (let k = 0; k < 20000; k++) { const a = rk.axis[k % rk.axis.length]; if (Number.isFinite(R.heightAt(rk, a.e + ((k * 7) % 11) - 5, a.n + ((k * 13) % 17) - 8))) hits++; }
 const th = Number(process.hrtime.bigint() - t0) / 1e6;
