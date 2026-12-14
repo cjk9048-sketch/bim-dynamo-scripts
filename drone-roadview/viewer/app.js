@@ -128,8 +128,8 @@
   // 프로그램이 프로젝트 파일을 읽거나 새로 쓰는 일 (SV_FIRST) 전에는 모은 것을 먼저 씀 · [처음] · 창 × (app.py → __rvClose) = 저장 안 한 것이 있으면 묻기.
   // 튜토리얼 (project_info().tutorial) = [저장] 이 save_as (이름 · 위치 → 일반 프로젝트 · 짝도 같이) · 브라우저 (웹 공유) = 저장 단추 없음 (지금처럼).
   const SV_HOLD = ['save_pipes', 'save_grade', 'save_calib', 'ai_save'];
-  const SV_FIRST = ['import_pipes', 'export_pipes_shp', 'import_obstacles', 'trim_shots', 'ai_run', 'add_outputs', 'crop_apply', 'crop_clear', 'nonground_set', 'export_web', 'export_folder'];
-  const SV_READ = ['export_pipes_shp', 'export_web', 'export_folder'];   // 읽기만 (튜토리얼 «고친 것» 표시 안 함)
+  const SV_FIRST = ['import_pipes', 'export_pipes_shp', 'import_obstacles', 'trim_shots', 'ai_run', 'add_outputs', 'crop_apply', 'crop_clear', 'nonground_set', 'export_web', 'export_folder', 'export_package'];
+  const SV_READ = ['export_pipes_shp', 'export_web', 'export_folder', 'export_package'];   // 읽기만 (튜토리얼 «고친 것» 표시 안 함)
   const SV_NAME = { save_pipes: '관로', save_grade: '부지정지', save_calib: '위치 보정', ai_save: 'AI 확인' };
   const SV = { raw: null, px: null, q: new Map(), busy: null, saving: null, info: null, touched: false, ready: [], clean: [], ask: null };
   const RAW = () => (window.pywebview && window.pywebview.api) || null;
@@ -148,6 +148,11 @@
     }
     return SV.px;
   };
+  // 기기 (JACK 1214 · 판정 = index.html 머리 script · 3D 화면과 같은 규칙): 'mob' 스마트폰 보기 전용 · 'tab' 태블릿 (PC 꼴 + 큰 단추) · '' PC (지금 그대로) · 프로그램 안 = 늘 PC
+  const DEV = RAW() ? '' : (window.RV_DEV || '');
+  if (!DEV) document.documentElement.classList.remove('mob', 'tab');
+  function devGo(v) { try { const u = new URL(location.href); u.searchParams.set('view', v); location.href = u.href; } catch (e) { location.search = '?view=' + v; } }
+  window.addEventListener('pywebviewready', () => { document.documentElement.classList.remove('pcForced'); if (DEV) devGo('pc'); });
   const svTut = () => !!(SV.info && SV.info.tutorial);
   const svDirty = () => SV.q.size > 0 || (svTut() && SV.touched);
   const svSsKey = () => 'rv_sv:' + location.pathname;
@@ -3148,7 +3153,7 @@
       if (SH.arm) { shTap('v', x, y); return; } // 가시설 찍는 동안은 원판 눌러 옮겨 가지 않음
       const i = markAt(x, y);
       if (i >= 0) { openShot(i); return; }
-      if (objTap('v', x, y)) return; // 가시설 · 하천 객체 고르기 (JACK 1127)
+      if (DEV !== 'mob' && objTap('v', x, y)) return; // 가시설 · 하천 객체 고르기 (JACK 1127 · 스마트폰 보기 전용은 관 정보만 JACK 1214)
       if (!pipeTap('v', x, y)) cardHide(); // 관 누름 = 관 정보
     },
     hover: (x, y) => {
@@ -3168,7 +3173,7 @@
     const r = ovc.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
     flushView();
     if (ED.on) { edInsert('v', x, y); return; }
-    if (AL.on || SH.arm || !S.pipes || markAt(x, y) >= 0) return;
+    if (DEV === 'mob' || AL.on || SH.arm || !S.pipes || markAt(x, y) >= 0) return;   // 스마트폰 보기 전용 = 관로 고치기 없음 (JACK 1214)
     const src = lineAt('v', x, y);
     if (src < 0) return;
     edMode(true);
@@ -3340,7 +3345,7 @@
   // 오른쪽 칸 폭 · 지도 높이 끌어 바꾸기 (JACK 1127) — 칸 왼쪽 가장자리 = 폭 손잡이 · 지도와 카테고리 사이 = 높이 손잡이 · 이 PC 에 기억 · 두 번 누르면 처음 꼴 · 좁은 화면(≤860 px)에선 숨김
   (function sideGripInit() {
     const side = $('side'), mapPane = $('mapPane'), opts = $('opts'), WK = 'rv_360:sideW', HK = 'rv_360:mapH', WMIN = 260, HMIN = 120;
-    const narrow = () => window.innerWidth <= 860;
+    const narrow = () => window.innerWidth <= 860 && DEV !== 'tab';   // 태블릿 = 세로로 들어도 PC 꼴 (JACK 1214)
     const wMax = () => Math.max(WMIN, Math.round(window.innerWidth * 0.6));
     const hMax = () => Math.max(HMIN, Math.round(side.getBoundingClientRect().height * 0.75));
     const clamp1 = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -4862,6 +4867,20 @@
     }, (e) => { done(); toast(errText(e)); });
   });
 
+  // 패키지 저장 (JACK 1214): 프로젝트 (+ 3D 짝) → 파일 하나 (.aerosite) · 다른 PC 에서 처음 화면 «패키지 열기»
+  if ($('exPkg')) $('exPkg').addEventListener('click', () => {
+    const b = $('exPkg'); if (b.disabled) return;
+    const done = () => { b.disabled = false; b.querySelector('span').textContent = '패키지 저장'; };
+    b.disabled = true; b.querySelector('span').textContent = '저장하는 중';
+    pipesFlush().then(() => hostCall('export_package')).then((r) => {
+      done();
+      if (!r) return; // 취소
+      const path = String(r.path || '');
+      if (r.ok) toast('패키지 저장 · ' + r.gb + ' GB' + (r.pair ? ' · 3D 포함' : '') + ' · ' + path, () => hostCall('copy_text', path).then(() => toast('복사됨'), () => copyText(path)));
+      else toast(String(r.msg || '저장 실패'));
+    }, (e) => { done(); toast(errText(e)); });
+  });
+
   // ---------------------------------------------------------------- 관로 고치기
   // 원래 꼭짓점 (ctrl) 만 옮긴다. 고칠 때마다 그 줄을 다시 만든다: 꼭짓점 사이 곧은 선을 5 m 이하로 나눈 점 (pts) ·
   // z (hasZ 면 꼭짓점 사이 선형 · 아니면 null) · ctrl · g (groundAt) · ll (격자 → 지도 닮음 변환의 거꾸로).
@@ -5030,7 +5049,7 @@
     }
     return best;
   }
-  const PICK_DE = 6; // px, 띠 · 선 가장자리에서 이만큼 안이면 그 관
+  const PICK_DE = DEV ? 14 : 6; // px, 띠 · 선 가장자리에서 이만큼 안이면 그 관 (스마트폰 · 태블릿 = 손가락 → 넓게 JACK 1214)
   const pickOf = (view, L, x, y) => (view === 'v' ? viewPick(L, x, y) : mapPick(L, x, y));
   function lineAt(view, x, y) {
     let best = -1, bd = PICK_DE;
@@ -6878,8 +6897,59 @@
   }
   window.addEventListener('resize', resizeAll);
 
+  // ---------------------------------------------------------------- 스마트폰 보기 전용 (JACK 1214 · 계획_모바일보기.md 3장 · 3D 화면 map3d.js 와 같은 꼴)
+  // 아래 단추 줄 #mBar (시점 · 레이어 · 수량 · 지도 · 더보기) · 칸 = #side (CSS 가 html[data-mt] 에 맞는 갈래만 보임) · 위치 지도 = #mapPane 을 body 로 옮겨 띄움
+  function mobSheet(t) {
+    const R = document.documentElement;
+    if (t) R.dataset.mt = t; else delete R.dataset.mt;
+    document.querySelectorAll('#mBar [data-t]').forEach((b) => setOn(b, b.dataset.t === t));
+    if (!t) return;
+    if ($('side').classList.contains('hidden')) sideShow(true);
+    $('side').scrollTop = 0;
+  }
+  (function mobInit() {
+    const R = document.documentElement;
+    if (!DEV && window.RV_DEV_AUTO && !RAW()) {                          // PC 꼴로 보는 스마트폰 · 태블릿 → 윗줄 «모바일 화면» (돌아가기)
+      R.classList.add('pcForced');
+      $('mBack').addEventListener('click', () => devGo(window.RV_DEV_AUTO === 'mob' ? 'mobile' : 'tablet'));
+    }
+    if (DEV !== 'mob') return;
+    const IC_M = {
+      view: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+      layer: '<path d="M12 3 3 8l9 5 9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5"/>',
+      qty: '<path d="M17 5H7l6 7-6 7h10"/>',
+      map: '<path d="M9 4 3 6.5V20l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>',
+      more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+    };
+    const bar = document.createElement('nav');
+    bar.id = 'mBar'; bar.setAttribute('aria-label', '보기 메뉴');
+    [['view', '시점'], ['layer', '레이어'], ['qty', '수량'], ['map', '지도'], ['more', '더보기']].forEach(([t, name]) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.id = 'mb_' + t;
+      if (t !== 'map') b.dataset.t = t;
+      b.innerHTML = '<svg viewBox="0 0 24 24">' + IC_M[t] + '</svg><span></span>';
+      b.querySelector('span').textContent = name;
+      b.addEventListener('click', () => {
+        if (t === 'map') { const on = !R.classList.contains('mapOn'); R.classList.toggle('mapOn', on); setOn(b, on); resizeAll(); return; }
+        mobSheet(R.dataset.mt === t ? '' : t);
+      });
+      bar.appendChild(b);
+    });
+    document.body.appendChild(bar);
+    document.body.appendChild($('mapPane'));                             // 위치 지도 = 칸 밖 (지도 단추로 펴고 접기)
+    const more = document.createElement('section');
+    more.id = 'mMore';
+    more.innerHTML = '<button class="mRow" id="mPc" type="button"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg><span>PC 화면으로 보기</span></button><div class="mInfo" id="mInfo"></div>';
+    $('opts').appendChild(more);
+    $('mInfo').textContent = '사진 ' + shots.length + '장';
+    $('mPc').addEventListener('click', () => devGo('pc'));
+    ovc.addEventListener('pointerdown', () => { if (R.dataset.mt) mobSheet(''); });   // 360 을 누르면 올라온 칸 닫기
+    resizeAll();
+  })();
+
   // ---------------------------------------------------------------- 시작
   window.__rv360 = { reveal: reveal, catSet: catSet, catIs: catIs,
+    dev: () => ({ dev: DEV, mt: document.documentElement.dataset.mt || '' }),
     ai: { st: () => ({ has: !!AI.data, n: AI.feats.length, sel: AI.sel, vis: Object.assign({}, AI.vis), gen: AI.gen, bad: AI.bad, saveT: !!AI.saveT }),
       feat: (id) => { const F = AI.byId.get(String(id)); return F ? { id: F.id, cls: F.f.cls, st: aiSt(F), line: F.line, meas: F.meas, c: F.c, P: F.P } : null; },
       zone: () => [...aiZone()], qty: () => { const m = aiQtyAll(), o = { un: m.un }; m.forEach((v, k) => { o[k] = Object.assign({}, v); }); return o; },

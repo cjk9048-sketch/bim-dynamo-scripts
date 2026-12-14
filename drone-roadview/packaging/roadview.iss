@@ -4,11 +4,12 @@
 ; 관리자 권한 없이 현재 사용자에게 설치 (회사 PC 에서 바로 깔리게).
 
 #define AppName "DH 에어로사이트"
-#define AppVersion "1.0.26"
+#define AppVersion "1.0.27"
 #define Publisher "DHEC Water and Sewage"
 #define ExeName "드론로드뷰.exe"
 
 [Setup]
+ChangesAssociations=yes
 AppId={{8C1D7A52-3E9B-4F27-9A61-5B0E2D7C4F13}
 AppName={#AppName}
 AppVersion={#AppVersion}
@@ -48,6 +49,13 @@ Source: "dist\드론로드뷰\*"; DestDir: "{app}"; Flags: ignoreversion recurse
 Source: "..\dh.keys.json"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 ; 튜토리얼 (다 만든 3D 매핑 · 360 로드뷰 결과 · 저장소엔 안 올림 · drone-roadview\tutorial 에 만들어 둠)
 Source: "..\tutorial\*"; DestDir: "{app}\tutorial"; Excludes: ".gitignore"; Flags: ignoreversion recursesubdirs createallsubdirs skipifsourcedoesntexist
+
+[Registry]
+; 패키지 파일 (.aerosite) 더블클릭 = 이 프로그램으로 열기 (사용자 계정에만 · 관리자 권한 없음 · 1.0.27)
+Root: HKCU; Subkey: "Software\Classes\.aerosite"; ValueType: string; ValueName: ""; ValueData: "DHAeroSite.Package"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Classes\DHAeroSite.Package"; ValueType: string; ValueName: ""; ValueData: "DH 에어로사이트 패키지"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\DHAeroSite.Package\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\{#ExeName},0"
+Root: HKCU; Subkey: "Software\Classes\DHAeroSite.Package\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#ExeName}"" ""%1"""
 
 [Icons]
 Name: "{userprograms}\{#AppName}"; Filename: "{app}\{#ExeName}"

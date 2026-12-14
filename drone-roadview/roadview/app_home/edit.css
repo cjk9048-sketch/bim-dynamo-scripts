@@ -200,6 +200,13 @@
 .mpst.off { color:var(--warn); }
 .mp .tr { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:42px; width:100%; }
 .mp .tr + .tr { border-top:1px solid #2b2b2b; }
+.mp .tr[hidden], .mp .tr.hide { display:none; }
+/* 저장한 설정 줄: 목록 + [이 설정 저장] · 이름 넣는 줄 (JACK 1214 «기본밖에 없던데» → 저장과 불러오기를 한자리에) */
+.tplbox { display:flex; align-items:center; gap:6px; min-width:0; }
+.tplbox select { min-width:0; }
+.tplbox .mmini.hide { display:none; }
+.tplrow { gap:6px; }
+.tplrow input { flex:1 1 auto; min-width:0; height:32px; padding:0 10px; border-radius:9px; border:1px solid #3a3a3a; background:#161616; color:#fff; font-size:13px; }
 .mp .tl { color:#c8c8c8; font-size:13px; display:inline-flex; align-items:center; gap:6px; text-align:left; white-space:nowrap; }
 .mp .tl { flex:0 1 auto; position:static; overflow:visible; min-height:0; }   /* 위쪽 #ed 타임라인 .tl (넘침 막대) 이 옵션 이름표에 걸리지 않게 */
 .mp .tr > select, .mp .tr > .tnum { width:150px; flex:none; }
@@ -238,12 +245,24 @@
 .mmap .map { position:absolute; inset:0; height:auto; border-radius:0; }
 .mmap .map.area { cursor:crosshair; }
 .mveil { position:absolute; inset:0; z-index:1; pointer-events:none; opacity:0; transition:opacity .3s;
-         background:radial-gradient(ellipse at 50% 50%, rgba(12,12,12,.55) 0%, rgba(12,12,12,.86) 75%); }
-.mp:not(.hasph) .mveil { opacity:1; }
+         background:radial-gradient(ellipse at 50% 50%, rgba(12,12,12,.35) 0%, rgba(12,12,12,.6) 75%); }
+.mp:not(.hasph):not(.phx) .mveil { opacity:1; }                     /* 사진 넣기 팝업이 떠 있을 때만 살짝 어둡게 (닫으면 지도 그대로 밝게 · JACK 1214) */
+/* 지도 종류 고르기 (지도 오른쪽 아래) */
+.mbase { position:absolute; right:14px; bottom:14px; z-index:3; display:flex; gap:2px; padding:3px; border-radius:11px; background:rgba(22,22,22,.9); border:1px solid rgba(255,255,255,.08); box-shadow:0 8px 24px rgba(0,0,0,.4); }
+.mbase button { height:28px; padding:0 12px; border:0; border-radius:8px; background:transparent; color:#cfcfcf; font-size:12.5px; font-weight:600; white-space:nowrap; }
+.mbase button:hover { background:rgba(255,255,255,.09); }
+.mbase button.on { background:var(--acc); color:var(--accInk); }
 /* 지도 위 도구 (모든 사진 · 작업 영역 지정 · 영역 지우기 · 고른 수) */
 .mtools { position:absolute; left:14px; top:14px; z-index:3; display:flex; align-items:center; gap:2px; padding:4px; border-radius:13px;
           background:rgba(22,22,22,.9); border:1px solid rgba(255,255,255,.08); box-shadow:0 8px 24px rgba(0,0,0,.45); }
-.mp:not(.hasph) .mtools { display:none; }
+.mp:not(.hasph):not(.phx) .mtools { display:none; }                 /* 사진 없음 + 팝업 떠 있음 = 도구 줄 숨김 */
+.mp:not(.hasph) .mtools > :not(#mLoad) { display:none; }            /* 사진 없음 + 팝업 닫음 = [사진 부르기] 만 */
+.mcar { width:13px !important; height:13px !important; margin-left:-2px; opacity:.7; }
+/* 사진 부르기 → 아래로 펴지는 [폴더] [파일] (JACK 1214) */
+.mloadmenu { position:absolute; left:14px; top:60px; z-index:5; display:flex; flex-direction:column; gap:2px; min-width:132px; padding:4px; border-radius:12px; background:rgba(22,22,22,.96); border:1px solid rgba(255,255,255,.1); box-shadow:0 14px 34px rgba(0,0,0,.5); }
+.mloadmenu.hide { display:none; }
+.mloadmenu .mt { justify-content:flex-start; width:100%; }
+.mtsep { width:1px; height:18px; margin:0 3px; background:#3a3a3a; }
 .mt { display:inline-flex; align-items:center; gap:7px; height:34px; padding:0 13px 0 11px; border:0; border-radius:9px; background:transparent; color:#e6e6e6; font-size:13px; font-weight:600; white-space:nowrap; }
 .mt svg { width:17px; height:17px; }
 .mt:hover:not(:disabled) { background:rgba(255,255,255,.09); }
@@ -256,6 +275,11 @@
 .mphoto { position:absolute; z-index:3; }
 .mp:not(.hasph) .mphoto { left:50%; top:50%; transform:translate(-50%,-50%); width:min(600px, calc(100% - 32px)); padding:30px 32px 28px; text-align:center;
                           background:rgba(24,24,24,.94); border:1px solid #333; border-radius:20px; box-shadow:0 30px 70px rgba(0,0,0,.6); }
+.mp.phx:not(.hasph) .mphoto { display:none; }                       /* × 로 닫음 (① 사진 단계를 누르면 다시) */
+.mphx { position:absolute; right:10px; top:10px; width:34px; height:34px; display:grid; place-items:center; border:0; border-radius:10px; background:transparent; color:#9a9a9a; }
+.mphx svg { width:18px; height:18px; }
+.mphx:hover { background:rgba(255,255,255,.09); color:#fff; }
+.mp.hasph .mphx { display:none; }
 .mph-empty { display:flex; flex-direction:column; align-items:center; gap:6px; }
 .mph-art { width:120px; height:84px; color:var(--acc); margin-bottom:6px; }
 .mph-empty b { font-size:20px; color:#fff; letter-spacing:-.3px; }

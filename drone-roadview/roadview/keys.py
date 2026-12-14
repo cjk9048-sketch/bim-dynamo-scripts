@@ -89,3 +89,48 @@ def vworld_key():
             except Exception:
                 pass
     return '', '키 없음'
+
+
+_KAKAO_ENTROPY = b'DH.Grading.KakaoKey.v1'
+_SEAL_PREFIX = 'enc1:'
+KAKAO_DOMAIN = 'https://dh.map'          # 카카오 JavaScript 키를 등록한 사이트 도메인 (부지정지 로드뷰 창과 같음)
+
+
+def _unseal(text, purpose):
+    """설치 키 파일의 가린 값 (enc1: + base64(nonce 12 + 암호문 + tag 16) · AES-GCM · 용도 이름 = AAD) → 글 · 못 풀면 ''.
+    부지정지 DH.Grading.Core.SealedText 와 같은 꼴 (같은 키 파일을 함께 씀)."""
+    if not isinstance(text, str) or not text.startswith(_SEAL_PREFIX):
+        return ''
+    try:
+        import hashlib
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        raw = base64.b64decode(text[len(_SEAL_PREFIX):].strip())
+        if len(raw) < 28:
+            return ''
+        key = hashlib.sha256('DH.Grading.SealedText.v1/builtin'.encode('utf-8')).digest()
+        return AESGCM(key).decrypt(raw[:12], raw[12:], purpose.encode('utf-8')).decode('utf-8').strip()
+    except Exception:                                    # noqa: BLE001 — 깨진 값 · 용도 다름 · 부품 없음
+        return ''
+
+
+def kakao_key():
+    """카카오 지도 JavaScript 키 → (키, 출처) — 내 키 (%APPDATA%\\DH.Grading\\kakao.json · DPAPI) → 설치 키 파일 «kakao» (가린 값). 값은 찍지 않는다."""
+    p = os.path.join(os.environ.get('APPDATA', ''), 'DH.Grading', 'kakao.json')
+    if os.path.exists(p):
+        try:
+            enc = json.load(open(p, encoding='utf-8-sig')).get('key', '')
+            k = _unprotect(enc, _KAKAO_ENTROPY) if enc else ''
+            if k:
+                return k, '내 키'
+        except Exception:                                # noqa: BLE001
+            pass
+    for p, src in install_key_files():
+        if os.path.exists(p):
+            try:
+                v = (json.load(open(p, encoding='utf-8-sig')).get('kakao') or '').strip()
+            except Exception:                            # noqa: BLE001
+                continue
+            k = _unseal(v, 'kakao') if v.startswith(_SEAL_PREFIX) else v
+            if k:
+                return k, src
+    return '', '키 없음'

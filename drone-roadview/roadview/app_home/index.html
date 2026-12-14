@@ -47,7 +47,7 @@
     </div>
     <div class="bar">
       <div class="h">최근 프로젝트 <span id="cnt"></span></div>
-      <div class="tools"><button id="bHelper" class="tog" title="이 PC 가 옆 PC 의 3D 매핑을 나눠 처리 (병렬 처리 · 공유 폴더 = 왼쪽 «함께 처리»)">병렬 처리 참여</button><button id="bCheck" class="mini" title="위성지도 · 지형 DB · 엔진 · 웹 공유가 이 PC 에서 되는지 시험">연결 점검</button><button id="bOpen" class="mini">폴더 열기</button></div>
+      <div class="tools"><button id="bHelper" class="tog" title="이 PC 가 옆 PC 의 3D 매핑을 나눠 처리 (병렬 처리 · 공유 폴더 = 왼쪽 «함께 처리»)">병렬 처리 참여</button><button id="bCheck" class="mini" title="위성지도 · 지형 DB · 엔진 · 웹 공유가 이 PC 에서 되는지 시험">연결 점검</button><button id="bOpenPkg" class="mini" title="패키지 파일 (.aerosite) 을 풀어 이어서 작업">패키지 열기</button><button id="bOpen" class="mini">폴더 열기</button></div>
     </div>
     <div id="grid" class="grid"></div>
     <div id="empty" class="empty hide">아직 없음 · 위 카드를 눌러 시작</div>
@@ -60,7 +60,7 @@
       <label>공유 폴더</label>
       <div class="row"><input id="cBoard" type="text" readonly placeholder="옆 PC 와 같이 쓰는 폴더 (NAS 등)"><button id="cPick" class="mini">고르기</button></div>
       <label>내 매핑</label>
-      <div class="row crow"><button id="cUse" class="tog" title="내 3D 매핑 점구름을 옆 PC 도우미와 나눠 처리">옆 PC 와 나눠 처리</button><span id="cUseSub" class="sub"></span></div>
+      <div class="row crow"><button id="cUse" class="tog" title="본 PC 의 3D 매핑 포인트 클라우드를 인접 PC 와 분산 처리">옆 PC 와 나눠 처리</button><span id="cUseSub" class="sub"></span></div>
       <label>이 PC</label>
       <div class="row crow"><button id="cHelp" class="tog" title="이 PC 가 옆 PC 의 매핑 일감을 받아 나눠 처리 (앱을 켜 두면 됨)">병렬 처리 참여</button><span id="cMe" class="sub"></span></div>
     </div>
@@ -207,12 +207,19 @@
     <div id="mMap" class="map"><div class="tiles"></div><svg class="ov"></svg><div id="mBox" class="mbox hide"></div></div>
     <div class="mveil"></div>
     <div id="mTools" class="mtools" data-lock>
+      <button id="mLoad" class="mt" title="사진 불러오기 (폴더 · 파일) · 기존 사진이 있으면 동일 폴더 사진 추가" aria-haspopup="menu"><svg viewBox="0 0 24 24"><path d="M4 5h11v2H5v10h14v-6h2v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm14-3h2v3h3v2h-3v3h-2V7h-3V5h3z"/></svg><span id="mLoadT">사진 부르기</span><svg class="mcar" viewBox="0 0 24 24"><path d="M7 10l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+      <i class="mtsep"></i>
       <button id="mAll" class="mt" title="모든 사진 쓰기 (작업 영역 없앰)"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>모든 사진</button>
       <button id="mArea" class="mt"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-dasharray="3.2 2.4"/><path d="M2.5 3.5h4v4h-4zM17.5 16.5h4v4h-4z"/></svg>작업 영역 지정</button>
       <button id="mNone" class="mt" title="고른 사진 · 작업 영역 모두 비움"><svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="2"/></svg>영역 지우기</button>
       <span id="mSel" class="msel"></span>
     </div>
+    <div id="mLoadMenu" class="mloadmenu hide" role="menu" aria-label="사진 부르기">
+      <button id="mLoadDir" class="mt" role="menuitem"><svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H10l2 2h7.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>폴더</button>
+      <button id="mLoadFiles" class="mt" role="menuitem"><svg viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v9.5l4-4 3 3 3.5-3.5L19 15.5V7zm3.5 1a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z" fill-rule="evenodd"/></svg>파일</button>
+    </div>
     <div id="mPhotoBox" class="mphoto" data-lock>
+      <button id="mPhX" class="mphx" title="닫기" aria-label="닫기"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
       <div class="mph-empty">
         <svg class="mph-art" viewBox="0 0 120 84" aria-hidden="true">
           <g fill="none" stroke="currentColor" stroke-width="2">
@@ -231,6 +238,7 @@
       </div>
       <div id="mInfo" class="minfo"></div>
     </div>
+    <div id="mBase" class="mbase" role="group" aria-label="지도 종류"><button data-base="Satellite" class="on">위성지도</button><button data-base="Base">일반지도</button></div>
     <div id="mLegend" class="mlegend hide">
       <span><svg viewBox="0 0 26 12"><line x1="5" y1="6" x2="21" y2="6" class="dRay"/><circle cx="21" cy="6" r="2.4" class="dLook"/><circle cx="5" cy="6" r="4.3" class="dShot"/></svg>찍은 자리 → 바라본 곳</span>
       <span class="lgNoRtk"><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.3" class="dShot noRtk"/></svg>RTK 아님</span>
@@ -249,13 +257,13 @@
 
         <div class="tcard" data-sec="mesh">
           <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><path d="M12 3 4 7.5v9L12 21l8-4.5v-9z"/><path d="M4 7.5 12 12l8-4.5M12 12v9"/><path d="M6.5 11.2l3 1.7M6.5 14.4l3 1.7" opacity=".6"/></svg></span>
-            <button class="cmore" data-pop="mesh" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="mesh" role="switch" title="실감 3D 모델 받기"></button></div>
-          <b class="cn">실감 3D 모델</b><span class="cd" title="질감 입힌 3D 모델 · 3D 화면에서 돌려 보기 · PLY · OBJ 로도 받음">질감 입힌 3D · 돌려 보기</span>
-          <div class="mpop" data-pop-of="mesh"><div class="mpoph"><b>실감 3D 모델</b><span class="mpst"></span></div>
+            <button class="cmore" data-pop="mesh" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="mesh" role="switch" title="3D 매핑 받기"></button></div>
+          <b class="cn">3D 매핑</b><span class="cd" title="텍스처 적용 3D 모델 · 3D 화면 회전 보기 · PLY · OBJ 내보내기 지원">텍스처 3D 모델 · 회전 보기</span>
+          <div class="mpop" data-pop-of="mesh"><div class="mpoph"><b>3D 매핑</b><span class="mpst"></span></div>
             <div class="tcb">
-              <div class="tr"><span class="tl">모델 크기<i class="qi" title="세모 수를 줄여 가볍게 · 100 = 그대로 · 50 = 절반 (3D 보기 · 내보내기 둘 다)">i</i></span>
+              <div class="tr"><span class="tl">모델 크기<i class="qi" title="삼각형(면) 수 축소 비율 · 100 = 원본 · 50 = 절반 (3D 보기 · 내보내기 공통 적용)">i</i></span>
                 <span class="tnum"><input type="number" data-k="meshRatio" min="5" max="100" step="5"><i>%</i></span></div>
-              <div class="tr"><span class="tl">파일<i class="qi" title="보기용 (늘 만듦 · 3D 화면) + 고른 형식 = 결과물 폴더 3D_model.ply · .obj (도면 좌표 · 질감)">i</i></span>
+              <div class="tr"><span class="tl">파일<i class="qi" title="보기용 = 항상 생성 (3D 화면) · 선택 형식 = 결과물 폴더 3D_model.ply · .obj (도면 좌표 · 텍스처 포함)">i</i></span>
                 <span id="mFmt" class="tv"><span class="chip">보기용</span><button class="chip" data-f="ply">PLY</button><button class="chip" data-f="obj">OBJ</button></span></div>
               <button class="tr tlink" data-act="area"><span class="tl">작업 영역</span><span class="tv"><span class="roi">모든 사진</span> ›</span></button>
             </div></div>
@@ -264,77 +272,77 @@
         <div class="tcard" data-sec="ortho">
           <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 15c4-1 5.5-5.5 9.5-6.5s5 .5 7.5-.3"/><path d="M6.5 6.5h4v3h-4zM13.5 14h4.5v3.5h-4.5z" opacity=".7"/></svg></span>
             <button class="cmore" data-pop="ortho" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="ortho" role="switch" title="정사 지도 받기"></button></div>
-          <b class="cn">정사 지도<span class="cx">(GeoTIFF)</span></b><span class="cd" title="위에서 똑바로 내려다본 지도 사진 (도면 좌표 GeoTIFF)">위에서 똑바로 본 지도</span>
+          <b class="cn">정사 지도<span class="cx">(GeoTIFF)</span></b><span class="cd" title="수직 정사 투영 영상 (도면 좌표 GeoTIFF)">수직 정사 투영 영상</span>
           <div class="mpop" data-pop-of="ortho"><div class="mpoph"><b>정사 지도(GeoTIFF)</b><span class="mpst"></span></div>
             <div class="tcb">
-              <div class="tr"><span class="tl">선명도<i class="qi" title="자동 = 처리 수준에 맞춤 · 높음 = 사진 한 칸 크기 (GSD) · 중간 = 2배 칸 · 낮음 = 4배 칸">i</i></span>
+              <div class="tr"><span class="tl">선명도<i class="qi" title="자동 = 처리 수준 연동 · 높음 = 사진 화소 크기 (GSD) · 중간 = 2배 · 낮음 = 4배">i</i></span>
                 <select data-k="orthoRes"><option value="auto">자동</option><option value="high">높음 (100%)</option><option value="mid">중간 (50%)</option><option value="low">낮음 (25%)</option></select></div>
               <div class="tr"><span class="tl">파일</span><span class="tv"><span class="chip">GeoTIFF</span></span></div>
               <button class="tr tlink" data-act="area"><span class="tl">작업 영역</span><span class="tv"><span class="roi">모든 사진</span> ›</span></button>
-              <div class="tr"><span class="tl">빈 곳 메우기<i class="qi" title="점이 없는 안쪽 빈 곳 (지붕 · 물 등) 을 둘레 높이로 메우고 사진 색을 넣음">i</i></span><button class="sw" data-k="orthoFill"></button></div>
+              <div class="tr"><span class="tl">빈 곳 메우기<i class="qi" title="범위 내부 자료 공백 (지붕 · 수면 등) 을 주변 높이로 보간 후 사진 색상 적용">i</i></span><button class="sw" data-k="orthoFill"></button></div>
             </div></div>
         </div>
 
         <div class="tcard" data-sec="dtm">
           <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><path d="M3 16.5c3-4 5-7.5 8-7.5s4 4.5 6.5 4.5c1.6 0 2.6-1.5 3.5-2.5"/><path d="M3 20.5h18" opacity=".55"/><path d="M6 20.5v-3M10 20.5v-6.5M14 20.5v-5M18 20.5v-6" opacity=".45"/></svg></span>
-            <button class="cmore" data-pop="dtm" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="dtm" role="switch" title="맨땅 높이 받기 (땅만 · 나무 · 건물 뺌)"></button></div>
-          <b class="cn">맨땅 높이<span class="cx">(DTM)</span></b><span class="cd" title="나무 · 건물 뺀 땅 높이 · GeoTIFF + LandXML">나무 · 건물 뺀 땅 높이</span>
-          <div class="mpop" data-pop-of="dtm"><div class="mpoph"><b>맨땅 높이(DTM)</b><span class="mpst"></span></div>
+            <button class="cmore" data-pop="dtm" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="dtm" role="switch" title="수치지형모델 (DTM) 생성 · 수목 · 건물 제외 지반"></button></div>
+          <b class="cn">수치지형모델<span class="cx">(DTM)</span></b><span class="cd" title="수목 · 건물 제외 지반 높이 · GeoTIFF + LandXML">수목 · 건물 제외 지반 높이</span>
+          <div class="mpop" data-pop-of="dtm"><div class="mpoph"><b>수치지형모델(DTM)</b><span class="mpst"></span></div>
             <div class="tcb">
-              <div class="tr"><span class="tl">칸 크기<i class="qi" title="맨땅 높이 칸 크기 · 땅만 (나무 · 건물 빼고 둘레 땅 경향으로 메움) · GeoTIFF + LandXML">i</i></span>
+              <div class="tr"><span class="tl">칸 크기<i class="qi" title="격자 크기 · 지반만 추출 (수목 · 건물 구간은 주변 지반으로 보간) · GeoTIFF + LandXML">i</i></span>
                 <select data-k="demCell"><option value="0.25">1:500 (0.25 m)</option><option value="0.5">1:1000 (0.5 m)</option><option value="1">1:2500 (1 m)</option><option value="2">1:5000 (2 m)</option></select></div>
             </div></div>
         </div>
 
         <div class="tcard" data-sec="las">
           <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24" class="fillic"><circle cx="5" cy="15" r="1.3"/><circle cx="8" cy="11" r="1.3"/><circle cx="9.5" cy="16.5" r="1.3"/><circle cx="12" cy="8" r="1.3"/><circle cx="13" cy="13" r="1.3"/><circle cx="15.5" cy="17" r="1.3"/><circle cx="16.5" cy="10" r="1.3"/><circle cx="19" cy="14" r="1.3"/><circle cx="6.5" cy="19" r="1.3"/><circle cx="12.5" cy="19.5" r="1.3"/><circle cx="18.5" cy="19" r="1.3"/><circle cx="15" cy="5.5" r="1.3"/></svg></span>
-            <button class="cmore" data-pop="las" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="las" role="switch" title="점구름 LAS 받기"></button></div>
-          <b class="cn">점구름<span class="cx">(LAS)</span></b><span class="cd" title="사진 색 입힌 점 (LAS 1.2) · 땅 점 분류">색 입힌 점 · 땅 점 분류</span>
-          <div class="mpop" data-pop-of="las"><div class="mpoph"><b>점구름(LAS)</b><span class="mpst"></span></div>
+            <button class="cmore" data-pop="las" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="las" role="switch" title="포인트 클라우드 LAS 받기"></button></div>
+          <b class="cn">포인트 클라우드<span class="cx">(LAS)</span></b><span class="cd" title="사진 색상 적용 점 (LAS 1.2) · 지면점 분류">색상 점 · 지면점 분류</span>
+          <div class="mpop" data-pop-of="las"><div class="mpoph"><b>포인트 클라우드(LAS)</b><span class="mpst"></span></div>
             <div class="tcb">
-              <div class="tr"><span class="tl">밀도<i class="qi" title="점을 고르게 솎아 파일을 가볍게 (100% = 전부)">i</i></span>
+              <div class="tr"><span class="tl">밀도<i class="qi" title="점 밀도 축소 (균등 추출) · 100% = 전체">i</i></span>
                 <select data-k="lasDensity"><option value="100">전부 (100%)</option><option value="50">높음 (50%)</option><option value="25">중간 (25%)</option><option value="10">낮음 (10%)</option></select></div>
               <div class="tr"><span class="tl">파일</span><span class="tv"><span class="chip">LAS 1.2</span></span></div>
-              <div class="tr"><span class="tl">땅 점 분류<i class="qi" title="땅 점 = 분류 2 · 나머지 = 1 (맨땅 높이 카드를 꺼도 안에서 셈)">i</i></span><button class="sw" data-k="lasClassify"></button></div>
+              <div class="tr"><span class="tl">땅 점 분류<i class="qi" title="지면점 = 분류 2 · 기타 = 1 (수치지형모델 카드 미선택 시에도 내부 계산)">i</i></span><button class="sw" data-k="lasClassify"></button></div>
             </div></div>
         </div>
 
         <div class="tcard" data-sec="contour">
           <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><path d="M12 3.5c5 0 8.5 3.2 8.5 7.6S16.6 20.5 11.4 20.5 3.5 17.3 3.5 12.6 7 3.5 12 3.5z"/><path d="M12 7.5c3 0 4.8 2 4.8 4.4s-2.2 4.6-5 4.6-4.4-1.8-4.4-4S9 7.5 12 7.5z"/><path d="M12 10.8c1 0 1.6.6 1.6 1.3s-.7 1.3-1.6 1.3-1.5-.6-1.5-1.3.5-1.3 1.5-1.3z"/></svg></span>
-            <button class="cmore" data-pop="contour" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="contour" role="switch" title="등고선 DXF 받기 (맨땅 기준)"></button></div>
-          <b class="cn">등고선<span class="cx">(DXF)</span></b><span class="cd" title="맨땅 높이 기준 등고선 · 계곡선 · 표고 글 (DXF)">맨땅 기준 · 표고 글</span>
+            <button class="cmore" data-pop="contour" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="contour" role="switch" title="등고선 DXF 생성 · 수치지형모델 (DTM) 기준"></button></div>
+          <b class="cn">등고선<span class="cx">(DXF)</span></b><span class="cd" title="수치지형모델 (DTM) 기준 등고선 · 계곡선 · 표고 라벨 (DXF)">DTM 기준 · 표고 라벨</span>
           <div class="mpop" data-pop-of="contour"><div class="mpoph"><b>등고선(DXF)</b><span class="mpst"></span></div>
             <div class="tcb">
               <div class="tr"><span class="tl">간격<i class="qi" title="주곡선 간격 · 계곡선 = 5배">i</i></span><span class="tnum"><input id="mCt" type="number" min="0.5" max="50" step="0.5" value="1"><i>m</i></span></div>
-              <div class="tr"><span class="tl">기준 높이<i class="qi" title="등고선 높이 = 기준 높이 + 간격의 배수">i</i></span><span class="tnum"><input type="number" data-k="ctBase" step="0.1"><i>m</i></span></div>
-              <div class="tr"><span class="tl">표고 글 간격<i class="qi" title="계곡선 위 표고 글 사이 거리 · 0 = 글 없음 · 5 m 이상">i</i></span><span class="tnum"><input type="number" data-k="ctLabel" min="0" max="1000" step="10"><i>m</i></span></div>
-              <div class="tr"><span class="tl">짧은 조각 빼기<i class="qi" title="짧은 조각 · 작은 고리 빼기 (간격에 맞춘 길이)">i</i></span><button class="sw" data-k="ctClean"></button></div>
+              <div class="tr" hidden><span class="tl">기준 높이<i class="qi" title="등고선 높이 = 기준 높이 + 간격의 배수">i</i></span><span class="tnum"><input type="number" data-k="ctBase" step="0.1"><i>m</i></span></div>
+              <div class="tr"><span class="tl">표고 라벨 간격<i class="qi" title="계곡선 위 표고 라벨 사이 거리 · 0 = 라벨 없음 · 5 m 이상">i</i></span><span class="tnum"><input type="number" data-k="ctLabel" min="0" max="1000" step="10"><i>m</i></span></div>
+              <div class="tr"><span class="tl">짧은 조각 삭제<i class="qi" title="짧은 선 조각 · 소형 폐합선 삭제 (등고선 간격 기준 길이)">i</i></span><button class="sw" data-k="ctClean"></button></div>
             </div></div>
         </div>
 
         <div class="tcard" data-sec="dsm">
           <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M4.5 20v-6l3-2 2.5 2v-5h4.5v6l2-1.5"/><circle cx="18.5" cy="12.5" r="2.4"/><path d="M18.5 15v5"/></svg></span>
-            <button class="cmore" data-pop="dsm" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="dsm" role="switch" title="지표 높이 GeoTIFF + LandXML 받기 (건물 · 나무 포함)"></button></div>
-          <b class="cn">지표 높이<span class="cx">(DSM) · LandXML</span></b><span class="cd" title="건물 · 나무 포함 겉면 높이 · GeoTIFF + Civil 3D 지표면 LandXML">건물 · 나무 포함 높이</span>
-          <div class="mpop" data-pop-of="dsm"><div class="mpoph"><b>지표 높이(DSM) · LandXML</b><span class="mpst"></span></div>
+            <button class="cmore" data-pop="dsm" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="dsm" role="switch" title="수치표면모델 (DSM) GeoTIFF + LandXML 생성 · 건물 · 수목 포함"></button></div>
+          <b class="cn">수치표면모델<span class="cx">(DSM) · LandXML</span></b><span class="cd" title="건물 · 수목 포함 표면 높이 · GeoTIFF + Civil 3D 지표면 LandXML">건물 · 수목 포함 표면 높이</span>
+          <div class="mpop" data-pop-of="dsm"><div class="mpoph"><b>수치표면모델(DSM) · LandXML</b><span class="mpst"></span></div>
             <div class="tcb">
-              <div class="tr"><span class="tl">LandXML 점 간격<i class="qi" title="지표면_DSM.xml (Civil 3D 지표면) 점 사이 거리">i</i></span><span class="tnum"><input type="number" data-k="tinStep" min="25" max="5000" step="25"><i>cm</i></span></div>
+              <div class="tr"><span class="tl">LandXML 점 간격<i class="qi" title="지표면_DSM.xml (Civil 3D 지표면) 점 간격">i</i></span><span class="tnum"><input type="number" data-k="tinStep" min="25" max="5000" step="25"><i>cm</i></span></div>
               <div class="tr"><span class="tl">파일</span><span class="tv"><span class="chip">GeoTIFF</span><span class="chip">LandXML</span></span></div>
             </div></div>
         </div>
 
         <div class="tcard" data-sec="gs" id="mGsCard">
           <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><ellipse cx="9" cy="10" rx="5.5" ry="3.3" transform="rotate(-22 9 10)"/><ellipse cx="15" cy="14" rx="5.5" ry="3.1" transform="rotate(24 15 14)"/><ellipse cx="10.5" cy="16.5" rx="3.2" ry="2" opacity=".6"/></svg></span>
-            <button class="cmore" data-pop="gs" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="gs" role="switch" title="사진 같은 3D 받기"></button></div>
-          <b class="cn">사진 같은 3D<span class="cx">(가우시안)</span></b><span class="cd" title="사진처럼 보이는 3D (가우시안 · PLY) · 이 PC 그래픽카드로 계산">사진처럼 보이는 3D</span>
+            <button class="cmore" data-pop="gs" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="gs" role="switch" title="실사 3D 받기"></button></div>
+          <b class="cn">실사 3D<span class="cx">(가우시안 스플래팅)</span></b><span class="cd" title="실사 수준 3D 장면 (가우시안 스플래팅 · PLY) · 본 PC 그래픽카드 사용">실사 수준 3D 장면</span>
           <span id="mGsWhy" class="cwarn hide"></span>
-          <div class="mpop" data-pop-of="gs"><div class="mpoph"><b>사진 같은 3D(가우시안)</b><span class="mpst"></span></div>
+          <div class="mpop" data-pop-of="gs"><div class="mpoph"><b>실사 3D(가우시안 스플래팅)</b><span class="mpst"></span></div>
             <div class="tcb">
               <div class="tr"><span class="tl">계산</span><span class="tv"><span class="tfix">이 PC 그래픽카드</span></span></div>
               <div class="tr"><span class="tl">선명도</span>
                 <select data-k="gsQ"><option value="low">낮음</option><option value="normal">보통</option><option value="high">높음</option><option value="ultra">매우 높음</option></select></div>
               <div class="tr"><span class="tl">파일</span><span class="tv"><span class="chip">PLY</span></span></div>
-              <div class="tr"><span class="tl">정사 지도도 만들기<i class="qi" title="가우시안으로 위에서 본 정사 지도도 만듦 (결과물/가우시안_정사.tif)">i</i></span><button class="sw" data-k="gsDom"></button></div>
+              <div class="tr"><span class="tl">정사 지도도 만들기<i class="qi" title="가우시안 스플래팅 기반 정사 지도 추가 생성 (결과물/가우시안_정사.tif)">i</i></span><button class="sw" data-k="gsDom"></button></div>
               <button class="tr tlink" data-act="area"><span class="tl">작업 영역</span><span class="tv"><span class="roi">모든 사진</span> ›</span></button>
             </div></div>
         </div>
@@ -346,22 +354,23 @@
       <div class="mrow"><span class="ml">처리 수준</span>
         <button id="mQBtn" class="mdrop" aria-haspopup="true"><b id="mQName">표준</b><span id="mQSub" class="mqsub"></span><i class="car"></i></button></div>
       <div class="mrow"><span class="ml">저장 위치</span><input id="mOut" type="text" spellcheck="false"><button id="mOutB" class="mmini">바꾸기</button></div>
-      <div class="mrow"><span class="ml">병렬 처리 참여<i class="qi" title="꺼짐 = 이 PC 혼자 · 켜짐 = 옆 PC 도우미와 점구름을 나눠 계산 (공유 폴더 = 처음 화면 왼쪽 «함께 처리»)">i</i></span>
-        <button id="mClu" class="tog" title="옆 PC 도우미와 점구름을 나눠 처리">꺼짐</button><span id="mCluSub" class="sub"></span></div>
-      <div id="mTplBtns" class="mrow mbtns"><button id="mSetBtn" class="mmini" aria-haspopup="true"><svg viewBox="0 0 24 24"><path d="M19.14 12.94a7.3 7.3 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.59-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.48-.41h-3.84a.5.5 0 0 0-.47.41l-.36 2.54a7 7 0 0 0-1.62.94l-2.39-.96a.5.5 0 0 0-.59.22L2.74 8.87a.5.5 0 0 0 .12.61l2.03 1.58a7.3 7.3 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54a7 7 0 0 0 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.5.5 0 0 0-.12-.61zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>작업 설정</button><button id="mTplSave" class="mmini">이 설정 저장</button></div>
-      <div id="mTplRow" class="mrow hide"><input id="mTplName" type="text" placeholder="설정 이름"><button id="mTplOk" class="mmini">저장</button><button id="mTplX" class="mmini">취소</button></div>
+      <div class="mrow"><span class="ml">병렬 처리 참여<i class="qi" title="꺼짐 = 본 PC 단독 처리 · 켜짐 = 인접 PC 와 포인트 클라우드 분산 처리 (공유 폴더 = 처음 화면 왼쪽 «함께 처리»)">i</i></span>
+        <button id="mClu" class="tog" title="인접 PC 와 포인트 클라우드 분산 처리">꺼짐</button><span id="mCluSub" class="sub"></span></div>
+      <div id="mTplBtns" class="mrow mbtns"><button id="mSetBtn" class="mmini" aria-haspopup="true"><svg viewBox="0 0 24 24"><path d="M19.14 12.94a7.3 7.3 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.59-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.48-.41h-3.84a.5.5 0 0 0-.47.41l-.36 2.54a7 7 0 0 0-1.62.94l-2.39-.96a.5.5 0 0 0-.59.22L2.74 8.87a.5.5 0 0 0 .12.61l2.03 1.58a7.3 7.3 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54a7 7 0 0 0 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.5.5 0 0 0-.12-.61zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>작업 설정</button></div>
 
-      <div id="mQPop" class="mpop mqpop" data-pop-of="q"><div class="mpoph"><b>처리 수준</b><span class="mpst">결과물 모두 (3D · 정사 · 점구름) 의 선명도</span></div>
+      <div id="mQPop" class="mpop mqpop" data-pop-of="q"><div class="mpoph"><b>처리 수준</b><span class="mpst">전체 결과물 (3D · 정사 · 포인트 클라우드) 선명도</span></div>
         <div id="mQ" class="mqlist">
-          <button data-q="fast"><b>빠른 확인</b><span>사진 1/4 크기 · 가장 빠름 · 현장 확인용</span></button>
-          <button data-q="normal"><b>표준</b><span>사진 1/2 크기 · 대부분 이것</span></button>
-          <button data-q="fine"><b>정밀</b><span>원본 크기 · 가장 선명 · 3~4배 느림</span></button>
+          <button data-q="fast"><b>빠른 작업</b><span>사진 1/4 크기 · 최단 시간 · 현장 확인용</span></button>
+          <button data-q="normal"><b>표준 작업</b><span>사진 1/2 크기 · 일반 표준 작업</span></button>
+          <button data-q="fine"><b>정밀 작업</b><span>원본 크기 · 최고 선명도 · 3~4배 시간소요</span></button>
         </div></div>
       <div id="mSetPop" class="mpop msetpop" data-pop-of="set"><div class="mpoph"><b>작업 설정</b></div>
         <div class="tcb">
-          <div class="tr"><span class="tl">저장한 설정</span><select id="mTpl"><option value="">기본</option></select></div>
-          <div class="tr"><span class="tl">특징점 밀도<i class="qi" title="사진끼리 서로 위치를 맞출 때 쓰는 점의 양 · 결과물 선명도와는 상관없음 · 보통이면 그대로 · 사진이 덜 맞춰질 때(겹침 적음 · 물 · 숲) 높음 · 낮음 = 맞추기만 조금 빨라짐 · 바꾸면 처음부터 다시">i</i></span>
+          <div class="tr"><span class="tl">저장한 설정<i class="qi" title="현재 설정 (받을 결과 · 처리 수준 · 세부 옵션) 을 이름으로 저장 · 목록에서 선택 시 일괄 적용 · 기본 = 초기값">i</i></span><span class="tplbox"><select id="mTpl"><option value="">기본</option></select><button id="mTplSave" class="mmini">이 설정 저장</button></span></div>
+          <div id="mTplRow" class="tr tplrow hide"><input id="mTplName" type="text" placeholder="설정 이름"><button id="mTplOk" class="mmini">저장</button><button id="mTplX" class="mmini">취소</button></div>
+          <div class="tr"><span class="tl">특징점 밀도<i class="qi" title="사진 간 정합에 사용하는 특징점 수 · 결과물 선명도와 무관 · 기본값 = 보통 · 정합 불량 시 (중복도 부족 · 수면 · 산림) 높음 권장 · 낮음 = 정합 시간 소폭 단축 · 변경 시 전체 재처리">i</i></span>
             <select data-k="feat"><option value="high">높음</option><option value="normal">보통</option><option value="low">낮음</option></select></div>
+          <div class="tr"><span class="tl">중간 파일 보관<i class="qi" title="보관 = 완료 후 결과물 추가 · 영역 자르기 · DEM 생성 · 원본 사진 보기 가능 / 삭제 = 완료 즉시 중간 파일 (work) 삭제 · 용량 절감 · 3D 보기 · 관로 · 공유는 그대로 가능 · 결과물 재생성 시 처음부터 매핑">i</i></span><button class="sw" data-k="keepWork"></button></div>
           <div class="tr"><span class="tl">좌표계</span>
             <select id="mCrs"><option value="EPSG:5186" selected>중부원점 (5186)</option><option value="EPSG:5185">서부원점 (5185)</option>
               <option value="EPSG:5187">동부원점 (5187)</option><option value="EPSG:5188">동해원점 (5188)</option><option value="EPSG:5179">UTM-K (5179)</option></select></div>

@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- 로드뷰 팝업 (카카오 로드뷰 · JACK 1214) — 3D 매핑 화면 오른쪽 메뉴 «로드뷰 보기» 가 띄우는 작은 창의 페이지.
+     카카오 JavaScript 키는 등록한 도메인에서만 돌아 이 페이지는 가짜 도메인 (https://dh.map) 으로 연다 (부지정지 애드인 로드뷰 창과 같은 방식 · 같은 키).
+     프로그램 → dhInit(키) 한 번 · dhShow(위도, 경도, 가까운 반경 m, 먼 반경 m) 찍을 때마다. 키는 이 파일에 없다. -->
+<html lang="ko"><head><meta charset="utf-8"><title>로드뷰</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#161616;color-scheme:dark;font-family:'Malgun Gothic','맑은 고딕',sans-serif}
+#rv{position:absolute;inset:0}
+#msg{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#cfcfcf;font-size:13px;text-align:center;padding:16px;white-space:pre-line;pointer-events:none}
+</style></head>
+<body><div id="rv"></div><div id="msg">불러오는 중</div>
+<script>
+(function(){
+  var box=document.getElementById('rv'), msg=document.getElementById('msg');
+  function say(t){msg.textContent=t||'';msg.style.display=t?'flex':'none';}
+  var rv=null, client=null, ready=false, want=null, aim=null, started=false;
+  window.dhState=function(){ return {ready:ready, started:started, msg:msg.textContent, pano:(function(){try{return rv?rv.getPanoId():null;}catch(e){return null;}})()}; };
+  window.dhShow=function(lat,lng,r0,r1){ want={lat:lat,lng:lng,r0:r0||50,r1:r1||200}; if(ready) go(want); };
+  function go(p){
+    say('찾는 중'); aim=null;
+    var pos=new kakao.maps.LatLng(p.lat,p.lng), done=false;
+    var dog=setTimeout(function(){ if(!done&&want===p) say('카카오 응답 없음\n인터넷 확인'); },10000);
+    client.getNearestPanoId(pos,p.r0,function(id){
+      if(want!==p) return;
+      if(id!==null){ done=true; clearTimeout(dog); show(p,pos,id); return; }
+      client.getNearestPanoId(pos,p.r1,function(id2){
+        if(want!==p) return;
+        done=true; clearTimeout(dog);
+        if(id2===null){ box.style.visibility='hidden'; say(p.r1+' m 안에 로드뷰 없음'); return; }
+        show(p,pos,id2);
+      });
+    });
+  }
+  function show(p,pos,id){ box.style.visibility='visible'; say(''); aim={lat:p.lat,lng:p.lng,id:id}; rv.setPanoId(id,pos); setTimeout(onPos,400); }
+  // 새 파노라마가 뜨면 찍은 점 쪽을 보게 돌림 (찍은 점이 2 m 넘게 떨어져 있을 때)
+  function onPos(){
+    if(!aim) return;
+    var id=null; try{ id=rv.getPanoId(); }catch(e){}
+    if(id!==null&&id!=aim.id) return;
+    var q=null; try{ q=rv.getPosition(); }catch(e){}
+    if(!q) return;
+    var a=aim; aim=null;
+    var la=q.getLat(), lo=q.getLng();
+    if(gap(la,lo,a.lat,a.lng)>2){
+      var b=bearing(la,lo,a.lat,a.lng);
+      setTimeout(function(){ try{ var v=rv.getViewpoint(); v.pan=b; v.tilt=0; rv.setViewpoint(v); }catch(e){ try{ rv.setViewpoint(new kakao.maps.Viewpoint(b,0,0)); }catch(e2){} } },0);
+    }
+  }
+  function bearing(la1,lo1,la2,lo2){
+    var r=Math.PI/180, f1=la1*r, f2=la2*r, dl=(lo2-lo1)*r;
+    var y=Math.sin(dl)*Math.cos(f2), x=Math.cos(f1)*Math.sin(f2)-Math.sin(f1)*Math.cos(f2)*Math.cos(dl);
+    return (Math.atan2(y,x)/r+360)%360;
+  }
+  function gap(la1,lo1,la2,lo2){
+    var r=Math.PI/180, dy=(la2-la1)*r*6371000, dx=(lo2-lo1)*r*6371000*Math.cos(la1*r);
+    return Math.sqrt(dx*dx+dy*dy);
+  }
+  window.dhInit=function(key){
+    if(started) return; started=true;
+    if(!key){ say('카카오 키 없음'); return; }
+    var bad='카카오 지도를 못 불러옴\n인터넷 · 키 · 도메인('+location.origin+') 확인';
+    var boot=setTimeout(function(){ if(!ready) say(bad); },12000);
+    var sc=document.createElement('script');
+    sc.src='https://dapi.kakao.com/v2/maps/sdk.js?appkey='+encodeURIComponent(key)+'&autoload=false';
+    sc.onerror=function(){ clearTimeout(boot); say(bad); };
+    sc.onload=function(){
+      if(!(window.kakao&&kakao.maps&&kakao.maps.load)){ clearTimeout(boot); say('카카오 키 · 도메인('+location.origin+') 확인'); return; }
+      kakao.maps.load(function(){
+        clearTimeout(boot);
+        rv=new kakao.maps.Roadview(box); client=new kakao.maps.RoadviewClient();
+        kakao.maps.event.addListener(rv,'init',onPos);
+        kakao.maps.event.addListener(rv,'panoid_changed',onPos);
+        kakao.maps.event.addListener(rv,'position_changed',onPos);
+        ready=true; say('');
+        if(want) go(want);
+      });
+    };
+    document.head.appendChild(sc);
+  };
+})();
+</script></body></html>

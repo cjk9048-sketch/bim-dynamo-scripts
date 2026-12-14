@@ -435,8 +435,24 @@ def dtm_from_points(E, N, H, cell=0.5, max_win_m=33.0, slope=0.25, dh0=0.3, dhma
         for _ in range(400):
             sm = cv2.blur(dtm, (3, 3))
             dtm[hole] = sm[hole]
-    cover = cv2.dilate(np.isfinite(zmin).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0   # 자료 끝 밖은 비움
-    return dtm, ground, cover, x0, y1
+    return dtm, ground, cover_inside(np.isfinite(zmin), cell), x0, y1
+
+
+def cover_inside(have, cell, close_m=15.0):
+    """점 있는 칸 → «촬영 범위 안» 칸. 범위 안쪽 구멍(숲 · 물 · 그늘에서 점이 안 나온 곳)은 메운 땅 그대로 쓰고 범위 바깥만 비움
+    (JACK 1214 «등고선이 조각남 → 일반 프로그램처럼»: 전에는 점 없는 칸을 모두 비워 숲에서 등고선 · DTM 이 끊김).
+    ① 폭 2 × close_m 보다 좁은 틈 · 구멍 메움(닫기) ② 사방이 막힌 구멍은 크기와 상관없이 메움 ③ 가장자리 2칸 넉넉히."""
+    import cv2
+    h = have.astype(np.uint8)
+    k = 2 * max(2, int(round(close_m / cell))) + 1
+    p = k                                                      # 가장자리에서 닫기가 바깥을 «자료» 로 보지 않게 빈 띠를 두름
+    h = cv2.copyMakeBorder(h, p, p, p, p, cv2.BORDER_CONSTANT, value=0)
+    h = cv2.morphologyEx(h, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    ff = h.copy()
+    cv2.floodFill(ff, None, (0, 0), 2)                         # 바깥에서 닿는 빈칸 = 2 · 못 닿는 빈칸 = 안쪽 구멍
+    inside = (ff != 2).astype(np.uint8)
+    inside = cv2.dilate(inside, np.ones((5, 5), np.uint8))
+    return inside[p:-p, p:-p] > 0
 
 
 def write_las(path, E, N, H, rgb, ground=None, chunk=4000000):
@@ -1812,6 +1828,7 @@ def _main(argv=None):
     ap.add_argument('--cell', type=float, default=0.0, help='정사 · DSM 격자 m (0 = 품질에 맞춰)')
     ap.add_argument('--title', help='제목')
     ap.add_argument('--keep-work', action='store_true', help='중간 자료(점 깊이 · 왜곡 편 사진) 남기기')
+    ap.add_argument('--drop-work', action='store_true', help='끝난 뒤 중간 파일 폴더(work)를 통째로 삭제 — 용량 절감 · 결과물 다듬기 · 원본 사진 보기는 못 함 (JACK 1214)')
     ap.add_argument('--crs', default='EPSG:5186', choices=list(CRS_CHOICES), help='결과 좌표계 (기본 중부원점)')
     ap.add_argument('--mapper', choices=['auto', 'global', 'prior'], default='auto',
                     help='카메라 풀기: auto = %d장 이상이면 전역 · global · prior(한 장씩)' % GLOBAL_MIN)
@@ -2421,6 +2438,10 @@ def _main(argv=None):
         shutil.rmtree(os.path.join(dense, 'images'), ignore_errors=True)
         shutil.rmtree(os.path.join(dense, 'stereo'), ignore_errors=True)
     copy_viewer(out)
+    if a.drop_work and not a.keep_work:              # 매핑 화면 «중간 파일 보관» 꺼짐 (JACK 1214)
+        gb = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(ws) for f in fs) / 1e9
+        shutil.rmtree(ws, ignore_errors=True)
+        log('  중간 파일 삭제 %.1f GB (보관 꺼짐) · 결과물 다듬기 · 원본 사진 보기는 다시 매핑해야 됨' % gb, fp)
     log('끝 · %d초 · %s' % (time.time() - T0, out), fp)
     print('@진행 100 0 끝', flush=True)
     return 0

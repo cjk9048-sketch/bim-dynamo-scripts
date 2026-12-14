@@ -17,10 +17,11 @@ import sys
 import threading
 import time
 import uuid
+import zipfile
 from pathlib import Path
 
 APP_NAME = 'DH 에어로사이트'   # JACK 1127 (드론 로드뷰 → 360 · 3D 매핑 · 노선검토 · 실행 파일 · 설정 폴더 이름은 그대로)
-APP_VERSION = '1.0.26'
+APP_VERSION = '1.0.27'
 FROZEN = getattr(sys, 'frozen', False)
 BASE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent      # noqa: SLF001
 HOME_HTML = (BASE / 'roadview' / 'app_home' / 'index.html') if not FROZEN else (BASE / 'app_home' / 'index.html')
@@ -99,6 +100,7 @@ FILTER_OBST = ('지장물 SHP (*.shp;*.SHP)', '모든 파일 (*.*)')
 FILTER_SHP_SAVE = ('SHP (*.shp)',)
 FILTER_GCP = ('GCP CSV TXT (*.csv;*.CSV;*.txt;*.TXT)', '모든 파일 (*.*)')
 FILTER_PNG_SAVE = ('PNG (*.png)',)
+FILTER_PKG = ('DH 에어로사이트 패키지 (*.aerosite)',)
 FILTER_MAPPHOTO = ('매핑 사진 JPG (*.jpg;*.JPG;*.jpeg;*.JPEG)', '모든 파일 (*.*)')
 MAP_OUTS = ('mesh', 'gs', 'ortho', 'dsm', 'dtm', 'las', 'contour')    # 매핑 결과물 열쇠 (gs = 가우시안 스플래팅 · gsplat.py)
 MAP_OPT_KEYS = ('feat', 'ortho_res', 'ortho_fill', 'mesh_ratio', 'mesh_formats', 'las_density', 'las_classify', 'dem_cell',
@@ -695,6 +697,84 @@ class Api:
             return None
         return self.open_project(r[0] if isinstance(r, (list, tuple)) else r)
 
+    # ------------------------------------------------------------ 패키지 파일 (.aerosite · JACK 1214 «파일 하나로 주고받아 이어서 작업»)
+    def _pair_of(self, project):
+        """짝 프로젝트 (3D ↔ 360 · AI 짝 기록) → 폴더 또는 None."""
+        try:
+            from . import ai_budae
+            t = ai_budae.twin(project)
+            return t if t and (Path(t) / 'index.html').exists() else None
+        except Exception:                                # noqa: BLE001
+            return None
+
+    def package_info(self):
+        """내보내기 전에 보여 줄 값: 파일 수 · 크기 (짝 포함 · 중간 파일 빼고 / 넣고)."""
+        from . import package
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        pair = self._pair_of(self._project)
+        out = {'ok': True, 'pair': Path(pair).name if pair else '', 'title': Path(self._project).name}
+        for key, ww in (('lean', False), ('full', True)):
+            n = b = 0
+            for f in filter(None, (self._project, pair)):
+                a, c = package.size_of(f, ww)
+                n += a; b += c
+            out[key] = {'files': n, 'gb': round(b / 1e9, 2)}
+        return out
+
+    def export_package(self, opts=None):
+        """열린 프로젝트 (+ 짝) → 패키지 파일 하나 (저장 창). opts.work = 계산 중간 파일도 넣기 (받은 사람이 결과물 다듬기를 하려면)."""
+        from . import package
+        o = opts if isinstance(opts, dict) else {}
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        if self._busy(self._project):
+            return {'ok': False, 'msg': '작업 중 → 끝난 뒤 저장'}
+        import webview
+        r = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename=Path(self._project).name + package.EXT,
+                                            file_types=FILTER_PKG)
+        if not r:
+            return None
+        path = r[0] if isinstance(r, (list, tuple)) else r
+        if not path.lower().endswith(package.EXT):
+            path += package.EXT
+        pair = self._pair_of(self._project)
+        try:
+            res = package.pack(self._project, path, pair=pair, with_work=bool(o.get('work')))
+        except (OSError, ValueError) as ex:
+            return {'ok': False, 'msg': '패키지 저장 실패 · %s' % str(ex)[:120]}
+        return {'ok': True, 'path': path, 'files': res['files'], 'gb': round(res['bytes'] / 1e9, 2), 'pair': Path(pair).name if pair else ''}
+
+    def open_package(self, path=None):
+        """패키지 파일 → 문서\\DH 에어로사이트\\<이름> 에 풀고 (같은 이름 = _2 …) 그 프로젝트를 엶 · 짝도 풀어 짝으로 묶음."""
+        from . import package
+        if not path:
+            import webview
+            r = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=FILTER_PKG)
+            if not r:
+                return None
+            path = r[0] if isinstance(r, (list, tuple)) else r
+        try:
+            res = package.unpack(str(path), str(_docs_dir() / APP_NAME))
+        except (OSError, ValueError, KeyError, zipfile.BadZipFile) as ex:
+            return {'ok': False, 'msg': '패키지 열기 실패 · %s' % str(ex)[:120]}
+        main, pair = res['main'], res['pair']
+        if pair:
+            try:
+                from . import ai_budae
+                ai_budae.link(main, pair)
+                for a, b in ((main, pair), (pair, main)):
+                    dd = ai_budae.load(a)
+                    if dd and (Path(a) / 'data' / 'mapping.js').exists():
+                        dd['src360'] = b
+                        ai_budae.save(a, dd)
+            except Exception:                            # noqa: BLE001 — 짝이 안 돼도 열기는 됨
+                pass
+            self._remember(pair)
+        r = self.open_project(main)
+        r.update(path=main, pair=pair)
+        return r
+
     def go_home(self):
         self._project = None
         self._window.load_url(HOME_HTML.resolve().as_uri())
@@ -1183,9 +1263,43 @@ class Api:
         f = os.path.normcase(os.path.abspath(folder))
         return any(j.kind == 'map' and j.state == 'run' and os.path.normcase(os.path.abspath(j.out or '')) == f for j in self._jobs.values())
 
+    # ---- 중간 파일 (work) 보관 · 삭제 (JACK 1214: 용량이 큼 · 보기 · 관로 · 공유에는 필요 없음 · 결과물 다듬기 · 원본 사진 보기에만 필요)
+    def work_info(self):
+        """열린 3D 매핑 프로젝트의 중간 파일 → {ok, exists, gb, files}."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        w = Path(self._project) / 'work'
+        n = b = 0
+        if w.is_dir():
+            for root, _, fs in os.walk(w):
+                for fn in fs:
+                    try:
+                        b += os.path.getsize(os.path.join(root, fn)); n += 1
+                    except OSError:
+                        pass
+        return {'ok': True, 'exists': n > 0, 'gb': round(b / 1e9, 2), 'files': n}
+
+    def work_delete(self):
+        """중간 파일 폴더를 통째로 삭제 (되돌릴 수 없음 · 화면이 두 번 눌러 확인) → {ok, gb}."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        me = os.path.normcase(os.path.abspath(self._project))
+        if any(j.state == 'run' and os.path.normcase(os.path.abspath(j.out or '')) == me for j in self._jobs.values()):
+            return {'ok': False, 'msg': '작업 중 → 끝난 뒤 삭제'}
+        w = Path(self._project) / 'work'
+        if not w.is_dir():
+            return {'ok': True, 'gb': 0.0}
+        gb = self.work_info()['gb']
+        shutil.rmtree(w, ignore_errors=True)
+        if w.exists() and any(q.is_file() for q in w.rglob('*')):
+            return {'ok': False, 'msg': '일부 파일 삭제 실패 (사용 중) · 프로그램을 다시 켠 뒤 삭제'}
+        return {'ok': True, 'gb': gb}
+
     def _rerun(self, add=(), A=None, only=None):
         if self._busy(self._project):
             return {'ok': False, 'msg': '이 결과물을 만드는 작업이 이미 돌고 있음'}
+        if not (Path(self._project or '') / 'work' / 'stages.json').exists():   # 중간 파일을 지웠거나 패키지로 받은 프로젝트 → 몇 시간 처음부터 돌지 않게 멈춤 (JACK 1214)
+            return {'ok': False, 'msg': '중간 파일 없음 → 결과물 다듬기 불가 · 원본 사진으로 다시 매핑'}
         try:
             A = A or self._map_args()
         except Exception as ex:                          # noqa: BLE001
@@ -1402,6 +1516,8 @@ class Api:
             ct = 1.0
         args += ['--contour', str(min(50.0, max(0.1, ct)))]
         args += self._opt_args(p) + (self._gs_args(p) if 'gs' in outs else [])     # 세부 설정 (Terra 꼴 칸 · JACK 1126)
+        if p.get('keep_work') is False:                  # «중간 파일 보관» 꺼짐 → 끝난 뒤 work 삭제 (JACK 1214)
+            args += ['--drop-work']
         cmd, cwd = _cli('map', args + self._cluster_args())
         j = Job('map', cmd, cwd, out=out, src=folder)
         self._jobs[j.id] = j
@@ -1579,6 +1695,71 @@ class Api:
         return {'ok': True, 'path': str(target)}
 
     # ---------------------------------------------------------------- 3D 보기 오른쪽 메뉴 (JACK 1126)
+    # ---- 로드뷰 팝업 (JACK 1214 · 3D 화면 오른쪽 메뉴 «로드뷰 보기» · 카카오 로드뷰 = 부지정지 애드인 로드뷰 창과 같은 키 · 같은 방식)
+    #   카카오 JavaScript 키는 등록한 도메인에서만 돎 → 작은 창의 WebView2 에 가짜 도메인 (keys.KAKAO_DOMAIN) → app_home/kakao_rv 폴더 연결을 걸고 그 주소로 엶.
+    def roadview_at(self, E, N):
+        """누른 자리 (도면 좌표 E, N) 의 가장 가까운 로드뷰를 작은 창으로 (50 m 안 → 없으면 200 m 안). 창은 하나를 돌려 씀."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        from . import keys
+        key, _src = keys.kakao_key()
+        if not key:
+            return {'ok': False, 'msg': '카카오 키 없음 → 로드뷰 사용 불가'}
+        try:
+            import pyproj
+            M = json.loads((Path(self._project) / 'data' / 'mapping.js').read_text(encoding='utf-8').split('=', 1)[1].strip().rstrip(';'))
+            crs = M.get('crs') or 'EPSG:5186'
+            lon, lat = pyproj.Transformer.from_crs(crs, 'EPSG:4326', always_xy=True).transform(float(E), float(N))
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': '좌표 변환 실패 · ' + str(ex)[:80]}
+        if not (math.isfinite(lat) and math.isfinite(lon) and 33 < lat < 39 and 124 < lon < 132):
+            return {'ok': False, 'msg': '국내 좌표가 아님 → 로드뷰 없음'}
+        js = 'window.dhInit && (dhInit(%s), dhShow(%.8f, %.8f, 50, 200))' % (json.dumps(key), lat, lon)
+        rv = getattr(self, '_rv', None)
+        if rv and rv.get('win') and not rv.get('closed'):
+            rv['js'] = js
+            try:
+                if rv.get('ready'):
+                    rv['win'].evaluate_js(js)
+                rv['win'].show()
+                return {'ok': True, 'lat': lat, 'lon': lon}
+            except Exception:                            # noqa: BLE001 — 닫히는 중 등 → 새로 엶
+                pass
+        import webview
+        st = {'js': js, 'ready': False, 'closed': False, 'mapped': False}
+        w = webview.create_window('로드뷰', html='<body style="margin:0;background:#161616"></body>', width=760, height=500,
+                                  min_size=(360, 260), on_top=True, background_color='#161616')
+        st['win'] = w
+        page = str((BASE / 'app_home' / 'kakao_rv') if FROZEN else (BASE / 'roadview' / 'app_home' / 'kakao_rv'))
+        host = keys.KAKAO_DOMAIN.split('//', 1)[1]
+
+        def on_loaded():
+            try:
+                if not st['mapped']:                     # 처음 (빈 페이지) → 가짜 도메인을 폴더에 잇고 그 주소로
+                    st['mapped'] = True
+                    from webview.platforms import winforms
+                    import System
+                    form = winforms.BrowserView.instances[w.uid]
+
+                    def go():
+                        from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind as K
+                        core = form.webview.CoreWebView2
+                        core.SetVirtualHostNameToFolderMapping(host, page, K.DenyCors)
+                        core.Navigate(keys.KAKAO_DOMAIN + '/index.html')
+                    form.Invoke(System.Action(go))
+                elif (w.get_current_url() or '').startswith(keys.KAKAO_DOMAIN):
+                    st['ready'] = True
+                    w.evaluate_js(st['js'])
+            except Exception:                            # noqa: BLE001 — 창이 그사이 닫힘 등
+                pass
+
+        def on_closed():
+            st['closed'] = True
+        w.events.loaded += on_loaded
+        w.events.closed += on_closed
+        self._rv = st
+        return {'ok': True, 'lat': lat, 'lon': lon}
+
     def photos_at(self, E, N, H):
         """«이 자리 원본 사진 보기»: 땅 자리 (E, N, 표고) 를 본 드론 원본 사진 (좋은 순서) · 사진 안 자리 (u, v)."""
         if not self._project:
@@ -1776,8 +1957,16 @@ def main():
         if api._cluster_cfg()['helper']:            # 지난번에 도우미 모드를 켜 두었으면 다시 켬 (옆 PC 는 앱만 켜 두면 됨)
             api.helper_toggle(True)
         w.events.closing += api._on_closing         # 창 × = 저장 안 한 변경이 있으면 화면이 물음 (JACK 1127)
+        pkg = next((a for a in sys.argv[1:] if a.lower().endswith('.aerosite') and os.path.isfile(a)), None)   # 패키지 파일 더블클릭 (JACK 1214)
+
+        def first():
+            if pkg:
+                time.sleep(1.5)                     # 처음 화면이 뜬 뒤에
+                r = api.open_package(pkg)
+                if r and not r.get('ok'):
+                    w.evaluate_js('window.__rvToast && window.__rvToast(%s)' % json.dumps(r.get('msg', '패키지 열기 실패'), ensure_ascii=False))
         try:
-            webview.start(gui='edgechromium', private_mode=False, storage_path=str(CFG_DIR / 'webview'))
+            webview.start(first, gui='edgechromium', private_mode=False, storage_path=str(CFG_DIR / 'webview'))
         finally:
             if api._helper:
                 api._helper.stop()

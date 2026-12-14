@@ -85,13 +85,13 @@ def c_vworld_tile():
                 except Exception:                            # noqa: BLE001 — 한 번은 다시 (가끔 늦음)
                     st, ct, body, sec = _get(u, headers=hdr, timeout=25)
                 good = st == 200 and ct.startswith('image/') and len(body) > 200
-                out.append('%s %s %s (%d · %s · %.1f초)' % (name, layer, '됨' if good else '안 됨', st, ct, sec))
+                out.append('%s %s %s (%d · %s · %.1f초)' % (name, layer, '정상' if good else '실패', st, ct, sec))
                 if not good:
                     worst = 'bad'
                     if b'INVALID' in body.upper() or b'KEY' in body.upper():
                         out.append('  → 키 거절 (%s)' % body[:120].decode('utf-8', 'replace').strip())
             except Exception as ex:                          # noqa: BLE001
-                worst = 'bad'; out.append('%s %s 안 됨 · %s' % (name, layer, _why(ex)))
+                worst = 'bad'; out.append('%s %s 실패 · %s' % (name, layer, _why(ex)))
     return worst, ' / '.join(out)
 
 
@@ -122,7 +122,7 @@ def c_gisdb():
             n = con.run('SELECT ST_SRID(geom) FROM public.contour LIMIT 1')
         finally:
             con.close()
-        return 'ok', '접속 됨 · 등고선 표 읽힘 (좌표계 %s) · %.1f초' % (n[0][0] if n else '?', time.time() - t)
+        return 'ok', '접속 정상 · 등고선 표 읽힘 (좌표계 %s) · %.1f초' % (n[0][0] if n else '?', time.time() - t)
     except Exception as ex:                                  # noqa: BLE001
         return 'bad', '서버는 닿는데 접속 실패 · %s' % type(ex).__name__
 
@@ -161,11 +161,11 @@ def c_engine_map():
             run_ok = r.returncode in (0, 1) and bool(line)
         except Exception as ex:                              # noqa: BLE001
             run_ok, line = False, _why(ex)
-        return ('ok' if run_ok else 'bad'), '설치됨 (%s) · 실행 %s · %s' % (os.path.dirname(os.path.dirname(c)), '됨' if run_ok else '안 됨 → 보안 프로그램 차단 · VC++ 재배포 패키지 확인', line[:120])
+        return ('ok' if run_ok else 'bad'), '설치됨 (%s) · 실행 %s · %s' % (os.path.dirname(os.path.dirname(c)), '정상' if run_ok else '실패 → 보안 프로그램 차단 · VC++ 재배포 패키지 확인', line[:120])
     res = [(n, _url_head(u)) for n, u in ENGINE_URLS.items()]
     good = all(ok for _, (ok, _) in res)
     return ('warn' if good else 'bad'), '아직 없음 (%s) · 처음 매핑 때 내려받음 · 내려받기 주소 %s' % (
-        ENGINE_DIRS[0], ' / '.join('%s %s (%s)' % (n, '됨' if ok else '안 됨', why) for n, (ok, why) in res))
+        ENGINE_DIRS[0], ' / '.join('%s %s (%s)' % (n, '정상' if ok else '실패', why) for n, (ok, why) in res))
 
 
 def c_engine_gs():
@@ -177,7 +177,7 @@ def c_engine_gs():
         return 'ok', why
     url = getattr(gsplat, 'ENGINE_URL', None) or next((v for k, v in vars(gsplat).items() if isinstance(v, str) and v.startswith('https://github.com') and v.endswith('.zip')), '')
     good, w2 = _url_head(url) if url else (False, '주소 모름')
-    return ('warn' if good else 'bad'), '%s · 내려받기 주소 %s (%s)' % (why, '됨' if good else '안 됨', w2)
+    return ('warn' if good else 'bad'), '%s · 내려받기 주소 %s (%s)' % (why, '정상' if good else '실패', w2)
 
 
 def c_engine_ai():
@@ -187,9 +187,9 @@ def c_engine_ai():
     for name, url in (('PyPI', 'https://pypi.org/simple/pip/'), ('PyTorch', 'https://download.pytorch.org/whl/'), ('Hugging Face', 'https://huggingface.co/api/models/IDEA-Research/grounding-dino-tiny')):
         try:
             st = _get(url, timeout=15, nbytes=256)[0]
-            res.append('%s %s' % (name, '됨' if st < 400 else '안 됨 (%d)' % st)); good = good and st < 400
+            res.append('%s %s' % (name, '정상' if st < 400 else '실패 (%d)' % st)); good = good and st < 400
         except Exception as ex:                              # noqa: BLE001
-            res.append('%s 안 됨 · %s' % (name, _why(ex))); good = False
+            res.append('%s 실패 · %s' % (name, _why(ex))); good = False
     inst = ai_budae.AI_DIR.exists() and any(ai_budae.AI_DIR.iterdir())
     return ('ok' if inst and good else 'warn'), '%s · 내려받기 uv %s · %s' % ('설치 폴더 있음' if inst else '아직 없음 (처음 쓸 때 내려받음)', why, ' · '.join(res))
 
@@ -202,9 +202,9 @@ def c_ffmpeg():
         return 'bad', 'ffmpeg 없음 · %s → 다시 설치' % str(ex)[:120]
     try:
         r = subprocess.run([f, '-hide_banner', '-version'], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=30, creationflags=NO_WINDOW)
-        return ('ok' if r.returncode == 0 else 'bad'), '%s · %s' % (f, (r.stdout.splitlines() or ['실행 안 됨'])[0][:80])
+        return ('ok' if r.returncode == 0 else 'bad'), '%s · %s' % (f, (r.stdout.splitlines() or ['실행 실패'])[0][:80])
     except Exception as ex:                                  # noqa: BLE001
-        return 'bad', '%s · 실행 안 됨 · %s' % (f, _why(ex))
+        return 'bad', '%s · 실행 실패 · %s' % (f, _why(ex))
 
 
 def c_webview():
@@ -235,7 +235,7 @@ def c_nas(deep=False):
     from . import share
     cfg = share.load_config()
     if cfg is None:
-        return 'warn', '설정 없음 (이 PC 설정 · 설치본 공유 계정 둘 다) → 웹 공유 못 함 · 폴더로 내보내기는 됨'
+        return 'warn', '설정 없음 (이 PC 설정 · 설치본 공유 계정 둘 다) → 웹 공유 못 함 · 폴더로 내보내기는 가능'
     head = '%s · %s' % (cfg.get('_src'), cfg.get('Web'))
     try:
         if deep:
@@ -245,7 +245,7 @@ def c_nas(deep=False):
         s.logout()
         bad = share.check_web(cfg['Web'].rstrip('/') + '/')
         net = bad and '연결하지 못했습니다' in bad
-        return ('bad' if net else 'ok'), head + ' · 로그인 됨 · 웹 주소 %s' % ('응답 없음 · ' + bad if net else '응답 있음')
+        return ('bad' if net else 'ok'), head + ' · 로그인 정상 · 웹 주소 %s' % ('응답 없음 · ' + bad if net else '응답 있음')
     except share.NasError as e:
         return 'bad', head + ' · ' + str(e)
     except Exception as ex:                                  # noqa: BLE001
@@ -263,7 +263,7 @@ def c_write():
             t = os.path.join(d, '.rv_check_%d.tmp' % os.getpid())
             open(t, 'w').close(); os.remove(t)
             import shutil
-            out.append('%s 쓰기 됨 (여유 %.0f GB)' % (name, shutil.disk_usage(d).free / 2 ** 30))
+            out.append('%s 쓰기 정상 (여유 %.0f GB)' % (name, shutil.disk_usage(d).free / 2 ** 30))
         except OSError as ex:
             worst = 'bad'; out.append('%s 못 씀 · %s → 보안 프로그램(랜섬웨어 보호 폴더) 확인' % (name, ex))
     return worst, ' / '.join(out)
@@ -281,7 +281,7 @@ def c_proj():
         pyproj.network.set_network_enabled(True)
         h = pyproj.Transformer.from_crs('EPSG:4979', 'EPSG:4326+3855', always_xy=True).transform(127.289, 36.48, 100.0)[2]
         geoid = h == h and abs(h) != float('inf') and 15 < (100.0 - h) < 35          # 세종 지오이드고 약 25 m
-        msg = '좌표 바꾸기 %s · 지오이드(EGM2008) %s (타원체고 100 m → 표고 %.2f m)' % ('됨' if ok else '안 됨', '됨' if geoid else '안 됨', h)
+        msg = '좌표 바꾸기 %s · 지오이드(EGM2008) %s (타원체고 100 m → 표고 %.2f m)' % ('정상' if ok else '실패', '정상' if geoid else '실패', h)
         if not geoid:
             try:
                 st = _get('https://cdn.proj.org/files.geojson', timeout=15, nbytes=64)[0]
@@ -306,11 +306,11 @@ ITEMS = [
     ('사내 지형 DB 등고선 받기', '360 로드뷰 땅 높이', c_dem_real),
     ('영상 풀기 (ffmpeg)', '360 로드뷰 만들기', c_ffmpeg),
     ('3D 매핑 엔진 (COLMAP · OpenMVS)', '3D 매핑', c_engine_map),
-    ('가우시안 엔진 (Brush)', '사진 같은 3D', c_engine_gs),
+    ('가우시안 엔진 (Brush)', '실사 3D (가우시안 스플래팅)', c_engine_gs),
     ('AI 엔진 내려받기 길', 'AI 구조물 인식', c_engine_ai),
     ('웹 공유 (NAS)', '보기 화면 «웹 공유»', c_nas),
 ]
-MARK = {'ok': '됨    ', 'warn': '확인  ', 'bad': '안 됨 '}
+MARK = {'ok': '확인됨   ', 'warn': '점검 필요', 'bad': '오류     '}
 
 
 def run(out_dir=None, deep=False, progress=print):
@@ -339,7 +339,7 @@ def run(out_dir=None, deep=False, progress=print):
         lines.append(row)
         progress(row)
     bad = sum(i['state'] == 'bad' for i in items); warn = sum(i['state'] == 'warn' for i in items)
-    lines += ['', '결과: 안 됨 %d · 확인 %d · 됨 %d' % (bad, warn, len(items) - bad - warn)]
+    lines += ['', '결과: 오류 %d · 점검 필요 %d · 확인됨 %d' % (bad, warn, len(items) - bad - warn)]
     with open(path, 'w', encoding='utf-8') as f:
         f.write('\n'.join(lines) + '\n')
     progress('점검 기록 = %s' % path)

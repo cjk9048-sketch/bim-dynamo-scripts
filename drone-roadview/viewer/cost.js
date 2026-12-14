@@ -188,7 +188,8 @@
     if (!r) return null;
     if (r.st === 'incl') return { l: '관로 본공사에 포함', r: '', cls: 'incl', v: 0, tip: '관로 m당 공사비 안에 든 일 (따로 안 셈)' };
     if (r.st === 'sub') return { l: SUB_NOTE[k] || '다른 줄로', r: '', cls: 'incl', v: 0, tip: '' };
-    if (r.st === 'none') return { l: '공인 단가 없음 · 직접 넣기', r: '-', cls: 'none', v: NaN, tip: '단가표에서 단가를 넣으면 셈' };
+    const ro = typeof document !== 'undefined' && document.documentElement.classList.contains('mob');   // 스마트폰 = 보기 전용 → «직접 넣기» 안내 뺌 (JACK 1214)
+    if (r.st === 'none') return { l: ro ? '공인 단가 없음' : '공인 단가 없음 · 직접 넣기', r: '-', cls: 'none', v: NaN, tip: '단가표에서 단가를 넣으면 셈' };
     if (k === 'len') {
       const L = C.pipe.list, one = L.length === 1 || L.every((p) => Math.abs(p.rate - L[0].rate) < 0.5);
       const tip = L.map((p) => (p.label ? p.label + ' · ' : '') + p.name + ' D' + Math.round(p.D) + (p.clip ? ' (표 밖 → D' + p.Dt + ' 값)' : '') + ' · ' + PAVE_NAME[C.opt.pave] +

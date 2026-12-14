@@ -3,7 +3,7 @@
  *   위 = 단계 띠 ① 사진 ─ ② 작업 영역 ─ ③ 받을 결과 ─ ④ 만들기 (끝낸 단계 체크 · 누르면 그 자리 깜박) · 오른쪽 끝 = 이름 · 실행 기록 · 카드 줄 접기 · 도움말
  *   가운데 = 위성지도 (찍은 자리 → 바라본 곳 · 작업 영역) · 지도 위 도구 (모든 사진 · 작업 영역 지정 · 영역 지우기) · 사진 없으면 가운데 큰 단추
  *   아래 = 받을 결과 그림 카드 (누르면 켜고 끔 · ⋯ = 세부 옵션 떠 있는 칸 · 끈 카드 옵션은 흐리게 · 누를 수 없음 · 값은 그대로)
- *          + 처리 수준 ▾ (빠른 확인 · 표준 · 정밀) · 저장 위치 · 병렬 처리 참여 · 작업 설정 (저장한 설정 · 특징점 밀도 · 좌표계) · 이 설정 저장
+ *          + 처리 수준 ▾ (빠른 작업 · 표준 작업 · 정밀 작업) · 저장 위치 · 병렬 처리 참여 · 작업 설정 (저장한 설정 · 특징점 밀도 · 좌표계) · 이 설정 저장
  *   맨 아래 = 상태 줄 (예상 시간 · 사진 수 · 처리 수준 · 장치 · 좌표계 · [정지] [3D 매핑])
  *   만드는 동안 = 카드 줄 자리에 단계 시간표 (지금 단계 강조 · 끝난 단계 체크 · 걸린 시간) + 남은 시간 · 끝 예상 · 지난 시간 크게 · 실행 기록은 접어 둠
  *   고른 값 · 카드 줄 접힘 = localStorage (rv.map.ui) · 저장한 설정 = 앱 설정 폴더 (app.template_*) · 화면 안 이름만 바꿈 (안쪽 열쇠 data-o · data-q · data-k 그대로)
@@ -24,9 +24,9 @@
   };
   const UIK = 'rv.map.ui', OUTK = 'rv.map.outputs';
   // 화면 이름 (JACK 1127 · 상용 프로그램 낱말 피함) — 안쪽 열쇠는 그대로
-  const OUT_NAME = { mesh: '3D 모델', gs: '가우시안', ortho: '정사 지도', dsm: '지표 높이', dtm: '맨땅 높이', las: '점구름', contour: '등고선' };
-  const QNAME = { fast: '빠른 확인', normal: '표준', fine: '정밀' };
-  const QSUB = { fast: '사진 1/4 · 가장 빠름', normal: '사진 1/2 · 대부분', fine: '원본 크기 · 3~4배 느림' };
+  const OUT_NAME = { mesh: '3D 매핑', gs: '가우시안', ortho: '정사 지도', dsm: '수치표면모델', dtm: '수치지형모델', las: '포인트 클라우드', contour: '등고선' };
+  const QNAME = { fast: '빠른 작업', normal: '표준 작업', fine: '정밀 작업' };
+  const QSUB = { fast: '사진 1/4 · 최단 시간', normal: '사진 1/2 · 일반 표준 작업', fine: '원본 크기 · 3~4배 시간소요' };
   const GS_SEC = { low: 75, normal: 280, high: 1130, ultra: 4000 };   // 가우시안 학습 초 (gsplat.QUALITY_SEC · 80장 RTX 5070 Ti 실측 · 사진 수와 거의 무관)
   // 시간 글: «1시간 54분» · «8분» (전에는 «1.9시간» 처럼 소수 · JACK 1126 «1.9시간인지 7분인지 모르겠어»)
   const fmtDur = (sec) => { const m = Math.max(1, Math.round(sec / 60)); return m < 60 ? m + '분' : Math.floor(m / 60) + '시간' + (m % 60 ? ' ' + (m % 60) + '분' : ''); };
@@ -36,9 +36,9 @@
   const clock = (k, big, sub, cls) => { const e = $('mEst'); e.className = 'mest ' + (cls || ''); e.innerHTML = '<span class="tk">' + k + '</span><b class="tbig">' + big + '</b><span class="tsm">' + sub + '</span>'; };
   // 세부 설정 기본값 = 1.0.17 까지 만들던 그대로
   const DEF = { outs: ['mesh'], q: 'normal', crs: 'EPSG:5186', ct: 1, feat: 'normal', orthoRes: 'auto', orthoFill: true, meshRatio: 100,
-    meshFmt: [], gsQ: 'normal', gsDom: false, lasDensity: 100, lasClassify: true, demCell: 0.5, ctBase: 0, ctLabel: 100, ctClean: false, tinStep: 100 };
+    meshFmt: [], gsQ: 'normal', gsDom: false, lasDensity: 100, lasClassify: true, demCell: 0.5, ctBase: 0, ctLabel: 100, ctClean: false, tinStep: 100, keepWork: true };
   const LIM = { meshRatio: [5, 100], ctBase: [-1000, 9000], ctLabel: [0, 1000], tinStep: [25, 5000], ct: [0.5, 50] };
-  const VKEYS = ['feat', 'orthoRes', 'orthoFill', 'meshRatio', 'meshFmt', 'gsQ', 'gsDom', 'lasDensity', 'lasClassify', 'demCell', 'ctBase', 'ctLabel', 'ctClean', 'tinStep'];
+  const VKEYS = ['feat', 'orthoRes', 'orthoFill', 'meshRatio', 'meshFmt', 'gsQ', 'gsDom', 'lasDensity', 'lasClassify', 'demCell', 'ctBase', 'ctLabel', 'ctClean', 'tinStep', 'keepWork'];
   const S = { info: {}, folder: '', photos: [], sel: new Set(), q: 'normal', area: false, job: null, outTouched: false,
     outs: new Set(DEF.outs), v: {}, fold: {}, sys: null, run: null, pop: null };
   const clamp = (k, x) => { const L = LIM[k], n = Number(x); if (x === '' || x == null || !isFinite(n)) return DEF[k]; /* 빈 칸 = 기본값 (0 → 하한 아님 · 1126 검토) */ const r = L ? Math.min(L[1], Math.max(L[0], n)) : n; return k === 'ctLabel' && r > 0 && r < 5 ? 5 : r; };   /* 주석 간격 0 = 없음 · 아니면 5 m 이상 */
@@ -50,7 +50,7 @@
     return k.base + (pts ? k.pts : k.mesh) * share + (mesh ? (pts ? k.mP : k.mM) * (S.v.meshRatio || 100) / 100 + k.tex : 0) + (pts ? k.out : 0.05);
   };
   const gsOk = () => !!(S.sys && S.sys.gs_ok);
-  const gsWhy = () => (S.sys ? (S.sys.gs_why || '사진 같은 3D(가우시안)를 쓸 수 없음') : '장치 확인 중');
+  const gsWhy = () => (S.sys ? (S.sys.gs_why || '실사 3D(가우시안 스플래팅)를 쓸 수 없음') : '장치 확인 중');
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
   // ------------------------------------------------------------ 설정 값 ↔ 칸
@@ -92,7 +92,7 @@
     const o = $('mCrs').selectedOptions[0]; $('mCrsBar').textContent = o ? o.textContent : $('mCrs').value;
     const gc = $('mGsCard'), na = !!S.sys && !gsOk();               // 가우시안: 엔진 · 그래픽카드가 안 되면 흐리게 + 이유 한 줄
     gc.classList.toggle('na', na);
-    gc.querySelector('.sw[data-o=gs]').title = na ? gsWhy() : '사진 같은 3D 받기';
+    gc.querySelector('.sw[data-o=gs]').title = na ? gsWhy() : '실사 3D 받기';
     $('mGsWhy').textContent = na ? gsWhy() : ''; $('mGsWhy').classList.toggle('hide', !na);
     const outs = [...S.outs];
     $('mOutsSum').textContent = outs.length ? outs.length + '개 켬 · ' + outs.map((x) => OUT_NAME[x]).join(' · ') + (S.fold.__cards ? ' · 처리 수준 ' + QNAME[S.q] : '') : '카드를 눌러 켜기 · 켠 것만 만듦';
@@ -131,8 +131,8 @@
   function flash(el) { if (!el) return; el.classList.remove('mflash'); void el.offsetWidth; el.classList.add('mflash'); setTimeout(() => el.classList.remove('mflash'), 1200); }
   function stepGo(k) {
     popClose();
-    if (k === 'photo') { flash(S.photos.length ? $('mPhotoBox') : $('mPick')); if (!S.photos.length) $('mPick').focus(); }
-    else if (k === 'area') { if (!S.photos.length) { toast('사진 먼저'); flash($('mPick')); return; } flash($('mTools')); }
+    if (k === 'photo') { $('mp').classList.remove('phx'); flash(S.photos.length ? $('mPhotoBox') : $('mPick')); if (!S.photos.length) $('mPick').focus(); }
+    else if (k === 'area') { if (!S.photos.length) { toast('사진 첨부 누락'); flash($('mPick')); return; } flash($('mTools')); }
     else if (k === 'outs') { if (S.job) return; if (S.fold.__cards) cardsToggle(); const c = document.querySelector('#mCards .tcard:not(.off)') || document.querySelector('#mCards .tcard'); if (c) c.scrollIntoView({ block: 'nearest', inline: 'nearest' }); flash($('mCards')); }
     else if (k === 'go') { flash(S.job ? $('mRun') : $('mBuild')); if (!$('mBuild').disabled) $('mBuild').focus(); }
   }
@@ -182,7 +182,8 @@
   function tipsShow(on) { $('mTips').classList.toggle('hide', !on); $('mHelp').classList.toggle('on', on); }
 
   // ------------------------------------------------------------ 위성지도
-  const MAP = { z: 15, cx: 0, cy: 0, imgs: new Map(), fitted: false, key: '' };
+  const MAP = { z: 15, cx: 0, cy: 0, imgs: new Map(), fitted: false, key: '', base: 'Satellite' };   // base = 브이월드 지도 종류 (Satellite 위성 · Base 일반)
+  const BASEK = 'rv.map.base';
   const TILE_MAX = 19, ZOOM_MAX = 21;                                  // 위성 그림 단계 한도 · 확대 한도 (19 넘으면 그림을 키움)
   const wpx = (lat, lon, z) => { const s = 256 * Math.pow(2, z), r = lat * Math.PI / 180; return [(lon + 180) / 360 * s, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * s]; };
   const mapEl = () => $('mMap');
@@ -208,15 +209,16 @@
     const [w, h] = size(), z = Math.min(MAP.z, TILE_MAX), T = 256 * Math.pow(2, MAP.z - z), x0 = MAP.cx - w / 2, y0 = MAP.cy - h / 2, n = Math.pow(2, z), want = new Set();
     for (let ty = Math.floor(y0 / T); ty <= Math.floor((y0 + h) / T); ty++) for (let tx = Math.floor(x0 / T); tx <= Math.floor((x0 + w) / T); tx++) {
       if (ty < 0 || ty >= n) continue;
-      const k = z + '/' + tx + '/' + ty; want.add(k);
+      const k = MAP.base + '/' + z + '/' + tx + '/' + ty; want.add(k);
       let im = MAP.imgs.get(k);
       if (!im) { im = document.createElement('img'); im.draggable = false; im.onerror = () => { im.style.visibility = 'hidden'; };
-        im.src = 'https://api.vworld.kr/req/wmts/1.0.0/' + MAP.key + '/Satellite/' + z + '/' + ty + '/' + (((tx % n) + n) % n) + '.jpeg'; MAP.imgs.set(k, im); box.appendChild(im); }
+        im.src = 'https://api.vworld.kr/req/wmts/1.0.0/' + MAP.key + '/' + MAP.base + '/' + z + '/' + ty + '/' + (((tx % n) + n) % n) + (MAP.base === 'Base' ? '.png' : '.jpeg'); MAP.imgs.set(k, im); box.appendChild(im); }
       im.style.left = (tx * T - x0) + 'px'; im.style.top = (ty * T - y0) + 'px'; im.style.width = im.style.height = T + 'px';
     }
     for (const [k, im] of MAP.imgs) if (!want.has(k)) { im.remove(); MAP.imgs.delete(k); }
   }
   function draw() {
+    $('mLoadT').textContent = S.photos.length ? '사진 추가' : '사진 부르기';
     $('mp').classList.toggle('hasph', S.photos.length > 0);       // 사진 칸 꼴 (없음 = 가운데 큰 단추 · 있음 = 왼쪽 아래 작은 칸)
     if (!MAP.fitted) fit();
     tiles();
@@ -260,15 +262,34 @@
     if (!r.ok) { toast(r.msg); return; }
     if (r.photos.length < 3) { toast('위치 있는 매핑 사진 부족 (' + r.photos.length + '장)'); return; }
     S.folder = r.folder; S.photos = r.photos; S.sel = new Set(r.photos.map((p) => p.name)); S.range = null;
-    const rtk = r.photos.filter((p) => p.rtk === 50).length;
-    $('mInfo').textContent = (r.picked != null ? '고른 사진 ' : '') + r.photos.length + '장 · RTK 고정 ' + rtk + '장 · ' + r.folder +
-      (r.other_dir ? ' · 다른 폴더 ' + r.other_dir + '장 뺌' : '');
-    $('mInfo').title = r.folder;
+    info(r.picked != null ? '고른 사진 ' : '', r.other_dir);
     if (!S.outTouched) $('mOut').value = r.out;
     $('mOut').title = $('mOut').value;
     if (!$('mTitle').value) $('mTitle').value = r.folder.split(/[\\/]/).filter(Boolean).pop();
     MAP.fitted = false; draw(); est();
   }
+  function info(head, other) {
+    const rtk = S.photos.filter((p) => p.rtk === 50).length;
+    $('mInfo').textContent = (head || '') + S.photos.length + '장 · RTK 고정 ' + rtk + '장 · ' + S.folder + (other ? ' · 다른 폴더 ' + other + '장 뺌' : '');
+    $('mInfo').title = S.folder;
+  }
+  // 사진 더 넣기 (JACK 1214 «처음 부르고 추가로 더 부를 수도») : 같은 폴더 사진만 — 매핑 엔진이 사진 폴더 하나를 받음
+  function addMore(r) {
+    if (!r) return;
+    if (!r.ok) { toast(r.msg); return; }
+    const norm = (d) => String(d || '').replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
+    if (norm(r.folder) !== norm(S.folder)) { toast('동일 폴더 사진만 추가 가능 · 다른 폴더는 아래 «사진 폴더 열기» 로 교체'); return; }
+    const have = new Set(S.photos.map((p) => p.name)), add = r.photos.filter((p) => !have.has(p.name));
+    if (!add.length) { toast('이미 넣은 사진'); return; }
+    S.photos = S.photos.concat(add).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const p of add) S.sel.add(p.name);
+    info('', r.other_dir);
+    toast('사진 ' + add.length + '장 추가');
+    MAP.fitted = false; draw(); est();
+  }
+  // 사진 부르기 → [폴더] [파일] 고르기 (JACK 1214) · 사진이 이미 있으면 더하기 (같은 폴더) · 없으면 새로
+  const loadMenu = (on) => { const m = $('mLoadMenu'); m.classList.toggle('hide', !on); $('mLoad').classList.toggle('on', on); $('mLoad').setAttribute('aria-expanded', on ? 'true' : 'false'); };
+  const load = async (api) => { loadMenu(false); const r = await call(api); if (S.photos.length) addMore(r); else take(r); };
   const pick = async () => take(await call('pick_mapping_folder'));
   const pickFiles = async () => take(await call('pick_mapping_files'));
   // 지도: 끌기 = 옮기기 · 휠 = 확대 · «작업 영역 지정» 켜면 끌기 = 네모 (바라보는 곳이 안에 든 사진을 고름 · Shift = 더하기)
@@ -316,11 +337,11 @@
   // 단계 = 엔진 진행 글 (mapping.STAGE_LABEL · @진행) 의 앞머리로 맞춤 · 결과물마다 안 하는 단계는 뺌
   const RUN_ST = [
     { k: 'align', name: '사진 맞추기', m: ['특징점', '맞추기', '카메라 풀기', '왜곡 펴기'] },
-    { k: 'cloud', name: '점구름', m: ['모양 계산', '측량', '점구름'] },   // «측량 점구름 · 함께 처리» 도
+    { k: 'cloud', name: '포인트 클라우드', m: ['모양 계산', '측량', '점구름'] },   // «측량 점구름 · 함께 처리» 도
     { k: 'mesh', name: '면 만들기', m: ['3D 면'], need: 'mesh' },
     { k: 'tex', name: '질감 입히기', m: ['질감'], need: 'mesh' },
     { k: 'out', name: '정사 · 지형', m: ['결과물'] },
-    { k: 'gs', name: '사진 같은 3D', m: ['가우시안', '엔진 내려받기', '엔진 풀기'], need: 'gs' },
+    { k: 'gs', name: '실사 3D', m: ['가우시안', '엔진 내려받기', '엔진 풀기'], need: 'gs' },
     { k: 'end', name: '끝', m: ['끝'] },
   ];
   function runStart() {
@@ -350,15 +371,15 @@
   async function build() {
     popClose();
     if (S.sel.size < 3) { toast('사진 3장 이상 고르기'); stepGo(S.photos.length ? 'area' : 'photo'); return; }
-    if (S.outs.has('gs') && !gsOk()) { toast('사진 같은 3D 못 함 · ' + gsWhy()); return; }
+    if (S.outs.has('gs') && !gsOk()) { toast('실사 3D 못 함 · ' + gsWhy()); return; }
     if (!S.outs.size) { toast('받을 결과 카드 켜기'); stepGo('outs'); return; }
     const v = S.v;
     $('mBuild').disabled = true;                                        // 시작 요청 기다리는 동안 두 번 누르기 막음
     const r = await call('start_mapping', { folder: S.folder, out: $('mOut').value, names: [...S.sel], quality: S.q, title: $('mTitle').value, crs: $('mCrs').value,
       outputs: [...S.outs], contour: clamp('ct', $('mCt').value), range: S.range,
       feat: v.feat, ortho_res: v.orthoRes, ortho_fill: v.orthoFill, mesh_ratio: v.meshRatio, mesh_formats: v.meshFmt, gs_quality: v.gsQ, gs_dom: v.gsDom,
-      las_density: v.lasDensity, las_classify: v.lasClassify, dem_cell: v.demCell, contour_base: v.ctBase, contour_label: v.ctLabel,
-      contour_clean: v.ctClean, tin_step: v.tinStep / 100 });
+      las_density: v.lasDensity, las_classify: v.lasClassify, dem_cell: v.demCell, contour_base: 0 /* 기준 높이 칸 뺌 (JACK 1214) → 늘 0 · 옛 저장값 안 씀 */, contour_label: v.ctLabel,
+      contour_clean: v.ctClean, tin_step: v.tinStep / 100, keep_work: v.keepWork !== false });
     if (!r || !r.ok) { $('mBuild').disabled = false; if (r) toast(r.msg); return; }
     S.job = r.job; $('mBuild').disabled = true; $('mStop').disabled = false; $('mBar').style.width = '0%'; $('mStatus').textContent = '';
     runStart(); logShow(false); lockUi(true); poll();                     // 실행 기록은 접어 둠 (단계 시간표가 먼저 · JACK 1127)
@@ -396,7 +417,7 @@
     if (j.state === 'done') { $('mStatus').textContent = '끝 · 여는 중…'; const q = await call('open_project', out); if (q && !q.ok) toast(q.msg); }
   }
   // 만드는 중 = 사진 · 작업 영역 · 설정 잠금 (JACK 1126 «시작 누르고 나서도 범위가 그려져» · 바꿔도 이미 도는 처리엔 안 들어감)
-  const LOCK_IDS = ['mAll', 'mArea', 'mNone', 'mPick', 'mPickFiles', 'mOutB', 'mOut', 'mTpl', 'mTplSave', 'mTitle', 'mRen', 'mQBtn', 'mSetBtn', 'mClu'];
+  const LOCK_IDS = ['mLoad', 'mAll', 'mArea', 'mNone', 'mPick', 'mPickFiles', 'mOutB', 'mOut', 'mTpl', 'mTplSave', 'mTitle', 'mRen', 'mQBtn', 'mSetBtn', 'mClu'];
   function lockUi(on) {
     $('mp').classList.toggle('running', on);
     if (on) { popClose(); if (S.area) areaMode(false); }
@@ -456,8 +477,8 @@
     S.sys = d;
     const good = d.engines && d.gpu_nvidia;
     $('mDevDot').className = 'dot ' + (good ? 'ok' : 'warn');
-    $('mDevName').textContent = d.gpu_nvidia ? String(d.gpu || 'NVIDIA').replace(/^NVIDIA\s+(GeForce\s+)?/i, '') : 'CPU 로 (느림)';
-    $('mDev').title = '장치 성능 · ' + (good ? '준비됨' : (!d.gpu_nvidia ? 'NVIDIA 그래픽카드 없음 → CPU 로 (느림)' : '엔진 = 처음 만들 때 내려받음'));
+    $('mDevName').textContent = d.gpu_nvidia ? String(d.gpu || 'NVIDIA').replace(/^NVIDIA\s+(GeForce\s+)?/i, '') : 'CPU 처리 (저속)';
+    $('mDev').title = '장치 성능 · ' + (good ? '준비됨' : (!d.gpu_nvidia ? 'NVIDIA 그래픽카드 없음 → CPU 처리 (저속)' : '엔진 = 처음 만들 때 내려받음'));
     if (S.outs.has('gs') && !gsOk()) S.outs.delete('gs');       // 이 PC 에서 못 하는 결과물은 꺼 둠
     paint();
   }
@@ -468,7 +489,7 @@
     const L = !d ? ['장치 확인 중'] : [
       '<b>CPU</b>' + esc(d.cpu || '?') + ' · ' + d.cores + '코어',
       '<b>메모리</b>' + d.ram_gb + ' GB' + (d.ram_free_gb != null ? ' (남은 ' + d.ram_free_gb + ' GB)' : ''),
-      '<b>그래픽카드</b>' + (d.gpu_nvidia ? esc(d.gpu) + ' · ' + d.vram_gb + ' GB' : 'NVIDIA 없음 → CPU 로 (느림)'),
+      '<b>그래픽카드</b>' + (d.gpu_nvidia ? esc(d.gpu) + ' · ' + d.vram_gb + ' GB' : 'NVIDIA 없음 → CPU 처리 (저속)'),
       '<b>엔진</b>' + (d.engines ? 'COLMAP · OpenMVS 준비됨' : '처음 만들 때 내려받음'),
       '<b>가우시안</b>' + (d.gs_ok ? '됨' : '안 됨') + (d.gs_why ? ' · ' + esc(d.gs_why) : ''),
     ];
@@ -496,17 +517,27 @@
     const r = await call('template_save', n, values());
     if (!r || !r.ok) { if (r) toast(r.msg); return; }
     await tplList(r.name);
-    $('mTplRow').classList.add('hide'); $('mTplBtns').classList.remove('hide');
+    $('mTplRow').classList.add('hide'); $('mTplSave').classList.remove('hide');
     toast('설정 저장 · ' + r.name);
   }
 
-  function open() { $('mp').classList.remove('hide'); $('jobPill').classList.add('hide'); draw(); est(); }   // 사진은 «사진 폴더 열기 · 사진 파일 고르기» 로 (열 때 저절로 창 띄우지 않음 · JACK 1126)
+  function open() { $('mp').classList.remove('hide', 'phx'); $('jobPill').classList.add('hide'); draw(); est(); }   // 사진은 «사진 폴더 열기 · 사진 파일 고르기» 로 (열 때 저절로 창 띄우지 않음 · JACK 1126)
   function close() { popClose(); tipsShow(false); $('mp').classList.add('hide'); if (S.job) $('jobPill').classList.remove('hide'); }
   function init(info) {
     S.info = info || {}; MAP.key = S.info.vworld || '';
     $('mBack').addEventListener('click', close);
     $('mPick').addEventListener('click', pick);
     $('mPickFiles').addEventListener('click', pickFiles);
+    $('mLoad').addEventListener('click', (e) => { e.stopPropagation(); loadMenu($('mLoadMenu').classList.contains('hide')); });
+    $('mLoadDir').addEventListener('click', () => load('pick_mapping_folder'));
+    $('mLoadFiles').addEventListener('click', () => load('pick_mapping_files'));
+    document.addEventListener('click', (e) => { if (!e.target.closest('#mLoadMenu')) loadMenu(false); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') loadMenu(false); });
+    // 지도 종류 (위성지도 · 일반지도 · 고른 것 기억)
+    const baseSet = (b) => { MAP.base = b === 'Base' ? 'Base' : 'Satellite'; $$('#mBase button').forEach((e) => e.classList.toggle('on', e.dataset.base === MAP.base)); };
+    try { baseSet(localStorage.getItem(BASEK)); } catch (e) { baseSet('Satellite'); }
+    $$('#mBase button').forEach((e) => e.addEventListener('click', () => { baseSet(e.dataset.base); try { localStorage.setItem(BASEK, MAP.base); } catch (e2) { /* 저장소 없음 */ } tiles(); }));
+    $('mPhX').addEventListener('click', () => $('mp').classList.add('phx'));
     tipInit(); logGripInit(); popInit();
     $('mBuild').addEventListener('click', build);
     $('mStop').addEventListener('click', async () => { if (S.job) await call('stop_job', S.job); });
@@ -514,7 +545,7 @@
     $('mNone').addEventListener('click', () => { S.sel.clear(); S.range = null; draw(); est(); });
     $('mArea').title = '지도에서 끌어 네모 → 그 안을 찍은 사진만 쓰고 결과물도 그 안만 · Shift = 넓히기';
     $('mArea').addEventListener('click', () => { areaMode(!S.area); if (S.area) toast('지도에서 끌어 네모 → 그 안만 만듦 · Shift = 넓히기'); });
-    $$('#mp [data-act=area]').forEach((b) => b.addEventListener('click', () => { popClose(); if (!S.photos.length) { toast('사진 먼저'); stepGo('photo'); return; } if (!S.area) $('mArea').click(); }));   // 세부 옵션 «작업 영역 ›» = 작업 영역 지정
+    $$('#mp [data-act=area]').forEach((b) => b.addEventListener('click', () => { popClose(); if (!S.photos.length) { toast('사진 첨부 누락'); stepGo('photo'); return; } if (!S.area) $('mArea').click(); }));   // 세부 옵션 «작업 영역 ›» = 작업 영역 지정
     $('mOutB').addEventListener('click', async () => { const d = await call('pick_folder'); if (d) { $('mOut').value = d; $('mOut').title = d; S.outTouched = true; } });
     $('mOut').addEventListener('input', () => { S.outTouched = true; $('mOut').title = $('mOut').value; });
     $('mRen').addEventListener('click', (e) => { e.preventDefault(); $('mTitle').focus(); $('mTitle').select(); });
@@ -552,10 +583,10 @@
     $('mCt').addEventListener('change', () => { $('mCt').value = clamp('ct', $('mCt').value); changed(); });
     // 저장한 설정
     $('mTpl').addEventListener('change', tplPick);
-    $('mTplSave').addEventListener('click', () => { $('mTplBtns').classList.add('hide'); $('mTplRow').classList.remove('hide'); $('mTplName').value = $('mTpl').value; $('mTplName').focus(); });
+    $('mTplSave').addEventListener('click', () => { $('mTplSave').classList.add('hide'); $('mTplRow').classList.remove('hide'); $('mTplName').value = $('mTpl').value; $('mTplName').focus(); });
     $('mTplOk').addEventListener('click', tplSave);
     $('mTplName').addEventListener('keydown', (e) => { if (e.key === 'Enter') tplSave(); if (e.key === 'Escape') $('mTplX').click(); });
-    $('mTplX').addEventListener('click', () => { $('mTplRow').classList.add('hide'); $('mTplBtns').classList.remove('hide'); });
+    $('mTplX').addEventListener('click', () => { $('mTplRow').classList.add('hide'); $('mTplSave').classList.remove('hide'); });
     // 머리 단추 · 상태 줄
     $('mLogBtn').addEventListener('click', logToggle);
     $('mHdrLog').addEventListener('click', logToggle);
@@ -573,6 +604,6 @@
     sysinfo();
     mapInit();
   }
-  window.RVMap = { init, open, close, _S: S, _est: est, _test: { lockUi: (on) => lockUi(on), poll: () => poll(), est: () => est(), setPhotos: (folder, photos, out) => { S.folder = folder; S.photos = photos; S.sel = new Set(photos.map((p) => p.name)); $('mOut').value = out || ''; MAP.fitted = false; draw(); est(); },
+  window.RVMap = { init, open, close, _S: S, _est: est, _test: { addMore: (r) => addMore(r), lockUi: (on) => lockUi(on), poll: () => poll(), est: () => est(), setPhotos: (folder, photos, out) => { S.folder = folder; S.photos = photos; S.sel = new Set(photos.map((p) => p.name)); $('mOut').value = out || ''; MAP.fitted = false; draw(); est(); },
     take, build, draw, values, apply, runStart, stageOf, timeline, popClose } };
 })();

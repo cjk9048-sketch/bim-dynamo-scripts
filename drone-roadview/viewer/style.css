@@ -443,18 +443,100 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 #toast button:hover { background: var(--dhHi); }
 #toast.click:hover { box-shadow: 0 10px 30px rgba(0, 0, 0, .4), inset 0 0 0 1px var(--dh); }
 
-/* 좁은 화면 */
+/* 좁은 화면 (태블릿 html.tab 은 세로로 들어도 PC 꼴 · JACK 1214) */
 @media (max-width: 860px) {
-  #main { flex-direction: column; gap: 8px; padding: 8px; }
-  #viewPane { flex: 60 1 0; min-height: 0; }
+  html:not(.tab) #main { flex-direction: column; gap: 8px; padding: 8px; }
+  html:not(.tab) #viewPane { flex: 60 1 0; min-height: 0; }
   /* 휴대폰: 오른쪽 칸(지도 · 카테고리)을 손가락으로 내려 볼 수 있게 (1124 JACK «가시설 눌러도 안 내려감») */
-  #side { flex: 40 1 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
-  #side > * { flex: none; }
-  #side > #mapPane { height: 30vh; min-height: 160px; }
-  #opts { max-height: none; overflow: visible; }
-  #title { max-width: 30vw; }
-  .nav { width: 38px; height: 38px; }
+  html:not(.tab) #side { flex: 40 1 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+  html:not(.tab) #side > * { flex: none; }
+  html:not(.tab) #side > #mapPane { height: 30vh; min-height: 160px; }
+  html:not(.tab) #opts { max-height: none; overflow: visible; }
+  html:not(.tab) #title { max-width: 30vw; }
+  html:not(.tab) .nav { width: 38px; height: 38px; }
 }
+
+/* ---- 태블릿 (JACK 1214 · html.tab): PC 와 같은 꼴 · 누르는 크기 키움 (최소 40 px) · 조작법 (키 · 마우스) 숨김 · «검토용 · 저장 안 됨» */
+#tabNote { display: none; }
+html.tab #tabNote { display: inline-block; }
+html.tab #bHelp, html.tab #helpPop { display: none !important; }
+html.tab .ib, html.tab #top .ib { width: 40px; height: 40px; }
+html.tab .ib.s { width: 36px; height: 36px; }
+html.tab .x { width: 36px; height: 36px; font-size: 18px; }
+html.tab .catH { height: 46px; }
+html.tab .fb { height: 60px; }
+html.tab .tg { height: 36px; padding: 0 14px; }
+html.tab .pb2, html.tab .svb { height: 36px; }
+html.tab input[type=number], html.tab select { height: 36px; }
+html.tab #mapPane .mapBtns button { width: 40px; height: 40px; }
+html.tab #keyBtn { height: 32px; }
+html.tab .nav { width: 48px; height: 48px; }
+html.tab .pcMat button { min-height: 32px; }
+html.tab #edChip button, html.tab #shChip button, html.tab #alChip button, html.tab #tmChip button { min-height: 40px; }
+html.tab #ov, html.mob #ov { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* ---- 스마트폰 보기 전용 (JACK 1214 · html.mob · 3D 화면 map3d.html 과 같은 꼴): 360 칸 전체 · 아래 단추 줄 (#mBar) · 누르면 아래에서 올라오는 칸 (= #side · 고른 갈래만)
+   html[data-mt] = 연 칸 (view 시점 · layer 레이어 · qty 수량 · more 더보기) · html.mapOn = 위치 지도 (#mapPane 을 body 로 옮겨 띄움) · 작업 단추는 숨김 (지우지 않음) */
+#mBar, #mMore { display: none; }
+html.mob { --barH: 58px; --barB: calc(var(--barH) + env(safe-area-inset-bottom, 0px)); }
+html.mob #bHelp, html.mob #helpPop, html.mob #tgMap, html.mob #sideGrip, html.mob #mapGrip { display: none !important; }
+html.mob #main { padding: 0 0 var(--barB); gap: 0; }
+html.mob #viewPane { flex: 1 1 auto; border-radius: 0; }
+html.mob .nav { width: 48px; height: 48px; }
+html.mob .nav.l { left: 8px; }
+html.mob .nav.r { right: 8px; }
+html.mob #mBar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; gap: 2px; height: var(--barB); padding: 4px 4px env(safe-area-inset-bottom, 0px);
+  background: var(--panel); border-top: 1px solid var(--line); box-shadow: 0 -2px 10px rgba(0, 0, 0, .4); }
+#mBar button { flex: 1 1 0; min-width: 44px; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; border-radius: var(--r-s);
+  background: transparent; color: var(--sub); font-size: 11.5px; font-weight: 600; }
+#mBar button svg { width: 22px; height: 22px; stroke-width: 1.8; }
+#mBar button.on { background: var(--acc-soft); color: #fff; }
+#mBar button.on svg { color: #8bb8ff; }
+html.mob #side { position: fixed; top: auto; left: 0; right: 0; bottom: var(--barB); z-index: 29; max-height: 58vh; overflow-y: auto; overscroll-behavior: contain; padding: 8px 10px 12px;
+  border-radius: 14px 14px 0 0; border-top: 1px solid var(--line-2); box-shadow: 0 -8px 22px rgba(0, 0, 0, .5); }
+html.mob:not([data-mt]) #side { display: none; }
+html.mob #side > #opts { margin: 0; max-height: none; overflow: visible; }
+html.mob #side .cat { display: none; }
+html.mob #side .cat .catB[hidden] { display: flex !important; }
+html.mob #side .catH { height: 32px; pointer-events: none; }
+html.mob #side .catH .chev { display: none; }
+html.mob .fb { height: 60px; font-size: 12px; }
+html.mob .fgrid, html.mob .fgrid.c3 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+html.mob .tg { height: 40px; padding: 0 15px; font-size: 13px; }
+html.mob .x { width: 40px; height: 40px; font-size: 18px; }
+/* 시점: 이전 · 다음 사진 · 바로 아래 · 처음 시점 · 북쪽 */
+html.mob[data-mt=view] #side .cat[data-cat=view] { display: block; }
+html.mob[data-mt=view] #vShot, html.mob[data-mt=view] #lyRow { display: none; }
+/* 레이어: 관로 · 지장물 · 이름표 (#lyRow) + 터파기 (영역 · 3D · 형상) */
+html.mob[data-mt=layer] #side .cat[data-cat=view], html.mob[data-mt=layer] #side .cat[data-cat=trench] { display: block; }
+html.mob[data-mt=layer] #side .cat[data-cat=view] .fgrid { display: none; }
+html.mob #tgSec, html.mob #side .numbox { display: none !important; }
+/* 수량 · 개략공사비 (읽기만 · 단가표 고치기 창 숨김) */
+html.mob[data-mt=qty] #side .cat[data-cat=qty] { display: block; }
+html.mob #qPrice { display: none !important; }
+/* 더보기: PC 화면으로 보기 · 정보 */
+html.mob[data-mt=more] #mMore { display: flex; flex-direction: column; gap: 8px; }
+#mMore .mRow { height: 46px; padding: 0 14px; display: flex; align-items: center; gap: 10px; border: 0; border-radius: var(--r-s); background: var(--panel-2); box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink); font-size: 13.5px; font-weight: 600; text-align: left; }
+#mMore .mRow svg { flex: none; width: 19px; height: 19px; color: var(--dh); }
+#mMore .mInfo { padding: 2px 4px; color: var(--sub); font-size: 11.5px; line-height: 1.5; }
+/* 위치 지도 (지도 단추로 펴고 접기 · 점 누르기 = 그 사진으로) */
+html.mob #mapPane { position: fixed; right: 8px; top: calc(var(--topH) + 8px); width: 58vw; height: 58vw; max-width: 300px; max-height: 300px; min-height: 0; z-index: 28; display: none;
+  border: 1px solid var(--line-2); box-shadow: 0 4px 16px rgba(0, 0, 0, .55); }
+html.mob.mapOn #mapPane { display: block; }
+html.mob #mapPane .mapBtns button { width: 36px; height: 36px; }
+html.mob #tgPath, html.mob #mNames, html.mob #keyBtn, html.mob #keyBox, html.mob #tmChip { display: none !important; }
+/* 관 정보 카드 = 아래 줄 위에 붙임 · 관종 = 읽기만 · 단면 창 단추 숨김 */
+html.mob #pipeCard { position: fixed; left: 10px !important; right: 10px; top: auto !important; bottom: calc(var(--barB) + 10px) !important; width: auto; z-index: 29; font-size: 13px; }
+html.mob #pcSec { display: none; }
+html.mob #pipeCard .x { margin-left: auto; }
+html.mob .pcMat button { pointer-events: none; }
+html.mob .pcMat button:not(.on) { display: none; }
+html.mob #toast { bottom: calc(var(--barB) + 14px); }
+html.mob #edChip, html.mob #shChip, html.mob #alChip { display: none !important; }
+/* PC 꼴로 보는 스마트폰 · 태블릿 → 윗줄 «모바일 화면» (돌아가기) */
+#mBack { display: none; flex: none; height: 30px; padding: 0 10px; border: 0; border-radius: var(--r-s); background: var(--panel-2); color: #bdbdbd; font-weight: 600; font-size: 12px; white-space: nowrap; }
+html.pcForced #mBack { display: inline-block; }
 @media (max-width: 560px) {
   .brand #title { display: none; }
   #shotInfo .sep, #shotVid, #shotTime { display: none; }

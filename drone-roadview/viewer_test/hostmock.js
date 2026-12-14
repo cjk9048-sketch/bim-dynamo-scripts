@@ -62,6 +62,7 @@
     pick_checkpoints: () => { rec('pick_checkpoints'); return wait(20).then(() => (H.ckpicks && H.ckpicks.length ? H.ckpicks.shift() : null)); },
     save_image: (p) => { rec('save_image', { name: p && p.name, head: String((p && p.data) || '').slice(0, 22), len: String((p && p.data) || '').length }); return wait(20).then(() => ({ ok: true, path: 'C:\\시험\\' + (p && p.name) })); },
     // 원본 사진: H.photos (없으면 세 장) · photo_view = 그 이름 색 그림 (800×600 · 확대면 400×300 둘레) + 표시 자리
+    roadview_at: (E, N) => { rec('roadview_at', [E, N]); return Promise.resolve({ ok: true }); },
     photos_at: (E, N, Z) => {
       rec('photos_at', [E, N, Z]);
       return wait(20).then(() => (H.photos === null ? { ok: false, msg: '사진 폴더 없음' }

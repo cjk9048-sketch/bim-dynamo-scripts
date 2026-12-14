@@ -81,8 +81,8 @@
   // 프로그램이 프로젝트 파일을 읽거나 새로 쓰는 일 (SV_FIRST) 전에는 모은 것을 먼저 씀 · [처음] · 창 × (app.py → __rvClose) = 저장 안 한 것이 있으면 묻기.
   // 튜토리얼 (project_info().tutorial) = [저장] 이 save_as (이름 · 위치 → 일반 프로젝트 · 짝도 같이) · 브라우저 (웹 공유) = 저장 단추 없음 (지금처럼).
   const SV_HOLD = ['save_pipes', 'save_grade', 'save_calib', 'ai_save'];
-  const SV_FIRST = ['import_pipes', 'export_pipes_shp', 'import_obstacles', 'trim_shots', 'ai_run', 'add_outputs', 'crop_apply', 'crop_clear', 'nonground_set', 'export_web', 'export_folder'];
-  const SV_READ = ['export_pipes_shp', 'export_web', 'export_folder'];   // 읽기만 (튜토리얼 «고친 것» 표시 안 함)
+  const SV_FIRST = ['import_pipes', 'export_pipes_shp', 'import_obstacles', 'trim_shots', 'ai_run', 'add_outputs', 'crop_apply', 'crop_clear', 'nonground_set', 'export_web', 'export_folder', 'export_package'];
+  const SV_READ = ['export_pipes_shp', 'export_web', 'export_folder', 'export_package'];   // 읽기만 (튜토리얼 «고친 것» 표시 안 함)
   const SV_NAME = { save_pipes: '관로', save_grade: '부지정지', save_calib: '설정', ai_save: 'AI 확인' };
   const SV = { raw: null, px: null, q: new Map(), busy: null, saving: null, info: null, touched: false, ready: [], clean: [], ask: null };
   const RAW = () => (window.pywebview && window.pywebview.api) || null;
@@ -101,6 +101,11 @@
     }
     return SV.px;
   };
+  // 기기 (JACK 1214 · 판정 = map3d.html 머리 script): 'mob' 스마트폰 보기 전용 · 'tab' 태블릿 (PC 꼴 + 큰 단추 · 길게 누르기 = 메뉴) · '' PC (지금 그대로) · 프로그램 안 = 늘 PC
+  const DEV = RAW() ? '' : (window.RV_DEV || '');
+  if (!DEV) document.documentElement.classList.remove('mob', 'tab');
+  function devGo(v) { try { const u = new URL(location.href); u.searchParams.set('view', v); location.href = u.href; } catch (e) { location.search = '?view=' + v; } }
+  window.addEventListener('pywebviewready', () => { document.documentElement.classList.remove('pcForced'); if (DEV) devGo('pc'); });
   const svTut = () => !!(SV.info && SV.info.tutorial);
   const svDirty = () => SV.q.size > 0 || (svTut() && SV.touched);
   const svSsKey = () => 'rv_sv:' + location.pathname;
@@ -340,9 +345,24 @@
     const noNg = !TB.ng || !ngHost();
     $('ngRow').hidden = noNg; $('ngDraw').hidden = noNg;
     $('tbDem').querySelector('span').textContent = (Array.isArray(P.outputs) && P.outputs.includes('dtm')) ? 'DEM 다시 만들기' : 'DEM 만들기';
-    if (on && HOST()) { tbCropGet(); if (TB.ng) TB.ngGet(); }
+    if (on && HOST()) { tbCropGet(); if (TB.ng) TB.ngGet(); workGet(); }
     TB.onCrop();
   };
+  // 중간 파일 삭제 (JACK 1214): 크기를 보여 주고 · 두 번 눌러야 삭제 (되돌릴 수 없음) · 없으면 단추 숨김
+  const WK = { gb: 0, arm: 0, busy: false };
+  function workPaint() { const b = $('tbWork'); if (!b) return; b.hidden = !(WK.gb > 0);
+    b.querySelector('span').textContent = WK.busy ? '삭제하는 중' : WK.arm ? '삭제 확인 (' + WK.gb + ' GB)' : '중간 파일 삭제 (' + WK.gb + ' GB)'; }
+  function workGet() { const h = HOST(); if (!h || typeof h.work_info !== 'function') return;
+    Promise.resolve(h.work_info()).then((r) => { WK.gb = r && r.ok && r.exists ? Math.max(0.01, num(r.gb, 0)) : 0; workPaint(); }, () => {}); }
+  if ($('tbWork')) $('tbWork').addEventListener('click', () => {
+    if (WK.busy) return;
+    if (TB.id != null) { toast('다른 일 하는 중'); return; }
+    if (!WK.arm) { WK.arm = setTimeout(() => { WK.arm = 0; workPaint(); }, 5000); workPaint(); toast('한 번 더 누르면 삭제 · 삭제 후 결과물 추가 · 자르기 · DEM 생성 · 원본 사진 보기 불가'); return; }
+    clearTimeout(WK.arm); WK.arm = 0; WK.busy = true; workPaint();
+    Promise.resolve(HOST().work_delete()).then((r) => { WK.busy = false;
+      if (r && r.ok) { toast('중간 파일 삭제 · ' + r.gb + ' GB'); WK.gb = 0; workPaint(); } else { toast(String((r && r.msg) || '삭제 실패')); workGet(); }
+    }, (e) => { WK.busy = false; toast(errText(e)); workGet(); });
+  });
   function tbRefresh() { if (HOST() && catIs('out')) CAT.out.hook(true); }   // 기억된 «펴짐» · 프로그램 연결 뒤 상태 다시 읽기
   function tbCropGet() {
     return call('crop_get').then((r) => {
@@ -402,6 +422,19 @@
   $('bFiles').addEventListener('click', () => call('open_results'));
   $('tbCut').addEventListener('click', () => { if (TB.cut) TB.cut(null); });
   $('tbDem').addEventListener('click', () => tbJob('dem', () => call('add_outputs', ['dtm'])));
+  // 패키지 저장 (JACK 1214): 프로젝트 (+ 360 짝) → 파일 하나 (.aerosite) · 다른 PC 에서 처음 화면 «패키지 열기»
+  if ($('tbPkg')) $('tbPkg').addEventListener('click', () => {
+    const b = $('tbPkg'); if (b.disabled) return;
+    if (TB.id != null) { toast('다른 일 하는 중'); return; }
+    const done = () => { b.disabled = false; b.querySelector('span').textContent = '패키지 저장'; };
+    b.disabled = true; b.querySelector('span').textContent = '저장하는 중';
+    TB.flush().then(() => call('export_package')).then((r) => {
+      done();
+      if (!r) return;                                                   // 취소
+      if (r.ok) toast('패키지 저장 · ' + r.gb + ' GB' + (r.pair ? ' · 360 포함' : '') + ' · ' + r.path);
+      else toast(String(r.msg || '저장 실패'));
+    }, (e) => { done(); toast(errText(e)); });
+  });
   $('tbClear').addEventListener('click', () => toast('잘라내기 없애고 결과물 다시 만들기', () => tbJob('clear', () => call('crop_clear')), '없애기'));
 
   // ---------------------------------------------------------------- 웹 공유 (JACK 1126 «웹 공유 따로» · NAS · 프로그램 안에서만): 올리기 · 주소 복사 · 열기 · 상태
@@ -934,7 +967,7 @@
     DT.on = on;
     try { sessionStorage.setItem(DT_KEY, on ? '1' : '0'); } catch (e) { /* 저장 못 해도 계속 */ }
     setOn($('bDtm'), on);
-    $('bDtm').title = on ? '모델 보기 (질감 3D)' : '맨땅 보기 (나무 · 건물 뺀 땅 · DTM)';
+    $('bDtm').title = on ? '모델 보기 (텍스처 3D)' : '수치지형모델 (DTM) 보기 · 수목 · 건물 제외 지반';
     $('dtLeg').hidden = !on;
     if (on) {
       const f1 = (v) => v.toFixed(1), ci = String(+CT.minor.toFixed(2));
@@ -1376,6 +1409,7 @@
   }
   const tubeM = [meshInit(meshNew()), meshInit(meshNew())], pitM = [meshInit(meshNew()), meshInit(meshNew())], volM = [meshInit(meshNew()), meshInit(meshNew())], obM = meshInit(meshNew());
   const rvM = meshInit(meshNew());     // 하천 추진 · 횡단 그물
+  let rvHide = false;                  // 스마트폰 레이어 «하천» 끔 (JACK 1214)
   const MO = [0, 0, H0];                // 관 · 구덩이 그물 원점 (관로 좌표 · 표고 절대)
   const NO_MESH = { o: MO, v: new Float32Array(0), i: new Uint32Array(0), no: 0, ns: 0 };
 
@@ -2512,7 +2546,7 @@
     return { o: o, v: Float32Array.from(VB), i: Uint32Array.from(IB) };
   }
   function rvDraw() {
-    if (!RV || !TT || !S.pipes) return;
+    if (!RV || !TT || !S.pipes || rvHide) return;
     meshPut(rvM, 'r|' + pipeGen + '|' + selGen + '|' + (DEM ? '' : HM.ver), rvBuild);
     if (!rvM.n) return;
     tUse(1);
@@ -2649,7 +2683,7 @@
     }
     return best;
   }
-  const PICK_DE = 6;
+  const PICK_DE = DEV ? 14 : 6;                                          // 스마트폰 · 태블릿 = 손가락 → 넓게 (JACK 1214)
   const pickOf = (view, L, x, y) => viewPick(L, x, y);
   function lineAt(view, x, y) {
     let best = -1, bd = PICK_DE;
@@ -3119,7 +3153,7 @@
     // ---- 높이 손잡이 (지도 ↔ 카테고리 · 최소 120 px · 최대 옵션 칸 높이 75 % · 기억 · 두 번 누르면 처음)
     const side = $('side'), root = document.documentElement, g = document.createElement('div');
     g.id = 'mapGrip'; g.title = '끌어서 지도 높이 바꾸기 · 두 번 누르면 처음 높이'; side.appendChild(g);
-    const narrow = () => window.innerWidth <= 860;
+    const narrow = () => window.innerWidth <= 860 && DEV !== 'tab';   // 태블릿 = 세로로 들어도 PC 꼴 (JACK 1214)
     const hMax = () => Math.max(HMIN, Math.round(side.clientHeight * 0.75));
     let H = Number(lsGet(HKEY)) || 0;
     function applyH() { if (H > 0 && !narrow()) root.style.setProperty('--mapH', Math.max(HMIN, Math.min(H, hMax())) + 'px'); else root.style.removeProperty('--mapH'); }
@@ -7104,6 +7138,7 @@
     river: '<path d="M2 8c2.5-2 4.5 2 7 0s4.5 2 7 0 4.5 2 6 0"/><path d="M4 12v9M20 12v9"/><path d="M4 17h16" stroke-dasharray="2.5 2"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/>',
     photo: '<rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-8 8"/>',
+    rview: '<circle cx="12" cy="6" r="2.6"/><path d="M12 9v6M9 21l3-6 3 6"/><path d="M4 17c0-1.6 2-2.8 5-3.3M20 17c0-1.6-2-2.8-5-3.3" opacity=".6"/>',
     xray: '<path d="M2 9h20"/><path d="M4 15h16" stroke-dasharray="2.5 2.5"/><path d="M2 9c3-4.5 17-4.5 20 0" opacity=".5"/>',
     eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
     folder: '<path d="M4 6h5l2 2h9v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/>',
@@ -7211,7 +7246,8 @@
       it(2, 'pCut', 'cut', '여기서 관 자르기', () => { const r = pipeCut(L.src, pk); if (r) toast('관 자름 · «' + r.na + '» · «' + r.nb + '»'); });
       it(2, 'pDel', 'del', '이 관 지우기', () => pipeDel(L.src), { warn: true });
     } else if (w) it(2, 'pNew', 'pipe', '여기서 새 관 그리기', () => msStart('pipe', w));
-    if (w && host) it(3, 'photo', 'photo', '이 자리 원본 사진 보기', () => phOpen(E, N, Z, w));
+    // 로드뷰 보기 (JACK 1214 «원본 사진 보기 자리에 · 팝업으로») — 누른 자리에서 가장 가까운 카카오 로드뷰를 작은 창으로 (프로그램 안에서만)
+    if (w && host) it(3, 'rview', 'rview', '로드뷰 보기', () => { call('roadview_at', E, N).then((r) => { if (r && r.ok === false) toast(String(r.msg || '로드뷰 열기 실패')); }, (e) => toast(errText(e))); });
     it(3, 'xray', 'xray', xray ? '투시 끄기' : '투시 켜기', () => $('bXray').click());
     if (lines.length) it(3, 'pipes', 'eye', S.pipes ? '관로 숨기기' : '관로 보이기', () => setPipes(!S.pipes));
     const ngi = w && ngShown() ? ngAt(w) : -1;
@@ -7265,6 +7301,7 @@
   const evXY = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   function tap(x, y) {
     vwNow();
+    if (DEV === 'mob') { if (!pipeTap('v', x, y)) cardHide(); return; }  // 스마트폰 보기 전용 = 관 누르면 정보 카드만 (JACK 1214)
     if (MS.kind && msTap(x, y)) return;                                  // 재기 · 새 관 · 잘라내기 점 찍기
     if (CK.active >= 0 && $('ck').style.display !== 'none') {
       if (DT.on) { dtSet(false); toast('검사점은 3D 모델 위에서 · 모델 보기로 바꿈 · 다시 누르기'); return; }   // 맨땅 = 다듬고 메운 땅 (1126 검토)
@@ -7287,7 +7324,43 @@
     if (ED.on) { edHover('v', x, y); return; }
     cv.classList.toggle('point', S.pipes && lines.length > 0 && lineAt('v', x, y) >= 0);
   }
+  // 손가락 (JACK 1214 · 스마트폰 · 태블릿 · 터치 화면): 한 손가락 = 마우스 왼쪽과 같음 (돌리기 · 위에서 보기면 옮기기) · 두 손가락 = 확대 + 옮기기
+  //   길게 누르기 = 오른쪽 누르기 메뉴 (스마트폰 보기 전용은 메뉴 없음) · 마우스 (pointerType mouse) 는 예전 그대로
+  const TCH = new Map();                                                 // 닿은 손가락: pointerId → [clientX, clientY]
+  let pin = null, lpT = 0;
+  const lpStop = () => { clearTimeout(lpT); lpT = 0; };
+  function pinStart() {
+    const [a, b] = [...TCH.values()], r = cv.getBoundingClientRect(), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    vwNow();
+    const h = mesh ? pickAt(mx - r.left, my - r.top) : null;
+    pin = { d0: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, mx: mx, my: my, d: V.d, t: V.tgt.slice(), h: h ? h.p.slice() : null };
+  }
+  function pinMove() {
+    const [a, b] = [...TCH.values()];
+    const k = pin.d0 / (Math.hypot(a[0] - b[0], a[1] - b[1]) || 1), mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
+    V.d = Math.max(2, pin.d * k);
+    const t = pin.h && k < 1 ? pin.t.map((v, i) => v + (pin.h[i] - v) * (1 - k)) : pin.t;   // 벌리기 = 손가락 사이 땅 쪽으로 (휠과 같음)
+    const dx = mx - pin.mx, dy = my - pin.my, az = V.az * Math.PI / 180, se = Math.sin(V.el * Math.PI / 180), s = V.d * 2 * Math.tan(V.fov * Math.PI / 360) / cv.clientHeight;
+    V.tgt = [t[0] - (dx * Math.cos(az) + dy * Math.sin(az) * se) * s, t[1] - (dx * Math.sin(az) - dy * Math.cos(az) * se) * s, t[2]];
+    redraw();
+  }
   cv.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') {
+      TCH.set(e.pointerId, [e.clientX, e.clientY]);
+      if (DEV === 'mob' && document.documentElement.dataset.mt) mobSheet('');   // 3D 를 누르면 올라온 칸 닫기
+      if (TCH.size >= 2) {                                               // 두 번째 손가락: 하던 끌기 · 고치기를 끝내고 확대 + 옮기기
+        lpStop();
+        if (TCH.size === 2) {
+          cv.classList.remove('drag');
+          if (dn && dn.edit) edEnd(dn.moved);
+          if (dn && dn.ms) { MS.drag = -1; MS.dg = null; MS.rNew = false; }
+          dn = null; pinStart();
+          try { cv.setPointerCapture(e.pointerId); } catch (err) { /* 없어도 됨 */ }
+        }
+        return;
+      }
+      pin = null;
+    }
     if (e.button === 1) e.preventDefault();                              // 휠 누르기 = 자동 스크롤 막기
     ctxClose();
     const [x, y] = evXY(e);
@@ -7295,11 +7368,22 @@
     if (e.button === 0 && MS.kind && mesh) { vwNow(); dn.ms = msDown(x, y); }
     if (dn.ms) { /* 잘라내기 네모 · 꼭짓점 끌기 */ } else if (e.button === 0 && ED.on && mesh) { vwNow(); edStart('v', x, y, e); dn.edit = !!ED.down; }
     cv.setPointerCapture(e.pointerId);
+    if (e.pointerType === 'touch' && DEV !== 'mob' && !dn.edit && !dn.ms) {   // 길게 누르기 (0.55 초 · 안 움직임) = 오른쪽 누르기 메뉴
+      const d = dn, cx = e.clientX, cy = e.clientY;
+      lpStop();
+      lpT = setTimeout(() => { lpT = 0; if (dn === d && !d.moved && TCH.size === 1) { d.lp = true; cv.classList.remove('drag'); ctxOpen(cx, cy, x, y); } }, 550);
+    }
   });
   cv.addEventListener('pointermove', (e) => {
+    if (e.pointerType === 'touch' && TCH.has(e.pointerId)) {
+      TCH.set(e.pointerId, [e.clientX, e.clientY]);
+      if (pin) { if (TCH.size >= 2) pinMove(); return; }
+    }
     if (!dn) { const [x, y] = evXY(e); MS.alt = e.altKey; hover(x, y); return; }   // Alt = 새 관 스냅 끔
+    if (dn.lp) return;
     const dx = e.clientX - dn.x, dy = e.clientY - dn.y;
-    if (!dn.moved && dx * dx + dy * dy < 9) return;
+    if (!dn.moved && dx * dx + dy * dy < (e.pointerType === 'touch' ? 100 : 9)) return;   // 손가락 = 10 px 넘게 움직여야 끌기 (떨림)
+    lpStop();
     dn.moved = true; cv.classList.add('drag');
     if (dn.ms) { const [x, y] = evXY(e); msMove(x, y); return; }
     if (dn.edit) { edMove(dx, dy, e); return; }
@@ -7315,9 +7399,13 @@
     redraw();
   });
   cv.addEventListener('pointerup', (e) => {
+    if (e.pointerType === 'touch') {
+      TCH.delete(e.pointerId); lpStop();
+      if (pin) { if (TCH.size < 2) pin = null; return; }                // 확대 끝 · 남은 손가락은 뗄 때까지 아무것도 안 함
+    }
     cv.classList.remove('drag');
     const d = dn; dn = null;
-    if (!d) return;
+    if (!d || d.lp) return;                                              // 길게 누르기 = 메뉴를 띄움 (누르기 처리 안 함)
     const [x, y] = evXY(e);
     MS.alt = e.altKey;
     if (d.ms) { vwNow(); msUp(x, y, d.moved); return; }
@@ -7325,7 +7413,9 @@
     if (!d.moved && d.b === 0) tap(x, y);
     if (!d.moved && d.b === 2) ctxOpen(e.clientX, e.clientY, x, y);   // 오른쪽 눌렀다 떼기 = 메뉴
   });
-  cv.addEventListener('pointercancel', () => { cv.classList.remove('drag'); if (dn && dn.edit) edEnd(dn.moved); if (dn && dn.ms) { MS.drag = -1; MS.dg = null; MS.rNew = false; } dn = null; });
+  cv.addEventListener('pointercancel', (e) => {
+    if (e.pointerType === 'touch') { TCH.delete(e.pointerId); lpStop(); if (TCH.size < 2) pin = null; }
+    cv.classList.remove('drag'); if (dn && dn.edit) edEnd(dn.moved); if (dn && dn.ms) { MS.drag = -1; MS.dg = null; MS.rNew = false; } dn = null; });
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
   cv.addEventListener('wheel', (e) => {
     e.preventDefault();
@@ -7340,7 +7430,7 @@
     vwNow();
     if (MS.kind) { if (!MS.done && !(MS.kind === 'crop' && MS.rect)) msFinish(); return; }   // 두 번 누르기 = 끝 (닫기)
     if (ED.on) { edInsert('v', x, y); return; }
-    if (S.pipes && !SH.arm && lines.length) {                          // 관 두 번 누르기 → 관로 고치기 · 그 관 고름 (360 과 같음)
+    if (S.pipes && !SH.arm && lines.length && DEV !== 'mob') {         // 관 두 번 누르기 → 관로 고치기 · 그 관 고름 (360 과 같음 · 스마트폰 보기 전용은 뺌 JACK 1214)
       const src = lineAt('v', x, y);
       if (src >= 0) { cardHide(); edMode(true); ED.sel = src; redraw(); return; }
     }
@@ -7409,8 +7499,65 @@
     $('load').textContent = blocked ? '이 파일은 브라우저로 바로 열 수 없음\n같은 폴더의 «3D_보기.cmd» 를 두 번 눌러 열기\n(또는 DH 에어로사이트 → 폴더 열기)' : '못 불러옴 · ' + e;
     window.__err = String(e);
   });
+  // ---------------------------------------------------------------- 스마트폰 보기 전용 (JACK 1214 · 계획_모바일보기.md 3장)
+  // 아래 단추 줄 #mBar (시점 · 레이어 · 수량 · 지도 · 더보기) · 칸 = #side (CSS 가 html[data-mt] 에 맞는 갈래만 보임) · 위치 지도 = #mapPane 을 body 로 옮겨 작게
+  function mobSheet(t) {
+    const R = document.documentElement;
+    if (t) R.dataset.mt = t; else delete R.dataset.mt;
+    document.querySelectorAll('#mBar [data-t]').forEach((b) => setOn(b, b.dataset.t === t));
+    if (!t) return;
+    if ($('side').hidden) sideShow(true);
+    if (t === 'layer') {                                                 // 하천 · 부지정지는 있을 때만
+      if ($('tgRiver')) $('tgRiver').hidden = !(RV && lines.some((L) => rvPlans(L).length));
+      if (CAT.grade) CAT.grade.sec.classList.toggle('mNone', !GD.sites.length);
+      setOn($('gdShow'), GD.show);
+    }
+    if (t === 'more') $('mInfo').textContent = $('info').textContent;
+    $('side').scrollTop = 0;
+  }
+  (function mobInit() {
+    const R = document.documentElement;
+    if (!DEV && window.RV_DEV_AUTO && !RAW()) {                          // PC 꼴로 보는 스마트폰 · 태블릿 → 윗줄 «모바일 화면» (돌아가기)
+      R.classList.add('pcForced');
+      $('mBack').addEventListener('click', () => devGo(window.RV_DEV_AUTO === 'mob' ? 'mobile' : 'tablet'));
+    }
+    if (DEV !== 'mob') return;
+    const IC_M = {
+      view: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+      layer: '<path d="M12 3 3 8l9 5 9-5zM3 12.5l9 5 9-5M3 17l9 5 9-5"/>',
+      qty: '<path d="M17 5H7l6 7-6 7h10"/>',
+      map: '<path d="M9 4 3 6.5V20l6-2.5 6 2.5 6-2.5V4l-6 2.5z"/><path d="M9 4v13.5M15 6.5V20"/>',
+      more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+    };
+    const bar = document.createElement('nav');
+    bar.id = 'mBar'; bar.setAttribute('aria-label', '보기 메뉴');
+    [['view', '시점'], ['layer', '레이어'], ['qty', '수량'], ['map', '지도'], ['more', '더보기']].forEach(([t, name]) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.id = 'mb_' + t;
+      if (t !== 'map') b.dataset.t = t;
+      b.innerHTML = '<svg viewBox="0 0 24 24">' + IC_M[t] + '</svg><span></span>';
+      b.querySelector('span').textContent = name;
+      b.addEventListener('click', () => {
+        if (t === 'map') { const on = !R.classList.contains('mapOn'); R.classList.toggle('mapOn', on); setOn(b, on); return; }
+        mobSheet(R.dataset.mt === t ? '' : t);
+      });
+      bar.appendChild(b);
+    });
+    document.body.appendChild(bar);
+    document.body.appendChild($('mapPane'));                             // 위치 지도 = 칸 밖 (지도 단추로 펴고 접기)
+    const more = document.createElement('section');
+    more.id = 'mMore';
+    more.innerHTML = '<button class="mRow" id="mPc" type="button"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></svg><span>PC 화면으로 보기</span></button><div class="mInfo" id="mInfo"></div>';
+    $('side').appendChild(more);
+    $('mPc').addEventListener('click', () => devGo('pc'));
+    const rb = document.createElement('button');                         // 레이어 «하천» (하천 추진 · 횡단이 있을 때만)
+    rb.id = 'tgRiver'; rb.type = 'button'; rb.className = 'tg on'; rb.textContent = '하천'; rb.hidden = true;
+    rb.addEventListener('click', () => { rvHide = !rvHide; setOn(rb, !rvHide); redraw(); });
+    $('lyRow').querySelector('.chips').appendChild(rb);
+  })();
   window.__map3d = {
     V, redraw, pickAt, S, ED, TR, SH, SHOW, CK, DC, LOD, PB, HM, hmMax,
+    dev: () => ({ dev: DEV, mt: document.documentElement.dataset.mt || '', pin: !!pin, touches: TCH.size }),
     tr: () => TR, lines: () => lines, obst: () => obst, view: vwNow, camc, toScr, gAt, zcAt, groundAt, demAt: demP,
     fit: () => { const f = { joints: [], bends: [] }; tubeM.forEach((m) => { if (m.fit && m.n) { f.joints.push(...m.fit.joints); f.bends.push(...m.fit.bends); } }); return f; },
     hnd: () => S.hnd, vtx: () => S.vtx, cf: () => CF.list, setMode, setPipes, trSet, secShow, edMode, shArm, mesh: () => mesh, T: () => [TX, TY, TZ],

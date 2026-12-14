@@ -39,7 +39,7 @@ def ok(name, cond, val=None):
 
 # 시험에서 쓰는 값 (만들기에도 이대로)
 SET = {'q': Q, 'outs': ['mesh', 'ortho', 'dsm', 'dtm', 'las', 'contour'], 'feat': 'high', 'orthoRes': 'low', 'orthoFill': False,
-       'meshRatio': 50, 'meshFmt': ['ply', 'obj'], 'lasDensity': 25, 'lasClassify': True, 'demCell': 1, 'ctBase': 0.5, 'ct': 1,
+       'meshRatio': 50, 'meshFmt': ['ply', 'obj'], 'lasDensity': 25, 'lasClassify': True, 'demCell': 1, 'ctBase': 0, 'ct': 1,
        'ctLabel': 20, 'ctClean': True, 'tinStep': 200}
 
 
@@ -101,8 +101,8 @@ def run(w, api):
         q: [...document.querySelectorAll("#mQ button b")].map(e => e.textContent) })''')
     ok('바뀐 이름 (모든 사진 · 작업 영역 지정 · 영역 지우기 · 사진 폴더 열기 · 저장 위치 · 처리 수준 · 결과 카드)',
        names['all'] == '모든 사진' and names['area'] == '작업 영역 지정' and names['none'] == '영역 지우기' and names['pick'] == '사진 폴더 열기' and names['files'] == '사진 파일 고르기'
-       and names['labels'][:3] == ['처리 수준', '저장 위치', '병렬 처리 참여i'] and names['q'] == ['빠른 확인', '표준', '정밀']
-       and names['cards'] == ['실감 3D 모델', '정사 지도(GeoTIFF)', '맨땅 높이(DTM)', '점구름(LAS)', '등고선(DXF)', '지표 높이(DSM) · LandXML', '사진 같은 3D(가우시안)'], names)
+       and names['labels'][:3] == ['처리 수준', '저장 위치', '병렬 처리 참여i'] and names['q'] == ['빠른 작업', '표준 작업', '정밀 작업']
+       and names['cards'] == ['3D 매핑', '정사 지도(GeoTIFF)', '수치지형모델(DTM)', '포인트 클라우드(LAS)', '등고선(DXF)', '수치표면모델(DSM) · LandXML', '실사 3D(가우시안 스플래팅)'], names)
     words = jv('''(() => { const m = document.getElementById("mp"), first = m.querySelector("#mTips li");
         let t = m.textContent.replace(first.textContent, "");
         m.querySelectorAll("[title]").forEach(e => { t += " " + e.title; }); m.querySelectorAll("[data-tip]").forEach(e => { t += " " + e.dataset.tip; });
@@ -170,9 +170,9 @@ def run(w, api):
     J('__t.click("#mArea")')
     ok('작업 영역 지정 끔', J('RVMap._S.area') is False)
     J('__t.click("#mQBtn")')
-    ok('처리 수준 ▾ = 빠른 확인 · 표준 · 정밀 칸', J('__t.q("#mQPop").classList.contains("open")') and J('__t.vis("#mQ button[data-q=fine]")'))
+    ok('처리 수준 ▾ = 빠른 작업 · 표준 작업 · 정밀 작업 칸', J('__t.q("#mQPop").classList.contains("open")') and J('__t.vis("#mQ button[data-q=fine]")'))
     J('__t.click("#mQ button[data-q=fine]")')
-    ok('처리 수준 고르면 이름 · 예상 시간 바뀜 · 칸 닫힘', J('RVMap._S.q') == 'fine' and J('document.getElementById("mQName").textContent') == '정밀'
+    ok('처리 수준 고르면 이름 · 예상 시간 바뀜 · 칸 닫힘', J('RVMap._S.q') == 'fine' and J('document.getElementById("mQName").textContent') == '정밀 작업'
        and '처리 수준 정밀' in J('document.getElementById("mEst").textContent') and not J('__t.q("#mQPop").classList.contains("open")'), J('document.getElementById("mEst").textContent'))
     J('__t.click("#mSetBtn")')
     ok('⚙ 작업 설정 칸 (저장한 설정 · 특징점 밀도 · 좌표계)', J('__t.vis("#mTpl") && __t.vis("select[data-k=feat]") && __t.vis("#mCrs")'))
@@ -250,6 +250,8 @@ def run(w, api):
        and J('__t.q("select[data-k=demCell]").value') == '1' and J('__t.vis("#mCards")'))
 
     # 저장한 설정: 저장 → 값 바꿈 → 기본 (기본값) → 불러오기
+    if not J('__t.vis("#mTplSave")'):                                  # [이 설정 저장] = 작업 설정 칸 안 (JACK 1214)
+        J('__t.click("#mSetBtn")'); time.sleep(0.3)
     J('__t.click("#mTplSave")')
     ok('설정 이름 칸', J('__t.vis("#mTplRow")') and not J('__t.vis("#mTplSave")'))
     J('document.getElementById("mTplName").value = %s' % json.dumps(TPL))
@@ -261,7 +263,7 @@ def run(w, api):
     J('__t.set("#mTpl", "")')
     vd = jv('RVMap._test.values()')
     ok('기본 = 기본값 (3D 만 · 1.0.17 과 같은 설정)', vd['outs'] == ['mesh'] and vd['q'] == 'normal' and vd['feat'] == 'normal' and vd['demCell'] == 0.5
-       and vd['orthoRes'] == 'auto' and vd['meshRatio'] == 100 and vd['meshFmt'] == [] and vd['ctBase'] == 0 and J('document.getElementById("mQName").textContent') == '표준', vd)
+       and vd['orthoRes'] == 'auto' and vd['meshRatio'] == 100 and vd['meshFmt'] == [] and vd['ctBase'] == 0 and J('document.getElementById("mQName").textContent') == '표준 작업', vd)
     J('__t.set("#mTpl", %s)' % json.dumps(TPL))
     ok('저장한 설정 불러오기 = 저장한 값', wait('JSON.stringify(RVMap._test.values()) === %s' % json.dumps(json.dumps(v1, ensure_ascii=False, separators=(',', ':'))), 10),
        jv('RVMap._test.values()'))
@@ -272,7 +274,7 @@ def run(w, api):
         locked: document.getElementById("mAll").disabled && document.getElementById("mQBtn").disabled && document.getElementById("mClu").disabled,
         go: document.querySelector(".mstep[data-step=go]").classList.contains("run"), stage: ["특징점", "카메라 풀기", "모양 계산 (점구름)", "측량용 모양 계산", "점구름 · 함께 처리 (도우미 1대) · 조각 1/4",
           "3D 면 만들기", "질감 입히기", "결과물 만들기", "가우시안 학습 1 / 9걸음", "끝"].map(l => RVMap._test.stageOf(l)) })''')
-    ok('단계 시간표 꼴 (사진 맞추기 → 점구름 → 면 만들기 → 질감 입히기 → 정사 · 지형 → 끝)', tl['names'] == ['사진 맞추기', '점구름', '면 만들기', '질감 입히기', '정사 · 지형', '끝']
+    ok('단계 시간표 꼴 (사진 맞추기 → 점구름 → 면 만들기 → 질감 입히기 → 정사 · 지형 → 끝)', tl['names'] == ['사진 맞추기', '포인트 클라우드', '면 만들기', '질감 입히기', '정사 · 지형', '끝']
        and tl['time'] and not tl['cards'] and tl['locked'] and tl['go'], tl)
     ok('엔진 진행 글 → 단계', tl['stage'] == [0, 0, 1, 1, 1, 2, 3, 4, -1, 5], tl['stage'])
     J('RVMap._S.job = null; RVMap._test.lockUi(false); RVMap._S.run = null;')
@@ -342,7 +344,7 @@ def check_outputs(first):
         ok('고른 사진만 씀 (pick.txt)', n_pick == len([f for f in os.listdir(PHOTOS) if f.lower().endswith('.jpg')]) - 2, n_pick)
         A_ = json.load(open(os.path.join(OUT, 'work', 'args.json'), encoding='utf-8'))
         want = {'feat': 'high', 'ortho_res': 'low', 'ortho_fill': 0, 'mesh_ratio': 50.0, 'mesh_formats': ['ply', 'obj'], 'las_density': 25,
-                'las_classify': '1', 'dem_cell': 1.0, 'contour_base': 0.5, 'contour_label': 20.0, 'contour_clean': 1, 'tin_step': 2.0}
+                'las_classify': '1', 'dem_cell': 1.0, 'contour_base': 0.0, 'contour_label': 20.0, 'contour_clean': 1, 'tin_step': 2.0}
         ok('args.json = 고른 세부 설정', all(A_.get(k) == v for k, v in want.items()), {k: A_.get(k) for k in want})
         ok('결과물 파일 (켠 칸만 · 가우시안 없음)', all(ex(f) for f in ('정사영상.tif', 'DSM.tif', '지표면_DSM.xml', 'DTM.tif', '지표면_DTM.xml', '등고선.dxf',
                                                            '점구름.las', '3D_model.ply', '3D_model.obj', '3D_model.mtl'))
@@ -363,7 +365,7 @@ def check_outputs(first):
         ok('TIN 샘플 거리 200 cm = 점 간격 2 m', len(P) and abs(np.median(de) - 2.0) < 0.01, [len(P), float(np.median(de))])
         dx = open(os.path.join(R_, '등고선.dxf'), encoding='cp949').read().split('\n')
         zs = [float(dx[i + 1]) for i in range(len(dx) - 1) if dx[i].strip() == '30' and i > 2 and 'POLYLINE' in ''.join(dx[max(0, i - 12):i])]
-        ok('등고선 기준면 0.5 m', zs and all(abs((z - 0.5) - round(z - 0.5)) < 1e-6 for z in zs), sorted(set(zs))[:6])
+        ok('등고선 기준면 0 m (칸 뺌)', zs and all(abs(z - round(z)) < 1e-6 for z in zs), sorted(set(zs))[:6])
         ok('등고선 주석 20 m · 정리 (기록)', re.search(r'등고선 표고 글 \d+개 \(20 m 마다\)', lg) and '등고선 정리: 짧은 조각' in lg,
            re.findall(r'등고선[^\n]*', lg)[-4:])
         n_las, ver = las_head(os.path.join(R_, '점구름.las'))
@@ -379,8 +381,8 @@ def check_outputs(first):
         ok('3D OBJ 꼴 (꼭짓점 · 세모 수 = PLY · 도면 좌표 = DSM 자리)', sum(ln.startswith('v ') for ln in objv) == nv and sum(ln.startswith('f ') for ln in objv) == nf
            and vx and abs(vx[0] - tfw[4]) < 2000, [nv, nf, vx[:1], tfw[4]])
         info = open(os.path.join(R_, '정보.txt'), encoding='utf-8').read()
-        ok('정보.txt 새 설정', all(s in info for s in ('3D_model.ply', '3D_model.obj', '밀도 25 %', '(1:2500)', '고도 기준면 0.5 m', '20 m 마다', 'DSM 2 m 솎음')),
-           [s for s in ('3D_model.ply', '3D_model.obj', '밀도 25 %', '(1:2500)', '고도 기준면 0.5 m', '20 m 마다', 'DSM 2 m 솎음') if s not in info])
+        ok('정보.txt 새 설정', all(s in info for s in ('3D_model.ply', '3D_model.obj', '밀도 25 %', '(1:2500)', '고도 기준면 0 m', '20 m 마다', 'DSM 2 m 솎음')),
+           [s for s in ('3D_model.ply', '3D_model.obj', '밀도 25 %', '(1:2500)', '고도 기준면 0 m', '20 m 마다', 'DSM 2 m 솎음') if s not in info])
 
 
 def rerun():

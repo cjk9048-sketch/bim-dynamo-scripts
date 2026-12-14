@@ -360,8 +360,8 @@
       const r = await call('self_check', false);
       if (!r || !r.ok) { $('chkSum').textContent = '점검 못 함 · ' + ((r && r.msg) || ''); return; }
       file = r.path || ''; $('chkFile').disabled = !file;
-      $('chkSum').textContent = '안 됨 ' + r.bad + ' · 확인 ' + r.warn + ' · 됨 ' + (r.items.length - r.bad - r.warn);
-      const nm = { ok: '됨', warn: '확인', bad: '안 됨' };
+      $('chkSum').textContent = '오류 ' + r.bad + ' · 점검 필요 ' + r.warn + ' · 확인됨 ' + (r.items.length - r.bad - r.warn);
+      const nm = { ok: '확인됨', warn: '점검 필요', bad: '오류' };   // JACK 1214 «됨 → 확인됨»
       $('chkList').innerHTML = r.items.map((it) => '<div class="chkRow"><i class="' + it.state + '">' + nm[it.state] + '</i><b>' + esc(it.name) + '<small>' + esc(it.use) + '</small></b><p>' + esc(it.msg) + '</p></div>').join('');
     });
   }
@@ -373,6 +373,10 @@
     document.querySelectorAll('.nav').forEach((a) => a.addEventListener('click', () => showPage(a.dataset.page)));
     showPage('home');
     $('bOpen').addEventListener('click', async () => { const r = await call('pick_open'); if (r && !r.ok) toast(r.msg); });
+    // 패키지 파일 (.aerosite) 열기 = 문서 폴더에 풀고 그 프로젝트로 (JACK 1214)
+    $('bOpenPkg').addEventListener('click', async () => { const b = $('bOpenPkg'); if (b.disabled) return; b.disabled = true; b.textContent = '여는 중';
+      try { const r = await call('open_package'); if (r && !r.ok) toast(r.msg); } finally { b.disabled = false; b.textContent = '패키지 열기'; } });
+    window.__rvToast = (m) => toast(m);
     $('bCreate').addEventListener('click', () => window.RVEdit && window.RVEdit.open());
     $('jobPill').addEventListener('click', () => {
       if (window.RVMap && window.RVMap._S.job) window.RVMap.open(); else if (window.RVEdit) window.RVEdit.open();
