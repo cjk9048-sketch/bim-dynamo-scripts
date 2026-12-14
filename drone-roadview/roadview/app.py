@@ -1654,9 +1654,9 @@ class Api:
         if not r:
             return None
         path = r[0] if isinstance(r, (list, tuple)) else r
-        from .pipes_update import fields_of
+        from .pipes_update import obst_info
         try:
-            info = fields_of(path)
+            info = obst_info(path)       # 선 / 점 구분 · 종류 목록 (다각형 = 알림)
         except Exception as ex:
             return {'path': path, 'kind': '', 'name': os.path.basename(path), 'fields': [], 'error': str(ex)}
 
@@ -1665,21 +1665,45 @@ class Api:
                 if any(w.lower() in f['name'].lower() for w in words):
                     return f['name']
             return None
-        info['guess_type'] = guess(('종류', '시설', '구분', '관종', 'TYPE', 'KIND', 'FTR', 'CDE'))
         info['guess_depth'] = guess(('심도', '깊이', '토피', 'DEP', 'DPT'))
-        info['guess_label'] = guess(('명칭', '이름', 'NAME', 'NAM'))
         return info
 
     def import_obstacles(self, p):
+        """지장물 묶음 더하기 · {path, geom, code, name, sub, dia_field, depth_field, default_dia, default_depth, box, pt}
+        (옛 인자 type_field · label_field 만 와도 = 사용자 지정 묶음)."""
         if not self._project:
             return {'ok': False, 'msg': '열린 프로젝트 없음'}
         from .pipes_update import update_obstacles
         nz = lambda v: v if v not in (None, '', '(없음)') else None   # noqa: E731
+        p = p or {}
         try:
             n, msg = update_obstacles(self._project, p['path'], nz(p.get('type_field')), nz(p.get('dia_field')),
                                       nz(p.get('depth_field')), nz(p.get('label_field')),
-                                      float(p.get('default_depth') or 1.0), log=lambda s: None)
+                                      float(p.get('default_depth') or 1.0), log=lambda s: None,
+                                      code=nz(p.get('code')), name=nz(p.get('name')), sub=nz(p.get('sub')),
+                                      default_dia=nz(p.get('default_dia')), box=p.get('box'), pt=p.get('pt'))
             return {'ok': True, 'lines': n, 'note': msg}
+        except Exception as ex:
+            return {'ok': False, 'msg': str(ex)[:200]}
+
+    def remove_obstacles(self, gid):
+        """지장물 묶음 하나 지우기 (보기 화면 묶음 목록 ×)."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        from .pipes_update import remove_obstacles
+        try:
+            left, msg = remove_obstacles(self._project, str(gid or ''))
+            return {'ok': left is not None, 'left': left, 'msg': msg}
+        except Exception as ex:
+            return {'ok': False, 'msg': str(ex)[:200]}
+
+    def save_obst_points(self, text):
+        """보기 화면에서 고친 점 지장물 (치수 · 찍기 · 지우기) → data/obstacles.js 의 points 만 다시 씀."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        from .pipes_update import save_obst_points
+        try:
+            return {'ok': True, 'points': save_obst_points(self._project, text)}
         except Exception as ex:
             return {'ok': False, 'msg': str(ex)[:200]}
 
@@ -2020,6 +2044,43 @@ class Api:
             note.append('범위 밖 %d곳 뺌' % out_n)
         return {'ok': True, 'polys': polys, 'note': ' · '.join(note)}
 
+    # ------------------------------------------------------------ 지적도 · 국공유지 (JACK 1214 · roadview/cadastral.py · 3D 매핑 프로젝트)
+    def cad_fetch(self):
+        """프로젝트 범위의 지적 (필지 · 지번 · 소유 구분) 을 받아 data/cadastral.js 로 → {ok, n, count, note} (보기 화면이 그 파일을 다시 읽음)."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        from . import cadastral
+        try:
+            n, cnt, note = cadastral.update(self._project)
+            return {'ok': True, 'n': n, 'count': cnt, 'note': note}
+        except cadastral.CadError as ex:
+            return {'ok': False, 'msg': str(ex)[:160]}
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': '지적 받기 실패 · %s' % type(ex).__name__}
+
+    def export_land_xlsx(self, payload):
+        """편입용지 · 점용 목록 (보기 화면이 셈한 필지별 면적) → 엑셀 저장 창 → {ok, path, n}."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        if not isinstance(payload, dict) or not isinstance(payload.get('rows'), list) or not payload['rows']:
+            return {'ok': False, 'msg': '내보낼 필지 없음'}
+        import webview
+        r = self._window.create_file_dialog(webview.FileDialog.SAVE, save_filename='편입용지_점용목록.xlsx', file_types=('엑셀 (*.xlsx)',))
+        if not r:
+            return None
+        path = r[0] if isinstance(r, (list, tuple)) else r
+        if not str(path).lower().endswith('.xlsx'):
+            path = str(path) + '.xlsx'
+        from . import cadastral
+        try:
+            payload = dict(payload, title=str(payload.get('title') or Path(self._project).name)[:80])
+            n = cadastral.write_land_xlsx(path, payload)
+            return {'ok': True, 'path': str(path), 'n': n}
+        except PermissionError:
+            return {'ok': False, 'msg': '파일 쓰기 실패 → 엑셀에서 열려 있으면 닫기'}
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': '엑셀 저장 실패 · %s' % str(ex)[:100]}
+
     def road_shp(self):
         """도로 중심선 SHP (선) 고르기 → {ok, lines: [{name, pts: [[E, N], …]}], note} (좌표 = 프로젝트 좌표계 · JACK 1214 부지정지 안 도로 작성)."""
         import webview
@@ -2106,6 +2167,19 @@ class Api:
         if not t.lstrip().startswith('window.RV_GRADE'):
             return {'ok': False, 'msg': '저장할 자료가 이상함'}
         p = Path(self._project) / 'data' / 'grade.js'
+        tmp = p.with_suffix('.js.tmp')
+        tmp.write_text(t if t.endswith('\n') else t + '\n', encoding='utf-8')
+        os.replace(tmp, p)
+        return {'ok': True}
+
+    def save_valves(self, text):
+        """보기 화면의 신설관 밸브실 목록 (window.RV_VALVES = …;) → data/valves.js (JACK 1214 · save_grade 와 같은 꼴)."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        t = str(text)
+        if not t.lstrip().startswith('window.RV_VALVES'):
+            return {'ok': False, 'msg': '저장할 자료가 이상함'}
+        p = Path(self._project) / 'data' / 'valves.js'
         tmp = p.with_suffix('.js.tmp')
         tmp.write_text(t if t.endswith('\n') else t + '\n', encoding='utf-8')
         os.replace(tmp, p)

@@ -600,7 +600,15 @@ def crop_clip(E, N, H, F, tc, TN, poly):
     """잘라내기 = 경계선을 따라 세모를 자름 (JACK 1214 «단면이 톱니처럼 잘림» — 전에는 세모 가운데가 안인 것만 통째로 남겨 경계가 들쭉날쭉).
     꼭짓점 셋이 다 안 = 그대로 · 다 밖 = 버림 · 걸친 세모 = 다각형으로 잘라 새 세모 (높이 · 질감 좌표는 선형 보간).
     E · N · H = 꼭짓점 · F = (nf, 3) · tc = (nf, 3, 2) · TN = (nf,) → (E, N, H, F, tc, TN) (새 꼭짓점은 뒤에 붙음)."""
-    P = [(float(a), float(b)) for a, b in poly]
+    P0 = [(float(a), float(b)) for a, b in poly]
+    P = []
+    for q in P0:                                         # 이웃한 같은 점 · 닫는 점 (끝 = 첫 점) 은 뺌 (귀 자르기가 꼬이지 않게 · 1214 검토)
+        if not P or abs(P[-1][0] - q[0]) + abs(P[-1][1] - q[1]) > 1e-6:
+            P.append(q)
+    if len(P) > 3 and abs(P[0][0] - P[-1][0]) + abs(P[0][1] - P[-1][1]) <= 1e-6:
+        P.pop()
+    if len(P) < 3:
+        return E, N, H, F[:0], np.asarray(tc).reshape(len(F), 3, 2)[:0], np.asarray(TN)[:0]
     if sum(P[i][0] * P[(i + 1) % len(P)][1] - P[(i + 1) % len(P)][0] * P[i][1] for i in range(len(P))) < 0:
         P = P[::-1]                                      # 반시계로
     tc = np.asarray(tc).reshape(len(F), 3, 2)

@@ -128,7 +128,7 @@
   // 프로그램이 프로젝트 파일을 읽거나 새로 쓰는 일 (SV_FIRST) 전에는 모은 것을 먼저 씀 · [처음] · 창 × (app.py → __rvClose) = 저장 안 한 것이 있으면 묻기.
   // 튜토리얼 (project_info().tutorial) = [저장] 이 save_as (이름 · 위치 → 일반 프로젝트 · 짝도 같이) · 브라우저 (웹 공유) = 저장 단추 없음 (지금처럼).
   const SV_HOLD = ['save_pipes', 'save_grade', 'save_calib', 'ai_save'];
-  const SV_FIRST = ['import_pipes', 'export_pipes_shp', 'import_obstacles', 'trim_shots', 'ai_run', 'add_outputs', 'crop_apply', 'crop_clear', 'nonground_set', 'export_web', 'export_folder', 'export_package'];
+  const SV_FIRST = ['import_pipes', 'export_pipes_shp', 'import_obstacles', 'remove_obstacles', 'trim_shots', 'ai_run', 'add_outputs', 'crop_apply', 'crop_clear', 'nonground_set', 'export_web', 'export_folder', 'export_package'];
   const SV_READ = ['export_pipes_shp', 'export_web', 'export_folder', 'export_package'];   // 읽기만 (튜토리얼 «고친 것» 표시 안 함)
   const SV_NAME = { save_pipes: '관로', save_grade: '부지정지', save_calib: '위치 보정', ai_save: 'AI 확인' };
   const SV = { raw: null, px: null, q: new Map(), busy: null, saving: null, info: null, touched: false, ready: [], clean: [], ask: null };
@@ -5996,12 +5996,19 @@
     const lays = (Array.isArray(O.layers) ? O.layers : [])
       .map((l) => ({ name: String((l && l.name) || ''), color: String((l && l.color) || '#9aa3b2') }));
     const dd = isNum(O.defaultDepth) && Number(O.defaultDepth) >= 0 ? Number(O.defaultDepth) : 1.0;
+    // 새 꼴 (JACK 1214): groups [{id, name(표시 글), color}] · lines[].group · tag · box {w, h, n, t} → 색 · 이름표 = 묶음 값 · 암거 = 바깥 치수 (360 은 관으로 그림)
+    const grp = new Map((Array.isArray(O.groups) ? O.groups : []).filter((q) => q && q.id != null).map((q) => [String(q.id), q]));
     const out = [];
     (Array.isArray(O.lines) ? O.lines : []).forEach((l) => {
       if (!l || !Array.isArray(l.pts)) return;
-      const lay = lays[num(l.layer, 0) | 0] || { name: '', color: '#9aa3b2' };
-      const diaK = isNum(l.dia) && Number(l.dia) > 0, dia = diaK ? Number(l.dia) : OB_DIA;
-      const dep = isNum(l.depth) && Number(l.depth) >= 0 ? Number(l.depth) : dd;
+      const G = l.group != null ? grp.get(String(l.group)) : null;
+      const lay0 = lays[num(l.layer, 0) | 0] || { name: '', color: '#9aa3b2' };
+      const lay = G && /^#[0-9a-f]{6}$/i.test(String(G.color)) ? { name: String(G.name || lay0.name), color: String(G.color) } : lay0;
+      const b = l.box && isNum(l.box.w) && isNum(l.box.h) ? l.box : null;
+      const bn = b ? clamp(Math.round(num(b.n, 1)), 1, 4) : 1, bt = b && isNum(b.t) ? Number(b.t) : 0.3;
+      const bW = b ? Number(b.w) * bn + bt * (bn + 1) : 0, bH = b ? Number(b.h) + 2 * bt : 0;
+      const diaK = !b && isNum(l.dia) && Number(l.dia) > 0, dia = b ? Math.max(bW, bH) : diaK ? Number(l.dia) : OB_DIA;
+      const dep = (isNum(l.depth) && Number(l.depth) >= 0 ? Number(l.depth) : dd) + (b ? (bH - dia) / 2 : 0);   // 암거: 윗면 = 땅 − 깊이 (큰 쪽 지름 관의 중심을 바깥 높이 가운데에 맞춤)
       const gIn = Array.isArray(l.g) && l.g.length === l.pts.length ? l.g : null;
       const llIn = Array.isArray(l.ll) && l.ll.length === l.pts.length ? l.ll : null;
       const p = [], g = [], ll = [];
@@ -6025,10 +6032,11 @@
         const j = bi[bi.length - 1] * 3;
         if (Math.hypot(p[k] - p[j], p[k + 1] - p[j + 1]) > 1e-6) bi.push(k / 3);
       }
-      const rgb = hexRgb(lay.color), kind = String(l.kind || l.label || lay.name || '지장물');
+      const rgb = hexRgb(lay.color), kind = String(l.tag || l.kind || l.label || lay.name || '지장물');
       out.push({
         color: lay.color, rgb: rgb, dark: 'rgb(' + rgb.map((v) => Math.round(v * 255 * 0.45)).join(',') + ')',
-        kind: kind, text: diaK ? kind + ' · D' + Math.round(dia * 1000) : kind, dia: dia, hw: Math.max(dia, OB_DIA) / 2,
+        kind: kind, text: b ? kind + ' ' + round(Number(b.w), 2) + '×' + round(Number(b.h), 2) + (bn > 1 ? ' ' + bn + '련' : '') : diaK ? kind + ' · D' + Math.round(dia * 1000) : kind,
+        dia: dia, hw: b ? bW / 2 : Math.max(dia, OB_DIA) / 2,
         pts: Float64Array.from(p), g: Float64Array.from(g), bi: bi, ll: llOk ? ll : null, e0, e1, n0, n1, mx: null, my: null,
       });
     });
@@ -6072,20 +6080,65 @@
     $('omGo').textContent = on && text ? text : '넣기';
     $('obstDlg').classList.toggle('busy', on);
   }
-  function omShow(fresh) { // fresh = 새로 고른 파일 → 항목 칸을 다시 채움 (프로그램이 짐작한 항목을 미리 고름)
+  // 종류 = 목록 (프로그램 표 kinds · 선 / 점 SHP 마다 다름 · JACK 1214) · 3D 화면 넣기 창과 같은 꼴 · 같은 인자
+  const omKind = () => { const p = OM.pick; return (p && Array.isArray(p.kinds) ? p.kinds : []).find((k) => k && k.code === $('omKind').value) || null; };
+  const omNum = (id, d) => { const v = $(id).value; return isNum(v) && Number(v) > 0 ? Number(v) : d; };
+  const OM_PT = [['dia', 'omPDia'], ['w', 'omPW'], ['l', 'omPL'], ['depth', 'omPDep'], ['height', 'omPH']];
+  function omRows(fresh) {
+    const p = OM.pick, k = omKind(), line = !!p && p.geom !== 'point';
+    $('omNameRow').hidden = !(k && k.tag == null);
+    $('omSubRow').hidden = !(k && Array.isArray(k.subs));
+    $('omBox').hidden = !(k && k.box);
+    $('omPt').hidden = !(k && k.pt);
+    $('omDiaRow').hidden = $('omDiaDefRow').hidden = !line || !!(k && k.box);
+    $('omDepDefRow').hidden = !line;
+    $('omDepRow').hidden = !!(k && k.pt && k.pt.shape === 'pole');
+    if (k && Array.isArray(k.subs) && (fresh || !$('omSub').options.length)) {
+      $('omSub').textContent = '';
+      k.subs.forEach((s) => { const o = document.createElement('option'); o.value = String(s.code); o.textContent = String(s.name); $('omSub').appendChild(o); });
+    }
+    if (k && fresh) {
+      if (isNum(k.dia)) $('omDiaDef').value = String(k.dia);
+      if (k.box) { $('omBW').value = String(k.box.w); $('omBH').value = String(k.box.h); $('omBN').value = String(k.box.n); $('omBT').value = String(k.box.t); }
+      OM_PT.forEach(([f, id]) => { const has = !!(k.pt && isNum(k.pt[f])); $(id).closest('label').hidden = !has; if (has) $(id).value = String(k.pt[f]); });
+    }
+    omBoxSvg();
+  }
+  function omBoxSvg() { // 암거 단면 미리보기 (땅 선 · 토피 · 바깥 · 칸 · 치수)
+    const s = $('omBoxSvg');
+    if (!s || $('omBox').hidden) return;
+    const w = omNum('omBW', 2), h = omNum('omBH', 2), n = clamp(Math.round(omNum('omBN', 1)), 1, 4), t = omNum('omBT', 0.3), d = isNum($('omDepth').value) ? clamp(Number($('omDepth').value), 0, 20) : 1;
+    const W = w * n + t * (n + 1), H = h + 2 * t, VW = 300, VH = 150, top = 26, padX = 64, padB = 24;
+    const k = Math.min((VW - 2 * padX) / W, (VH - top - padB) / Math.max(d + H, 0.1)), x0 = VW / 2 - W * k / 2, y0 = top + d * k, f = (v) => round(v, 2).toFixed(2);
+    let g = '<line x1="10" y1="' + top + '" x2="' + (VW - 10) + '" y2="' + top + '" stroke="#8b949e" stroke-width="1.5"/>';
+    for (let x = 14; x < VW - 10; x += 12) g += '<line x1="' + x + '" y1="' + top + '" x2="' + (x - 6) + '" y2="' + (top + 6) + '" stroke="#8b949e" stroke-width=".8"/>';
+    g += '<rect x="' + x0.toFixed(1) + '" y="' + y0.toFixed(1) + '" width="' + (W * k).toFixed(1) + '" height="' + (H * k).toFixed(1) + '" fill="#3a4250" stroke="#94a3b8" stroke-width="1.5"/>';
+    for (let i = 0; i < n; i++) g += '<rect class="cell" x="' + (x0 + (t + i * (w + t)) * k).toFixed(1) + '" y="' + (y0 + t * k).toFixed(1) + '" width="' + (w * k).toFixed(1) + '" height="' + (h * k).toFixed(1) + '" fill="#141414" stroke="#94a3b8" stroke-width=".8"/>';
+    const T = (x, y, a, txt) => '<text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" text-anchor="' + a + '" fill="#c9d1d9" font-size="11">' + txt + '</text>';
+    if (d > 0) g += '<line x1="' + (x0 - 10) + '" y1="' + top + '" x2="' + (x0 - 10) + '" y2="' + y0.toFixed(1) + '" stroke="#2f81f7" stroke-width="1"/>' + T(x0 - 14, (top + y0) / 2 + 4, 'end', '토피 ' + f(d));
+    g += T(VW / 2, y0 + H * k + 15, 'middle', '폭 ' + f(W) + (n > 1 ? ' (' + n + '련)' : '')) + T(x0 + W * k + 6, y0 + H * k / 2 + 4, 'start', '높이 ' + f(H));
+    s.innerHTML = g;
+  }
+  function omShow(fresh) { // fresh = 새로 고른 파일 → 종류 목록 · 항목 칸을 다시 채움
     const p = OM.pick;
-    $('omFile').textContent = p ? String(p.name || p.path) + ' · SHP' : '';
+    $('omFile').textContent = p ? String(p.name || p.path) : '';
+    $('omGeom').textContent = p ? (p.geom === 'point' ? '점 SHP' : '선 SHP') + (isNum(p.n) ? ' · ' + Number(p.n) + '개' : '') : '';
     $('omShp').hidden = !p;
     if (p && fresh) {
       const fields = (Array.isArray(p.fields) ? p.fields : []).filter((f) => f && f.name != null).map((f) => String(f.name));
-      pmFill($('omType'), fields, p.guess_type);
-      pmFill($('omDia'), fields, p.guess_dia); // 관경처럼 보이는 항목이 없으면 (없음)
-      pmFill($('omDep'), fields, p.guess_depth);
-      pmFill($('omLabel'), fields, p.guess_label);
+      const nf = Array.isArray(p.numeric_fields) && p.numeric_fields.length ? p.numeric_fields.map(String).filter((f) => fields.includes(f)) : fields;
+      pmFill($('omDia'), nf, p.guess_dia); // 관경처럼 보이는 항목이 없으면 (없음)
+      pmFill($('omDep'), nf, p.guess_depth);
+      $('omKind').textContent = '';
+      (Array.isArray(p.kinds) ? p.kinds : []).forEach((k) => { const o = document.createElement('option'); o.value = String(k.code); o.textContent = String(k.name); $('omKind').appendChild(o); });
+      $('omName').value = '';
     }
+    if (p) omRows(fresh);
     $('omNote').textContent = p && p.note ? String(p.note) : '';
     $('omGo').disabled = !p || OM.busy;
   }
+  $('omKind').addEventListener('change', () => { omMsg(''); omRows(true); });
+  ['omBW', 'omBH', 'omBN', 'omBT', 'omDepth'].forEach((id) => $(id).addEventListener('input', omBoxSvg));
   $('hObst').addEventListener('click', () => {
     omMsg('');
     const O = window.RV_OBST;
@@ -6107,16 +6160,21 @@
     }, (e) => { omBusy(false); omMsg(errText(e)); });
   });
   $('omGo').addEventListener('click', () => {
-    const p = OM.pick;
-    if (!p || OM.busy) return;
-    const dv = $('omDepth').value;
+    const p = OM.pick, k = omKind();
+    if (!p || OM.busy || !k) return;
+    const dv = $('omDepth').value, dd = $('omDiaDef').value, line = p.geom !== 'point', nm = $('omName').value.trim();
+    if (k.tag == null && !nm) { omMsg('이름 필요'); $('omName').focus(); return; }
+    const pt = k.pt ? OM_PT.reduce((o, [f, id]) => { if (isNum(k.pt[f])) o[f] = omNum(id, Number(k.pt[f])); return o; }, {}) : null;
     const arg = {
-      path: p.path,
-      type_field: $('omType').value || null,
-      dia_field: $('omDia').value || null,
-      depth_field: $('omDep').value || null,
-      label_field: $('omLabel').value || null,
+      path: p.path, geom: line ? 'line' : 'point', code: k.code,
+      name: k.tag == null ? nm.slice(0, 12) : null,
+      sub: Array.isArray(k.subs) ? $('omSub').value : null,
+      dia_field: line && !k.box ? $('omDia').value || null : null,
+      depth_field: $('omDepRow').hidden ? null : $('omDep').value || null,
+      default_dia: line && !k.box && isNum(dd) && Number(dd) > 0 ? clamp(Number(dd), 10, 5000) : null,
       default_depth: isNum(dv) ? clamp(Number(dv), 0, 20) : 1.0,
+      box: k.box ? { w: omNum('omBW', k.box.w), h: omNum('omBH', k.box.h), n: clamp(Math.round(omNum('omBN', k.box.n)), 1, 4), t: omNum('omBT', k.box.t) } : null,
+      pt: pt,
     };
     omMsg('');
     omBusy(true, '넣는 중');

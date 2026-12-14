@@ -121,6 +121,16 @@ cs = C.calc({ rv_ssp: 10 }, [], { price: { sp_in: 120000 } });
 eq('항타 단가 고침 → 수직구 시트파일도 바뀜', cs.rows.rv_ssp.amt, (120000 + 59996) * 1.5 * 10, 1e-6);
 eq('토류벽 수직구 = 0 장', R.qty(R.plan({ k: 'jack', a: 30, b: 70 }, P, g, 0.5)).ssp, 0);
 
+console.log('== 신설관 밸브실 (JACK 1214)');
+let cvv = C.calc({ vc_n: 2, vc_cut: 30, vc_fill: 20, vc_sh: 40 }, [], {});
+eq('밸브실 본체 = 공인 단가 없음 (직접 넣기)', cvv.rows.vc_n.st, 'none');
+eq('밸브실 터파기 = 흙깎기 단가 × 1.5', cvv.rows.vc_cut.amt, 1798 * 1.5 * 30, 1e-6);
+eq('밸브실 되메우기 = 흙쌓기 단가 × 1.5', cvv.rows.vc_fill.amt, 2400 * 1.5 * 20, 1e-6);
+eq('밸브실 가시설 = 흙막이판 설치 + 철거', cvv.rows.vc_sh.amt, (40212 + 32031) * 1.5 * 40, 1e-6);
+cvv = C.calc({ vc_n: 2 }, [], { price: { vchamber: 5000000 } });
+eq('밸브실 단가 넣으면 셈', cvv.rows.vc_n.amt, 5000000 * 1.5 * 2, 1e-6);
+eq('밸브실 글 = 공인 단가 없음', C.rowText('vc_n', C.calc({ vc_n: 1 }, [], {}), '개소').l, '공인 단가 없음 · 직접 넣기');
+
 console.log('== 글 · 소계');
 eq('원 = 반올림 · 쉼표', C.won(1234567.5), '1,234,568');
 eq('억 · 만', C.wonKo(1234567890), '12억 3,456만 원');

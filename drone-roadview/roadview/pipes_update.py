@@ -114,6 +114,15 @@ def reground(out, fn, var, dem=None):
             dz = dem([p[0] + E0 for p in ln['pts']], [p[1] + N0 for p in ln['pts']])
             gs = [float(v) if np.isfinite(v) else x for v, x in zip(dz, gs)]
         ln['g'] = [round(v, 3) if v is not None else None for v in gs]
+    pts = [p for p in (D.get('points') or []) if isinstance(p, dict) and 'x' in p and 'y' in p]   # 점 지장물 (obstacles.js 새 꼴)
+    if pts:
+        tmp = pipeload.ground_for([{'pts': [[p['x'], p['y'], None]]} for p in pts], sen, sg)
+        for p, t in zip(pts, tmp):
+            v = t['g'][0]
+            if dem is not None:
+                dz = dem([p['x'] + E0], [p['y'] + N0])[0]
+                v = float(dz) if np.isfinite(dz) else v
+            p['g'] = round(v, 3) if v is not None else None
     _write_atomic(path, 'window.%s = ' % var + json.dumps(D, ensure_ascii=False) + ';\n')
     return len(D.get('lines', []))
 
@@ -185,29 +194,217 @@ def trim_shots(out, ids):
 
 # ---------------------------------------------------------------- 지장물
 
-OBST_COLORS = [  # (낱말들, 색) — 지하시설물 관례 색
-    (('가스', 'GAS', '도시가스'), '#ffd400'),
-    (('전기', '전력', '한전', 'KEPCO', 'ELEC', 'POWER'), '#ff4d4d'),
-    (('통신', 'KT', 'TEL', 'COMM', '광케이블', 'SK', 'LG'), '#3ddc84'),
-    (('하수', '우수', '오수', 'SEWER', 'DRAIN'), '#b5651d'),
-    (('상수', '급수', '배수관', 'WATER'), '#3b82f6'),
-    (('난방', '열수송', 'HEAT'), '#ff9f1a'),
+# 지장물 종류 표 = 기준 (화면은 자료에 써 넣은 code · tag · color 만 읽고 넣기 창 목록도 pick_obstacles 가 이 표를 돌려줌)
+# code: 목록 이름 · 표시 글(땅 위 반복 글 · 이름표 · None = 사용자 글) · 색(지하시설물 표시 관례) · 도형 · 기본값
+OBST_KINDS = [
+    {'code': 'water', 'name': '상수도', 'tag': '상수', 'color': '#3b82f6', 'geom': 'line', 'dia': 200},
+    {'code': 'sewer', 'name': '하수도', 'tag': '하수', 'color': '#a16207', 'geom': 'line', 'dia': 300, 'subs': [
+        {'code': 'hume', 'name': '흄관 (중력식)', 'tag': '하수'},
+        {'code': 'pvc', 'name': 'PE/PVC (중력식)', 'tag': '하수'},
+        {'code': 'press', 'name': '압력관', 'tag': '하수(압)'}]},
+    {'code': 'storm', 'name': '우수', 'tag': '우수', 'color': '#0891b2', 'geom': 'line', 'dia': 450},
+    {'code': 'gas', 'name': '가스', 'tag': 'GAS', 'color': '#eab308', 'geom': 'line', 'dia': 150},
+    {'code': 'tel', 'name': '통신', 'tag': '통신', 'color': '#22c55e', 'geom': 'line', 'dia': 100},
+    {'code': 'elec', 'name': '전기', 'tag': '전기', 'color': '#ef4444', 'geom': 'line', 'dia': 150},
+    {'code': 'box', 'name': '암거(박스)', 'tag': 'BOX', 'color': '#94a3b8', 'geom': 'line', 'box': {'w': 2.0, 'h': 2.0, 'n': 1, 't': 0.3}},
+    {'code': 'user', 'name': '사용자 지정', 'tag': None, 'color': '#c084fc', 'geom': 'line', 'dia': 200},
+    {'code': 'mh', 'name': '맨홀', 'tag': 'MH', 'color': '#a16207', 'geom': 'point', 'pt': {'shape': 'round', 'dia': 0.9, 'depth': 2.0}},
+    {'code': 'valve', 'name': '밸브실', 'tag': 'V', 'color': '#3b82f6', 'geom': 'point', 'pt': {'shape': 'rect', 'w': 1.5, 'l': 1.5, 'depth': 1.8}},
+    {'code': 'pole', 'name': '전주', 'tag': '전주', 'color': '#ef4444', 'geom': 'point', 'pt': {'shape': 'pole', 'dia': 0.3, 'height': 10.0}},
+    {'code': 'hydrant', 'name': '소화전', 'tag': 'H', 'color': '#f43f5e', 'geom': 'point', 'pt': {'shape': 'pole', 'dia': 0.2, 'height': 0.8}},
+    {'code': 'puser', 'name': '사용자 지정', 'tag': None, 'color': '#c084fc', 'geom': 'point', 'pt': {'shape': 'round', 'dia': 1.0, 'depth': 1.5}},
 ]
-_OBST_PAL = ['#c084fc', '#f472b6', '#22d3ee', '#a3e635', '#fb7185']
+OBST_KIND = {k['code']: k for k in OBST_KINDS}
+OBST_FILE = 'obstacles.js'
 
 
-def _obst_color(kind, k):
-    u = str(kind).upper()
-    for words, c in OBST_COLORS:
-        if any(w.upper() in u for w in words):
-            return c
-    return _OBST_PAL[k % len(_OBST_PAL)] if kind else '#9aa3b2'
+def obst_kinds(geom):
+    """넣기 창 목록 (선 · 점 SHP 마다 다름)."""
+    return [k for k in OBST_KINDS if k['geom'] == geom]
+
+
+def obst_info(path):
+    """지장물 파일 고르기 창용: 선/점 구분 · 속성 항목 · 숫자 항목 · 개수 · 종류 목록. 다각형 · 그 밖 = ValueError."""
+    from .shp import shp_geom, read_shp_lines, read_shp_points, guess_dia_field, read_dbf, prj_crs
+    if os.path.splitext(path)[1].lower() != '.shp':
+        raise ValueError('지장물 파일은 .shp')
+    geom = shp_geom(path)
+    if geom not in ('line', 'point'):
+        raise ValueError('선 · 점 SHP 만 (이 파일 = %s)' % ('다각형' if geom == 'polygon' else '다른 도형'))
+    fields, recs = read_dbf(path)
+    recs = [r for r in recs if r]
+    out, numeric = [], []
+    for name, ftype, *_ in fields:
+        vals = []
+        for r in recs:
+            v = r.get(name)
+            if v not in (None, '') and v not in vals:
+                vals.append(v)
+            if len(vals) >= 6:
+                break
+        out.append({'name': name, 'samples': [('%g' % v) if isinstance(v, float) else str(v) for v in vals]})
+        if ftype in 'NFOIB':
+            numeric.append(name)
+    crs = prj_crs(path)
+    n = len(read_shp_lines(path)) if geom == 'line' else len(read_shp_points(path))
+    return {'path': path, 'kind': 'shp', 'name': os.path.basename(path), 'geom': geom, 'fields': out,
+            'numeric_fields': numeric, 'guess_dia': guess_dia_field(fields, recs) if geom == 'line' else None, 'n': n,
+            'kinds': obst_kinds(geom),
+            'note': ('좌표계 ' + crs.to_string()) if crs else '.prj 없음 → 프로젝트 좌표계로 봄'}
+
+
+def _obst_read(out):
+    """있는 data/obstacles.js → 새 꼴 (groups · lines · points). 옛 꼴 (groups 없음) = 옛 층마다 한 묶음으로 옮김."""
+    p = os.path.join(out, 'data', OBST_FILE)
+    if not os.path.exists(p):
+        return None
+    try:
+        D = _read_js(p, 'RV_OBST')
+    except (OSError, ValueError, IndexError):
+        return None
+    if not isinstance(D, dict):
+        return None
+    D.setdefault('lines', [])
+    D.setdefault('points', [])
+    if not isinstance(D.get('groups'), list):
+        lays = D.get('layers') or []
+        src = str(D.get('source') or '')
+        D['groups'] = []
+        for i, l in enumerate(lays or [{'name': '지장물', 'color': '#9aa3b2'}]):
+            D['groups'].append({'id': 'old%d' % i, 'code': '', 'name': str(l.get('name') or '지장물'), 'file': src,
+                                'geom': 'line', 'color': str(l.get('color') or '#9aa3b2'), 'n': 0})
+        for ln in D['lines']:
+            k = ln.get('layer') if isinstance(ln.get('layer'), int) and 0 <= ln.get('layer') < len(D['groups']) else 0
+            ln['group'] = D['groups'][k]['id']
+            ln.setdefault('tag', ln.get('kind') or D['groups'][k]['name'])
+            if ln.get('depth') is None and isinstance(D.get('defaultDepth'), (int, float)):
+                ln['depth'] = float(D['defaultDepth'])     # 옛 공통 기본 깊이를 줄마다 박아 둠 (다른 묶음 기본 깊이와 섞이지 않게)
+    return D
+
+
+def _obst_write(out, D):
+    """묶음 순서대로 layers 를 다시 짓고 (옛 화면 = 층 색 · kind 글로 그림) 줄 · 점의 묶음 수를 세어 씀."""
+    gids = [g['id'] for g in D['groups']]
+    for g in D['groups']:
+        g['n'] = sum(1 for q in D['lines'] if q.get('group') == g['id']) + sum(1 for q in D['points'] if q.get('group') == g['id'])
+    D['layers'] = [{'name': g['name'], 'color': g['color']} for g in D['groups']]
+    D['kinds'] = obst_kinds('point')                 # 보기 화면 [찍기] 의 점 종류 · 기본 치수 (표 = 여기 한 곳)
+    for ln in D['lines']:
+        ln['layer'] = gids.index(ln['group']) if ln.get('group') in gids else 0
+        ln['kind'] = ln.get('tag') or ln.get('kind') or '지장물'
+    _write_atomic(os.path.join(out, 'data', OBST_FILE), 'window.RV_OBST = ' + json.dumps(D, ensure_ascii=False) + ';\n')
+
+
+def save_obst_points(out, text):
+    """보기 화면이 고친 점 지장물 (더블클릭 치수 · 직접 찍기 · 지우기) → data/obstacles.js 의 points 만 바꿔 씀.
+    text = 'window.RV_OBST = {...};' 또는 JSON · 줄 · 다른 칸은 그대로 · 찍은 점 묶음 (id 'pick_…') 만 새로 받음. → 점 수."""
+    s = str(text or '')
+    if '=' in s.split('{', 1)[0]:
+        s = s.split('=', 1)[1]
+    s = s.strip().rstrip(';').strip()
+    V = json.loads(s)
+    if not isinstance(V, dict) or not isinstance(V.get('points'), list):
+        raise ValueError('지장물 점 자료 꼴이 아님')
+    D = _obst_read(out)
+    if D is None:
+        raise ValueError('지장물 파일 없음')
+    gids = {g['id'] for g in D['groups']}
+    for g in V.get('groups') or []:               # 찍은 점 묶음 (종류 = 표의 점 종류만)
+        if isinstance(g, dict) and str(g.get('id', '')).startswith('pick_') and g.get('code') in OBST_KIND and g['id'] not in gids:
+            K = OBST_KIND[g['code']]
+            if K['geom'] == 'point':
+                D['groups'].append({'id': g['id'], 'code': K['code'], 'name': K['tag'] or K['name'], 'kind': K['name'], 'file': '',
+                                    'geom': 'point', 'color': K['color'], 'n': 0, 'pt': dict(K['pt'])})
+                gids.add(g['id'])
+    pts = []
+    for p in V['points']:
+        if not isinstance(p, dict) or p.get('group') not in gids:
+            continue
+        try:
+            x, y = float(p['x']), float(p['y'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        q = {k: p[k] for k in ('group', 'code', 'tag', 'label', 'll', 'on') if k in p}
+        q.update(x=round(x, 3), y=round(y, 3), shape=p.get('shape') if p.get('shape') in ('round', 'rect', 'pole') else 'round')
+        q['g'] = round(float(p['g']), 3) if isinstance(p.get('g'), (int, float)) else None
+        for k in ('dia', 'w', 'l', 'depth', 'height'):
+            if isinstance(p.get(k), (int, float)) and p[k] > 0:
+                q[k] = round(min(float(p[k]), 50.0), 3)
+        pts.append(q)
+    D['points'] = pts
+    used = {p['group'] for p in pts}
+    D['groups'] = [g for g in D['groups'] if not (str(g['id']).startswith('pick_') and g['id'] not in used)]
+    _obst_write(out, D)
+    return len(pts)
+
+
+def remove_obstacles(out, group_id):
+    """묶음 하나 지우기 → (남은 묶음 수, 알림). 다 지우면 빈 자료 (화면 = 지장물 없음)."""
+    D = _obst_read(out)
+    if not D or not any(g['id'] == group_id for g in D['groups']):
+        return None, '그 묶음 없음'
+    g = next(g for g in D['groups'] if g['id'] == group_id)
+    D['groups'] = [q for q in D['groups'] if q['id'] != group_id]
+    D['lines'] = [q for q in D['lines'] if q.get('group') != group_id]
+    D['points'] = [q for q in D['points'] if q.get('group') != group_id]
+    _obst_write(out, D)
+    return len(D['groups']), '지장물 묶음 지움 · %s · %s' % (g['name'], g.get('file') or '')
+
+
+def _num(v, scale=1.0):
+    if isinstance(v, str):
+        v = ''.join(ch for ch in v if ch.isdigit() or ch == '.')
+        try:
+            v = float(v)
+        except ValueError:
+            return None
+    return float(v) * scale if isinstance(v, (int, float)) and v > 0 else None
+
+
+def _pos(v, lo, hi, dflt):
+    try:
+        v = float(v)
+    except (TypeError, ValueError):
+        return dflt
+    return min(max(v, lo), hi) if v == v else dflt
 
 
 def update_obstacles(out, path, type_field=None, dia_field=None, depth_field=None, label_field=None,
-                     default_depth=1.0, log=print):
-    """지장물 SHP → data/obstacles.js (터파기 없음 · 고치기 없음). → (조각 수, 알림)."""
-    from .shp import read_dbf, read_shp_lines, prj_crs
+                     default_depth=1.0, log=print, code=None, name=None, sub=None, default_dia=None, box=None, pt=None):
+    """지장물 SHP → data/obstacles.js 에 묶음 하나 더하기 (같은 파일 · 같은 종류 = 그 묶음 바꿈 · 터파기 없음 · 고치기 없음).
+    code = 종류 (OBST_KINDS) · 없으면 옛 호출 (type_field · label_field) = 사용자 지정 묶음. → (줄 · 점 수, 알림)."""
+    import hashlib
+    from .shp import read_dbf, read_shp_lines, read_shp_points, prj_crs, shp_geom
+    geom = shp_geom(path)
+    if geom not in ('line', 'point'):
+        raise ValueError('선 · 점 SHP 만')
+    if code not in OBST_KIND:                    # 옛 호출 · 모르는 코드 = 사용자 지정
+        code = 'user' if geom == 'line' else 'puser'
+        name = name or os.path.splitext(os.path.basename(path))[0]
+    K = OBST_KIND[code]
+    if K['geom'] != geom:
+        raise ValueError('%s SHP 에 %s 종류는 못 씀' % ('선' if geom == 'line' else '점', K['name']))
+    tag = K['tag']
+    sb = None
+    if K.get('subs'):
+        sb = next((s for s in K['subs'] if s['code'] == sub), K['subs'][0])
+        tag = sb['tag']
+    if tag is None:
+        tag = str(name or '').strip()[:12]
+        if not tag:
+            raise ValueError('사용자 지정 = 이름 필요')
+    bx = None
+    if K.get('box'):
+        b0, b = K['box'], box if isinstance(box, dict) else {}
+        bx = {'w': round(_pos(b.get('w'), 0.2, 20, b0['w']), 3), 'h': round(_pos(b.get('h'), 0.2, 20, b0['h']), 3),
+              'n': int(_pos(b.get('n'), 1, 4, b0['n'])), 't': round(_pos(b.get('t'), 0.05, 2, b0['t']), 3)}
+    ps = None
+    if K.get('pt'):
+        p0, q = K['pt'], pt if isinstance(pt, dict) else {}
+        ps = {'shape': p0['shape']}
+        for k in ('dia', 'w', 'l', 'depth', 'height'):
+            if k in p0:
+                ps[k] = round(_pos(q.get(k), 0.05, 50, p0[k]), 3)
     M = _mapping(out)
     if M:                                        # 3D 매핑 프로젝트: 원점 · 좌표계 = mapping.js (땅 · 범위는 아래)
         crs = M.get('crs', 'EPSG:5186')
@@ -230,59 +427,144 @@ def update_obstacles(out, path, type_field=None, dia_field=None, depth_field=Non
             note = '좌표계 %s → %s' % (src.to_string(), crs)
     else:
         note = '.prj 없음 → %s 로 봄' % crs
-
-    def num(v, scale=1.0):
-        if isinstance(v, str):
-            v = ''.join(ch for ch in v if ch.isdigit() or ch == '.')
-            try:
-                v = float(v)
-            except ValueError:
-                return None
-        return float(v) * scale if isinstance(v, (int, float)) and v > 0 else None
-
-    lines = []
-    kinds = []
-    for idx, pts in read_shp_lines(path):
-        r = recs[idx] if idx < len(recs) else None
-        if r is None and recs:
-            continue
-        kind = str(r.get(type_field, '')).strip() if (r and type_field) else ''
-        kind = kind or '지장물'
-        if kind not in kinds:
-            kinds.append(kind)
-        if tr:
-            pts = [[*tr.transform(p[0], p[1]), None] for p in pts]
-        else:
-            pts = [[p[0], p[1], None] for p in pts]
-        lines.append({'layer': kinds.index(kind), 'kind': kind,
-                      'label': (str(r.get(label_field, '')).strip() if (r and label_field) else '') or kind,
-                      'dia': num(r.get(dia_field), 0.001) if (r and dia_field) else None,
-                      'depth': num(r.get(depth_field)) if (r and depth_field) else None,
-                      'hasZ': False, 'pts': pts})
-    n_raw = len(lines)
-    lines = pipeload.densify(lines, 5.0)
-    if M:
-        lines = _mapping_clip_ground(out, M, lines)
-    else:
-        lines = pipeload.clip_near(lines, sen, 200.0)
-        lines = pipeload.ground_for(lines, sen, sg)
+    dd = _pos(default_depth, 0, 20, 1.0)
+    ddia = _num(default_dia, 0.001) if default_dia not in (None, '') else None   # 비우면 화면 기본 (0.15 m) · 표의 값은 창에 미리 채울 뿐
+    lbl = lambda r: (str(r.get(label_field, '')).strip() if (r and label_field) else '') or tag   # noqa: E731
+    gid = 'g' + hashlib.sha1(('%s|%s' % (os.path.normcase(os.path.abspath(path)), code)).encode('utf-8')).hexdigest()[:10]
     geo = Geo(crs)
-    layers = [{'name': k, 'color': _obst_color(k, i)} for i, k in enumerate(kinds)]
-    ol = []
-    for ln in lines:
-        ol.append(dict(layer=ln['layer'], kind=ln['kind'], label=ln['label'],
-                       dia=round(ln['dia'], 4) if ln['dia'] else None,
-                       depth=round(ln['depth'], 3) if ln['depth'] else None,
-                       pts=[[round(p[0] - E0, 3), round(p[1] - N0, 3), None] for p in ln['pts']],
-                       g=[round(v, 3) if v is not None else None for v in ln['g']],
-                       ll=[[round(v, 8) for v in geo.en_to_ll(p[0], p[1])] for p in ln['pts']]))
-    _write_atomic(os.path.join(out, 'data', 'obstacles.js'),
-                  'window.RV_OBST = ' + json.dumps({'layers': layers, 'lines': ol, 'origin': {'E': E0, 'N': N0},
-                                                    'defaultDepth': float(default_depth),
-                                                    'source': os.path.basename(path)}, ensure_ascii=False) + ';\n')
-    msg = '지장물 %d개 → %s 조각 %d개 · 종류 %d%s' % (n_raw, '매핑 범위 안' if M else '경로 200 m 안', len(ol), len(kinds), (' · ' + note) if note else '')
+    ol, opts, n_raw = [], [], 0
+    if geom == 'line':
+        lines = []
+        for idx, pts in read_shp_lines(path):
+            r = recs[idx] if idx < len(recs) else None
+            if r is None and recs:
+                continue
+            pts = [[*tr.transform(p[0], p[1]), None] for p in pts] if tr else [[p[0], p[1], None] for p in pts]
+            dia = (_num(r.get(dia_field), 0.001) if (r and dia_field) else None) or ddia
+            dep = (_num(r.get(depth_field)) if (r and depth_field) else None)
+            lines.append({'label': lbl(r), 'dia': dia, 'depth': dd if dep is None else dep, 'hasZ': False, 'pts': pts})
+        n_raw = len(lines)
+        lines = pipeload.densify(lines, 5.0)
+        if M:
+            lines = _mapping_clip_ground(out, M, lines)
+        else:
+            lines = pipeload.clip_near(lines, sen, 200.0)
+            lines = pipeload.ground_for(lines, sen, sg)
+        for ln in lines:
+            q = dict(group=gid, code=code, tag=tag, kind=tag, label=ln['label'],
+                     dia=round(ln['dia'], 4) if ln['dia'] else None, depth=round(ln['depth'], 3),
+                     pts=[[round(p[0] - E0, 3), round(p[1] - N0, 3), None] for p in ln['pts']],
+                     g=[round(v, 3) if v is not None else None for v in ln['g']],
+                     ll=[[round(v, 8) for v in geo.en_to_ll(p[0], p[1])] for p in ln['pts']])
+            if bx:                               # 암거: 바깥 폭 · 높이 → 옛 화면은 관경 = 큰 쪽으로 관을 그림 (간섭 어림도 이 값)
+                q['box'] = dict(bx)
+                q['dia'] = round(max(bx['w'] * bx['n'] + bx['t'] * (bx['n'] + 1), bx['h'] + 2 * bx['t']), 3)
+            ol.append(q)
+    else:
+        pts = []
+        for idx, xy in read_shp_points(path):
+            r = recs[idx] if idx < len(recs) else None
+            if r is None and recs:
+                continue
+            x, y = tr.transform(xy[0], xy[1]) if tr else xy
+            dep = _num(r.get(depth_field)) if (r and depth_field) else None
+            pts.append({'pts': [[x, y, None]], 'label': lbl(r), 'depth': dep})
+        n_raw = len(pts)
+        # 밸브실 · 맨홀은 관에 붙는 것 (JACK 1214): 이미 넣은 선 지장물 중심선 2 m 안이면 그 위로 옮기고 그 관과 이어 둠
+        D0 = _obst_read(out) or {'lines': []}
+        o0 = D0.get('origin') or {}
+        oE, oN = float(o0.get('E', E0) or E0), float(o0.get('N', N0) or N0)
+        segs, per = [], {}
+        for ln in D0.get('lines', []):
+            gk = str(ln.get('group') or '')
+            k = per[gk] = per.get(gk, -1) + 1
+            q = [(p[0] + oE, p[1] + oN) for p in ln.get('pts') or [] if isinstance(p, (list, tuple)) and len(p) >= 2]
+            segs.extend((a, b, gk, k) for a, b in zip(q[:-1], q[1:]))
+        if code not in ('mh', 'valve'):                  # 관에 붙는 것은 밸브실 · 맨홀뿐 — 전주 · 소화전 · 사용자 점은 제자리 (1214 검토: 가스관 옆 전주가 관 위로 옮겨짐)
+            segs = []
+        for p in pts:
+            x, y = p['pts'][0][0], p['pts'][0][1]
+            best = None
+            for a, b, gk, k in segs:
+                if min(a[0], b[0]) - 2.0 > x or max(a[0], b[0]) + 2.0 < x or min(a[1], b[1]) - 2.0 > y or max(a[1], b[1]) + 2.0 < y:
+                    continue                             # 먼 조각은 건너뜀 (점 · 조각이 많을 때 시간)
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                L2 = dx * dx + dy * dy
+                t = min(max(((x - a[0]) * dx + (y - a[1]) * dy) / L2, 0.0), 1.0) if L2 > 0 else 0.0
+                qx, qy = a[0] + dx * t, a[1] + dy * t
+                d = ((qx - x) ** 2 + (qy - y) ** 2) ** 0.5
+                if d <= 2.0 and (best is None or d < best[0]):
+                    best = (d, qx, qy, gk, k)
+            if best:
+                p['pts'][0][0], p['pts'][0][1] = best[1], best[2]
+                p['on'] = {'group': best[3], 'line': best[4]}
+        if M:
+            x0, y0, x1, y1 = M['bbox']
+            pts = [p for p in pts if x0 - 30 <= p['pts'][0][0] <= x1 + 30 and y0 - 30 <= p['pts'][0][1] <= y1 + 30]
+            try:
+                from .mapping import ground_sampler
+                gs = ground_sampler(out)
+            except Exception:                         # noqa: BLE001 — 땅 자료 없는 옛 프로젝트
+                gs = None
+            for p in pts:
+                v = gs([p['pts'][0][0]], [p['pts'][0][1]])[0] if gs else float('nan')
+                p['g'] = [float(v) if v == v else None]
+        else:
+            r2 = 200.0 ** 2
+            pts = [p for p in pts if any((p['pts'][0][0] - a) ** 2 + (p['pts'][0][1] - b) ** 2 <= r2 for a, b in sen)] if sen else pts
+            pts = pipeload.ground_for(pts, sen, sg)
+        for p in pts:
+            x, y = p['pts'][0][0], p['pts'][0][1]
+            q = dict(group=gid, code=code, tag=tag, label=p['label'], x=round(x - E0, 3), y=round(y - N0, 3),
+                     g=round(p['g'][0], 3) if p['g'][0] is not None else None,
+                     ll=[round(v, 8) for v in geo.en_to_ll(x, y)], **ps)
+            if p['depth'] is not None and 'depth' in q:
+                q['depth'] = round(p['depth'], 3)
+            if p.get('on'):
+                q['on'] = p['on']
+            opts.append(q)
+    D = _obst_read(out) or {'groups': [], 'lines': [], 'points': []}
+    o = D.get('origin') or {}
+    try:
+        dx, dy = float(o.get('E', E0)) - E0, float(o.get('N', N0)) - N0
+    except (TypeError, ValueError):
+        dx = dy = 0.0
+    if abs(dx) > 1e-6 or abs(dy) > 1e-6:          # 있던 자료 원점이 다르면 지금 원점으로 옮김
+        for ln in D['lines']:
+            ln['pts'] = [[round(p[0] + dx, 3), round(p[1] + dy, 3), p[2] if len(p) > 2 else None] for p in ln.get('pts') or []]
+        for p in D['points']:
+            p['x'], p['y'] = round(p['x'] + dx, 3), round(p['y'] + dy, 3)
+    grp = {'id': gid, 'code': code, 'name': tag, 'kind': K['name'], 'file': os.path.basename(path), 'geom': geom,
+           'color': K['color'], 'n': 0}
+    if sb:
+        grp['sub'] = sb['code']
+        grp['subName'] = sb['name']
+    if bx:
+        grp['box'] = dict(bx)
+    if ps:
+        grp['pt'] = dict(ps)
+    old = next((i for i, g in enumerate(D['groups']) if g['id'] == gid), None)
+    if old is None:
+        D['groups'].append(grp)
+    else:
+        D['groups'][old] = grp
+    D['lines'] = [q for q in D['lines'] if q.get('group') != gid] + ol
+    D['points'] = [q for q in D['points'] if q.get('group') != gid] + opts
+    D['origin'] = {'E': E0, 'N': N0}
+    D['defaultDepth'] = dd
+    D['source'] = os.path.basename(path)
+    _obst_write(out, D)
+    n = len(ol) + len(opts)
+    cut = n_raw - (len(opts) if geom == 'point' else 0)
+    rng = '매핑 범위 안' if M else '경로 200 m 안'
+    if geom == 'point':
+        nf = sum(1 for q in opts if not q.get('on'))
+        msg = '%s 점 %d개 → %s %d개%s%s' % (tag, n_raw, rng, n, (' · 범위 밖 %d개 뺌' % cut) if cut else '', (' · 관 없는 점 %d개' % nf) if nf else '')
+    else:
+        msg = '%s 선 %d개 → %s 조각 %d개' % (tag, n_raw, rng, n)
+    msg += (' · 묶음 바꿈' if old is not None else '') + ((' · ' + note) if note else '')
     log(msg)
-    return len(ol), msg
+    return n, msg
 
 
 def _mapping(out):

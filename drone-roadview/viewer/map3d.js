@@ -80,10 +80,10 @@
   // 프로그램 안: 저장 API (SV_HOLD) 를 감싸 바로 쓰지 않고 «저장 대기» 에 마지막 값만 모음 → 윗줄 [저장] · Ctrl+S 때 진짜로 씀 (→ mark_saved = 최근 목록 맨 위).
   // 프로그램이 프로젝트 파일을 읽거나 새로 쓰는 일 (SV_FIRST) 전에는 모은 것을 먼저 씀 · [처음] · 창 × (app.py → __rvClose) = 저장 안 한 것이 있으면 묻기.
   // 튜토리얼 (project_info().tutorial) = [저장] 이 save_as (이름 · 위치 → 일반 프로젝트 · 짝도 같이) · 브라우저 (웹 공유) = 저장 단추 없음 (지금처럼).
-  const SV_HOLD = ['save_pipes', 'save_grade', 'save_calib', 'ai_save'];
-  const SV_FIRST = ['import_pipes', 'export_pipes_shp', 'import_obstacles', 'trim_shots', 'ai_run', 'add_outputs', 'crop_apply', 'crop_clear', 'nonground_set', 'export_web', 'export_folder', 'export_package'];
+  const SV_HOLD = ['save_pipes', 'save_grade', 'save_calib', 'ai_save', 'save_obst_points', 'save_valves'];
+  const SV_FIRST = ['import_pipes', 'export_pipes_shp', 'import_obstacles', 'remove_obstacles', 'trim_shots', 'ai_run', 'add_outputs', 'crop_apply', 'crop_clear', 'nonground_set', 'export_web', 'export_folder', 'export_package'];
   const SV_READ = ['export_pipes_shp', 'export_web', 'export_folder', 'export_package'];   // 읽기만 (튜토리얼 «고친 것» 표시 안 함)
-  const SV_NAME = { save_pipes: '관로', save_grade: '부지정지', save_calib: '설정', ai_save: 'AI 확인' };
+  const SV_NAME = { save_pipes: '관로', save_grade: '부지정지', save_calib: '설정', ai_save: 'AI 확인', save_obst_points: '지장물', save_valves: '밸브실' };
   const SV = { raw: null, px: null, q: new Map(), busy: null, saving: null, info: null, touched: false, ready: [], clean: [], ask: null };
   const RAW = () => (window.pywebview && window.pywebview.api) || null;
   const HOST = () => {
@@ -310,7 +310,7 @@
   // 위 탭 4개 (JACK 1214 «가» 안 · 계획_메뉴정리.md): 지도 칸 아래 [보기] [설계] [검토] [내보내기] · 고른 탭의 카테고리만 보임 (.cat.tabOff · 스마트폰 html.mob 은 CSS 가 무시)
   // 처음 = 보기 (기억 안 함) · 코드가 카테고리를 펴면 (catSet · reveal) 그 카테고리의 탭으로 넘어감 · 볼 것 없는 탭 = 숨김 (브라우저 = 내보내기 · 3D 없는 프로젝트 = 내보내기만)
   const TAB_OF = { view: 'see', meas: 'see', pipe: 'design', trench: 'design', shore: 'design', river: 'design', grade: 'design',
-    ai: 'review', qty: 'review', cf: 'review', chk: 'review', out: 'export', web: 'export' };
+    ai: 'review', qty: 'review', cf: 'review', chk: 'review', land: 'review', out: 'export', web: 'export' };
   const TAB = { cur: 'see' }, tabBtns = [...document.querySelectorAll('#sideTabs [data-tab]')];
   function tabGo(t) {
     if (!t) return;
@@ -1517,17 +1517,96 @@
     meshPut(tubeM[0], base + '|' + pipeGen + '|' + sel, () => buildTubes((L) => L.src !== sel, false));
     meshPut(tubeM[1], sel < 0 ? '' : base + '|' + pipeGen + '|' + selGen + '|' + sel, () => (sel < 0 ? NO_MESH : buildTubes((L) => L.src === sel, true)));
   }
-  function obPut() { meshPut(obM, 'o|' + obGen + '|' + S.cover, () => buildTubes(() => true, false, obst, obZ)); }
+  // 지장물 그물 = 관 · 암거 (네모 단면) + 점 (맨홀 세운 원통 · 밸브실 상자 · 전주 · 소화전 땅 위 기둥) · 투시 · 구덩이 그리기는 관과 같은 길
+  const OBM = { box: 0, pts: 0 };
+  function obPut() {
+    meshPut(obM, 'o|' + obGen + '|' + S.cover, () => {
+      const r = buildTubes(() => true, false, obst, obZ);
+      OBM.pts = 0;
+      if (!obPts.length) return r;
+      const VB = Array.from(r.v), IB = Array.from(r.i), o = r.o, i0 = IB.length;
+      for (const q of obPts) {
+        const x = q.e - o[0], y = q.n - o[1], g = q.g - o[2];
+        if (q.shape === 'pole') solidPrism(VB, IB, q.rgb, x, y, g - 0.5, g + q.height, q.dia / 2, q.dia / 2, 16, 0);
+        else vaultMesh(VB, IB, x, y, g, q.shape, { dia: q.dia, w: q.w, l: q.l, h: q.depth }, q.rgb);
+      }
+      OBM.pts = (IB.length - i0) / 3; OBM.gen = obGen;
+      return { o: o, v: Float32Array.from(VB), i: Uint32Array.from(IB), fit: r.fit };
+    });
+  }
+  // 밸브실 · 맨홀 모형 (지장물 · 신설관 밸브실 같이 씀 · JACK 1214): (x, y) = 그물 원점 기준 · g = 땅 높이 · shape 'round' | 'rect' ·
+  // dim = { dia (원형 지름) | w, l (사각 가로 · 세로), h (땅 아래 높이) } · rgb = [0~1 ×3] → VB · IB 에 세모 더함 · 돌려줌 = 더한 세모 수
+  // 몸통 = 땅 − h → 땅 − 3 cm (땅속 · 투시에서 보임) · 뚜껑 = 지름 0.65 m 어두운 원판 + 밝은 테두리 (땅 위 4 cm · 투시 끔에도 보임)
+  const VAULT_LID = 0.65, LID_RGB = [0.15, 0.16, 0.18], RIM_RGB = [0.58, 0.6, 0.63];
+  function vaultMesh(VB, IB, x, y, g, shape, dim, rgb) {
+    const i0 = IB.length, h = Math.max(0.1, Number(dim.h) || 1.5);
+    let rMin;
+    if (shape === 'rect') { const w = Math.max(0.2, Number(dim.w) || 1.5), l = Math.max(0.2, Number(dim.l) || 1.5); rMin = Math.min(w, l) / 2; solidPrism(VB, IB, rgb, x, y, g - h, g - 0.03, w / 2, l / 2, 4, Math.PI / 4); } else { const d = Math.max(0.2, Number(dim.dia) || 0.9); rMin = d / 2; solidPrism(VB, IB, rgb, x, y, g - h, g - 0.03, d / 2, d / 2, 16, 0); }
+    const r = Math.min(VAULT_LID / 2, rMin * 0.9);
+    solidPrism(VB, IB, RIM_RGB, x, y, g - 0.03, g + 0.025, r + 0.06, r + 0.06, 24, 0);
+    solidPrism(VB, IB, LID_RGB, x, y, g - 0.03, g + 0.04, r, r, 24, 0);
+    return (IB.length - i0) / 3;
+  }
+  // 그물 조각: 네 점 둘레 (a b c d) · 바깥 법선 n 쪽이 앞면이 되게 감는 방향을 맞춤
+  function obQuad(VB, IB, col, a, b, c, d, n) {
+    const i = VB.length / VF, vt = (p) => VB.push(p[0], p[1], p[2], n[0], n[1], n[2], col[0], col[1], col[2], 0, 1, 99, 99);
+    vt(a); vt(b); vt(c); vt(d);
+    const cr = cross3([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+    if (dot3(cr, n) >= 0) IB.push(i, i + 1, i + 2, i, i + 2, i + 3); else IB.push(i, i + 2, i + 1, i, i + 3, i + 2);
+  }
+  // 세운 각기둥 (반지름 rx · ry 타원 · ns 면 · 시작 각 a0): 맨홀 · 전주 = 16 면 원통 · 밸브실 = 4 면 (45° 돌려 가로 · 세로 나란히)
+  function solidPrism(VB, IB, col, x, y, z0, z1, rx, ry, ns, a0) {
+    const k = ns === 4 ? Math.SQRT2 : 1, P = [];
+    for (let s = 0; s < ns; s++) { const a = a0 + s / ns * 2 * Math.PI; P.push([x + Math.cos(a) * rx * k, y + Math.sin(a) * ry * k]); }
+    for (let s = 0; s < ns; s++) {
+      const p = P[s], q = P[(s + 1) % ns], nx = q[1] - p[1], ny = -(q[0] - p[0]), l = Math.hypot(nx, ny) || 1;
+      obQuad(VB, IB, col, [p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1], [nx / l, ny / l, 0]);
+    }
+    for (const [z, nz] of [[z1, 1], [z0, -1]]) {                        // 위 · 아래 뚜껑 (부채꼴)
+      const i = VB.length / VF;
+      VB.push(x, y, z, 0, 0, nz, col[0], col[1], col[2], 0, 1, 99, 99);
+      P.forEach((p) => VB.push(p[0], p[1], z, 0, 0, nz, col[0], col[1], col[2], 0, 1, 99, 99));
+      for (let s = 0; s < ns; s++) { const a = i + 1 + s, b = i + 1 + (s + 1) % ns; if (nz > 0) IB.push(i, a, b); else IB.push(i, b, a); }
+    }
+  }
+  // 암거 (네모 단면을 선을 따라 밀어냄 · 벽 수직 · 꼭짓점 이음 = 두 수평 법선의 이등분 · 길이 1/cos · 련 사이 칸막이는 겉에 안 보여 생략)
+  function addBox(c, W, H, col, VB, IB) {
+    const m = c.length / 3;
+    if (m < 2) return;
+    const nx = [], ny = [], sx = [], sy = [], i0 = IB.length;
+    for (let j = 0; j + 1 < m; j++) { const dx = c[j * 3 + 3] - c[j * 3], dy = c[j * 3 + 4] - c[j * 3 + 1], l = Math.hypot(dx, dy) || 1; nx.push(-dy / l); ny.push(dx / l); }
+    for (let j = 0; j < m; j++) {
+      const a = Math.max(0, j - 1), b = Math.min(m - 2, j);
+      let qx = nx[a] + nx[b], qy = ny[a] + ny[b];
+      const ql = Math.hypot(qx, qy);
+      if (ql < 1e-6) { qx = nx[b]; qy = ny[b]; } else { qx /= ql; qy /= ql; const k = 1 / Math.max(qx * nx[b] + qy * ny[b], 0.3); qx *= k; qy *= k; }
+      sx.push(qx); sy.push(qy);
+    }
+    const hw = W / 2, hh = H / 2;
+    const cor = (j, u, v) => [c[j * 3] + sx[j] * hw * u, c[j * 3 + 1] + sy[j] * hw * u, c[j * 3 + 2] + hh * v];   // u = ±1 왼 · 오 · v = ±1 위 · 아래
+    for (let j = 0; j + 1 < m; j++) {
+      obQuad(VB, IB, col, cor(j, 1, 1), cor(j + 1, 1, 1), cor(j + 1, -1, 1), cor(j, -1, 1), [0, 0, 1]);
+      obQuad(VB, IB, col, cor(j, 1, -1), cor(j + 1, 1, -1), cor(j + 1, -1, -1), cor(j, -1, -1), [0, 0, -1]);
+      obQuad(VB, IB, col, cor(j, 1, -1), cor(j + 1, 1, -1), cor(j + 1, 1, 1), cor(j, 1, 1), [nx[j], ny[j], 0]);
+      obQuad(VB, IB, col, cor(j, -1, -1), cor(j + 1, -1, -1), cor(j + 1, -1, 1), cor(j, -1, 1), [-nx[j], -ny[j], 0]);
+    }
+    const t0 = unit3([c[3] - c[0], c[4] - c[1], c[5] - c[2]]), e = (m - 1) * 3, t1 = unit3([c[e] - c[e - 3], c[e + 1] - c[e - 2], c[e + 2] - c[e - 1]]);
+    obQuad(VB, IB, col, cor(0, 1, 1), cor(0, -1, 1), cor(0, -1, -1), cor(0, 1, -1), [-t0[0], -t0[1], -t0[2]]);
+    obQuad(VB, IB, col, cor(m - 1, 1, 1), cor(m - 1, -1, 1), cor(m - 1, -1, -1), cor(m - 1, 1, -1), t1);
+    OBM.box += (IB.length - i0) / 3;
+  }
   function buildTubes(use, hi, list, zf) {
     const o = MO.slice(), VB = [], IB = [], fit = { joints: [], bends: [] };
     zf = zf || zcAt;
+    if (list === obst) OBM.box = 0;
     for (const L of list || lines) {
       if (!use(L)) continue;
       const Pp = L.pts, cnt = Pp.length / 3, r = L.dia / 2, mat = L.mat;
       let run = [], rs = [];
       const flush = () => {
         if (run.length >= 6) {
-          if (mat) pipeRun(run, rs, r, mat, hi, o, VB, IB, fit);
+          if (L.box) addBox(run, L.box.W, L.box.H, L.rgb, VB, IB);       // 지장물 암거 = 네모 단면
+          else if (mat) pipeRun(run, rs, r, mat, hi, o, VB, IB, fit);
           else addTube(run, r, hi ? L.rgbHi : L.rgb, VB, IB);
         }
         run = []; rs = [];
@@ -2260,10 +2339,11 @@
         }
       }
     }
+    vcVol(use, vtx, IB);                                         // 신설관 밸브실 구덩이 = 모델 면에 구멍
     return { o: o, v: Float32Array.from(VB), i: Uint32Array.from(IB) };
   }
   function pitPut(base, sel) {
-    const tb = base + '|' + [TR.tp, TR.n, TR.margin, TR.bed, TR.prot].join(',') + '|' + pipeGen + '|' + sel;
+    const tb = base + '|' + [TR.tp, TR.n, TR.margin, TR.bed, TR.prot].join(',') + '|' + pipeGen + '|' + sel + '|' + (VC.list.length ? vcVer() : '');   // vcVer = 밸브실 구덩이 (없으면 빈 글)
     const k0 = tb + '|' + (sel >= 0 ? trStaticSig(sel) : ''), k1 = sel < 0 ? '' : tb + '|' + selGen;
     meshPut(pitM[0], k0, () => buildTrench((c) => c.ids.indexOf(sel) < 0));
     meshPut(pitM[1], k1, () => (sel < 0 ? NO_MESH : buildTrench((c) => c.ids.indexOf(sel) >= 0)));
@@ -2337,27 +2417,42 @@
   }
 
   // ---------------------------------------------------------------- 지장물 (data/obstacles.js · 고치지 않음 · 터파기 없음 · 360 과 같음)
-  let obst = [], obGen = 0, obOn = lsGet('rv_ui:obst') !== false;
-  const obShow = () => obOn && obst.length > 0;
+  // 새 꼴 (JACK 1214): groups = 넣은 묶음 [{id, code, name(표시 글), file, geom, color, n}] · lines[].group · tag · box {w, h, n, t} ·
+  // points [{group, tag, x, y, g, shape round|rect|pole, dia | w, l, depth | height}] · 색 · 표시 글 = 프로그램 표 (pipes_update.OBST_KINDS) 가 써 넣은 값
+  let obst = [], obPts = [], obGroups = [], obGen = 0, obOn = lsGet('rv_ui:obst') !== false;
+  const OB_HIDE = 'rv_ui:obhide';                                        // 끈 묶음 (이 PC 기억 · 그리기 · 이름표 · 간섭에서 빠짐)
+  const obHide = new Set((Array.isArray(lsGet(OB_HIDE)) ? lsGet(OB_HIDE) : []).map(String));
+  const obShow = () => obOn && (obst.length > 0 || obPts.length > 0);
   const obZ = (L, k) => L.pts[k * 3 + 2];
+  const okHex = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+  const obPos = (v, d) => (isNum(v) && Number(v) > 0 ? Number(v) : d);
+  function obGrpMap(O) { return new Map((Array.isArray(O.groups) ? O.groups : []).filter((g) => g && g.id != null).map((g) => [String(g.id), g])); }
+  function obOff(O) { const ok = O.origin && isNum(O.origin.E) && isNum(O.origin.N); return ok ? [Number(O.origin.E) - PO.E, Number(O.origin.N) - PO.N] : [0, 0]; }
   function buildObst(O) {
     O = O || {};
     const lays = (Array.isArray(O.layers) ? O.layers : []).map((l) => ({ name: String((l && l.name) || ''), color: String((l && l.color) || '#9aa3b2') }));
     const dd = isNum(O.defaultDepth) && Number(O.defaultDepth) >= 0 ? Number(O.defaultDepth) : 1.0;
-    const ox = O.origin && isNum(O.origin.E) && isNum(O.origin.N) ? Number(O.origin.E) - PO.E : 0, oy = O.origin && isNum(O.origin.E) && isNum(O.origin.N) ? Number(O.origin.N) - PO.N : 0;
+    const [ox, oy] = obOff(O), grp = obGrpMap(O), cntG = {};
     const out = [];
     (Array.isArray(O.lines) ? O.lines : []).forEach((l) => {
       if (!l || !Array.isArray(l.pts)) return;
+      const G = l.group != null ? grp.get(String(l.group)) : null, gk = l.group != null ? String(l.group) : '';
+      const li = cntG[gk] = (cntG[gk] == null ? -1 : cntG[gk]) + 1;     // 묶음 안 줄 번호 (점의 on.line · 프로그램과 같은 셈)
+      if (G && obHide.has(String(G.id))) return;
       const lay = lays[num(l.layer, 0) | 0] || { name: '', color: '#9aa3b2' };
-      const diaK = isNum(l.dia) && Number(l.dia) > 0, dia = diaK ? Number(l.dia) : OB_DIA;
+      const color = G && okHex(G.color) ? G.color : lay.color;
+      const b = l.box && isNum(l.box.w) && isNum(l.box.h) ? l.box : null;   // 암거: 바깥 폭 W = w × 련 + 벽 · 높이 H = h + 2 벽
+      const bx = b ? (() => { const n = clamp(Math.round(obPos(b.n, 1)), 1, 4), t = obPos(b.t, 0.3), w = obPos(b.w, 2), h = obPos(b.h, 2); return { w, h, n, t, W: w * n + t * (n + 1), H: h + 2 * t }; })() : null;
+      const diaK = isNum(l.dia) && Number(l.dia) > 0, dia = bx ? Math.max(bx.W, bx.H) : diaK ? Number(l.dia) : OB_DIA;
       const dep = isNum(l.depth) && Number(l.depth) >= 0 ? Number(l.depth) : dd;
+      const hz = bx ? bx.H / 2 : dia / 2;                                // 깊이 = 지표 → 윗면 (관 · 암거 같음)
       const gIn = Array.isArray(l.g) && l.g.length === l.pts.length ? l.g : null;
       const p = [], g = [];
       l.pts.forEach((q, k) => {
         if (!ptOk(q)) return;
         const e = Number(q[0]) + ox, n = Number(q[1]) + oy, dz = demP(e, n), gk = Number.isFinite(dz) ? dz : gIn && isNum(gIn[k]) ? Number(gIn[k]) : groundAt(e, n);
         const gg = Number.isFinite(gk) ? gk : H0;
-        p.push(e, n, gg - dep - dia / 2);
+        p.push(e, n, gg - dep - hz);
         g.push(gg);
       });
       if (p.length < 6) return;
@@ -2365,21 +2460,192 @@
       for (let k = 0; k < p.length; k += 3) { e0 = Math.min(e0, p[k]); e1 = Math.max(e1, p[k]); n0 = Math.min(n0, p[k + 1]); n1 = Math.max(n1, p[k + 1]); }
       const bi = [0];
       for (let k = 3; k < p.length; k += 3) { const j = bi[bi.length - 1] * 3; if (Math.hypot(p[k] - p[j], p[k + 1] - p[j + 1]) > 1e-6) bi.push(k / 3); }
-      const rgb = hexRgb(lay.color), kind = String(l.kind || l.label || lay.name || '지장물');
+      const rgb = hexRgb(color), kind = String(l.tag || l.kind || l.label || (G && G.name) || lay.name || '지장물');
       out.push({
-        color: lay.color, rgb: rgb, dark: 'rgb(' + rgb.map((v) => Math.round(v * 255 * 0.45)).join(',') + ')',
-        kind: kind, text: diaK ? kind + ' · D' + Math.round(dia * 1000) : kind, dia: dia, hw: Math.max(dia, OB_DIA) / 2,
+        color: color, rgb: rgb, dark: 'rgb(' + rgb.map((v) => Math.round(v * 255 * 0.45)).join(',') + ')', tag: kind, group: G ? String(G.id) : '', code: String(l.code || ''),
+        kind: kind, text: bx ? kind + ' ' + round(bx.w, 2) + '×' + round(bx.h, 2) + (bx.n > 1 ? ' ' + bx.n + '련' : '') : diaK ? kind + ' · D' + Math.round(dia * 1000) : kind,
+        dia: dia, hw: bx ? bx.W / 2 : Math.max(dia, OB_DIA) / 2, box: bx, li: li,
         pts: Float64Array.from(p), g: Float64Array.from(g), bi: bi, e0, e1, n0, n1,
       });
     });
     return out;
   }
+  function buildObPts(O) {
+    O = O || {};
+    const [ox, oy] = obOff(O), grp = obGrpMap(O), out = [];
+    (Array.isArray(O.points) ? O.points : []).forEach((q, i) => {
+      if (!q || !isNum(q.x) || !isNum(q.y)) return;
+      const G = q.group != null ? grp.get(String(q.group)) : null;
+      if (G && obHide.has(String(G.id))) return;
+      const e = Number(q.x) + ox, n = Number(q.y) + oy, dz = demP(e, n), gk = Number.isFinite(dz) ? dz : isNum(q.g) ? Number(q.g) : groundAt(e, n);
+      const color = G && okHex(G.color) ? G.color : '#c084fc';
+      out.push({ e, n, g: Number.isFinite(gk) ? gk : H0, shape: q.shape === 'rect' || q.shape === 'pole' ? q.shape : 'round', color, rgb: hexRgb(color),
+        dia: obPos(q.dia, 1), w: obPos(q.w, 1.5), l: obPos(q.l, 1.5), depth: obPos(q.depth, 1.5), height: obPos(q.height, 1), tag: String(q.tag || (G && G.name) || ''),
+        src: i, code: String(q.code || ''), on: !!q.on });
+    });
+    return out;
+  }
   function obSet(O) {
+    O = O || {};
+    const cnt = (id) => (Array.isArray(O.lines) ? O.lines : []).filter((q) => q && String(q.group) === id).length + (Array.isArray(O.points) ? O.points : []).filter((q) => q && String(q.group) === id).length;
+    obGroups = [...obGrpMap(O).values()].map((g) => ({ id: String(g.id), name: String(g.name || g.code || '지장물'), color: okHex(g.color) ? g.color : '#9aa3b2',
+      file: String(g.file || (String(g.id).indexOf('pick_') === 0 ? '직접 찍기' : '')), n: cnt(String(g.id)), geom: g.geom === 'point' ? 'point' : 'line', kind: String(g.kind || ''), sub: String(g.subName || '') }));
     obst = buildObst(O);
+    obPts = buildObPts(O);
     obGen++;
-    $('tgObst').hidden = !obst.length;
+    $('tgObst').hidden = !(obst.length || obPts.length || obGroups.length);
     setOn($('tgObst'), obOn);
+    obListUI();
+    obPickUI();
+    if (OP.i >= 0 && !(obRaw() && obRaw()[OP.i])) obPopClose();
     redraw();
+  }
+  // 넣은 묶음 목록 (관로 칸 · 묶음마다 켜고 끄기 · × 지우기 = 프로그램만 · 두 번 눌러 지움)
+  function obListUI() {
+    const box = $('obList');
+    if (!box) return;
+    box.textContent = '';
+    box.hidden = !obGroups.length;
+    obGroups.forEach((g) => {
+      const row = document.createElement('div');
+      row.className = 'obRow';
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'tg' + (obHide.has(g.id) ? '' : ' on'); b.dataset.g = g.id; b.title = (g.kind || g.name) + (g.sub ? ' · ' + g.sub : '') + ' · 켜고 끄기';
+      const dot = document.createElement('i'); dot.className = 'obDot'; dot.style.background = g.color;
+      b.append(dot, g.name);
+      b.addEventListener('click', () => { if (obHide.has(g.id)) obHide.delete(g.id); else obHide.add(g.id); lsSet(OB_HIDE, [...obHide]); obSet(window.RV_OBST); });
+      const s = document.createElement('span');
+      s.className = 'obF'; s.textContent = (g.file ? g.file + ' · ' : '') + g.n + '개'; s.title = g.file;
+      row.append(b, s);
+      if (HOST()) {
+        const x = document.createElement('button');
+        x.type = 'button'; x.className = 'obX'; x.textContent = '×'; x.title = '묶음 지우기';
+        x.addEventListener('click', () => obDel(g, x));
+        row.appendChild(x);
+      }
+      box.appendChild(row);
+    });
+  }
+  function obDel(g, x) {
+    if (x.dataset.arm !== '1') {
+      x.dataset.arm = '1'; x.textContent = '지우기'; x.classList.add('arm');
+      setTimeout(() => { if (x.isConnected) { x.dataset.arm = ''; x.textContent = '×'; x.classList.remove('arm'); } }, 3000);
+      return;
+    }
+    hostCall('remove_obstacles', g.id).then((r) => {
+      if (!r || !r.ok) { toast((r && r.msg) || '못 지움'); return null; }
+      obHide.delete(g.id); lsSet(OB_HIDE, [...obHide]);
+      return loadScript('data/obstacles.js', 'RV_OBST').then(() => { obSet(window.RV_OBST); toast('지장물 묶음 지움 · ' + g.name); });
+    }).catch((e) => toast(errText(e)));
+  }
+  // ---- 점 지장물 고치기 · 찍기 (JACK 1214): 두 번 누르기 (터치 = 두 번 탭) → 작은 창 (꼴 원형 / 사각 · 지름 | 가로 · 세로 · 높이 · [삭제]) · 값 바꾸면 바로 모형 ·
+  //      [찍기] = 지장물 관 중심선 (화면 12 px 안) 위에만 · 프로그램 = [저장] 때 points 만 씀 (save_obst_points) · 브라우저 = 바꿔도 저장 안 됨 · 스마트폰 = 보기만
+  const OP = { i: -1, arm: false, code: '', tap: null };
+  const obRaw = () => (window.RV_OBST && Array.isArray(window.RV_OBST.points) ? window.RV_OBST.points : null);
+  function obText() {
+    const O = window.RV_OBST || {};
+    return 'window.RV_OBST = ' + JSON.stringify({ points: O.points || [], groups: (O.groups || []).filter((g) => g && String(g.id).indexOf('pick_') === 0) }) + ';\n';
+  }
+  function obSave() { obSet(window.RV_OBST); if (HOST()) hostCall('save_obst_points', obText()).catch(() => {}); }
+  function obPtAt(x, y) {                                               // 화면 (x, y) 14 px 안 가장 가까운 점 지장물 → obPts 번호
+    let best = -1, bd = 14;
+    obPts.forEach((q, i) => { const s = toScr(q.e, q.n, q.g); if (!s) return; const d = Math.hypot(s[0] - x, s[1] - y); if (d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  function obPopClose() { OP.i = -1; $('obPop').hidden = true; }
+  function obPopOpen(i, x, y) {
+    const q = obPts[i];
+    if (!q || DEV === 'mob') return;
+    OP.i = q.src;
+    obPopUI();
+    const r = cv.getBoundingClientRect(), pop = $('obPop');
+    pop.style.left = clamp(r.left + x + 18, 8, innerWidth - 260) + 'px';
+    pop.style.top = clamp(r.top + y - 40, 8, innerHeight - 240) + 'px';
+  }
+  function obPopUI() {
+    const P = obRaw(), p = P && P[OP.i], box = $('obPopBody');
+    if (!p) { obPopClose(); return; }
+    $('obPop').hidden = false;
+    $('obPopName').textContent = String(p.tag || p.label || '지장물');
+    box.textContent = '';
+    const pole = p.shape === 'pole';
+    if (!pole) {
+      const seg = document.createElement('div'); seg.className = 'obSeg';
+      [['round', '원형'], ['rect', '사각']].forEach(([k, t]) => {
+        const b = document.createElement('button'); b.type = 'button'; b.dataset.k = k; b.textContent = t; b.className = p.shape === k ? 'on' : '';
+        b.addEventListener('click', () => {
+          if (p.shape === k) return;
+          if (k === 'rect') { p.w = obPos(p.w, obPos(p.dia, 1.5)); p.l = obPos(p.l, obPos(p.dia, 1.5)); } else p.dia = obPos(p.dia, Math.max(obPos(p.w, 1), obPos(p.l, 1)));
+          p.shape = k; obSave(); obPopUI();
+        });
+        seg.appendChild(b);
+      });
+      box.appendChild(seg);
+    }
+    const grid = document.createElement('div'); grid.className = 'obGrid';
+    const row = (id, name, k, step, lim, dflt) => {
+      if (!isNum(p[k])) p[k] = dflt;
+      gdNumRow(grid, id, name, step, 'm', name, Number(p[k]), (v) => { if (!(v > 0)) return; p[k] = round(clamp(v, lim[0], lim[1]), 3); obSave(); }, lim, true, () => p[k]);
+    };
+    if (pole) { row('opDia', '지름', 'dia', 0.05, [0.05, 5], 0.3); row('opH', '높이', 'height', 0.5, [0.2, 30], 10); }
+    else if (p.shape === 'rect') { row('opW', '가로', 'w', 0.1, [0.2, 20], 1.5); row('opL', '세로', 'l', 0.1, [0.2, 20], 1.5); row('opH', '높이', 'depth', 0.1, [0.1, 20], 1.8); }
+    else { row('opDia', '지름', 'dia', 0.1, [0.2, 20], 0.9); row('opH', '높이', 'depth', 0.1, [0.1, 20], 2.0); }
+    box.appendChild(grid);
+    const del = document.createElement('button'); del.type = 'button'; del.id = 'opDel'; del.className = 'obDel'; del.textContent = '삭제';
+    del.addEventListener('click', () => { P.splice(OP.i, 1); obPopClose(); obSave(); toast('지장물 지움'); });
+    box.appendChild(del);
+  }
+  $('obPopX').addEventListener('click', obPopClose);
+  function obPickUI() {
+    const O = window.RV_OBST, K = (O && Array.isArray(O.kinds) ? O.kinds : []).filter((k) => k && k.geom === 'point' && k.tag != null), sel = $('obPickKind');
+    $('obPickRow').hidden = !(obst.length && K.length && DEV !== 'mob');
+    const sig = K.map((k) => k.code).join(',');
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig; sel.textContent = '';
+      K.forEach((k) => { const o = document.createElement('option'); o.value = String(k.code); o.textContent = String(k.name); sel.appendChild(o); });
+      if (K.some((k) => k.code === 'valve')) sel.value = 'valve';
+    }
+    if ($('obPickRow').hidden && OP.arm) obArm(false);
+  }
+  function obArm(on) {
+    OP.arm = !!on && !!obst.length;
+    OP.code = $('obPickKind').value;
+    setOn($('obPickGo'), OP.arm);
+    cv.classList.toggle('obArm', OP.arm);
+    if (OP.arm) toast('지장물 관 위를 누르기 · Esc = 끝');
+  }
+  $('obPickGo').addEventListener('click', () => obArm(!OP.arm));
+  $('obPickKind').addEventListener('change', () => { OP.code = $('obPickKind').value; });
+  function obPickTap(x, y) {                                            // 찍기: 지장물 관 중심선 (땅 높이) 12 px 안에 붙임
+    let best = null;
+    for (const L of obst) {
+      const P = L.pts, n = P.length / 3;
+      for (let k = 0; k + 1 < n; k++) {
+        const r = segPick(camc(P[k * 3], P[k * 3 + 1], L.g[k]), camc(P[k * 3 + 3], P[k * 3 + 4], L.g[k + 1]), x, y);
+        if (r && r.d <= 12 && (!best || r.d < best.d)) best = { d: r.d, L: L, k: k, t: r.t };
+      }
+    }
+    if (!best) { toast('지장물 관 위만'); return false; }
+    const O = window.RV_OBST, K = (O.kinds || []).find((q) => q && q.code === OP.code);
+    if (!K || !K.pt) return false;
+    const L = best.L, P = L.pts, k = best.k, t = best.t, [ox, oy] = obOff(O);
+    const e = P[k * 3] + (P[k * 3 + 3] - P[k * 3]) * t, n = P[k * 3 + 1] + (P[k * 3 + 4] - P[k * 3 + 1]) * t, g = L.g[k] + (L.g[k + 1] - L.g[k]) * t;
+    const gid = 'pick_' + K.code, tag = String(K.tag || K.name);
+    O.groups = Array.isArray(O.groups) ? O.groups : [];
+    O.points = Array.isArray(O.points) ? O.points : [];
+    if (!O.groups.some((q) => q && String(q.id) === gid)) O.groups.push({ id: gid, code: K.code, name: tag, kind: K.name, file: '', geom: 'point', color: K.color, n: 0, pt: K.pt });
+    O.points.push(Object.assign({ group: gid, code: K.code, tag: tag, label: tag, x: round(e - ox, 3), y: round(n - oy, 3), g: round(g, 3), on: { group: L.group, line: L.li } }, K.pt));
+    obSave();
+    return true;
+  }
+  function obDblTap(x, y) {                                             // 터치 두 번 탭 = 점 지장물 창
+    const now = performance.now(), t = OP.tap;
+    OP.tap = { x: x, y: y, t: now };
+    if (!t || now - t.t > 350 || Math.hypot(x - t.x, y - t.y) > 25 || !obShow()) return false;
+    const i = obPtAt(x, y);
+    if (i < 0) return false;
+    OP.tap = null; obPopOpen(i, x, y);
+    return true;
   }
 
   // ---------------------------------------------------------------- 땅 위 그림 (위에서 본 그림을 3D 모델에 덮음 · 가까이 = 화면 가운데 둘레 · 전체 = 관로 범위)
@@ -2396,14 +2662,17 @@
     let e0 = Infinity, e1 = -Infinity, n0 = Infinity, n1 = -Infinity;
     for (const L of S.pipes || all ? lines : []) { e0 = Math.min(e0, L.e0); e1 = Math.max(e1, L.e1); n0 = Math.min(n0, L.n0); n1 = Math.max(n1, L.n1); }
     if (obShow() || all) for (const L of obst) { e0 = Math.min(e0, L.e0); e1 = Math.max(e1, L.e1); n0 = Math.min(n0, L.n0); n1 = Math.max(n1, L.n1); }
+    if (obShow() || all) for (const q of obPts) { e0 = Math.min(e0, q.e - 3); e1 = Math.max(e1, q.e + 3); n0 = Math.min(n0, q.n - 3); n1 = Math.max(n1, q.n + 3); }
     const ab = aiBox();                                                  // AI 부대공 후보 (보이는 것 · 세계 좌표 → 관로 좌표)
     if (ab) { e0 = Math.min(e0, ab[0] - TX); e1 = Math.max(e1, ab[2] - TX); n0 = Math.min(n0, ab[1] - TY); n1 = Math.max(n1, ab[3] - TY); }
+    if (CAD.on && CAD.box) { e0 = Math.min(e0, CAD.box[0] - TX); e1 = Math.max(e1, CAD.box[2] - TX); n0 = Math.min(n0, CAD.box[1] - TY); n1 = Math.max(n1, CAD.box[3] - TY); }   // 지적도 (세계 좌표 → 관로 좌표)
     if (!(e1 >= e0)) return null;
     const cx = (e0 + e1) / 2 + TX, cy = (n0 + n1) / 2 + TY, h = Math.max(e1 - e0, n1 - n0) / 2 + 20;
     return [cx - h, cy - h, cx + h, cy + h];
   }
   function dcKey() {
-    return [S.mode, S.pipes, SHOW.tmp, SHOW.perm, TR.tp, TR.n, TR.margin, TR.bed, TR.prot, trOn(), S.cover, pipeGen, selGen, edSel(), obGen, obOn, xray, lines.length, TX, TY, aiKey(), gdKey()].join('|');
+    const obAz = obShow() && !xray ? Math.round((((V.az % 360) + 360) % 360) / 45) % 8 : '';   // 지장물 글 = 화면 쪽으로 읽히게 (45° 마다 다시 그림)
+    return [S.mode, S.pipes, SHOW.tmp, SHOW.perm, TR.tp, TR.n, TR.margin, TR.bed, TR.prot, trOn(), S.cover, pipeGen, selGen, edSel(), obGen, obOn, xray, lines.length, TX, TY, aiKey(), gdKey(), obAz, cadKey(), vcKey()].join('|');
   }
   function decalSync() {
     if (!DC.g) { DC.g = dcMake(); DC.l = dcMake(); }
@@ -2464,6 +2733,7 @@
     const linePath = (L, P2) => { c.moveTo(X(P2[L.bi[0] * 3]), Y(P2[L.bi[0] * 3 + 1])); for (let j = 1; j < L.bi.length; j++) c.lineTo(X(P2[L.bi[j] * 3]), Y(P2[L.bi[j] * 3 + 1])); };
     let any = false;
     const sel = edSel();
+    DC.ob = { txt: 0, seg: 0, pts: 0 };                                  // 지장물 땅 위 글 · 선 조각 · 점 (시험용 · 마지막 그림)
     if (S.pipes && lines.length) {
       const T3 = trSecGet(), top = (T, j, sg) => [X(T.E[j] + T.LX[j] * T.WV[j] * sg), Y(T.N[j] + T.LY[j] * T.WV[j] * sg)];
       const edges = [];
@@ -2488,7 +2758,7 @@
               ring(q);
             }
           }
-          const feet = rvFeet().map((f) => f.P.map((p) => [X(p[0]), Y(p[1])]));   // 추진 수직구 바닥 자리 = 터파기 영역 (JACK 1127)
+          const feet = rvFeet().concat(vcFeet()).map((f) => f.P.map((p) => [X(p[0]), Y(p[1])]));   // 추진 수직구 바닥 자리 = 터파기 영역 (JACK 1127) · 밸브실 굴착 윗변
           feet.forEach((q) => { if (area(q) < 0) q.reverse(); ring(q); });
           c.globalAlpha = 0.16; c.fillStyle = AREA_TMP; c.fill('nonzero');
           feet.forEach((q) => { for (let i = 0; i < q.length; i++) edges.push([q[i], q[(i + 1) % q.length]]); });
@@ -2535,25 +2805,83 @@
       }
     }
     // 지장물의 땅 위 노선 표시 = 투시를 껐을 때만 (JACK 1214: 투시 = 땅속 관이 보이므로 위의 선은 숨김 · 투시 끔 = 땅 위 선으로 자리 표시)
-    if (obShow() && !xray) {
-      for (const L of obst) {
-        if (!S.depth) {
-          const pg = bandPoly(L.pts, L.bi, Math.max(L.hw, px));
-          if (!pg) continue;
-          c.beginPath(); ring(pg);
-          c.globalAlpha = 0.55; c.fillStyle = L.color; c.fill();
-          c.save(); c.clip(); c.globalAlpha = 1; c.setLineDash([5 * px, 4 * px]); c.strokeStyle = L.dark; c.lineWidth = 3 * px; c.stroke(); c.restore();
-          c.setLineDash([]);
-        } else {
-          c.beginPath(); linePath(L, L.pts);
-          c.setLineDash([3 * px, 5 * px]); c.lineWidth = 1.5 * px; c.globalAlpha = 0.5; c.strokeStyle = L.color; c.stroke(); c.setLineDash([]);
-        }
-        any = true;
-      }
-      c.globalAlpha = 1;
-    }
+    // JACK 1214: 캐드 선 종류 꼴 = 종류 색 선 + 일정 간격 글 «GAS ── GAS ──» (글 자리 선 끊음 · 글 바탕 투명) · 점 = 꼴 테두리 + 글
+    if (obShow() && !xray && obPaint(c, px, ring)) any = true;
+    if (vcPaint(c, px)) any = true;                                      // 신설관 밸브실 (바깥 테두리 · 맨홀 뚜껑)
+    if (cadPaint(c, px)) any = true;                                     // 지적도 (필지 채움 · 경계 · 지번 · AI 후보 아래)
     if (aiPaint(c, px)) any = true;                                      // AI 부대공 후보 (땅에 붙여 · 맨 위)
     return any;
+  }
+  // 지장물 땅 위 표시 (세계 좌표 그림 · px = 화면 한 화소 m) → 그렸으면 true · 센 값 = DC.ob (시험용)
+  function obPaint(c, px, ring) {
+    const T0 = c.getTransform(), kx = T0.a;                            // 세계 m → 그림 화소 (y 는 뒤집힘)
+    const az = Math.round((((V.az % 360) + 360) % 360) / 45) % 8 * 45 * D2R, rx = Math.cos(az), ry = Math.sin(az);   // 화면 오른쪽 (땅 위 · 45° 단위)
+    const fsC = 14 * px * kx, FONT = '700 ' + fsC.toFixed(2) + 'px Malgun Gothic, Segoe UI, sans-serif';
+    const cnt = DC.ob;
+    const text = (x, y, ang, s, col, align) => {                        // 세계 (x, y) · 세계 각 ang (화면 오른쪽으로 읽히게 뒤집음)
+      if (Math.cos(ang) * rx + Math.sin(ang) * ry < 0) ang += Math.PI;
+      c.save();
+      c.setTransform(1, 0, 0, 1, T0.a * x + T0.c * y + T0.e, T0.b * x + T0.d * y + T0.f);
+      c.rotate(-ang);
+      c.font = FONT; c.textAlign = align || 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+      c.lineWidth = Math.max(2, fsC * 0.24); c.strokeStyle = 'rgba(8, 10, 14, 0.72)'; c.strokeText(s, 0, 0);
+      c.fillStyle = col; c.fillText(s, 0, 0);
+      c.restore();
+      cnt.txt++;
+    };
+    c.font = FONT;
+    for (const L of obst) {
+      const P = L.pts, bi = L.bi, m = bi.length;
+      if (m < 2) continue;
+      const X = new Float64Array(m), Y = new Float64Array(m), Sc = new Float64Array(m);
+      for (let j = 0; j < m; j++) {
+        X[j] = P[bi[j] * 3] + TX; Y[j] = P[bi[j] * 3 + 1] + TY;
+        if (j) Sc[j] = Sc[j - 1] + Math.hypot(X[j] - X[j - 1], Y[j] - Y[j - 1]);
+      }
+      const Lt = Sc[m - 1], s = L.tag, tw = c.measureText(s).width / kx, half = tw / 2 + 3 * px;
+      const Sp = Math.max(16, tw + 60 * px);                            // 글 사이 땅 위 길이 (확대해도 너무 촘촘 · 드문드문하지 않게)
+      const at = [];
+      if (Lt >= Sp) { const k = Math.floor(Lt / Sp), a0 = (Lt - (k - 1) * Sp) / 2; for (let i = 0; i < k; i++) at.push(a0 + i * Sp); } else if (Lt > tw + 6 * px) at.push(Lt / 2);
+      const seg = (a) => { let j = 1; while (j < m - 1 && Sc[j] < a) j++; return j; };
+      const ptAt = (a) => { const j = seg(a), d = Sc[j] - Sc[j - 1], t = d > 0 ? clamp((a - Sc[j - 1]) / d, 0, 1) : 0; return [X[j - 1] + (X[j] - X[j - 1]) * t, Y[j - 1] + (Y[j] - Y[j - 1]) * t, j]; };
+      const piece = (a, b) => {                                         // 줄의 a → b (평면 길이) 를 길로
+        if (b - a < 1e-6) return;
+        const p0 = ptAt(a), p1 = ptAt(b);
+        c.moveTo(p0[0], p0[1]);
+        for (let j = p0[2]; j < p1[2]; j++) c.lineTo(X[j], Y[j]);
+        c.lineTo(p1[0], p1[1]);
+        cnt.seg++;
+      };
+      if (L.box && L.box.W / 2 > 2 * px) {                              // 암거: 바깥 테두리 (실제 폭)
+        const pg = bandPoly(P, bi, L.box.W / 2);
+        if (pg) { c.beginPath(); ring(pg); c.globalAlpha = 0.18; c.fillStyle = L.color; c.fill(); c.globalAlpha = 0.9; c.strokeStyle = L.color; c.lineWidth = 1.4 * px; c.stroke(); c.globalAlpha = 1; }
+      }
+      c.beginPath();
+      let a = 0;
+      for (const q of at) { piece(a, Math.max(a, q - half)); a = Math.min(Lt, q + half); }
+      piece(a, Lt);
+      c.lineCap = 'butt'; c.lineJoin = 'round'; c.setLineDash([]);
+      c.strokeStyle = 'rgba(8, 10, 14, 0.55)'; c.lineWidth = 3.6 * px; c.stroke();
+      c.strokeStyle = L.color; c.lineWidth = 1.8 * px; c.stroke();
+      for (const q of at) { const p = ptAt(q), j = p[2]; text(p[0], p[1], Math.atan2(Y[j] - Y[j - 1], X[j] - X[j - 1]), s, L.color); }
+    }
+    for (const q of obPts) {                                            // 점: 맨홀 동그라미 · 밸브실 네모 · 전주 · 소화전 = 채운 작은 원
+      const x = q.e + TX, y = q.n + TY;
+      let r;
+      c.beginPath();
+      if (q.shape === 'rect') { const w = Math.max(q.w, 4 * px), l = Math.max(q.l, 4 * px); r = Math.hypot(w, l) / 2; c.rect(x - w / 2, y - l / 2, w, l); } else { r = Math.max((q.shape === 'pole' ? q.dia : q.dia) / 2, (q.shape === 'pole' ? 3 : 2.5) * px); c.arc(x, y, r, 0, 2 * Math.PI); }
+      if (q.shape === 'pole') { c.fillStyle = q.color; c.fill(); c.strokeStyle = 'rgba(8, 10, 14, 0.7)'; c.lineWidth = 1.2 * px; c.stroke(); } else {
+        c.strokeStyle = 'rgba(8, 10, 14, 0.55)'; c.lineWidth = 3.6 * px; c.stroke();
+        c.strokeStyle = q.color; c.lineWidth = 1.8 * px; c.stroke();
+      }
+      if (q.shape !== 'pole') {                                         // 맨홀 뚜껑 (땅 위 · 어두운 원판 + 테두리)
+        const rl = Math.max(Math.min(VAULT_LID / 2, (q.shape === 'rect' ? Math.min(q.w, q.l) : q.dia) / 2 * 0.9), 2 * px);
+        c.beginPath(); c.arc(x, y, rl, 0, 2 * Math.PI); c.fillStyle = 'rgb(38, 41, 46)'; c.fill(); c.strokeStyle = 'rgb(148, 153, 160)'; c.lineWidth = Math.max(0.05, px); c.stroke();
+      }
+      if (q.tag) { const ang = az, gx = x + Math.cos(ang) * (r + 4 * px), gy = y + Math.sin(ang) * (r + 4 * px); text(gx, gy, ang, q.tag, q.color, 'left'); }
+      cnt.pts++;
+    }
+    return cnt.seg + cnt.txt + cnt.pts > 0;
   }
 
   // ---------------------------------------------------------------- 그리기
@@ -2594,7 +2922,7 @@
   const tOff = (prg, m) => { gl.bindVertexArray(m.vao); gl.uniform3f(prg.u.u_off, m.o[0] - VW.EP[0], m.o[1] - VW.EP[1], m.o[2] - VW.EP[2]); };
   // 구덩이: 1) 기둥 → 스텐실 (모델 면이 기둥 안 = ≠ 0) 2) 그 자리 = 1 · 깊이 지움 3) 안쪽 면 · 가시설 (스텐실 1 · 깊이 씀)
   function pitDraw() {
-    const vs = volM.filter((m) => m.n), ps = pitM.filter((m) => m.n > m.no);
+    const vs = volM.filter((m) => m.n), ps = pitM.concat(vcPitPut()).filter((m) => m.n > m.no);   // + 밸브실 구덩이 안쪽 면
     if (!vs.length) return false;
     gl.enable(gl.STENCIL_TEST); gl.stencilMask(0xff);
     gl.useProgram(TV.p); gl.uniformMatrix4fv(TV.u.u_vp, false, VW.VPr);
@@ -2673,6 +3001,7 @@
     if (xray || pit) tubeDraw(obs, OB_ALPHA, true);
     if (pit) { shoreAbove(); gl.disable(gl.STENCIL_TEST); }
     rvDraw();                                              // 하천 추진 · 횡단 (수직구 · 케이싱 · 가물막이)
+    vcDraw();                                              // 신설관 밸브실 (몸통 · 뚜껑)
     window.__pipes = { lines: lines.length, tris: (tubeM[0].n + tubeM[1].n) / 3, pit: !!pit, river: rvM.n / 3 };
   }
   function draw() {
@@ -2736,6 +3065,7 @@
     if (QT.on) qtyUI();
     shUI();
     rvUI();
+    vcUI();
     aiUI();
     gdUI();
     if (ED.on) {
@@ -3697,6 +4027,7 @@
         edReset();
         lines = buildLines(window.RV_PIPES);
         pipeGen++;
+        vcRelink();                                                    // 밸브실: 자리가 달라진 관 → 가까운 관에 다시 붙임 · 없으면 «관 확인»
         obSet(window.RV_OBST);                                         // 땅 높이(dem.js)가 새로 생겼으면 지장물 높이도 다시 (1126 검토)
         if (!secDlg.hidden) { secOptions(); secUI(); }
         cardHide();
@@ -3705,21 +4036,68 @@
         return lines.length;
       });
   }
-  // 지장물 넣기 (프로그램만): pick_obstacles → 항목 → import_obstacles → data/obstacles.js 다시 읽기
+  // 지장물 넣기 (프로그램만 · JACK 1214): 파일 고르기 → 선 / 점 SHP 구분 · 종류 = 목록 (프로그램 표 kinds) → 종류별 칸 → 넣기 = 묶음 더하기
   const OM = { pick: null, busy: false };
   function omMsg(t) { $('omMsg').textContent = t || ''; }
   function omBusy(on, text) { OM.busy = on; $('omPick').disabled = on; $('omGo').disabled = on || !OM.pick; $('omGo').textContent = on && text ? text : '넣기'; }
+  const omKind = () => { const p = OM.pick; return (p && Array.isArray(p.kinds) ? p.kinds : []).find((k) => k && k.code === $('omKind').value) || null; };
+  const omNum = (id, d) => { const v = $(id).value; return isNum(v) && Number(v) > 0 ? Number(v) : d; };
+  const OM_PT = [['dia', 'omPDia'], ['w', 'omPW'], ['l', 'omPL'], ['depth', 'omPDep'], ['height', 'omPH']];
+  function omRows(fresh) {                                              // 종류에 따라 칸 보이기 · 새로 고르면 표의 기본값 채움
+    const p = OM.pick, k = omKind(), line = !!p && p.geom !== 'point';
+    $('omNameRow').hidden = !(k && k.tag == null);
+    $('omSubRow').hidden = !(k && Array.isArray(k.subs));
+    $('omBox').hidden = !(k && k.box);
+    $('omPt').hidden = !(k && k.pt);
+    $('omDiaRow').hidden = $('omDiaDefRow').hidden = !line || !!(k && k.box);
+    $('omDepDefRow').hidden = !line;                                    // 점 = 꼴 칸의 깊이
+    $('omDepRow').hidden = !!(k && k.pt && k.pt.shape === 'pole');      // 전주 · 소화전 = 땅 위
+    if (k && Array.isArray(k.subs) && (fresh || !$('omSub').options.length)) {
+      $('omSub').textContent = '';
+      k.subs.forEach((s) => { const o = document.createElement('option'); o.value = String(s.code); o.textContent = String(s.name); $('omSub').appendChild(o); });
+    }
+    if (k && fresh) {
+      if (isNum(k.dia)) $('omDiaDef').value = String(k.dia);
+      if (k.box) { $('omBW').value = String(k.box.w); $('omBH').value = String(k.box.h); $('omBN').value = String(k.box.n); $('omBT').value = String(k.box.t); }
+      OM_PT.forEach(([f, id]) => { const has = !!(k.pt && isNum(k.pt[f])); $(id).closest('label').hidden = !has; if (has) $(id).value = String(k.pt[f]); });
+    }
+    omBoxSvg();
+  }
+  // 암거 단면 미리보기 (땅 선 · 토피 · 바깥 · 칸 · 치수 · 값 바꾸면 바로)
+  function omBoxSvg() {
+    const s = $('omBoxSvg');
+    if (!s || $('omBox').hidden) return;
+    const w = omNum('omBW', 2), h = omNum('omBH', 2), n = clamp(Math.round(omNum('omBN', 1)), 1, 4), t = omNum('omBT', 0.3), d = isNum($('omDepth').value) ? clamp(Number($('omDepth').value), 0, 20) : 1;
+    const W = w * n + t * (n + 1), H = h + 2 * t, VW = 300, VH = 150, top = 26, padX = 64, padB = 24;
+    const k = Math.min((VW - 2 * padX) / W, (VH - top - padB) / Math.max(d + H, 0.1)), x0 = VW / 2 - W * k / 2, y0 = top + d * k, f = (v) => round(v, 2).toFixed(2);
+    let g = '<line x1="10" y1="' + top + '" x2="' + (VW - 10) + '" y2="' + top + '" stroke="#8b949e" stroke-width="1.5"/>';
+    for (let x = 14; x < VW - 10; x += 12) g += '<line x1="' + x + '" y1="' + top + '" x2="' + (x - 6) + '" y2="' + (top + 6) + '" stroke="#8b949e" stroke-width=".8"/>';
+    g += '<rect x="' + x0.toFixed(1) + '" y="' + y0.toFixed(1) + '" width="' + (W * k).toFixed(1) + '" height="' + (H * k).toFixed(1) + '" fill="#3a4250" stroke="#94a3b8" stroke-width="1.5"/>';
+    for (let i = 0; i < n; i++) g += '<rect class="cell" x="' + (x0 + (t + i * (w + t)) * k).toFixed(1) + '" y="' + (y0 + t * k).toFixed(1) + '" width="' + (w * k).toFixed(1) + '" height="' + (h * k).toFixed(1) + '" fill="#141414" stroke="#94a3b8" stroke-width=".8"/>';
+    const T = (x, y, a, txt) => '<text x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" text-anchor="' + a + '" fill="#c9d1d9" font-size="11">' + txt + '</text>';
+    if (d > 0) g += '<line x1="' + (x0 - 10) + '" y1="' + top + '" x2="' + (x0 - 10) + '" y2="' + y0.toFixed(1) + '" stroke="#2f81f7" stroke-width="1"/>' + T(x0 - 14, (top + y0) / 2 + 4, 'end', '토피 ' + f(d));
+    g += T(VW / 2, y0 + H * k + 15, 'middle', '폭 ' + f(W) + (n > 1 ? ' (' + n + '련)' : '')) + T(x0 + W * k + 6, y0 + H * k / 2 + 4, 'start', '높이 ' + f(H));
+    s.innerHTML = g;
+  }
   function omShow(fresh) {
     const p = OM.pick;
-    $('omFile').textContent = p ? String(p.name || p.path) + ' · SHP' : '';
+    $('omFile').textContent = p ? String(p.name || p.path) : '';
+    $('omGeom').textContent = p ? (p.geom === 'point' ? '점 SHP' : '선 SHP') + (isNum(p.n) ? ' · ' + Number(p.n) + '개' : '') : '';
     $('omShp').hidden = !p;
     if (p && fresh) {
       const fields = (Array.isArray(p.fields) ? p.fields : []).filter((f) => f && f.name != null).map((f) => String(f.name));
-      pmFill($('omType'), fields, p.guess_type); pmFill($('omDia'), fields, p.guess_dia); pmFill($('omDep'), fields, p.guess_depth); pmFill($('omLabel'), fields, p.guess_label);
+      const nf = Array.isArray(p.numeric_fields) && p.numeric_fields.length ? p.numeric_fields.map(String).filter((f) => fields.includes(f)) : fields;
+      pmFill($('omDia'), nf, p.guess_dia); pmFill($('omDep'), nf, p.guess_depth);
+      $('omKind').textContent = '';
+      (Array.isArray(p.kinds) ? p.kinds : []).forEach((k) => { const o = document.createElement('option'); o.value = String(k.code); o.textContent = String(k.name); $('omKind').appendChild(o); });
+      $('omName').value = '';
     }
+    if (p) omRows(fresh);
     $('omNote').textContent = p && p.note ? String(p.note) : '';
     $('omGo').disabled = !p || OM.busy;
   }
+  $('omKind').addEventListener('change', () => { omMsg(''); omRows(true); });
+  ['omBW', 'omBH', 'omBN', 'omBT', 'omDepth'].forEach((id) => $(id).addEventListener('input', omBoxSvg));
   $('hObst').addEventListener('click', () => {
     omMsg('');
     const O = window.RV_OBST;
@@ -3739,11 +4117,16 @@
     }, (e) => { omBusy(false); omMsg(errText(e)); });
   });
   $('omGo').addEventListener('click', () => {
-    const p = OM.pick;
-    if (!p || OM.busy) return;
-    const dv = $('omDepth').value;
-    const arg = { path: p.path, type_field: $('omType').value || null, dia_field: $('omDia').value || null, depth_field: $('omDep').value || null,
-      label_field: $('omLabel').value || null, default_depth: isNum(dv) ? clamp(Number(dv), 0, 20) : 1.0 };
+    const p = OM.pick, k = omKind();
+    if (!p || OM.busy || !k) return;
+    const dv = $('omDepth').value, dd = $('omDiaDef').value, line = p.geom !== 'point', nm = $('omName').value.trim();
+    if (k.tag == null && !nm) { omMsg('이름 필요'); $('omName').focus(); return; }
+    const pt = k.pt ? OM_PT.reduce((o, [f, id]) => { if (isNum(k.pt[f])) o[f] = omNum(id, Number(k.pt[f])); return o; }, {}) : null;
+    const arg = { path: p.path, geom: line ? 'line' : 'point', code: k.code, name: k.tag == null ? nm.slice(0, 12) : null, sub: Array.isArray(k.subs) ? $('omSub').value : null,
+      dia_field: line && !k.box ? $('omDia').value || null : null, depth_field: $('omDepRow').hidden ? null : $('omDep').value || null,
+      default_dia: line && !k.box && isNum(dd) && Number(dd) > 0 ? clamp(Number(dd), 10, 5000) : null,
+      default_depth: isNum(dv) ? clamp(Number(dv), 0, 20) : 1.0,
+      box: k.box ? { w: omNum('omBW', k.box.w), h: omNum('omBH', k.box.h), n: clamp(Math.round(omNum('omBN', k.box.n)), 1, 4), t: omNum('omBT', k.box.t) } : null, pt: pt };
     omMsg(''); omBusy(true, '넣는 중');
     hostCall('import_obstacles', arg).then((r) => {
       if (!r || !r.ok) { omBusy(false); omMsg((r && r.msg) || '못 넣음'); return null; }
@@ -4126,6 +4509,7 @@
     shCancel();
     edPut(src); edPut(nb);
     edCommitN([{ src: src, before: before, after: JSON.stringify(A) }, { src: nb, before: bBefore, after: JSON.stringify(B) }]);
+    vcOnCut(src, nb, s);                                                 // 자른 점 뒤 밸브실 = 뒤 조각 (되돌리기 기록에도)
     infoUpd();
     return { a: src, b: nb, na: A.label, nb: B.label };
   }
@@ -4219,6 +4603,7 @@
     ED.sel = o.src; ED.hi = -1; ED.hov = -1; ED.cutLast = null;
     if (PC.src >= 0 && rs.some((r) => r.src === PC.src)) cardHide();
     rs.forEach((r) => edPut(r.src));
+    if (o.vc) vcUndoSet(redo ? o.vc.after : o.vc.before);                // 관 자르기 때 옮긴 밸브실
     pipesSaveSoon();
     infoUpd();
     if (!ED.on) toast(redo ? '다시 함' : '되돌림');
@@ -4791,6 +5176,451 @@
     $('rvX').addEventListener('click', () => rvShow(false));
   } else { CAT.river.sec.hidden = true; $('qkRiver').hidden = true; }   // river.js 못 읽음 = 하천 카테고리 · 수량 갈래 숨김
 
+  // ---------------------------------------------------------------- 신설관 밸브실 (JACK 1214 «신설관도 밸브실 추가 · 관로 기능에 밸브실 · 가시설처럼 모양 · 터파기 형태 · 가시설 유무 설정»)
+  // 자료 = data/valves.js (window.RV_VALVES = {version: 1, crs, valves: [{id, name, src, s, shape, dia, w, l, wall, depth, ori, margin, dig, n, shore}]})
+  //   자리 = 관 번호 src + 시점부터 거리 s (관을 고쳐 움직여도 따라감) · 관이 없어지면 목록에 «관 없음» (지우지 않음 · 그림 · 셈에서 뺌)
+  //   치수 = 안치수 (원형 dia · 사각 w = 관에 직각 × l = 관 방향 · ori 'grid' = w 동서 × l 남북) · 바깥 = 안 + 2 × 벽 (wall)
+  //   depth = 땅 → 밸브실 바닥 = 굴착 바닥 (null = 그 자리 관 바닥 − 0.3 m 까지 저절로) · 땅 = 부지정지 · 도로 면 위면 그 면 (gAt 과 같은 차례)
+  //   굴착 바닥 = 바깥 + 2 × 여유폭 (margin) · 비탈 1:n (n null = 지금 터파기 설정 값) / 직각 (dig 'vert') · 가시설 있음 (shore) = 늘 직각 + 흙막이 (둘레 × 깊이)
+  // 모형 = 지장물과 같은 vaultMesh (몸통 땅속 + 맨홀 뚜껑 땅 위) · 구덩이 3D = 관로 구덩이와 같은 때 (스텐실 기둥 volMesh · 안쪽 면 pitDraw)
+  // 수량 (밸브실이 선 관의 줄에 더함 · lineQty): 굴착 = 구덩이 부피 − 그 자리 관로 터파기 단면 × 관 방향 구덩이 길이 (바닥 · 윗변 평균 · 어림 · 두 번 셈 줄임)
+  //   되메우기 = 굴착 − 구조물 바깥 부피 · 가시설 = 굴착 둘레 × 깊이
+  // 저장 = 프로그램 save_valves (0.8 초 모아 · [저장] 때 씀) · 브라우저 · 태블릿 = 넣고 바꾸기 (저장 안 됨) · 스마트폰 = 보기만
+  const VC_DEF = { shape: 'rect', dia: 1.5, w: 1.5, l: 1.5, wall: 0.2, ori: 'pipe', margin: 0.5, dig: 'slope', n: null, shore: false };
+  const VC_LIM = { dia: [0.6, 10], w: [0.6, 10], l: [0.6, 10], wall: [0.1, 1], depth: [0.5, 15], margin: [0, 3], n: [0, 3] };
+  const VC_KEY = 'rv_valve:def', VC_SHORE_H = 1.5;                       // 직각 · 가시설 없음 = 이 깊이 넘으면 ⚠ (막지 않음)
+  const VC_Q = [['vc_n', '밸브실', '개소'], ['vc_cut', '밸브실 터파기', 'm³'], ['vc_fill', '밸브실 되메우기', 'm³'], ['vc_sh', '밸브실 가시설', 'm²']];
+  const VC_RGB = [0.66, 0.67, 0.64], VC_RGB_SEL = [0.47, 0.66, 0.98];
+  const VC = { list: [], sel: -1, arm: false, ver: 0, gen: 0, mk: '', ml: null, geo: [], gsig: '', bad: new Set(), base: new WeakMap(), saveT: 0, saves: 0, sig: '', setK: '', setIn: [], pop: -1, popK: '', popIn: [], tap: null };
+  const vcM = meshInit(meshNew()), vcPitM = meshInit(meshNew());
+  const vcCan = () => DEV !== 'mob';                                     // 스마트폰 = 보기만
+  const vcHost = () => { const h = HOST(); return !!h && typeof h.save_valves === 'function'; };
+  const vf = (x, d) => (Number.isFinite(x) ? x.toFixed(d == null ? 2 : d) : '-');
+  function vcClean(q, i) {
+    if (!q || typeof q !== 'object' || !isNum(q.src) || !Number.isInteger(Number(q.src)) || !isNum(q.s)) return null;
+    const pos = (k) => (isNum(q[k]) ? round(clamp(Number(q[k]), VC_LIM[k][0], VC_LIM[k][1]), 3) : VC_DEF[k]);
+    return { id: String(q.id || 'v' + (i + 1)), name: String(q.name || '밸브실 ' + (i + 1)), src: Number(q.src), s: round(Math.max(0, Number(q.s)), 3),
+      shape: q.shape === 'round' ? 'round' : 'rect', dia: pos('dia'), w: pos('w'), l: pos('l'), wall: pos('wall'),
+      depth: isNum(q.depth) ? round(clamp(Number(q.depth), VC_LIM.depth[0], VC_LIM.depth[1]), 3) : null,
+      ori: q.ori === 'grid' ? 'grid' : 'pipe', margin: pos('margin'), dig: q.dig === 'vert' ? 'vert' : 'slope',
+      n: isNum(q.n) ? round(clamp(Number(q.n), VC_LIM.n[0], VC_LIM.n[1]), 3) : null, shore: q.shore === true,
+      ...(isNum(q.x) && isNum(q.y) ? { x: round(Number(q.x), 3), y: round(Number(q.y), 3) } : {}) };   // x · y = 자리 (관로 파일 좌표 · 옛 자료 = 없음)
+  }
+  // 관로를 다시 불러온 뒤 (처음 열 때 · reloadPipes): (src, s) 자리가 저장된 x · y 와 1 m 넘게 다르면 가장 가까운 관 (5 m 안) 에 다시 붙임 · 없으면 «관 확인» (⚠ · 셈에서 뺌 · 지우지 않음)
+  function vcPosOf(v) {
+    const L = lines.find((q) => q.src === v.src);
+    if (!L || !(L.len > 0)) return null;
+    const pk = lineAtS(L, clamp(v.s, 0, L.len)), P = L.pts, k = pk.k, t = pk.t;
+    return [P[k * 3] + (P[k * 3 + 3] - P[k * 3]) * t, P[k * 3 + 1] + (P[k * 3 + 4] - P[k * 3 + 1]) * t];
+  }
+  function vcRelink() {
+    let moved = 0;
+    VC.bad.clear();
+    for (const v of VC.list) {
+      if (!isNum(v.x) || !isNum(v.y)) continue;
+      const p = vcPosOf(v);
+      if (p && Math.hypot(p[0] - v.x, p[1] - v.y) <= 1) continue;
+      let best = null;
+      for (const L of lines) {
+        const P = L.pts;
+        for (let k = 0; k + 1 < P.length / 3; k++) {
+          const ax = P[k * 3], ay = P[k * 3 + 1], dx = P[k * 3 + 3] - ax, dy = P[k * 3 + 4] - ay, l2 = dx * dx + dy * dy;
+          const t = l2 > 0 ? clamp(((v.x - ax) * dx + (v.y - ay) * dy) / l2, 0, 1) : 0, d = Math.hypot(v.x - ax - dx * t, v.y - ay - dy * t);
+          if (d <= 5 && (!best || d < best.d)) best = { d: d, src: L.src, s: L.cum[k] + (L.cum[k + 1] - L.cum[k]) * t };
+        }
+      }
+      if (best) { v.src = best.src; v.s = round(best.s, 3); moved++; } else VC.bad.add(v.id);
+    }
+    if (moved || VC.bad.size) { VC.gen++; VC.sig = ''; if (moved) vcSaveSoon(); toast('밸브실' + (moved ? ' · 다시 붙임 ' + moved + '개' : '') + (VC.bad.size ? ' · 관 확인 ' + VC.bad.size + '개' : '')); }
+  }
+  // 굴착 · 둘레 땅 높이 (부지정지 · 도로 면 → dem.js · 모델 면 → 파일 땅)
+  function vcGz(x, y, dflt) {
+    let z = GD_READY ? gdHAt(x, y) : NaN;
+    if (!Number.isFinite(z)) z = rvGround(x, y);
+    return Number.isFinite(z) ? z : dflt;
+  }
+  // 밸브실 하나 → 자리 · 치수 · 굴착 · 수량 (관 없음 = null)
+  function vcGeoOf(v) {
+    const L = VC.bad.has(v.id) ? null : lines.find((q) => q.src === v.src);
+    if (!L || !(L.len > 0)) return null;
+    const s = clamp(v.s, 0, L.len), pk = lineAtS(L, s), k = pk.k, t = pk.t, P = L.pts;
+    const e = P[k * 3] + (P[k * 3 + 3] - P[k * 3]) * t, n = P[k * 3 + 1] + (P[k * 3 + 4] - P[k * 3 + 1]) * t;
+    const dx = P[k * 3 + 3] - P[k * 3], dy = P[k * 3 + 4] - P[k * 3 + 1], dl = Math.hypot(dx, dy) || 1, ux = dx / dl, uy = dy / dl;
+    let g = GD_READY ? gdHAt(e, n) : NaN;
+    if (!Number.isFinite(g)) g = gAt(L, k) + (gAt(L, k + 1) - gAt(L, k)) * t;
+    const zc = zcAt(L, k) + (zcAt(L, k + 1) - zcAt(L, k)) * t, auto = round(clamp(g - (zc - L.dia / 2 - 0.3), VC_LIM.depth[0], VC_LIM.depth[1]), 3);
+    const H = v.depth != null ? v.depth : auto, zb = g - H, rect = v.shape === 'rect';
+    const W = (rect ? v.w : v.dia) + 2 * v.wall, Lo = (rect ? v.l : v.dia) + 2 * v.wall;   // 바깥 (W = 관에 직각 · Lo = 관 방향)
+    const vert = v.shore || v.dig === 'vert', nn = vert ? 0 : v.n != null ? v.n : TR.n, m = v.margin;
+    const po = rect && v.ori === 'pipe', ax = po ? [-uy, ux] : [1, 0], bx = po ? [ux, uy] : [0, 1];   // ax = W 쪽 · bx = Lo 쪽
+    const a0 = W / 2 + m, b0 = Lo / 2 + m, a1 = a0 + nn * H, b1 = b0 + nn * H;   // 굴착 바닥 · 윗변 반폭 (원형 = a 가 반지름)
+    const ring = (ha, hb) => {                                         // 반시계 다각형 (사각 4 · 원형 24)
+      const out = [];
+      if (rect) for (const [p, q] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) out.push([e + ax[0] * ha * p + bx[0] * hb * q, n + ax[1] * ha * p + bx[1] * hb * q]);
+      else for (let i = 0; i < 24; i++) { const th = i / 24 * 2 * Math.PI; out.push([e + ha * Math.cos(th), n + ha * Math.sin(th)]); }
+      if (area2(out) < 0) out.reverse();
+      return out;
+    };
+    // 부피: 사각 = 각뿔대 (네 변 같은 기울기 · 프리즈마토이드 식 H/6 (아래 + 4 가운데 + 위) · 직각 = 직육면체) · 원형 = 원뿔대 (직각 = 원기둥)
+    const V = rect ? H / 6 * (4 * a0 * b0 + 4 * (a0 + a1) * (b0 + b1) + 4 * a1 * b1) : Math.PI * H / 3 * (a0 * a0 + a0 * a1 + a1 * a1);
+    const Vs = rect ? W * Lo * H : Math.PI * W * W / 4 * H, per = rect ? 4 * (a0 + b0) : 2 * Math.PI * a0;
+    // 관로 터파기와 겹친 부피 (어림): 그 자리 관로 터파기 단면 (secQ · lineQty 와 같은 식) × 관 방향 구덩이 길이 (바닥 · 윗변 평균) · 구덩이 부피를 넘지 않게
+    const cu = Math.abs(ux * bx[0] + uy * bx[1]), cv = Math.abs(ux * ax[0] + uy * ax[1]);
+    const chord = (ha, hb) => (rect ? 2 * Math.min(cu > 1e-9 ? hb / cu : Infinity, cv > 1e-9 ? ha / cv : Infinity) : 2 * ha);
+    //   추진 구간 (관로 터파기 없음) · 밸브실 바닥이 관 바닥보다 얕음 = 빼지 않음
+    const rq = rvAt(rvPlans(L), s), jack = !!rq && rq.k === 'jack';
+    const sh0 = shoreAt(L, s), sq = secQ(L.dia, g, zc, sh0 ? 0 : TR.n, sh0 && sh0.w ? sh0.w / 2 : 0), At = sq[0];
+    const ov = jack || zb > zc - L.dia / 2 ? 0 : Math.min(V, Math.max(0, At) * (chord(a0, b0) + chord(a1, b1)) / 2), cut = V - ov;
+    const top = ring(a1, b1), topA = Math.abs(area2(top)) / 2;
+    // 임시점용 · 포장 깨기 넓이 = 굴착 윗변 넓이 − 관로 터파기 띠와 겹친 넓이 (띠 위 폭 × 관 방향 윗변 길이 · 어림 · 추진 구간 = 안 뺌)
+    const occ = topA - (jack ? 0 : Math.min(topA, 2 * Math.max(0, sq[1]) * chord(a1, b1)));
+    return { src: L.src, label: L.label || dTxt(L.dia), s: s, e: e, n: n, g: g, zc: zc, auto: auto, H: H, zb: zb, W: W, Lo: Lo, nn: nn, vert: vert, shore: v.shore,
+      rot: po ? Math.atan2(ux, -uy) : 0, lid: Math.min(VAULT_LID / 2, Math.min(W, Lo) / 2 * 0.9),
+      V: V, Vs: Vs, ov: ov, cut: cut, fill: Math.max(0, cut - Vs), per: per, topA: topA, occ: occ, sh: v.shore ? per * H : 0, warn: !v.shore && v.dig === 'vert' && H > VC_SHORE_H,
+      out: ring(W / 2, Lo / 2), bot: ring(a0, b0), top: top, tz: top.map((p) => vcGz(p[0], p[1], g)) };
+  }
+  function vcSync() {                                                    // 관 · 땅 · 터파기 설정 · 밸브실이 바뀌었을 때만 다시 셈
+    const k = [VC.gen, pipeGen, selGen, gdKey(), S.cover, DEM ? '' : HM.ver, TR.n, TR.tp, TR.margin, TR.bed].join('|');
+    if (k === VC.mk && VC.ml === lines) return;
+    VC.mk = k; VC.ml = lines;
+    VC.geo = VC.list.map((v) => vcGeoOf(v));
+    // 판 번호 = 밸브실 모양 · 자리가 실제로 바뀔 때만 (관을 끌어도 밸브실이 그대로면 구덩이 · 기둥 그물을 다시 만들지 않음)
+    const gs = VC.list.map((v, i) => { const G = VC.geo[i]; return G ? [v.id, v.shape, G.src, G.e.toFixed(3), G.n.toFixed(3), G.g.toFixed(3), G.H.toFixed(3), G.W, G.Lo, G.nn, G.rot.toFixed(4), G.shore, G.tz.map((z) => z.toFixed(2)).join(',')].join(':') : v.id + ':-'; }).join('|');
+    if (gs !== VC.gsig) { VC.gsig = gs; VC.ver++; }
+    let mv = false;                                                      // 자리 좌표 (x · y) 를 지금 관 위 자리로 (관을 고쳐 움직이면 따라감 → 저장)
+    VC.geo.forEach((G, i) => { const v = VC.list[i]; if (G && !(Math.abs(G.e - (v.x || 0)) < 1e-3 && Math.abs(G.n - (v.y || 0)) < 1e-3 && isNum(v.x))) { v.x = round(G.e, 3); v.y = round(G.n, 3); mv = true; } });
+    if (mv) vcSaveSoon();
+  }
+  const vcVer = () => { vcSync(); return VC.ver; };
+  const vcKey = () => vcVer() + ':' + VC.sel;
+  function vcFeet() {                                                    // 굴착 윗변 (관로 좌표 · 임시점용 그림 · 편입용지 · rvFeet 꼴)
+    vcSync();
+    const out = [];
+    VC.geo.forEach((G) => { if (G) out.push({ src: G.src, P: G.top }); });
+    return out;
+  }
+  function vcQtyPut(L, q) {                                              // lineQty 줄에 이 관의 밸브실 수량
+    vcSync();
+    let c = 0, cut = 0, fill = 0, sh = 0, occ = 0;
+    VC.geo.forEach((G) => { if (G && G.src === L.src) { c++; cut += G.cut; fill += G.fill; sh += G.sh; occ += G.occ; } });
+    q.vc_n = c; q.vc_cut = cut; q.vc_fill = fill; q.vc_sh = sh;
+    let b = VC.base.get(q);                                              // 임시점용 · 포장 깨기 = 관로 값 (기억된 줄 처음 값) + 밸브실 굴착 윗변 (추진 수직구 pav += f.area 와 같은 길)
+    if (!b) { b = { pav: q.pav, tmp: q.tmp }; VC.base.set(q, b); }
+    q.pav = b.pav + occ; q.tmp = b.tmp + occ;
+    return q;
+  }
+  // 그물: 몸통 + 뚜껑 = 지장물 vaultMesh 를 (0, 0) 에 만들고 관 방향으로 돌려 옮김
+  function vcBuild() {
+    vcSync();
+    const o = MO.slice(), VB = [], IB = [];
+    VC.geo.forEach((G, i) => {
+      if (!G) return;
+      const v = VC.list[i], x = G.e - o[0], y = G.n - o[1], v0 = VB.length / VF, c = Math.cos(G.rot), sn = Math.sin(G.rot);
+      vaultMesh(VB, IB, 0, 0, G.g - o[2], v.shape, { dia: G.W, w: G.W, l: G.Lo, h: G.H }, i === VC.sel ? VC_RGB_SEL : VC_RGB);
+      for (let j = v0; j < VB.length / VF; j++) {
+        const b = j * VF, px = VB[b], py = VB[b + 1], nx = VB[b + 3], ny = VB[b + 4];
+        VB[b] = x + px * c - py * sn; VB[b + 1] = y + px * sn + py * c; VB[b + 3] = nx * c - ny * sn; VB[b + 4] = nx * sn + ny * c;
+      }
+    });
+    return { o: o, v: Float32Array.from(VB), i: Uint32Array.from(IB) };
+  }
+  // 구덩이 안쪽 면 (바닥 · 벽 · 가시설 있음 = 벽 안 5 cm 토류판) · 법선 = 구덩이 안쪽 (rvBuild face 와 같은 꼴)
+  function vcPitBuild() {
+    vcSync();
+    const o = MO.slice(), VB = [], IB = [];
+    const face = (ps, hint, col, mat) => {
+      const q = ps.map((p) => [p[0] - o[0], p[1] - o[1], p[2] - o[2]]);
+      let nr = q.length === 4 ? cross3([q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]], [q[3][0] - q[1][0], q[3][1] - q[1][1], q[3][2] - q[1][2]])
+        : cross3([q[1][0] - q[0][0], q[1][1] - q[0][1], q[1][2] - q[0][2]], [q[2][0] - q[0][0], q[2][1] - q[0][1], q[2][2] - q[0][2]]);
+      const l = Math.hypot(nr[0], nr[1], nr[2]);
+      if (l < 1e-12) return;
+      const sg = dot3(nr, hint) < 0 ? -1 / l : 1 / l, b = VB.length / VF;
+      nr = [nr[0] * sg, nr[1] * sg, nr[2] * sg];
+      q.forEach((p) => VB.push(p[0], p[1], p[2], nr[0], nr[1], nr[2], col[0], col[1], col[2], mat, 1, 99, 99));
+      for (let i = 1; i + 1 < q.length; i++) IB.push(b, b + i, b + i + 1);
+    };
+    VC.geo.forEach((G) => {
+      if (!G) return;
+      const B = G.bot, T = G.top, m = B.length, zb = G.zb;
+      const ins = (p) => { const dx = G.e - p[0], dy = G.n - p[1], l = Math.hypot(dx, dy) || 1; return [p[0] + dx / l * 0.05, p[1] + dy / l * 0.05]; };
+      for (let i = 1; i + 1 < m; i++) face([[B[0][0], B[0][1], zb], [B[i][0], B[i][1], zb], [B[i + 1][0], B[i + 1][1], zb]], [0, 0, 1], TR_FLOOR, 3);
+      for (let i = 0; i < m; i++) {
+        const j = (i + 1) % m, hint = [G.e - (B[i][0] + B[j][0]) / 2, G.n - (B[i][1] + B[j][1]) / 2, 0.3];
+        face([[B[i][0], B[i][1], zb], [B[j][0], B[j][1], zb], [T[j][0], T[j][1], G.tz[j]], [T[i][0], T[i][1], G.tz[i]]], hint, TR_SOIL, 2);
+        if (G.shore) { const a = ins(B[i]), b = ins(B[j]); face([[a[0], a[1], zb], [b[0], b[1], zb], [b[0], b[1], G.tz[j]], [a[0], a[1], G.tz[i]]], [hint[0], hint[1], 0], SH_WOOD, 9); }
+      }
+    });
+    return { o: o, v: Float32Array.from(VB), i: Uint32Array.from(IB) };
+  }
+  // 구덩이 기둥 (volMesh 고리 · 모델 면에 구멍): 굴착 윗변 + 5 cm · 바닥 0.5 m 아래 ~ 땅 위 VOL_UP (수직구 기둥과 같은 꼴)
+  function vcVol(use, vtx, IB) {
+    vcSync();
+    VC.geo.forEach((G) => {
+      if (!G || !use({ ids: [G.src] })) return;
+      const q = G.top.map((p) => { const dx = p[0] - G.e, dy = p[1] - G.n, l = Math.hypot(dx, dy) || 1; return [p[0] + dx / l * 0.05, p[1] + dy / l * 0.05]; });
+      const zlo = G.zb - 0.5, zhi = Math.max(G.g, ...G.tz) + VOL_UP, n = q.length, b = q.map((p) => vtx(p, zlo)), t = q.map((p) => vtx(p, zhi));
+      for (let i = 1; i + 1 < n; i++) { IB.push(t[0], t[i], t[i + 1]); IB.push(b[0], b[i + 1], b[i]); }
+      for (let i = 0; i < n; i++) { const i1 = (i + 1) % n; IB.push(b[i], b[i1], t[i1], b[i], t[i1], t[i]); }
+    });
+  }
+  function vcPitPut() { meshPut(vcPitM, VC.list.length ? 'p|' + vcVer() : '', () => (VC.list.length ? vcPitBuild() : NO_MESH)); return vcPitM; }
+  function vcDraw() {                                                    // ug3d 고리: 불투명 (땅 위 뚜껑 · 구덩이 안 몸통) + 투시 = 땅속 몸통 반투명
+    if (!TP || !S.pipes || !VC.list.length) return;
+    meshPut(vcM, 'v|' + vcKey(), vcBuild);
+    if (!vcM.n) return;
+    tubeDraw([vcM], 1, false);
+    if (xray) tubeDraw([vcM], OB_ALPHA, true);
+  }
+  // 땅 위 그림 (dcContent 고리): 구조물 바깥 테두리 + 맨홀 뚜껑 (고른 것 = 파랑)
+  function vcPaint(c, px) {
+    if (!S.pipes || !VC.list.length) return false;
+    vcSync();
+    let any = false;
+    VC.geo.forEach((G, i) => {
+      if (!G) return;
+      c.beginPath();
+      G.out.forEach((p, j) => (j ? c.lineTo(p[0] + TX, p[1] + TY) : c.moveTo(p[0] + TX, p[1] + TY)));
+      c.closePath(); c.setLineDash([]);
+      c.strokeStyle = 'rgba(8, 10, 14, 0.6)'; c.lineWidth = 3.4 * px; c.stroke();
+      c.strokeStyle = i === VC.sel ? '#2f81f7' : '#c9ccd2'; c.lineWidth = 1.7 * px; c.stroke();
+      c.beginPath(); c.arc(G.e + TX, G.n + TY, Math.max(G.lid, 2 * px), 0, 2 * Math.PI);
+      c.fillStyle = 'rgb(38, 41, 46)'; c.fill(); c.strokeStyle = 'rgb(148, 153, 160)'; c.lineWidth = Math.max(0.05, px); c.stroke();
+      any = true;
+    });
+    return any;
+  }
+  // ---- 넣기 · 고치기 · 저장
+  function vcText() { vcSync(); return 'window.RV_VALVES = ' + JSON.stringify({ version: 1, crs: P.crs || 'EPSG:5186', valves: VC.list }) + ';\n'; }   // vcSync = 자리 좌표 x · y 를 지금 자리로
+  // 관 자르기 (pipeCut 고리): 자른 점 s 뒤의 밸브실 = 뒤 조각 (새 번호 nb · s − 자른 s) · 되돌리기 기록 (마지막 ED.undo) 에 밸브실 앞뒤를 붙임
+  function vcOnCut(src, nb, s) {
+    const before = JSON.stringify(VC.list);
+    VC.list.forEach((v) => { if (v.src === src && v.s > s) { v.src = nb; v.s = round(v.s - s, 3); } });
+    const after = JSON.stringify(VC.list);
+    if (after === before) return;
+    const o = ED.undo[ED.undo.length - 1];
+    if (o) o.vc = { before: before, after: after };
+    vcChanged(false);
+  }
+  function vcUndoSet(text) {                                             // edUndo 고리: 관 자르기 되돌리기 · 다시 하기
+    VC.list = (JSON.parse(text) || []).map((q, i) => vcClean(q, i)).filter((v) => v);
+    if (VC.sel >= VC.list.length) VC.sel = -1;
+    if (VC.pop >= VC.list.length) vcPopClose();
+    vcChanged(false);
+  }
+  function vcSaveSoon() { if (!vcHost()) return; clearTimeout(VC.saveT); VC.saveT = setTimeout(vcFlush, 800); }
+  function vcFlush() {
+    if (!VC.saveT) return Promise.resolve(null);
+    clearTimeout(VC.saveT); VC.saveT = 0; VC.saves++;
+    return hostCall('save_valves', vcText()).then((r) => {
+      if (!r || r.ok === false) toast('밸브실 저장 안 됨' + (r && r.msg ? ' · ' + r.msg : ''));
+      return r;
+    }, (e) => { toast('밸브실 저장 안 됨 · ' + errText(e).slice(0, 80)); return null; });
+  }
+  function vcDefs() { const d = lsGet(VC_KEY); return Object.assign({}, VC_DEF, d && typeof d === 'object' ? d : {}); }
+  function vcChanged(keepDef) {
+    VC.gen++;
+    const v = VC.list[VC.sel];
+    if (keepDef !== false && v) { const d = {}; Object.keys(VC_DEF).forEach((k) => { d[k] = v[k]; }); lsSet(VC_KEY, d); }   // 새 밸브실 = 마지막으로 쓴 값
+    vcSaveSoon(); vcUI();
+    if (VC.pop >= 0) vcPopUI();
+    if (QT.on) qtyUI();
+    redraw();
+  }
+  function vcName() { let k = 0; VC.list.forEach((v) => { const m = /(\d+)\s*$/.exec(v.name); if (m) k = Math.max(k, Number(m[1])); }); return '밸브실 ' + (k + 1); }
+  function vcAdd(src, s) {
+    const L = lines.find((q) => q.src === src);
+    if (!L) return -1;
+    const old = VC.list.findIndex((v) => v.src === src && !VC.bad.has(v.id) && Math.abs(v.s - s) <= 0.5);   // 같은 관 0.5 m 안 = 새로 안 만들고 그것을 고름
+    if (old >= 0) { VC.sel = old; VC.sig = ''; vcUI(); redraw(); return old; }
+    const v = vcClean(Object.assign({}, vcDefs(), { id: 'v' + Date.now().toString(36) + VC.list.length, name: vcName(), src: src, s: clamp(s, 0, L.len), depth: null }), VC.list.length);
+    VC.list.push(v); VC.sel = VC.list.length - 1;
+    vcChanged(false);
+    toast(v.name + ' · ' + (L.label || dTxt(L.dia)));
+    return VC.sel;
+  }
+  function vcSet(patch, i) {
+    i = i == null ? VC.sel : i;
+    const v = VC.list[i], n = v && vcClean(Object.assign({}, v, patch), i);
+    if (!n || JSON.stringify(n) === JSON.stringify(v)) return;
+    VC.list[i] = n; VC.sel = i;
+    vcChanged();
+  }
+  function vcDel(i) {
+    if (!VC.list[i]) return;
+    VC.list.splice(i, 1);
+    if (VC.pop === i) vcPopClose(); else if (VC.pop > i) VC.pop--;
+    VC.sel = VC.sel === i ? -1 : VC.sel > i ? VC.sel - 1 : VC.sel;
+    vcChanged(false);
+  }
+  function vcArm(on) {
+    on = !!on && vcCan();
+    if (on && !lines.length) { toast('관로 없음'); on = false; }
+    if (on) { if (ED.on) edMode(false); if (OP.arm) obArm(false); if (SH.arm || SH.a) shCancel(); if (MS.kind) msClear(); if (!S.pipes) setPipes(true); cardHide(); }
+    VC.arm = on;
+    setOn($('vcAdd'), on);
+    cv.classList.toggle('vcArm', on);
+    if (on) toast('관로 위 누르기 · Esc = 끝');
+  }
+  function vcTap(x, y) {                                                 // 찍기: 신설 관로 중심선 (땅 위 선 · 터파기 · 투시 = 관 중심) 화면 12 px 안
+    if (!S.pipes) return false;                                          // 관로 보기 끔 = 안 찍힘
+    let best = null;
+    for (const L of lines) { const r = viewPick(L, x, y); if (r && r.d <= 12 && (!best || r.d < best.r.d)) best = { L: L, r: r }; }
+    if (!best) { toast('관로 위만'); return false; }
+    const L = best.L, k = best.r.k;
+    vcAdd(L.src, L.cum[k] + (L.cum[k + 1] - L.cum[k]) * best.r.t);
+    return true;
+  }
+  function vcAt(x, y) {                                                  // 화면 (x, y) 에 가까운 밸브실 (뚜껑 14 px · 큰 밸브실 = 바깥 반폭 안)
+    vcSync();
+    let best = -1, bd = Infinity;
+    VC.geo.forEach((G, i) => {
+      if (!G) return;
+      const s = toScr(G.e, G.n, G.g), s2 = toScr(G.e + Math.min(G.W, G.Lo) / 2, G.n, G.g);
+      if (!s) return;
+      const d = Math.hypot(s[0] - x, s[1] - y), lim = Math.max(14, s2 ? Math.hypot(s2[0] - s[0], s2[1] - s[1]) : 0);
+      if (d <= lim && d < bd) { bd = d; best = i; }
+    });
+    return best;
+  }
+  function vcDblTap(x, y) {                                              // 터치 두 번 탭 = 작은 창
+    const now = performance.now(), t = VC.tap;
+    VC.tap = { x: x, y: y, t: now };
+    if (!t || now - t.t > 350 || Math.hypot(x - t.x, y - t.y) > 25 || !S.pipes || !vcCan()) return false;
+    const i = vcAt(x, y);
+    if (i < 0) return false;
+    VC.tap = null; vcPopOpen(i, x, y);
+    return true;
+  }
+  const vcDim = (v) => (v.shape === 'rect' ? '사각 ' + vf(v.w) + '×' + vf(v.l) : '원형 Ø' + vf(v.dia));
+  // 숫자 줄 (gdNumRow) · 값 칸 되쓰기 목록 [칸, 지금 값]
+  function vcNum(box, list, id, name, step, k, lim, get, title) {
+    const inp = gdNumRow(box, id, name, step, k === 'n' ? '' : 'm', title || name, get(), (x) => vcSet({ [k]: x }, list === VC.popIn ? VC.pop : VC.sel), lim, true, get);
+    list.push([inp, get]);
+    return inp;
+  }
+  function vcInFill(list) { list.forEach(([inp, get]) => { if (document.activeElement !== inp) { const x = get(), t = x == null ? '' : String(round(x, 3)); if (t && inp.value !== t) inp.value = t; } }); }
+  function vcSetUI() {
+    const box = $('vcSet'), v = VC.list[VC.sel], G = VC.geo[VC.sel];
+    if (!v || !vcCan()) { box.hidden = true; VC.setK = ''; return; }
+    box.hidden = false;
+    const sk = [VC.sel, v.id, v.shape, v.dig, v.shore, !!G].join(':');
+    if (VC.setK !== sk) {
+      VC.setK = sk; VC.setIn = [];
+      box.textContent = '';
+      const cur = () => VC.list[VC.sel], eff = (k) => () => { const c = cur(), g = VC.geo[VC.sel]; if (!c) return null; if (k === 'depth') return c.depth != null ? c.depth : g ? g.auto : null; if (k === 'n') return c.n != null ? c.n : TR.n; return c[k]; };
+      box.appendChild(rvChips('모양', [['vcRound', '원형', () => vcSet({ shape: 'round' })], ['vcRect', '사각', () => vcSet({ shape: 'rect' })]]));
+      if (v.shape === 'rect') box.appendChild(rvChips('방향', [['vcOriP', '관 방향', () => vcSet({ ori: 'pipe' }), '세로 = 관 방향'], ['vcOriG', '정북', () => vcSet({ ori: 'grid' }), '가로 = 동서 · 세로 = 남북']]));
+      box.appendChild(rvChips('굴착', [['vcSlope', '비탈', () => vcSet({ dig: 'slope', shore: false }), '비탈 (1:n) · 위로 벌어짐'], ['vcVert', '직각', () => vcSet({ dig: 'vert' }), '직각 굴착']]));
+      box.appendChild(rvChips('가시설', [['vcShN', '없음', () => vcSet({ shore: false })], ['vcShY', '있음', () => vcSet({ shore: true, dig: 'vert' }), '직각 굴착 + 흙막이 (둘레 × 깊이)']]));
+      const grid = document.createElement('div'); grid.className = 'vcGrid';
+      if (v.shape === 'rect') { vcNum(grid, VC.setIn, 'vc_w', '가로 (안)', 0.1, 'w', VC_LIM.w, eff('w'), '안치수 · 관에 직각'); vcNum(grid, VC.setIn, 'vc_l', '세로 (안)', 0.1, 'l', VC_LIM.l, eff('l'), '안치수 · 관 방향'); }
+      else vcNum(grid, VC.setIn, 'vc_dia', '안지름', 0.1, 'dia', VC_LIM.dia, eff('dia'));
+      vcNum(grid, VC.setIn, 'vc_wall', '벽 두께', 0.05, 'wall', VC_LIM.wall, eff('wall'));
+      vcNum(grid, VC.setIn, 'vc_depth', '깊이', 0.1, 'depth', VC_LIM.depth, eff('depth'), '땅 → 바닥 (굴착 바닥)');
+      const ab = document.createElement('button'); ab.type = 'button'; ab.id = 'vcAuto'; ab.className = 'pb2'; ab.textContent = '자동 (관 바닥 − 0.3 m)'; ab.title = '깊이 = 그 자리 관 바닥 − 0.3 m 까지';
+      ab.addEventListener('click', () => vcSet({ depth: null }));
+      grid.appendChild(ab);
+      vcNum(grid, VC.setIn, 'vc_margin', '여유폭', 0.1, 'margin', VC_LIM.margin, eff('margin'), '구조물 바깥 → 굴착 바닥 끝');
+      if (v.dig === 'slope' && !v.shore) vcNum(grid, VC.setIn, 'vc_n', '기울기 1:n', 0.1, 'n', VC_LIM.n, eff('n'), '비탈 기울기 (기본 = 터파기 설정 값)');
+      box.appendChild(grid);
+      const info = document.createElement('div'); info.className = 'vcInfo'; info.id = 'vcInfo';
+      const warn = document.createElement('div'); warn.className = 'vcWarn'; warn.id = 'vcWarn';
+      box.append(info, warn);
+    }
+    vcInFill(VC.setIn);
+    const on = (id, x) => { const b = $(id); if (b) setOn(b, x); };
+    on('vcRound', v.shape === 'round'); on('vcRect', v.shape === 'rect'); on('vcOriP', v.ori === 'pipe'); on('vcOriG', v.ori === 'grid');
+    on('vcSlope', v.dig === 'slope' && !v.shore); on('vcVert', v.dig === 'vert' || v.shore); on('vcShN', !v.shore); on('vcShY', v.shore); on('vcAuto', v.depth == null);
+    const it = !G ? '관 없음 · 셈에서 뺌' : '굴착 ' + vf(G.cut, 1) + ' m³ (구덩이 ' + vf(G.V, 1) + ' − 관로 겹침 ' + vf(G.ov, 1) + ') · 되메우기 ' + vf(G.fill, 1) + ' m³' +
+      (G.shore ? ' · 가시설 ' + vf(G.sh, 1) + ' m²' : '') + ' · 바닥 EL ' + vf(G.zb);
+    if ($('vcInfo').textContent !== it) $('vcInfo').textContent = it;
+    const wt = G && G.warn ? '⚠ 직각 ' + VC_SHORE_H + ' m 넘음 · 가시설 없음' : '';
+    if ($('vcWarn').textContent !== wt) $('vcWarn').textContent = wt;
+  }
+  function vcUI() {
+    const box = $('vcList');
+    if (!box) return;
+    vcSync();
+    if (VC.arm && (OP.arm || ED.on || MS.kind || SH.arm || !S.pipes)) vcArm(false);   // 다른 그리기 도구 · 관로 보기 끔 = 찍기 끝
+    if ($('vcAdd').hidden !== !vcCan()) $('vcAdd').hidden = !vcCan();
+    const sig = VC.list.map((v, i) => [v.id, v.name, v.src, vcDim(v), VC.geo[i] ? VC.geo[i].label : VC.bad.has(v.id) ? '!' : '-'].join(':')).join('|') + '#' + VC.sel;
+    if (sig !== VC.sig) {
+      VC.sig = sig;
+      box.textContent = '';
+      VC.list.forEach((v, i) => {
+        const G = VC.geo[i], row = document.createElement('div');
+        row.className = 'shRow vcRow' + (i === VC.sel ? ' sel' : '') + (G ? '' : ' off');
+        row.style.setProperty('--c', '#2f81f7');
+        row.dataset.i = String(i);
+        const go = document.createElement('button');
+        go.type = 'button'; go.className = 'shGo'; go.title = '고르기 · 그쪽 보기';
+        go.textContent = v.name + ' · ' + (G ? G.label : VC.bad.has(v.id) ? '⚠ 관 확인' : '관 없음') + ' · ' + vcDim(v);
+        go.addEventListener('click', () => { VC.sel = i; VC.sig = ''; vcUI(); const g = VC.geo[i]; if (g) goTo(g.e, g.n, g.g); redraw(); });
+        row.appendChild(go);
+        if (vcCan()) {
+          const del = document.createElement('button');
+          del.type = 'button'; del.className = 'shDel'; del.title = '지우기'; del.setAttribute('aria-label', '밸브실 지우기'); del.textContent = '×';
+          del.addEventListener('click', () => vcDel(i));
+          row.appendChild(del);
+        }
+        box.appendChild(row);
+      });
+    }
+    vcSetUI();
+  }
+  // 작은 창 (두 번 누르기 · 점 지장물 창과 같은 꼴 · 모양 · 치수 · 깊이만)
+  function vcPopClose() { VC.pop = -1; VC.popK = ''; $('vcPop').hidden = true; }
+  function vcPopOpen(i, x, y) {
+    if (!VC.list[i] || !vcCan()) return;
+    cardHide();                                                          // 관 카드와 함께 뜨지 않게
+    VC.pop = i; VC.sel = i; VC.popK = '';
+    vcPopUI(); vcUI(); redraw();
+    const r = cv.getBoundingClientRect(), pop = $('vcPop');
+    pop.style.left = clamp(r.left + x + 18, 8, innerWidth - 260) + 'px';
+    pop.style.top = clamp(r.top + y - 40, 8, innerHeight - 240) + 'px';
+  }
+  function vcPopUI() {
+    const v = VC.list[VC.pop], box = $('vcPopBody');
+    if (!v) { vcPopClose(); return; }
+    $('vcPop').hidden = false;
+    const pk = VC.pop + ':' + v.id + ':' + v.shape;
+    if (VC.popK !== pk) {
+      VC.popK = pk; VC.popIn = [];
+      $('vcPopName').textContent = v.name;
+      box.textContent = '';
+      const seg = document.createElement('div'); seg.className = 'obSeg';
+      [['round', '원형'], ['rect', '사각']].forEach(([k, t]) => {
+        const b = document.createElement('button'); b.type = 'button'; b.dataset.k = k; b.textContent = t; b.className = v.shape === k ? 'on' : '';
+        b.addEventListener('click', () => vcSet({ shape: k }, VC.pop));
+        seg.appendChild(b);
+      });
+      box.appendChild(seg);
+      const grid = document.createElement('div'); grid.className = 'obGrid';
+      const get = (k) => () => { const c = VC.list[VC.pop], g = VC.geo[VC.pop]; return !c ? null : k === 'depth' ? (c.depth != null ? c.depth : g ? g.auto : null) : c[k]; };
+      if (v.shape === 'rect') { vcNum(grid, VC.popIn, 'vpW', '가로', 0.1, 'w', VC_LIM.w, get('w')); vcNum(grid, VC.popIn, 'vpL', '세로', 0.1, 'l', VC_LIM.l, get('l')); }
+      else vcNum(grid, VC.popIn, 'vpDia', '지름', 0.1, 'dia', VC_LIM.dia, get('dia'));
+      vcNum(grid, VC.popIn, 'vpH', '높이', 0.1, 'depth', VC_LIM.depth, get('depth'), '땅 → 바닥');
+      box.appendChild(grid);
+    }
+    vcInFill(VC.popIn);
+  }
+  (function vcLoad(D) {                                                  // data/valves.js (없어도 됨)
+    (D && Array.isArray(D.valves) ? D.valves : []).forEach((q, i) => { const v = vcClean(q, i); if (v) VC.list.push(v); });
+    vcRelink();
+  })(window.RV_VALVES);
+  $('vcAdd').addEventListener('click', () => vcArm(!VC.arm));
+  $('vcPopX').addEventListener('click', vcPopClose);
+  { const homeVc = beforeHome; beforeHome = () => Promise.all([homeVc(), vcFlush()]); }
+  window.addEventListener('pagehide', () => { if (VC.saveT) vcFlush(); });
+  // 시험 고리 (window.__map3d.vc)
+  function vcTest() {
+    return { list: () => JSON.parse(JSON.stringify(VC.list)), add: vcAdd, set: (i, p) => vcSet(p, i), del: vcDel, sel: () => VC.sel, arm: vcArm, armed: () => VC.arm, tap: vcTap, at: vcAt,
+      geo: (i) => { vcSync(); const G = VC.geo[i]; return G ? JSON.parse(JSON.stringify(G)) : null; }, tris: () => vcM.n / 3, pitTris: () => vcPitM.n / 3, feet: vcFeet,
+      text: vcText, saves: () => VC.saves, saveT: () => !!VC.saveT, flush: vcFlush, pop: () => VC.pop, popOpen: vcPopOpen,
+      scr: (i) => { vcSync(); vwNow(); const G = VC.geo[i]; return G ? toScr(G.e, G.n, G.g) : null; }, defs: vcDefs, bad: () => [...VC.bad],
+      load: (D) => { VC.list = []; VC.sel = -1; vcPopClose(); (D && Array.isArray(D.valves) ? D.valves : []).forEach((q, i) => { const v = vcClean(q, i); if (v) VC.list.push(v); }); vcRelink(); vcChanged(false); return VC.list.length; } };
+  }
+
   // ---------------------------------------------------------------- AI 부대공 (JACK 1126 · 연석 · 석축 · 보도 · 포장 → 사람 확인 → 임시점용 안 수량)
   // 자료 = data/ai_budae.js (window.RV_AI · 엔진 도우미와 정한 꼴 version 1) · pts = 3D 화면 좌표 (매핑 원점 기준 · origin 이 매핑 원점과 다르면 그 차이만큼 옮김)
   // 화면: 종류 단추 (보이기 · 개수) · 후보 목록 (확인 안 한 것 → 360 과 어긋난 것 → 신뢰도 낮은 것 먼저 · 차례는 열 때 · 읽을 때 · 종류 바꿀 때만 다시 정함 = 누르는 동안 줄이 안 뜀)
@@ -4820,8 +5650,9 @@
   const AIZ = { of: null, lgen: -1, set: new Set(), ver: 0 };
   function aiZone() {
     const T3 = lines.length ? trSecGet() : null;
-    if (AIZ.of === T3 && AIZ.lgen === AI.lgen) return AIZ.set;
-    AIZ.of = T3; AIZ.lgen = AI.lgen; AIZ.ver++;
+    const vcv = VC.list.length ? vcVer() : '';                           // 밸브실 굴착 자리 (aiFootCells)
+    if (AIZ.of === T3 && AIZ.lgen === AI.lgen && AIZ.vc === vcv) return AIZ.set;
+    AIZ.of = T3; AIZ.lgen = AI.lgen; AIZ.vc = vcv; AIZ.ver++;
     const set = new Set(), pairs = new Set();
     if (T3 && AI.feats.length) {
       for (const T of T3) {
@@ -4852,7 +5683,7 @@
   }
   // 추진 수직구 바닥 자리 → AI 셈 칸 (세계 좌표 · 볼록 다각형 = 부채꼴 세모 · 관 번호)
   function aiFootCells() {
-    return rvFeet().map((f) => {
+    return rvFeet().concat(vcFeet()).map((f) => {                         // + 밸브실 굴착 윗변 (aiZonePolys 와 같게)
       const Q = f.P.map((p) => [p[0] + TX, p[1] + TY]), tris = [];
       for (let i = 1; i + 1 < Q.length; i++) tris.push(triOf(Q[0], Q[i], Q[i + 1]));
       const xs = Q.map((p) => p[0]), ys = Q.map((p) => p[1]);
@@ -4872,7 +5703,7 @@
         out.push([pt(j, 1), pt(j + 1, 1), pt(j + 1, -1), pt(j, -1)]);
       }
     }
-    for (const f of rvFeet()) out.push(f.P.map((p) => [round(p[0] + TX + ORG[0], 3), round(p[1] + TY + ORG[1], 3)]));   // 추진 수직구 자리 (1127)
+    for (const f of rvFeet().concat(vcFeet())) out.push(f.P.map((p) => [round(p[0] + TX + ORG[0], 3), round(p[1] + TY + ORG[1], 3)]));   // 추진 수직구 자리 (1127) · 밸브실 굴착 윗변 (1214)
     return out;
   }
   const aiKey = () => { aiZone(); return AI.gen + '|' + AI.sel + '|' + AI_T.map((k) => (AI.vis[k] ? 1 : 0)).join('') + '|' + AIZ.ver + '|' + (catIs('ai') ? 1 : 0); };
@@ -5788,7 +6619,7 @@
     const P = roads.map(gdW), prm = roads.map(gdRoadPrm), ok = (b) => !!(b && b.ok && b.mesh.idx.length);
     const bld = (i, opt) => { try { return RD.build(P[i], prm[i], (opt && opt.ground) || gdG, Object.assign({ org: [0, 0] }, opt || {})); } catch (e) { window.__rdErr = String(e && e.message || e); return null; } };
     let B = RD ? roads.map((q, i) => bld(i, null)) : roads.map(() => null);
-    const pins = roads.map(() => []), meet = roads.map(() => false), below = roads.map(() => []), moved = roads.map(() => false), stat = { cross: 0, tee: 0, moved: 0, pts: [] };
+    const pins = roads.map(() => []), req = roads.map(() => []), meet = roads.map(() => false), below = roads.map(() => []), moved = roads.map(() => false), stat = { cross: 0, tee: 0, moved: 0, pts: [] };
     if (RD && roads.length > 1 && RD.cross && RD.surfAt) {
       // 엇갈림 찾기: + (사거리) = 나중에 만든 도로가 먼저 도로 높이에 맞추고 그 아래로 · ㅗ (삼거리) = 끝이 닿은 도로 (가지) 가 상대 (본선) 에 맞추고 끝을 본선 중심선까지 늘림
       for (let i = 0; i < roads.length; i++) for (let j = i + 1; j < roads.length; j++) {
@@ -5797,17 +6628,32 @@
         try { X = RD.cross(B[i], B[j]) || []; } catch (e) { X = []; }
         X.forEach((c) => {
           // 가지 (끝이 닿은 도로): who 'A' | 'B' (옛 꼴 = end 'A' | 'B') · 어느 끝인지 = end 'start' | 'end' (없으면 측점으로)
-          const wb = c.who === 'B' || c.end === 'B', br = c.tee ? (wb ? j : i) : j, mn = br === i ? j : i, h = RD.heightAt(B[mn], c.e, c.n);
-          if (!Number.isFinite(h)) return;
-          pins[br].push({ e: c.e, n: c.n, z: h }); meet[i] = meet[j] = true;
+          const wb = c.who === 'B' || c.end === 'B';
+          let br = c.tee ? (wb ? j : i) : j, mn = br === i ? j : i;
+          if (!c.tee && below[mn].includes(br)) { const t = br; br = mn; mn = t; }   // 이미 반대 차례로 정해진 짝 (삼거리 + 사거리로 두 번 만남) = 그 차례를 따름 (서로 상대 아래로 내려가지 않게)
+          if (!Number.isFinite(RD.heightAt(B[mn], c.e, c.n))) return;
+          req[br].push({ e: c.e, n: c.n, mn: mn }); meet[i] = meet[j] = true;
           stat.pts.push({ i: i, j: j, e: c.e, n: c.n }); if (c.tee) stat.tee++; else stat.cross++;
-          if (!below[br].includes(mn)) below[br].push(mn);
+          if (!below[br].includes(mn) && !below[mn].includes(br)) below[br].push(mn);
           const sb = br === i ? c.sA : c.sB, st = c.end === 'start' || (c.end !== 'end' && Number.isFinite(sb) && sb < B[br].qty.len / 2);
           if (c.tee) { const q = P[br] = P[br].slice(), k = st ? 0 : q.length - 1, o = st ? q[1] : q[q.length - 2];
             if (o && Math.hypot(o[0] - c.e, o[1] - c.n) > 1) { if (Math.hypot(q[k][0] - c.e, q[k][1] - c.n) > 0.05) stat.moved++; q[k] = [c.e, c.n]; moved[br] = true; } }   // 가지 끝 = 본선 중심선 위 (저장하는 점은 그대로)
         });
       }
-      for (let i = 0; i < roads.length; i++) if (pins[i].length || moved[i]) { const b2 = bld(i, { pins: pins[i] }); if (ok(b2)) B[i] = b2; }
+      // 다시 짓는 차례 = 위에 놓일 도로 (본선 · 먼저 만든 것) 먼저 → 핀 높이는 «이미 다시 지은» 상대 도로에서 읽음
+      //   (1214 검토: 셋 이상이 줄줄이 엇갈릴 때 핀을 꽂기 전 높이에 맞춰 단차가 남)
+      const done = roads.map(() => false), order = [];
+      for (let guard = 0; guard < roads.length; guard++) {
+        let pick = -1;
+        for (let i = 0; i < roads.length && pick < 0; i++) if (!done[i] && below[i].every((m2) => done[m2])) pick = i;
+        if (pick < 0) pick = done.indexOf(false);                        // 차례가 맴돎 = 만든 순서대로
+        if (pick < 0) break;
+        done[pick] = true; order.push(pick);
+      }
+      for (const i of order) {
+        pins[i] = req[i].map((q) => ({ e: q.e, n: q.n, z: RD.heightAt(B[q.mn], q.e, q.n) })).filter((q) => Number.isFinite(q.z));
+        if (pins[i].length || moved[i]) { const b2 = bld(i, { pins: pins[i] }); if (ok(b2)) B[i] = b2; }
+      }
       const car = (i, x, y) => {                                         // 다른 도로의 차도 (차로 · 길어깨) 안이면 그 면
         for (let j = 0; j < B.length; j++) { if (j === i || !ok(B[j])) continue; const q = RD.surfAt(B[j], x, y); if (q && (q.kind === 0 || q.kind === 1)) return q; }
         return null;
@@ -6339,6 +7185,234 @@
     });
   }
 
+  // ---------------------------------------------------------------- 지적도 입히기 · 국공유지 범례 · 편입용지 목록 (JACK 1214 «부지정지 때 했던 것 참고 · 지적도 드레이프 · 국공유지 범례 · 편입용지 점용 목록 xlsx»)
+  //   자료 = data/cadastral.js (RV_CAD · 프로그램 cad_fetch 가 VWorld 필지 + 소유 구분을 받아 씀 · roadview/cadastral.py) → 웹 공유본에도 들어감
+  //   그림 = 땅 위 그림 (decal) 에 필지 채움 (소유 구분 색) + 경계선 + 지번 → 3D 면에 그대로 입혀짐 · 범례 = 뷰 창 왼쪽 아래
+  const CAD_OWN = [['nat', '국유지', '#f43f5e'], ['pub', '공유지 (시·도 · 군)', '#f59e0b'], ['mix', '일부 국공유', '#a78bfa'], ['pri', '사유지', '#9ca3af'], ['unk', '소유 자료 없음', '#475569']];
+  const CAD_COL = {}; CAD_OWN.forEach(([k, , c]) => { CAD_COL[k] = c; });
+  const CAD = { on: false, gen: 0, busy: false, P: [], box: null, cnt: {}, note: '', made: '', leg: null, land: null };
+  const cadArea = (r) => { let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+  const cadIn = (r, x, y) => { let c = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > y) !== (r[j][1] > y) && x < (r[j][0] - r[i][0]) * (y - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) c = !c; return c; };
+  const cadHit = (q, x, y) => { let c = false; for (const r of q.R) if (cadIn(r, x, y)) c = !c; return c; };   // 고리 여럿 (구멍 · 떨어진 조각) = 짝홀 규칙
+  function cadSet(D) {                                                   // RV_CAD → 세계 좌표 필지들 (고리 · 상자 · 넓이 · 글 자리)
+    CAD.P = []; CAD.box = null; CAD.cnt = {}; CAD.note = ''; CAD.made = '';
+    if (!D || !Array.isArray(D.parcels)) return;
+    const o = Array.isArray(D.origin) ? D.origin : ORG, ox = Number(o[0]) - ORG[0], oy = Number(o[1]) - ORG[1];
+    let X0 = Infinity, Y0 = Infinity, X1 = -Infinity, Y1 = -Infinity;
+    for (const q of D.parcels) {
+      if (!q || !Array.isArray(q.r)) continue;
+      const R = q.r.filter((r) => Array.isArray(r) && r.length >= 3).map((r) => r.map((p) => [Number(p[0]) + ox, Number(p[1]) + oy]));
+      if (!R.length) continue;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const r of R) for (const p of r) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+      if (!Number.isFinite(x0 + y0 + x1 + y1)) continue;
+      // 넓이 = 큰 고리부터 · 더 큰 고리 안에 든 고리는 구멍 (뺌) · 글 자리 = 가장 큰 고리의 무게중심 (밖이면 상자 가운데)
+      const ord = R.map((r) => ({ r: r, a: Math.abs(cadArea(r)) })).sort((a, b) => b.a - a.a);
+      let area = 0;
+      ord.forEach((e, i) => { let ins = 0; for (let j = 0; j < i; j++) if (cadIn(ord[j].r, e.r[0][0], e.r[0][1])) ins++; area += ins % 2 ? -e.a : e.a; });
+      const big = ord[0].r, sa = cadArea(big);
+      let cx = 0, cy = 0;
+      for (let i = 0; i < big.length; i++) { const p = big[i], n = big[(i + 1) % big.length], w = p[0] * n[1] - n[0] * p[1]; cx += (p[0] + n[0]) * w; cy += (p[1] + n[1]) * w; }
+      let ctr = Math.abs(sa) > 1e-9 ? [cx / (6 * sa), cy / (6 * sa)] : [(x0 + x1) / 2, (y0 + y1) / 2];
+      const own = CAD_COL[q.o] ? q.o : 'unk', pc = { j: String(q.j || ''), o: own, c: String(q.c || ''), R: R, bb: [x0, y0, x1, y1], area: Math.max(0, area), ctr: ctr };
+      if (!cadHit(pc, ctr[0], ctr[1])) pc.ctr = [(x0 + x1) / 2, (y0 + y1) / 2];
+      CAD.P.push(pc);
+      CAD.cnt[own] = (CAD.cnt[own] || 0) + 1;
+      X0 = Math.min(X0, x0); Y0 = Math.min(Y0, y0); X1 = Math.max(X1, x1); Y1 = Math.max(Y1, y1);
+    }
+    if (CAD.P.length) CAD.box = [X0, Y0, X1, Y1];
+    CAD.note = String(D.note || ''); CAD.made = String(D.made || '');
+    CAD.gen++;
+  }
+  const cadKey = () => (CAD.on && CAD.P.length ? 'c' + CAD.gen : '');
+  // 땅 위 그림 (dcContent 안 · 세계 좌표 · px = 화면 한 화소 m): 채움 (국공유 = 진하게 · 사유 = 옅게) → 경계선 → 지번 글 (필지가 글보다 클 때만)
+  function cadPaint(c, px) {
+    if (!CAD.on || !CAD.P.length) return false;
+    const path = (q) => { c.beginPath(); for (const r of q.R) { c.moveTo(r[0][0], r[0][1]); for (let i = 1; i < r.length; i++) c.lineTo(r[i][0], r[i][1]); c.closePath(); } };
+    c.setLineDash([]); c.lineJoin = 'round';
+    for (const q of CAD.P) { path(q); c.globalAlpha = q.o === 'pri' ? 0.10 : q.o === 'unk' ? 0.22 : 0.42; c.fillStyle = CAD_COL[q.o]; c.fill('evenodd'); }
+    for (const q of CAD.P) {
+      path(q);
+      c.globalAlpha = 0.6; c.strokeStyle = 'rgba(8, 10, 14, 0.9)'; c.lineWidth = 3.2 * px; c.stroke();
+      c.globalAlpha = 1; c.strokeStyle = '#fbbf24'; c.lineWidth = 1.4 * px; c.stroke();
+    }
+    // 글 = 화면 화소 크기로 (변환을 잠깐 풀고 그림 화소 자리에 직접 · 위아래 뒤집힘 없음)
+    const m = c.getTransform(), fs = Math.max(9, 11 * px * m.a);        // m.a = 그림 화소 / m
+    c.save(); c.setTransform(1, 0, 0, 1, 0, 0);
+    c.font = '600 ' + fs.toFixed(1) + 'px "Malgun Gothic", sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.lineJoin = 'round';
+    for (const q of CAD.P) {
+      if (!q.j) continue;
+      const wpx = Math.min(q.bb[2] - q.bb[0], q.bb[3] - q.bb[1]) * m.a, tw = c.measureText(q.j).width;
+      if (wpx < fs * 1.6 || Math.sqrt(q.area) * m.a < tw * 0.9) continue;      // 필지가 글보다 작음 = 안 씀 (가까이 가면 보임)
+      const x = m.a * q.ctr[0] + m.e, y = m.d * q.ctr[1] + m.f;
+      c.globalAlpha = 0.85; c.strokeStyle = 'rgba(8, 10, 14, 0.95)'; c.lineWidth = fs * 0.28; c.strokeText(q.j, x, y);
+      c.globalAlpha = 1; c.fillStyle = q.o === 'pri' || q.o === 'unk' ? '#f8fafc' : '#fff7d6'; c.fillText(q.j, x, y);
+    }
+    c.restore();
+    c.globalAlpha = 1;
+    return true;
+  }
+  // 범례 (뷰 창 왼쪽 아래 · 지적도를 켰을 때) — 소유 구분 색 · 필지 수 · 받은 날 · [다시 받기] (프로그램 안)
+  function cadLegend() {
+    if (!CAD.leg) {
+      const el = document.createElement('div');
+      el.id = 'cadLegend';
+      el.style.cssText = 'position:absolute;left:12px;bottom:46px;z-index:3;min-width:150px;padding:9px 11px 8px;border-radius:10px;background:rgba(18,21,27,.9);border:1px solid #30363d;color:#c9d1d9;font-size:12px;line-height:1.75;pointer-events:auto;box-shadow:0 4px 14px rgba(0,0,0,.35)';
+      (cv.parentElement || document.body).appendChild(el);
+      CAD.leg = el;
+    }
+    const el = CAD.leg, show = CAD.on && CAD.P.length > 0;
+    el.hidden = !show;
+    if (!show) return;
+    const sig = CAD.gen + '|' + (gdHost() ? 1 : 0);
+    if (el.dataset.sig === sig) return;
+    el.dataset.sig = sig;
+    el.textContent = '';
+    const h = document.createElement('div');
+    h.style.cssText = 'display:flex;align-items:center;gap:8px;font-weight:700;color:#e6edf3;margin-bottom:2px';
+    h.appendChild(document.createTextNode('지적 · 소유 구분'));
+    const hst = HOST();
+    if (hst && typeof hst.cad_fetch === 'function') {
+      const b = document.createElement('button');
+      b.type = 'button'; b.id = 'cadRe'; b.textContent = '다시 받기'; b.title = '지적 · 소유 구분 다시 받기 (VWorld)';
+      b.style.cssText = 'margin-left:auto;height:20px;padding:0 7px;font-size:11px;border-radius:5px;border:1px solid #3b4250;background:#262b33;color:#cfd6df;cursor:pointer';
+      b.addEventListener('click', () => cadFetch(true));
+      h.appendChild(b);
+    }
+    el.appendChild(h);
+    CAD_OWN.forEach(([k, name, col]) => {
+      const n = CAD.cnt[k] || 0;
+      if (!n && k !== 'nat' && k !== 'pub' && k !== 'pri') return;       // 국유 · 공유 · 사유는 0 이어도 보임 (국공유지가 없다는 것도 정보)
+      const row = document.createElement('div'), sw = document.createElement('i'), t = document.createElement('span'), cn = document.createElement('b');
+      row.style.cssText = 'display:flex;align-items:center;gap:7px'; row.dataset.own = k;
+      sw.style.cssText = 'flex:none;width:14px;height:11px;border-radius:2px;border:1.5px solid #fbbf24;background:' + col + (k === 'pri' ? '33' : k === 'unk' ? '66' : 'aa');
+      t.textContent = name; cn.textContent = n + '필지'; cn.style.cssText = 'margin-left:auto;padding-left:10px;font-weight:600;color:#8b949e';
+      row.append(sw, t, cn); el.appendChild(row);
+    });
+    const f = document.createElement('div');
+    f.style.cssText = 'margin-top:3px;color:#6e7681;font-size:11px;line-height:1.4';
+    f.textContent = 'VWorld' + (CAD.made ? ' · ' + CAD.made.slice(0, 10) : '') + (CAD.note ? ' · ' + CAD.note : '');
+    el.appendChild(f);
+  }
+  function cadShow(on) {
+    CAD.on = !!on && CAD.P.length > 0;
+    setOn($('bCad'), CAD.on);
+    try { sessionStorage.setItem('rv_map3d:cad', CAD.on ? '1' : '0'); } catch (e) { /* 저장소 못 씀 */ }
+    cadLegend(); redraw();
+  }
+  // 받기 (프로그램 안): cad_fetch → data/cadastral.js 다시 읽기 → 켬 · 웹 = 올릴 때 들어 있던 자료만
+  function cadFetch(again) {
+    const h = HOST();
+    if (CAD.busy) return Promise.resolve(false);
+    if (!h || typeof h.cad_fetch !== 'function') { toast(CAD.P.length ? '' : '지적 자료 없음 · 프로그램에서 받기'); return Promise.resolve(false); }
+    CAD.busy = true; $('bCad').disabled = true; toast(again ? '지적 다시 받는 중' : '지적 받는 중');
+    return Promise.resolve().then(() => h.cad_fetch()).then((r) => {
+      if (!r || r.ok === false) { toast((r && r.msg) || '지적 받기 실패'); return false; }
+      return loadScript('data/cadastral.js', 'RV_CAD').then((D) => {
+        cadSet(D);
+        if (!CAD.P.length) { toast('이 범위에 필지 없음'); cadShow(false); return false; }
+        const pub = (CAD.cnt.nat || 0) + (CAD.cnt.pub || 0);
+        toast('지적 ' + CAD.P.length + '필지 · 국공유 ' + pub + (r.note ? ' · ' + r.note : ''));
+        cadShow(true);
+        return true;
+      });
+    }).catch((e) => { toast('지적 받기 실패 · ' + errText(e).slice(0, 80)); return false; }).then((v) => { CAD.busy = false; $('bCad').disabled = false; return v; });
+  }
+
+  // ---- 편입용지 · 점용 목록 (검토 탭 · 엑셀): 화면에 그려진 영역 ↔ 필지 경계 겹침 넓이 (격자로 셈 · 칸 0.1 m ~)
+  //   관로 = 영구점용 (관 바깥지름 띠) · 임시점용 (터파기 띠 + 추진 수직구) / 부지 = 부지정지 (평탄면 + 사면) · 도로 (포장 + 보도 + 사면)
+  function landCalc() {
+    const memoK = [CAD.gen, pipeGen, GD.gen, GD.show, S.cover, TR.n, TR.margin, TX, TY, lines.length, VC.list.length ? vcVer() : ''].join('|');   // + 밸브실 굴착 윗변
+    if (CAD.land && CAD.land.k === memoK) return CAD.land.r;             // 같은 상태 = 기억값 (칸을 열 때마다 다시 세지 않게 · 1214 검토)
+    const sets = { perm: [], temp: [], site: [], road: [] };            // 종류마다 다각형들 (세계 좌표 · [점들, 상자])
+    const add = (k, pg) => { let a = Infinity, b = Infinity, c2 = -Infinity, d = -Infinity; for (const p of pg) { a = Math.min(a, p[0]); b = Math.min(b, p[1]); c2 = Math.max(c2, p[0]); d = Math.max(d, p[1]); } if (Number.isFinite(a + b + c2 + d)) sets[k].push({ p: pg, b: [a, b, c2, d] }); };
+    for (const L of lines) { const pg = bandPoly(L.pts, L.bi, Math.max(L.dia / 2, 0.05)); if (pg) add('perm', pg); }
+    for (const pg of aiZonePolys()) add('temp', pg.map((p) => [p[0] - ORG[0], p[1] - ORG[1]]));
+    if (GD.show) for (const s of GD.sites) { let r; try { r = gdRes(s); } catch (e) { continue; } for (const t of r.T) add(s.kind === 'road' ? 'road' : 'site', [t.p[0], t.p[1], t.p[2]]); }
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, occ = 0;
+    Object.keys(sets).forEach((k) => sets[k].forEach((q) => { x0 = Math.min(x0, q.b[0]); y0 = Math.min(y0, q.b[1]); x1 = Math.max(x1, q.b[2]); y1 = Math.max(y1, q.b[3]); occ += (q.b[2] - q.b[0]) * (q.b[3] - q.b[1]); }));
+    const empty = { rows: [], cell: 0 };
+    if (!(x1 > x0)) { CAD.land = { k: memoK, r: empty }; return empty; }
+    // 칸 = 0.1 m (걸린 넓이가 아주 크면 0.2 · 0.4 m) · 긴 관로도 칸이 커지지 않게 100 m 조각 (1024 칸) 으로 나눠 그림 (빈 조각은 건너뜀)
+    const cell = occ > 4e6 ? 0.4 : occ > 1e6 ? 0.2 : 0.1, TS = 1024, span = TS * cell, a2 = cell * cell;
+    const cn = document.createElement('canvas'); cn.width = TS; cn.height = TS;
+    const c = cn.getContext('2d', { willReadFrequently: true });
+    // 필지 찾기: 20 m 칸에 필지 번호 (상자 기준) → 칸 가운데 점이 든 필지
+    const B = 20, bx = Math.ceil((x1 - x0) / B) + 1, by = Math.ceil((y1 - y0) / B) + 1, bins = new Map();
+    CAD.P.forEach((q, i) => {
+      const i0 = Math.max(0, Math.floor((q.bb[0] - x0) / B)), i1 = Math.min(bx - 1, Math.floor((q.bb[2] - x0) / B)), j0 = Math.max(0, Math.floor((q.bb[1] - y0) / B)), j1 = Math.min(by - 1, Math.floor((q.bb[3] - y0) / B));
+      for (let j = j0; j <= j1; j++) for (let k = i0; k <= i1; k++) { const id = j * bx + k; let L2 = bins.get(id); if (!L2) bins.set(id, L2 = []); L2.push(i); }
+    });
+    const acc = CAD.P.map(() => ({ perm: 0, temp: 0, site: 0, road: 0 })), out = { perm: 0, temp: 0, site: 0, road: 0 };
+    let last = -1;
+    const mask = (k, tx, ty, list) => {                                  // 조각 하나에 종류 k 를 칠해 알파 배열로 (없으면 null)
+      if (!list.length) return null;
+      c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, TS, TS);
+      c.setTransform(1 / cell, 0, 0, -1 / cell, -tx / cell, (ty + span) / cell);
+      c.fillStyle = '#fff'; c.strokeStyle = '#fff'; c.lineWidth = cell * 0.6; c.lineJoin = 'round';
+      const seam = k === 'site' || k === 'road';                         // 세모 그물 = 이웃 세모 사이 틈을 가는 테두리로 메움 · 관 띠 · 터파기 띠는 테두리 없이 (넓이가 부풀지 않게)
+      for (const q of list) { const pg = q.p; c.beginPath(); c.moveTo(pg[0][0], pg[0][1]); for (let i = 1; i < pg.length; i++) c.lineTo(pg[i][0], pg[i][1]); c.closePath(); c.fill(); if (seam) c.stroke(); }
+      return c.getImageData(0, 0, TS, TS).data;
+    };
+    for (let ty = y0; ty < y1; ty += span) for (let tx = x0; tx < x1; tx += span) {
+      const inT = (q) => q.b[2] >= tx && q.b[0] <= tx + span && q.b[3] >= ty && q.b[1] <= ty + span;
+      const L = { perm: sets.perm.filter(inT), temp: sets.temp.filter(inT), site: sets.site.filter(inT), road: sets.road.filter(inT) };
+      if (!L.perm.length && !L.temp.length && !L.site.length && !L.road.length) continue;
+      const M = { perm: mask('perm', tx, ty, L.perm), temp: mask('temp', tx, ty, L.temp), site: mask('site', tx, ty, L.site), road: mask('road', tx, ty, L.road) };
+      for (let j = 0; j < TS; j++) {
+        const y = ty + span - (j + 0.5) * cell;
+        if (y < y0 || y > y1) continue;
+        const bj = Math.floor((y - y0) / B);
+        for (let i = 0; i < TS; i++) {
+          const o = (j * TS + i) * 4 + 3;
+          const pm = M.perm ? M.perm[o] / 255 : 0, tm = M.temp ? M.temp[o] / 255 : 0, rd = M.road && M.road[o] >= 128 ? 1 : 0, st = M.site && M.site[o] >= 128 ? 1 : 0;
+          if (pm + tm + rd + st <= 0) continue;
+          // 겹친 곳은 한쪽에만: 임시점용 = 터파기 − 관 띠 · 부지 = 도로와 겹친 곳 뺌 (관 띠 · 터파기 띠는 가장자리 화소의 덮인 비율까지 셈)
+          const vP = pm, vT = Math.max(0, tm - pm), vR = rd, vS = rd ? 0 : st;
+          const x = tx + (i + 0.5) * cell;
+          let hit = -1;
+          if (last >= 0 && cadHit(CAD.P[last], x, y)) hit = last;        // 바로 앞 칸과 같은 필지인 때가 대부분
+          else { const L2 = bins.get(bj * bx + Math.floor((x - x0) / B)); if (L2) for (const pi of L2) { const q = CAD.P[pi]; if (x >= q.bb[0] && x <= q.bb[2] && y >= q.bb[1] && y <= q.bb[3] && cadHit(q, x, y)) { hit = pi; break; } } }
+          const to = hit >= 0 ? acc[hit] : out;
+          if (hit >= 0) last = hit;
+          to.perm += vP * a2; to.temp += vT * a2; to.road += vR * a2; to.site += vS * a2;
+        }
+      }
+    }
+    const rows = [];
+    CAD.P.forEach((q, i) => { const a = acc[i]; if (a.perm + a.temp + a.site + a.road < 0.05) return;
+      rows.push({ jibun: q.j, own: q.o, code: q.c, area: round(q.area, 2), perm: round(a.perm, 2), temp: round(a.temp, 2), site: round(a.site, 2), road: round(a.road, 2) }); });
+    rows.sort((a, b) => a.jibun.localeCompare(b.jibun, 'ko', { numeric: true }));
+    if (out.perm + out.temp + out.site + out.road >= 0.05) rows.push({ jibun: '(지적 밖)', own: 'unk', code: '', area: 0, perm: round(out.perm, 2), temp: round(out.temp, 2), site: round(out.site, 2), road: round(out.road, 2), memo: '받은 지적 범위 밖' });
+    const res = { rows: rows, cell: cell };
+    CAD.land = { k: memoK, r: res };
+    return res;
+  }
+  function landSum() {
+    const el = $('landSum');
+    if (!el) return;
+    if (!CAD.P.length) { el.textContent = '지적 자료 없음 → 내보내기 때 받음'; return; }
+    const R = landCalc().rows, pub = R.filter((r) => r.own === 'nat' || r.own === 'pub' || r.own === 'mix').length;
+    const sum = (k) => R.reduce((a, r) => a + (r[k] || 0), 0);
+    el.textContent = R.length ? '걸린 필지 ' + R.length + ' (국공유 ' + pub + ') · 임시점용 ' + qFmt0(sum('temp')) + ' · 영구점용 ' + qFmt0(sum('perm')) + ' · 부지 ' + qFmt0(sum('site')) + ' · 도로 ' + qFmt0(sum('road')) + ' m²'
+      : '걸린 필지 없음 (관로 · 부지 · 도로 없음)';
+  }
+  function landExport() {
+    const go = () => {
+      const r = landCalc();
+      if (!r.rows.length) { toast('걸린 필지 없음 · 관로 · 부지 · 도로 먼저'); return null; }
+      return call('export_land_xlsx', { title: String(P.title || document.title || ''), crs: P.crs || 'EPSG:5186', made: new Date().toLocaleString('sv').slice(0, 16),
+        note: '면적 = 화면 영역과 필지 경계의 겹침 (칸 ' + round(r.cell, 2) + ' m 격자 · 개략) · 임시점용 = 터파기 띠에서 관 띠 (영구점용) 를 뺀 넓이 · 부지정지 = 도로와 겹친 곳 뺌' + (GD.show ? '' : ' · 부지정지 숨김 상태 = 부지 · 도로 빠짐'), rows: r.rows }).then((q) => {
+        if (!q) return;
+        if (q.ok === false) { toast(q.msg || '엑셀 저장 실패'); return; }
+        toast('엑셀 저장 · 필지 ' + r.rows.length + '개');
+        landSum();
+      });
+    };
+    if (CAD.P.length) return go();
+    return cadFetch(false).then((ok) => (ok ? go() : null));
+  }
+
   // ---- 목록 · 설정 · 저장
   function gdName() { const used = new Set(GD.sites.map((s) => s.name)); let n = 1; while (used.has('부지 ' + n)) n++; return '부지 ' + n; }
   function gdChanged() { GD.gen++; GD.sig = ''; gdSaveSoon(); redraw(); }
@@ -6555,8 +7629,9 @@
   Q_ROWS.push(...RV_Q);
   Q_ROWS.push(...BD_Q);                                                            // AI 부대공 (임시점용 테두리 안 · 아님 뺌)
   Q_ROWS.push(...GD_Q);                                                            // 부지정지 (부지마다 · 관로와 따로 · «이 관» 칸 = 고른 부지)
-  const Q_KIND = { all: ['수량', null], pipe: ['관로', ['len']], earth: ['토공', ['cut', 'sand', 'fill']], pave: ['포장', ['pav']], occ: ['점용', ['tmp', 'perm']],
-    shore: ['가시설', SHORE_T.map((t) => 'sh_' + t)], river: ['하천', RV_Q.map((r) => r[0])], budae: ['부대공', BD_Q.map((r) => r[0])], grade: ['정지', GD_Q.map((r) => r[0])] };
+  Q_ROWS.push(...VC_Q); RV_QINT.add('vc_n');                                       // 신설관 밸브실 (그 관 줄에 더함 · 개소 = 소수 없이)
+  const Q_KIND = { all: ['수량', null], pipe: ['관로', ['len', 'vc_n']], earth: ['토공', ['cut', 'sand', 'fill', 'vc_cut', 'vc_fill']], pave: ['포장', ['pav']], occ: ['점용', ['tmp', 'perm']],
+    shore: ['가시설', SHORE_T.map((t) => 'sh_' + t).concat(['vc_sh'])], river: ['하천', RV_Q.map((r) => r[0])], budae: ['부대공', BD_Q.map((r) => r[0])], grade: ['정지', GD_Q.map((r) => r[0])] };
   function secQ(D, g, zc, n, wo) {
     const zs = Math.min(zc - D / 2, g - 0.01), zb = zs - TR.bed, wb = wo > 0 ? wo : D / 2 + TR.margin, zt = g - TR.tp;   // wo = 가시설 폭 고친 구간 반폭
     const wv = wb + n * Math.max(0, zt - zb);
@@ -6635,7 +7710,7 @@
   function lineQty(L) {
     const ovm = trOver(), key = [TR.tp, TR.n, TR.margin, TR.bed, S.cover, DEM ? '' : HM.ver, OV.gen, gdKey()].join('|');
     const m = QT.memo.get(L);
-    if (m && m.key === key) return aiQtyPut(L, m.q);
+    if (m && m.key === key) return vcQtyPut(L, aiQtyPut(L, m.q));       // vcQtyPut = 밸브실 줄 (따로 셈 · 늘 넣음)
     const Pp = L.pts, D = L.dia, cnt = Pp.length / 3, C = L.cum;
     let len = 0, tlen = 0, cut = 0, pav = 0, sandA = 0, g0 = gQ(L, 0), z0 = zcQ(L, 0);   // sandA = ∫ 바닥 폭 (가시설 폭 고친 구간은 그 폭)
     let hpA = 0;                                                         // 토류벽 구간 ∫ 굴착 깊이 (땅 → 터파기 바닥 · 한쪽) = 흙막이판 m² ÷ 2 (개략공사비)
@@ -6680,7 +7755,7 @@
     }
     if (RVC) for (const pl of rp) q.rv_spN += RVC.sheetN(pl);
     QT.memo.set(L, { key: key, q: q });
-    return aiQtyPut(L, q);                                               // 부대공 줄 = 따로 기억 (AI 확인 · 점용 테두리 바뀔 때)
+    return vcQtyPut(L, aiQtyPut(L, q));                                  // 부대공 줄 = 따로 기억 (AI 확인 · 점용 테두리 바뀔 때) · 밸브실 줄
   }
   function qtyLine() {
     const EL = edLine();
@@ -6721,6 +7796,8 @@
       BD_Q.forEach(([k]) => QT.rowEl[k].forEach((e) => { if (e.hidden !== hb) e.hidden = hb; }));
       GD_Q.forEach(([k]) => QT.rowEl[k].forEach((e) => { if (e.hidden !== hg) e.hidden = hg; }));
     }
+    const vks = Q_KIND[QT.view][1], hv = !VC.list.length;                // 밸브실 줄 = 밸브실 있을 때 · 그 갈래일 때만 (모든 보기)
+    VC_Q.forEach(([k]) => { const h = hv || (!!vks && vks.indexOf(k) < 0); QT.rowEl[k].forEach((e) => { if (e.hidden !== h) e.hidden = h; }); });
     qTxt($('qNote'), QT.view === 'river' ? (rvAny() ? '수직구 = 내공 × 깊이 · H-파일 근입 ' + RV.HP_EMB + ' m · 시트파일 근입 ' + RV.SP_EMB + ' m' : '하천 구간 없음') : QT.view === 'budae' ? aiQtyNote() : gv ? gq.note :
       QT.view !== 'pipe' && QT.view !== 'shore' && ['tp', 'n', 'margin', 'bed'].every((k) => TR[k] === TR_DEF[k]) ? '가시화 기본값 기준' : '');
     costUI(Object.assign({}, tot, gq.tot), pp);
@@ -6742,7 +7819,7 @@
       if (e.dataset.v !== String(t.v)) e.dataset.v = String(t.v);
       if (e.title !== t.tip) e.title = t.tip;
     });
-    const sr = RVC.sumRows(C, Q_KIND[QT.view][1]), sig = JSON.stringify(sr), box = $('qSum');
+    const qk = Q_KIND[QT.view][1], sr = RVC.sumRows(C, qk && !VC.list.length ? qk.filter((k) => k.indexOf('vc_') !== 0) : qk), sig = JSON.stringify(sr), box = $('qSum');   // 밸브실 0개 = 소계에서 뺌 (전과 같게)
     if (QT.sumSig !== sig) {
       QT.sumSig = sig; box.textContent = '';
       sr.forEach(([n, v, k, note]) => {
@@ -6784,8 +7861,8 @@
     $('qtyBox').hidden = !QT.on;
     $('qtyBox').dataset.view = QT.view;
     document.querySelectorAll('[data-q]').forEach((b) => setOn(b, QT.on && b.dataset.q === QT.view));
-    const noRv = !rvAny(), noAi = !aiAny(), noGd = !GD.sites.length;     // 전체 = 하천 구간 · AI 결과 · 부지 있을 때만 그 줄
-    Q_ROWS.forEach(([k]) => { QT.rowEl[k].forEach((e) => { e.hidden = ks ? ks.indexOf(k) < 0 : (noRv && k.indexOf('rv_') === 0) || (noAi && k.indexOf('bd_') === 0) || (noGd && k.indexOf('gd_') === 0); }); });
+    const noRv = !rvAny(), noAi = !aiAny(), noGd = !GD.sites.length, noVc = !VC.list.length;   // 전체 = 하천 구간 · AI 결과 · 부지 · 밸브실 있을 때만 그 줄
+    Q_ROWS.forEach(([k]) => { QT.rowEl[k].forEach((e) => { e.hidden = (noVc && k.indexOf('vc_') === 0) || (ks ? ks.indexOf(k) < 0 : (noRv && k.indexOf('rv_') === 0) || (noAi && k.indexOf('bd_') === 0) || (noGd && k.indexOf('gd_') === 0)); }); });   // 밸브실 0개 = 갈래 보기에서도 숨김
     qTxt($('qTitle'), Q_KIND[QT.view][0]);
     if (QT.on) { if (!catIs('qty')) catSet('qty', true); qtyUI(); $('qtyBox').scrollIntoView({ block: 'nearest' }); }
     redraw();
@@ -7531,7 +8608,7 @@
     msUI(); redraw();
   }
   TB.cut = (w) => crStart(w);
-  TB.flush = () => Promise.all([pipesFlush(), gdFlush()]);             // 결과물 다시 만들기 (다시 엶) 전에 관로 · 부지정지 저장
+  TB.flush = () => Promise.all([pipesFlush(), gdFlush(), vcFlush()]);             // 결과물 다시 만들기 (다시 엶) 전에 관로 · 부지정지 저장
   TB.onCrop = redraw;
 
   // ---------------------------------------------------------------- 땅 아님 (JACK 1126 · 결과물 다듬기 «땅 아님» · 오른쪽 메뉴 «여기 땅 아님 지정»)
@@ -8053,7 +9130,12 @@
     if (d.ms) { vwNow(); msUp(x, y, d.moved); return; }
     if (d.road) { gdRoadUp(); return; }
     if (d.edit) { const r = edEnd(d.moved); if (!d.moved && r !== 'ask') tap(x, y); return; }   // 'ask' = 표고 넣기 칸 (누르기 처리 안 함)
-    if (!d.moved && d.b === 0) tap(x, y);
+    if (!d.moved && d.b === 0) {
+      if (OP.arm) { vwNow(); obPickTap(x, y); return; }                   // 지장물 점 찍기 (관 위만)
+      if (VC.arm) { vwNow(); vcTap(x, y); return; }                       // 신설관 밸브실 찍기 (신설 관로 위만)
+      if (e.pointerType === 'touch') { vwNow(); if (obDblTap(x, y) || vcDblTap(x, y)) return; }
+      tap(x, y);
+    }
     if (!d.moved && d.b === 2) ctxOpen(e.clientX, e.clientY, x, y);   // 오른쪽 눌렀다 떼기 = 메뉴
   });
   cv.addEventListener('pointercancel', (e) => {
@@ -8071,7 +9153,10 @@
   cv.addEventListener('dblclick', (e) => {
     const [x, y] = evXY(e);
     vwNow();
+    if (VC.arm) return;                                                  // 밸브실 찍는 중 = 두 번 누르기 무시 (둘 생기거나 관로 고치기로 들어가지 않게)
     if (MS.kind) { if (!MS.done && !(MS.kind === 'crop' && MS.rect)) msFinish(); return; }   // 두 번 누르기 = 끝 (닫기)
+    if (!ED.on && !OP.arm && obShow() && DEV !== 'mob') { const oi = obPtAt(x, y); if (oi >= 0) { obPopOpen(oi, x, y); return; } }   // 점 지장물 = 작은 창
+    if (!ED.on && !VC.arm && S.pipes && vcCan()) { const vi = vcAt(x, y); if (vi >= 0) { vcPopOpen(vi, x, y); return; } }   // 신설관 밸브실 = 작은 창
     if (ED.on) { edInsert('v', x, y); return; }
     if (S.pipes && !SH.arm && lines.length && DEV !== 'mob') {         // 관 두 번 누르기 → 관로 고치기 · 그 관 고름 (360 과 같음 · 스마트폰 보기 전용은 뺌 JACK 1214)
       const src = lineAt('v', x, y);
@@ -8083,6 +9168,10 @@
     const tg = (e.target && e.target.tagName) || '';
     if (/^(INPUT|SELECT|TEXTAREA)$/.test(tg)) return;
     if (CTX.open && e.key === 'Escape') { ctxClose(); return; }
+    if (e.key === 'Escape' && OP.arm) { obArm(false); return; }
+    if (e.key === 'Escape' && OP.i >= 0) { obPopClose(); return; }
+    if (e.key === 'Escape' && VC.arm) { vcArm(false); return; }
+    if (e.key === 'Escape' && VC.pop >= 0) { vcPopClose(); return; }
     if (e.key === 'Escape' && !dlgBack.hidden) { dlgClose(); return; }
     if (!phBox.hidden && (e.key === 'Escape' || e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       if (e.key === 'Escape') phClose(); else phStep(e.key === 'ArrowLeft' ? -1 : 1);
@@ -8108,6 +9197,13 @@
   $('bDtm').addEventListener('click', () => dtSet(!DT.on));
   $('bGs').hidden = !GS.ok || !GS.prog;                                  // 결과물에 가우시안이 있을 때만
   $('bGs').addEventListener('click', () => gsSet(!GS.on));
+  // 지적도 (보기): 자료가 있으면 켜고 끔 · 없으면 받아서 켬 (프로그램 안) · 웹 = 올릴 때 든 자료가 있을 때만 단추가 보임
+  cadSet(window.RV_CAD);
+  $('bCad').hidden = !CAD.P.length && !(HOST() && typeof HOST().cad_fetch === 'function');
+  $('bCad').addEventListener('click', () => { if (CAD.P.length) cadShow(!CAD.on); else cadFetch(false); });
+  try { if (CAD.P.length && sessionStorage.getItem('rv_map3d:cad') === '1') cadShow(true); } catch (e) { /* 저장소 못 씀 */ }
+  // 편입용지 · 점용 목록 (검토 · 프로그램 안 = 엑셀)
+  if ($('landXlsx')) { $('landXlsx').addEventListener('click', () => landExport()); if (CAT.land) CAT.land.hook = (on) => { if (on) landSum(); }; }
   // 웹 공유본에 가우시안 파일을 안 올렸으면 (올릴 때 «실사 3D 포함» 끔 · 1214) 단추 · 메뉴를 숨김
   if (GS.ok && !HOST() && /^https?:$/.test(location.protocol)) {
     fetch('data/gs/gs.json', { method: 'HEAD' }).then((r) => { if (r.status === 404) { GS.ok = false; $('bGs').hidden = true; } }, () => {});
@@ -8204,9 +9300,10 @@
   })();
   window.__map3d = {
     V: V,
+    cad: { n: () => CAD.P.length, on: () => CAD.on, cnt: () => CAD.cnt, show: cadShow, set: (D) => { cadSet(D); return CAD.P.length; }, calc: landCalc, paints: () => DC.paints },   // 지적도 (시험)
     V, redraw, pickAt, S, ED, TR, SH, SHOW, CK, DC, LOD, PB, HM, hmMax,
     dev: () => ({ dev: DEV, mt: document.documentElement.dataset.mt || '', pin: !!pin, touches: TCH.size }),
-    tr: () => TR, lines: () => lines, obst: () => obst, view: vwNow, camc, toScr, gAt, zcAt, groundAt, demAt: demP,
+    tr: () => TR, lines: () => lines, obst: () => obst, obPts: () => obPts, obGroups: () => obGroups, obText, OP, obArm, obm: () => Object.assign({ tris: obM.n / 3 }, OBM), view: vwNow, camc, toScr, gAt, zcAt, groundAt, demAt: demP,
     fit: () => { const f = { joints: [], bends: [] }; tubeM.forEach((m) => { if (m.fit && m.n) { f.joints.push(...m.fit.joints); f.bends.push(...m.fit.bends); } }); return f; },
     hnd: () => S.hnd, vtx: () => S.vtx, cf: () => CF.list, setMode, setPipes, trSet, secShow, edMode, shArm, mesh: () => mesh, T: () => [TX, TY, TZ],
     xray: (on) => { xray = !!on; setOn($('bXray'), xray); redraw(); },
@@ -8251,4 +9348,5 @@
   window.__map3d.cfr = () => S.cfr || [];
   window.__map3d.snapAt = (x, y) => { const s = snapAt(x, y); return s && { kind: s.kind, src: s.src, end: s.end, e: s.e, n: s.n, zc: s.zc, name: s.name }; };
   window.__map3d.pipeCut = (src, k, t) => pipeCut(src, { k: k, t: t });
+  window.__map3d.vc = vcTest();                                          // 신설관 밸브실 (시험)
 })();

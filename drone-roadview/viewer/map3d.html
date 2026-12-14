@@ -450,6 +450,59 @@ body.edOn #toast, body.shOn #toast, body.msOn #toast { bottom: 92px; }
 #wmGsRow[hidden] { display: none; }
 #webDlg { width: min(380px, 92vw); }
 .fields select, .fields input { width: 100%; height: 30px; padding: 0 8px; font: inherit; text-align: left; }
+/* 지장물 넣기: 숫자 칸 = 이름 | 값 | 단위 (오른쪽 끝 = 고르기 칸과 같은 줄) · 암거 단면 미리보기 · 묶음 목록 (JACK 1214) */
+.fields label.u { grid-template-columns: 1fr 116px 34px; }
+.fields label.u input { text-align: right; }
+.fields label.u i { font-style: normal; font-weight: 500; color: var(--sub); }
+.fields label[hidden], .fields[hidden] { display: none; }
+#omGeom:empty { display: none; }
+#omGeom { flex: none; margin-left: auto; }
+#omBoxSvg { width: 100%; height: auto; display: block; background: #141414; border-radius: 6px; }
+.obList { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.obRow { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 8px; min-width: 0; }
+.obRow .tg { display: inline-flex; align-items: center; gap: 6px; }
+.obDot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+.obRow .tg:not(.on) .obDot { opacity: .35; }
+.obF { min-width: 0; color: var(--sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.obX { height: 24px; min-width: 24px; padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--sub); font-size: 15px; line-height: 1; }
+.obX:hover { background: var(--dhDim); color: var(--ink); }
+.obX.arm { background: var(--red); color: #fff; font-size: 12px; font-weight: 600; }
+.obPick { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 8px; }
+.obPick select { height: 28px; min-width: 0; font: inherit; }
+#obPop { position: fixed; z-index: 8; width: 240px; }
+#obPop .dlgHead { height: 38px; }
+#obPop .dlgBody { gap: 8px; padding: 10px 12px 12px; }
+.obSeg { display: flex; gap: 3px; }
+.dlg .obSeg button { flex: 1; height: 28px; padding: 0; color: var(--sub); }
+.dlg .obSeg button.on { background: var(--dh); color: #fff; box-shadow: none; }
+.obGrid { display: grid; grid-template-columns: 1fr 26px 64px 26px 18px; gap: 6px; align-items: center; }
+.obGrid .gdNm, .obGrid .gdUn { color: var(--sub); font-size: 12px; font-weight: 600; }
+.obGrid input { width: 100%; height: 26px; padding: 0 6px; font: inherit; text-align: right; }
+.dlg .obGrid button.cb { width: 26px; height: 26px; padding: 0; font-size: 15px; }
+.dlg button.obDel { align-self: flex-end; height: 26px; color: var(--red); }
+#c.obArm { cursor: crosshair; }
+/* 신설관 밸브실 (JACK 1214): 목록 = 가시설 목록 꼴 · 설정 = 부지정지 설정 칸 꼴 (숫자 줄) · 작은 창 = 점 지장물 창 꼴 */
+#vcList { display: flex; flex-direction: column; gap: 3px; max-height: 132px; overflow-y: auto; margin-top: 8px; }
+#vcList:empty { display: none; }
+.vcRow.off .shGo { color: var(--sub); }
+#vcSet { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px 8px 9px; background: var(--wall); border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--line); }
+#vcSet .lk { width: 52px; }
+.vcGrid { display: grid; grid-template-columns: minmax(0, 1fr) 26px 70px 26px 16px; gap: 5px; align-items: center; }
+.vcGrid .gdNm { color: var(--sub); font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vcGrid .gdUn { color: var(--sub); font-size: 12px; }
+.vcGrid input[type=number] { width: 100%; height: 26px; box-sizing: border-box; text-align: right; }
+.vcGrid input[type=number]::-webkit-inner-spin-button, .vcGrid input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.vcGrid button.cb { width: 26px; height: 26px; padding: 0; font-size: 15px; line-height: 1; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+.vcGrid button.cb:hover { border-color: var(--dh); }
+.vcGrid .pb2 { grid-column: 2 / -1; justify-self: end; height: 24px; padding: 0 10px; }
+.vcGrid .pb2.on { background: var(--acc-soft); color: #fff; }
+.vcInfo { color: var(--sub); font-size: 12px; font-variant-numeric: tabular-nums; line-height: 1.5; }
+.vcWarn { color: #f59e0b; font-size: 12px; font-weight: 600; }
+#vcPop { position: fixed; z-index: 8; width: 240px; }
+#vcPop .dlgHead { height: 38px; }
+#vcPop .dlgBody { gap: 8px; padding: 10px 12px 12px; }
+#c.vcArm { cursor: crosshair; }
+html.mob #vcAdd, html.mob #vcSet { display: none !important; }
 .hint { color: var(--sub); font-size: 12px; }
 .hint:empty, .err:empty { display: none; }
 .fields .hint { margin-top: -4px; text-align: right; }
@@ -706,6 +759,7 @@ html.pcForced #mBack { display: inline-block; }
         <button class="fb" id="vNorth" type="button" title="북쪽 보기"><svg viewBox="0 0 24 24"><path d="M12 3l5 17-5-4-5 4z"/></svg><span>북쪽</span></button>
         <button class="fb on" id="bXray" type="button" title="투시 (땅 너머 관로)"><svg viewBox="0 0 24 24"><path d="M2 9h20"/><path d="M4 15h16" stroke-dasharray="2.5 2.5"/><path d="M2 9c3-4.5 17-4.5 20 0" opacity=".5"/></svg><span>투시</span></button>
         <button class="fb" id="bDtm" type="button" title="수치지형모델 (DTM) 보기 · 수목 · 건물 제외 지반" hidden><svg viewBox="0 0 24 24"><path d="M2 19l6-9 4 5 3-4 7 8z"/><path d="M6.5 15h3.2M13.5 15.5h3.5" opacity=".55"/></svg><span>DTM</span></button>
+        <button class="fb" id="bCad" type="button" title="지적도 입히기 (필지 경계 · 지번 · 국공유지 색 · VWorld)" hidden><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg><span>지적도</span></button>
         <button class="fb" id="bGs" type="button" title="가우시안 보기 (가우시안 스플래팅)" hidden><svg viewBox="0 0 24 24"><ellipse cx="9.5" cy="10" rx="6" ry="3.4" transform="rotate(-28 9.5 10)"/><ellipse cx="16" cy="15" rx="4.2" ry="2.4" transform="rotate(18 16 15)" opacity=".7"/><circle cx="7" cy="17.5" r="2" opacity=".5"/></svg><span>가우시안</span></button>
         <button class="fb" id="vShot" type="button" title="화면 그림 저장"><svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>그림 저장</span></button>
       </div>
@@ -727,7 +781,12 @@ html.pcForced #mBack { display: inline-block; }
         <button class="fb" id="pNew" type="button" data-ms="pipe" title="새 관 직접 그리기 · 점 찍기 · 두 번 누르기 = 끝"><svg viewBox="0 0 24 24"><path d="M3 19l6-7 4 3 4-5"/><circle cx="3" cy="19" r="1.4"/><circle cx="9" cy="12" r="1.4"/><circle cx="13" cy="15" r="1.4"/><path d="M19 3v6M16 6h6"/></svg><span>직접 그리기</span></button>
         <button class="fb" id="tgEdit" type="button" title="관로 고치기 · 점 끌기 · Delete = 고른 점 빼기 (점을 안 고르면 그 관 지우기) · Esc 끝"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span>고치기</span></button>
         <button class="fb" id="hObst" type="button" title="지장물 가져오기 (SHP)" data-host hidden><svg viewBox="0 0 24 24"><path d="M2 12h2.5M7 12h2.5M12 12h.5"/><path d="M2 7.5h10M2 16.5h10" opacity=".45"/><path d="M18 8v8M14 12h8"/></svg><span>지장물 가져오기</span></button>
+        <button class="fb" id="vcAdd" type="button" title="밸브실 넣기 · 신설 관로 위 누르기 · Esc · 다시 누르기 = 끝"><svg viewBox="0 0 24 24"><path d="M5 9h14v11H5z"/><ellipse cx="12" cy="6.5" rx="4.5" ry="1.8"/><path d="M2 15h3M19 15h3"/></svg><span>밸브실</span></button>
       </div>
+      <div id="obList" class="obList" aria-label="지장물 묶음" hidden></div>
+      <div id="obPickRow" class="obPick" hidden><select id="obPickKind" aria-label="찍을 점 지장물" title="찍을 점 지장물 종류"></select><button id="obPickGo" class="tg" type="button" title="지장물 관 위를 눌러 점 지장물 넣기 · Esc · 다시 누르기 = 끝">찍기</button></div>
+      <div id="vcList" aria-label="밸브실 목록"></div>
+      <div id="vcSet" hidden></div>
     </div>
   </section>
   <!-- 터파기 · 점용 -->
@@ -849,6 +908,16 @@ html.pcForced #mBack { display: inline-block; }
       <div id="qClr"><label title="관 바깥 ↔ 지장물 바깥 이 거리 안 = 간섭">이격<input id="qGap" type="number" step="0.05" min="0" max="5" inputmode="decimal">m</label><b id="qHit"></b></div>
       <div id="cfKinds" class="chips" role="group" aria-label="지장물 갈래"></div>
       <div id="qList"></div>
+    </div>
+  </section>
+  <!-- 편입용지 · 점용 목록 (검토 탭 · 프로그램 안 = 엑셀 · JACK 1214 · 셈 = map3d.js landCalc · 지적 = data/cadastral.js) -->
+  <section class="cat" data-cat="land" data-host hidden>
+    <button class="catH" id="hd_land" type="button" title="편입용지 · 점용 목록 (필지별 면적 · 국공유지 구분)"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg><b>편입용지 · 점용</b><i class="chev"></i></button>
+    <div class="catB">
+      <div class="fgrid c2" role="group" aria-label="편입용지 · 점용 목록">
+        <button class="fb" id="landXlsx" type="button" title="필지별 편입 · 점용 면적을 엑셀로 (관로 · 부지 시트 · 간지 포함)"><svg viewBox="0 0 24 24"><path d="M12 3v11M8 10.5l4 4 4-4"/><path d="M5 20h14"/></svg><span>엑셀 내보내기</span></button>
+      </div>
+      <div id="landSum" class="dimTxt"></div>
     </div>
   </section>
   <!-- 재기 (보기 탭 · 검사점은 검토 탭 «검사점» 으로 · JACK 1214) -->
@@ -976,14 +1045,30 @@ html.pcForced #mBack { display: inline-block; }
   <section id="obstDlg" class="dlg" role="dialog" aria-label="지장물 넣기" hidden>
     <div class="dlgHead"><b>지장물 넣기</b><button class="dlgX" type="button" title="닫기">×</button></div>
     <div class="dlgBody">
-      <div class="fileRow"><button id="omPick" type="button">지장물 SHP 불러오기</button><span id="omFile"></span></div>
+      <div class="fileRow"><button id="omPick" type="button">지장물 SHP 불러오기</button><span id="omFile"></span><span id="omGeom" class="tag"></span></div>
       <div id="omShp" class="fields" hidden>
-        <label>종류 항목<select id="omType"></select></label>
-        <label>관경 항목 (mm)<select id="omDia"></select></label>
-        <label>깊이 항목 (m)<select id="omDep"></select></label>
-        <label>이름 항목<select id="omLabel"></select></label>
+        <label>종류<select id="omKind"></select></label>
+        <label id="omNameRow" hidden>이름<input id="omName" type="text" maxlength="12" placeholder="12자까지" spellcheck="false" autocomplete="off"></label>
+        <label id="omSubRow" hidden>관종<select id="omSub"></select></label>
+        <div id="omBox" class="fields" hidden>
+          <label class="u">폭<input id="omBW" type="number" step="0.1" min="0.2" max="20" inputmode="decimal"><i>m</i></label>
+          <label class="u">높이<input id="omBH" type="number" step="0.1" min="0.2" max="20" inputmode="decimal"><i>m</i></label>
+          <label class="u">련 수<input id="omBN" type="number" step="1" min="1" max="4" inputmode="numeric"><i>련</i></label>
+          <label class="u">벽 두께<input id="omBT" type="number" step="0.05" min="0.05" max="2" inputmode="decimal"><i>m</i></label>
+          <svg id="omBoxSvg" viewBox="0 0 300 150" role="img" aria-label="암거 단면"></svg>
+        </div>
+        <div id="omPt" class="fields" hidden>
+          <label class="u">지름<input id="omPDia" type="number" step="0.1" min="0.05" max="50" inputmode="decimal"><i>m</i></label>
+          <label class="u">가로<input id="omPW" type="number" step="0.1" min="0.05" max="50" inputmode="decimal"><i>m</i></label>
+          <label class="u">세로<input id="omPL" type="number" step="0.1" min="0.05" max="50" inputmode="decimal"><i>m</i></label>
+          <label class="u">깊이<input id="omPDep" type="number" step="0.1" min="0.05" max="50" inputmode="decimal"><i>m</i></label>
+          <label class="u">높이<input id="omPH" type="number" step="0.5" min="0.05" max="50" inputmode="decimal"><i>m</i></label>
+        </div>
+        <label id="omDiaRow">관경 항목<select id="omDia"></select></label>
+        <label id="omDiaDefRow" class="u">기본 관경<input id="omDiaDef" type="number" step="50" min="10" max="5000" inputmode="numeric"><i>mm</i></label>
+        <label id="omDepRow">깊이 항목<select id="omDep"></select></label>
+        <label id="omDepDefRow" class="u" title="지표 → 관 윗면 (토피)">기본 깊이<input id="omDepth" type="number" step="0.1" min="0" max="20" inputmode="decimal"><i>m</i></label>
       </div>
-      <div class="fields"><label>기본 깊이 (m)<input id="omDepth" type="number" step="0.1" min="0" max="20" inputmode="decimal"></label></div>
       <div id="omNote" class="hint"></div>
       <div id="omMsg" class="err"></div>
     </div>
@@ -1039,6 +1124,16 @@ html.pcForced #mBack { display: inline-block; }
     <div class="dlgFoot"><button id="svNo" type="button">저장 안 함</button><button id="svOk" class="primary" type="button">저장</button></div>
   </section>
 </div>
+<!-- 점 지장물 고치기 (두 번 누르기 · JACK 1214 · map3d.js obPopUI) -->
+<section id="obPop" class="dlg" role="dialog" aria-label="점 지장물" hidden>
+  <div class="dlgHead"><b id="obPopName">지장물</b><button id="obPopX" class="dlgX" type="button" title="닫기 (Esc)">×</button></div>
+  <div id="obPopBody" class="dlgBody"></div>
+</section>
+<!-- 신설관 밸브실 고치기 (두 번 누르기 · JACK 1214 · map3d.js vcPopUI · 꼴 = 점 지장물 창과 같음) -->
+<section id="vcPop" class="dlg" role="dialog" aria-label="밸브실" hidden>
+  <div class="dlgHead"><b id="vcPopName">밸브실</b><button id="vcPopX" class="dlgX" type="button" title="닫기 (Esc)">×</button></div>
+  <div id="vcPopBody" class="dlgBody"></div>
+</section>
 <div id="load">불러오는 중…</div>
 <div id="info"></div>
 <div id="toast"></div>
@@ -1050,6 +1145,8 @@ html.pcForced #mBack { display: inline-block; }
 <script src="data/basemap.js" onerror="void 0"></script>
 <script src="data/ai_budae.js" onerror="void 0"></script>
 <script src="data/grade.js" onerror="void 0"></script>
+<script src="data/valves.js" onerror="void 0"></script>
+<script src="data/cadastral.js" onerror="void 0"></script>
 <script src="viewer/river.js" onerror="void 0"></script>
 <script src="viewer/cost.js" onerror="void 0"></script>
 <script src="viewer/road.js" onerror="void 0"></script>

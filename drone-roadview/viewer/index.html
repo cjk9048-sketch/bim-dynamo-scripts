@@ -286,14 +286,30 @@
     <section id="obstDlg" class="dlg" role="dialog" aria-label="지장물 넣기" hidden>
       <div class="dlgHead"><b>지장물 넣기</b><button class="dlgX" type="button" title="닫기">×</button></div>
       <div class="dlgBody">
-        <div class="fileRow"><button id="omPick" type="button">지장물 SHP 불러오기</button><span id="omFile"></span></div>
+        <div class="fileRow"><button id="omPick" type="button">지장물 SHP 불러오기</button><span id="omFile"></span><span id="omGeom" class="tag"></span></div>
         <div id="omShp" class="fields" hidden>
-          <label>종류 항목<select id="omType"></select></label>
-          <label>관경 항목 (mm)<select id="omDia"></select></label>
-          <label>깊이 항목 (m)<select id="omDep"></select></label>
-          <label>이름 항목<select id="omLabel"></select></label>
+          <label>종류<select id="omKind"></select></label>
+          <label id="omNameRow" hidden>이름<input id="omName" type="text" maxlength="12" placeholder="12자까지" spellcheck="false" autocomplete="off"></label>
+          <label id="omSubRow" hidden>관종<select id="omSub"></select></label>
+          <div id="omBox" class="fields" hidden>
+            <label class="u">폭<input id="omBW" type="number" step="0.1" min="0.2" max="20" inputmode="decimal"><i>m</i></label>
+            <label class="u">높이<input id="omBH" type="number" step="0.1" min="0.2" max="20" inputmode="decimal"><i>m</i></label>
+            <label class="u">련 수<input id="omBN" type="number" step="1" min="1" max="4" inputmode="numeric"><i>련</i></label>
+            <label class="u">벽 두께<input id="omBT" type="number" step="0.05" min="0.05" max="2" inputmode="decimal"><i>m</i></label>
+            <svg id="omBoxSvg" viewBox="0 0 300 150" role="img" aria-label="암거 단면"></svg>
+          </div>
+          <div id="omPt" class="fields" hidden>
+            <label class="u">지름<input id="omPDia" type="number" step="0.1" min="0.05" max="50" inputmode="decimal"><i>m</i></label>
+            <label class="u">가로<input id="omPW" type="number" step="0.1" min="0.05" max="50" inputmode="decimal"><i>m</i></label>
+            <label class="u">세로<input id="omPL" type="number" step="0.1" min="0.05" max="50" inputmode="decimal"><i>m</i></label>
+            <label class="u">깊이<input id="omPDep" type="number" step="0.1" min="0.05" max="50" inputmode="decimal"><i>m</i></label>
+            <label class="u">높이<input id="omPH" type="number" step="0.5" min="0.05" max="50" inputmode="decimal"><i>m</i></label>
+          </div>
+          <label id="omDiaRow">관경 항목<select id="omDia"></select></label>
+          <label id="omDiaDefRow" class="u">기본 관경<input id="omDiaDef" type="number" step="50" min="10" max="5000" inputmode="numeric"><i>mm</i></label>
+          <label id="omDepRow">깊이 항목<select id="omDep"></select></label>
+          <label id="omDepDefRow" class="u" title="지표 → 관 윗면 (토피)">기본 깊이<input id="omDepth" type="number" step="0.1" min="0" max="20" inputmode="decimal"><i>m</i></label>
         </div>
-        <div class="fields"><label>기본 깊이 (m)<input id="omDepth" type="number" step="0.1" min="0" max="20" inputmode="decimal"></label></div>
         <div id="omNote" class="hint"></div>
         <div id="omMsg" class="err"></div>
       </div>

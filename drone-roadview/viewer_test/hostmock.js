@@ -31,9 +31,11 @@
     pick_obstacles: () => { rec('pick_obstacles'); return wait(30).then(() => (H.opicks.length ? H.opicks.shift() : null)); },
     import_obstacles: (o) => {
       rec('import_obstacles', o);
-      if (o && o.type_field === 'FAIL') return wait(30).then(() => ({ ok: false, msg: '종류 항목 없음' }));
+      if (o && (o.type_field === 'FAIL' || o.name === 'FAIL')) return wait(30).then(() => ({ ok: false, msg: '종류 항목 없음' }));
       return ask('write_obstacles').then(() => ({ ok: true, lines: 2, note: '' }));
     },
+    // 지장물 묶음 지우기 (JACK 1214): 'SELFTEST HOSTCMD remove_obstacles' 로 시험기가 data/obstacles.js 를 다시 쓰게 함
+    remove_obstacles: (gid) => { rec('remove_obstacles', gid); return ask('remove_obstacles').then(() => ({ ok: true, left: 0, msg: '지움' })); },
     save_calib: (text) => { rec('save_calib', text); return wait(10).then(() => ({ ok: true })); },
     save_pipes: (text) => { rec('save_pipes', text); return wait(10).then(() => ({ ok: true })); },
     trim_shots: (ids) => {

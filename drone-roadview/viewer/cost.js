@@ -73,6 +73,7 @@
     { id: 'panel', name: '조립식 간이흙막이', spec: '-', unit: 'm', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
     { id: 'jack', name: '강관 압입 (추진)', spec: '-', unit: 'm', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
     { id: 'shaft', name: '수직구', spec: '-', unit: '개소', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
+    { id: 'vchamber', name: '밸브실 (본체)', spec: '-', unit: '개소', price: null, src: '공인 단가 없음 · 직접 넣기' },   // 신설관 밸브실 (JACK 1214) · 크기 · 구조마다 달라 공인 단가 하나로 못 정함
     { id: 'liner', name: '라이너 플레이트', spec: '-', unit: 'm', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
     { id: 'bag', name: '톤마대', spec: '-', unit: '개', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
     { id: 'wall', name: '석축', spec: '-', unit: 'm²', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
@@ -96,6 +97,8 @@
     gd_borrow_h: [['ghaul_in', 'gd_borrow_h']], gd_borrow_m: [['gsoil', 'gd_borrow_m']], gd_spoil: [['ghaul_out', 'gd_spoil']],
     gd_rpave: [['rpave', 'gd_rpave']],                                // 도로 포장 면적 (차로 + 길어깨)
     gd_rwalk: [['walk', 'gd_rwalk']], gd_rcurb: [['curb', 'gd_rcurb']],   // 도로의 보도 (블록 포장) · 경계석 = 부대공과 같은 단가
+    // 신설관 밸브실 (JACK 1214): 관로 m당 공사비에 안 든 일 → 터파기 = 흙깎기 · 되메우기 = 흙쌓기 (부지정지와 같은 토공 단가) · 가시설 = 흙막이판 설치 + 철거 · 본체 = 직접 넣기
+    vc_n: [['vchamber', 'vc_n']], vc_cut: [['gcut', 'vc_cut']], vc_fill: [['gfill', 'vc_fill']], vc_sh: [['lag_in', 'vc_sh'], ['lag_out', 'vc_sh']],
   };
   const SUB_NOTE = { rv_exc: '수직구 줄에 포함', rv_dam: '톤마대 · 시트파일 줄로', bd_wall: '석축 면적 줄로' };
   const EXTRA = ['tlen', 'sh_hpN', 'sh_hpA', 'sh_spN', 'rv_spN'];

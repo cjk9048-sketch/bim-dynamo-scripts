@@ -129,6 +129,45 @@ def read_shp_lines(path):
     return out
 
 
+def shp_geom(path):
+    """SHP 머리의 도형 종류 → 'line' (3 · 13 · 23) · 'point' (1 · 11 · 21 · 8 · 18 · 28) · 'polygon' (5 · 15 · 25) · '' (그 밖)."""
+    with open(path, 'rb') as f:
+        head = f.read(100)
+    if len(head) < 36 or struct.unpack_from('>i', head, 0)[0] != 9994:
+        raise ValueError('SHP 파일이 아님')
+    st = struct.unpack_from('<i', head, 32)[0]
+    return 'line' if st in (3, 13, 23) else 'point' if st in (1, 11, 21, 8, 18, 28) else 'polygon' if st in (5, 15, 25) else ''
+
+
+def read_shp_points(path):
+    """점 SHP → [(record_index, [x, y]), ...]  (다중점은 점마다 한 줄 · 같은 속성)."""
+    with open(path, 'rb') as f:
+        data = f.read()
+    if struct.unpack_from('>i', data, 0)[0] != 9994:
+        raise ValueError('SHP 파일이 아님')
+    out = []
+    pos = 100
+    rec = 0
+    while pos + 8 <= len(data):
+        _, clen = struct.unpack_from('>ii', data, pos)
+        pos += 8
+        body = data[pos:pos + clen * 2]
+        pos += clen * 2
+        idx = rec
+        rec += 1
+        if len(body) < 4:
+            continue
+        st = struct.unpack_from('<i', body, 0)[0]
+        if st in (1, 11, 21) and len(body) >= 20:
+            out.append((idx, list(struct.unpack_from('<2d', body, 4))))
+        elif st in (8, 18, 28) and len(body) >= 40:
+            n = struct.unpack_from('<i', body, 36)[0]
+            if 40 + 16 * n <= len(body):
+                xy = struct.unpack_from('<%dd' % (2 * n), body, 40)
+                out.extend((idx, [xy[2 * i], xy[2 * i + 1]]) for i in range(n))
+    return out
+
+
 def prj_crs(path):
     """.prj → pyproj CRS 또는 None."""
     prj = _sidecar(path, '.prj')

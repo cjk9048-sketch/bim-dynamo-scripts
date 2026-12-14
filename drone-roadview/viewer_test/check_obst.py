@@ -676,8 +676,11 @@ HOST_PAGE = '로드뷰_obhost.html'
 PICK_BAD = {'path': 'C:\\시험\\깨짐.shp', 'kind': '', 'name': '깨짐.shp', 'fields': [], 'error': 'dbf 못 읽음'}
 FIELDS = [{'name': 'FTR_CDE', 'samples': ['가스', '통신']}, {'name': 'PIPE_DIA', 'samples': [200, None]},
           {'name': 'DEPTH', 'samples': [0.4, None]}, {'name': 'NAME', 'samples': ['G-1', '통신']}, {'name': 'FAIL', 'samples': []}]
-PICK_A = {'path': 'C:\\시험\\지장물.shp', 'kind': 'shp', 'name': '지장물.shp', 'fields': FIELDS, 'guess_type': 'FTR_CDE',
-          'guess_depth': 'DEPTH', 'guess_label': 'NAME', 'guess_dia': None, 'note': '.prj 없음 → EPSG:5186 로 봄'}
+sys.path.insert(0, os.path.dirname(HERE))
+from roadview.pipes_update import obst_kinds  # noqa: E402
+PICK_A = {'path': 'C:\\시험\\지장물.shp', 'kind': 'shp', 'name': '지장물.shp', 'geom': 'line', 'n': 2, 'fields': FIELDS,
+          'numeric_fields': ['PIPE_DIA', 'DEPTH'], 'kinds': obst_kinds('line'),
+          'guess_depth': 'DEPTH', 'guess_dia': None, 'note': '.prj 없음 → EPSG:5186 로 봄'}
 PICK_B = dict(PICK_A, guess_dia='PIPE_DIA', note='')
 
 
@@ -700,8 +703,8 @@ def host_cleanup(out_dir):
 def dlg_state(ed):
     return js_json(ed, "{dlg: !document.getElementById('obstDlg').hidden && !document.getElementById('dlgBack').hidden,"
                        " file: document.getElementById('omFile').textContent, shp: !document.getElementById('omShp').hidden,"
-                       " type: document.getElementById('omType').value, dia: document.getElementById('omDia').value,"
-                       " dep: document.getElementById('omDep').value, label: document.getElementById('omLabel').value,"
+                       " type: document.getElementById('omKind').value, dia: document.getElementById('omDia').value,"
+                       " dep: document.getElementById('omDep').value, label: document.getElementById('omGeom').textContent,"
                        " depth: document.getElementById('omDepth').value, note: document.getElementById('omNote').textContent,"
                        " msg: document.getElementById('omMsg').textContent, go: document.getElementById('omGo').disabled,"
                        " opts: [...document.getElementById('omDia').options].map((o) => o.textContent)}")
@@ -733,21 +736,21 @@ def test_host(ed, out_dir, shots_dir):
         ed.wait_js("!document.getElementById('omShp').hidden", 3)
         s = dlg_state(ed)
         report('f 고른 파일 → 짐작 항목 (관경 짐작 없음 = (없음))',
-               s['type'] == 'FTR_CDE' and s['dia'] == '' and s['dep'] == 'DEPTH' and s['label'] == 'NAME' and not s['go'] and s['msg'] == ''
-               and s['note'] == PICK_A['note'] and s['opts'][0] == '(없음)' and s['file'] == '지장물.shp · SHP',
+               s['type'] == 'water' and s['dia'] == '' and s['dep'] == 'DEPTH' and s['label'] == '선 SHP · 2개' and not s['go'] and s['msg'] == ''
+               and s['note'] == PICK_A['note'] and s['opts'][0] == '(없음)' and s['file'] == '지장물.shp',
                '종류 %s · 관경 %r · 깊이 %s · 이름 %s · %s' % (s['type'], s['dia'], s['dep'], s['label'], s['note']))
         click(ed, 'omPick')
         ed.wait_js("document.getElementById('omDia').value === 'PIPE_DIA'", 3)
         s = dlg_state(ed)
         report('f 관경 항목 짐작 → 그 항목', s['dia'] == 'PIPE_DIA', s['dia'])
         # 못 넣음 (프로그램이 거절)
-        ed.js("document.getElementById('omType').value = 'FAIL'")
+        ed.js("(() => { const k = document.getElementById('omKind'); k.value = 'user'; k.dispatchEvent(new Event('change')); document.getElementById('omName').value = 'FAIL'; })()")
         click(ed, 'omGo')
         ed.wait_js("document.getElementById('omMsg').textContent !== ''", 3)
         s = dlg_state(ed)
         report('f 못 넣음 → 알림 · 창 그대로', s['dlg'] and s['msg'] == '종류 항목 없음' and not s['go'], s['msg'])
         # 넣음 → 시험기가 data/obstacles.js 를 씀 → 다시 읽기
-        ed.js("document.getElementById('omType').value = 'FTR_CDE'")
+        ed.js("(() => { const k = document.getElementById('omKind'); k.value = 'gas'; k.dispatchEvent(new Event('change')); })()")
         ed.js("(function(){ const i = document.getElementById('omDepth'); i.value = '%s'; })()" % OB_DEF_DEPTH)
         n_con = len(ed.console)
         click(ed, 'omGo')
@@ -763,8 +766,8 @@ def test_host(ed, out_dir, shots_dir):
         ok = wrote and ed.wait_js("document.getElementById('dlgBack').hidden", 5)
         ed.frames(3)
         calls = js_json(ed, "window.__host.calls.filter((c) => c.name === 'import_obstacles').map((c) => c.arg)")
-        want = {'path': PICK_A['path'], 'type_field': 'FTR_CDE', 'dia_field': 'PIPE_DIA', 'depth_field': 'DEPTH', 'label_field': 'NAME',
-                'default_depth': OB_DEF_DEPTH}
+        want = {'path': PICK_A['path'], 'geom': 'line', 'code': 'gas', 'name': None, 'sub': None, 'dia_field': 'PIPE_DIA', 'depth_field': 'DEPTH',
+                'default_dia': 150, 'default_depth': OB_DEF_DEPTH, 'box': None, 'pt': None}
         report('f import_obstacles 인자', len(calls) == 2 and calls[-1] == want, json.dumps(calls[-1] if calls else None, ensure_ascii=False))
         st = js_json(ed, "{toast: document.getElementById('toast').textContent, tg: !document.getElementById('tgObst').hidden,"
                          " on: document.getElementById('tgObst').classList.contains('on'), n: (window.RV_OBST && window.RV_OBST.lines || []).length}")
