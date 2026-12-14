@@ -6,7 +6,10 @@
 차례 (run)
   1. 정사영상(결과물/정사영상.tif + tfw) → 작업 칸(기본 5 cm)으로 줄임 · 3D 면(data/tiles/*.bin) → 같은 칸 DSM (가장 높은 면)
   2. 정사를 겹치게 타일로 → Grounding DINO(글 → 상자) → SAM(상자 → 영역) → CLIP 으로 영역 종류 다시 확인 → 종류별 점수 칸
-  3. 영역 다각형 (보도블록 · 아스팔트 · 콘크리트 · 비포장)
+  2b. (JACK 1214 · 임시점용 영역이 있을 때) 띠 안 빈 칸 = 원본 드론 사진 조각 (--photos · ai_photo.py) 으로 2 m 마다 CLIP 판정
+      → 사진이 없는 칸만 정사 2 m 조각으로 판정 · 확신 낮으면 안 채움
+  3. 영역 다각형 (보도블록 · 아스팔트 · 콘크리트 · 비포장) · 영역 − 인식된 넓이 = «미확인» 넓이 항목 (사람이 종류를 고름)
+  3b. 연석 후보 = 포장 가장자리 (DSM 높이 차 있으면 «높이 차 ○ cm» · 없으면 «경계 · 연석 여부 확인») → 원본 사진 조각으로 연석 보임 / 안 보임
   4. 연석 = 포장 영역 경계를 가로지르는 DSM 단면에서 6~35 cm 턱 → 선 (턱 자리로 옮김 · 위 모서리 높이)
   5. 석축 = DSM 급경사 띠 (56° 넘음 · 높이 ≥ 0.8 m · 길쭉) → 위 · 아래 선 + 높이 (건물 · 나무 · 차 영역은 뺌)
   6. 360 근거 (360 프로젝트가 있으면) = 후보마다 잘 보이는 사진을 골라 평면으로 잘라 CLIP 으로 재질 · 상태
@@ -131,7 +134,8 @@ ZONE_CTX = 20.0            # m, 정사를 잘라 읽는 둘레 (타일 그림이
 
 
 def zone_crop(path, rgb, valid, x0, y1, cell):
-    """임시점용 영역 (json · 도면 좌표 다각형들) → 정사를 영역 + 20 m 로 자름 · 영역 + 3 m 칸 → (rgb, valid, x0, y1, zone bool)."""
+    """임시점용 영역 (json · 도면 좌표 다각형들) → 정사를 영역 + 20 m 로 자름 · 영역 + 3 m 칸 → (rgb, valid, x0, y1, zone bool, core bool).
+    core = 여유 없는 임시점용 영역 그대로 (미확인 구간 · 연석 후보는 이 안만 — JACK 1214)."""
     import cv2
     import numpy as np
     polys = [p for p in json.load(open(path, encoding='utf-8')).get('polys', []) if isinstance(p, list) and len(p) >= 3]
@@ -154,7 +158,19 @@ def zone_crop(path, rgb, valid, x0, y1, cell):
         raise RuntimeError('임시점용 영역에 정사영상 없음 → 관로 자리 확인')
     log('임시점용 영역 %d 조각 · %.0f m² (+ 여유 %.0f m = %.0f m²) · 정사 %d×%d 로 자름' % (
         len(polys), float(m.sum()) * cell ** 2, ZONE_MARGIN, float(zone.sum()) * cell ** 2, valid.shape[1], valid.shape[0]))
-    return rgb, valid, x0, y1, zone
+    return rgb, valid, x0, y1, zone, m.astype(bool)
+
+
+def poly_mask(polys, x0, y1, cell, shape):
+    """도면 좌표 다각형들 → 작업 칸 bool (JACK 1214 · 사람이 이미 고른 넓이 = 미확인에서 뺌)."""
+    import cv2
+    import numpy as np
+    m = np.zeros(shape, np.uint8)
+    for p in polys or []:
+        if isinstance(p, list) and len(p) >= 3:
+            px = np.array([[(q[0] - x0) / cell, (y1 - q[1]) / cell] for q in p], np.float32)
+            cv2.fillPoly(m, [np.round(px).astype(np.int32)], 1)
+    return m.astype(bool)
 
 
 def read_grid(path, x0, y1, cell, shape):
@@ -602,6 +618,318 @@ def area_filter(feats, shape, cell, gap_m=3.0, thick_m=6.0, rough_m=0.025):
     return out, drop
 
 
+# ---------------------------------------------------------------- 3b. 조각 판정 (JACK 1214)
+def patch_fill(M, rgb, valid, lab, mx, core, dsm, cell, size_m=2.0, ctx_m=4.0, rough_m=0.025, skip=None):
+    """임시점용 띠 안에서 포장 종류가 안 정해진 칸 → 2 m 조각마다 CLIP 으로 직접 판정해 채움 (lab · mx 를 고침).
+    덩어리 찾기 (글 상자 → SAM) 에 기대지 않음 — 1214 실측: 아스팔트가 타일 끝에서 잘리고 옆 타일에선 상자가 안 잡혔음.
+    판정 그림 = 조각 둘레 4 m (CLIP 이 결을 보게) · 확신이 낮으면 안 채움 (→ 미확인으로 남음).
+    문턱: 포장 갈래 합 ≥ 0.6 · 고른 종류 ≥ 0.5 (옆에 같은 종류 포장이 붙어 있으면 0.5 · 0.4) · 거칠기 > 2.5 cm (나무) 는 안 봄 ·
+    비포장은 이미 찾은 비포장 옆만 (맨흙 둑과 헷갈림).
+    → (채운 넓이 m², 판정한 조각 수, 종류별 채운 조각 수)."""
+    import cv2
+    import numpy as np
+    from PIL import Image
+    H, W = lab.shape
+    s = max(4, int(round(size_m / cell)))
+    hc = int(round(ctx_m / cell / 2))
+    ids = [KEYS.index(k) for k in AREA]
+    paved = np.isin(lab, ids)
+    need = core & valid & ~paved
+    if skip is not None:                                  # 원본 사진이 «포장 아님» 으로 확신한 칸 (JACK 1214 · 더 선명한 쪽 판단 우선)
+        need &= ~skip
+    if not need.any():
+        return 0.0, 0, {}
+    Z = np.nan_to_num(dsm, nan=float(np.nanmedian(dsm)) if np.isfinite(dsm).any() else 0.0).astype(np.float32)
+    hp = np.abs(Z - cv2.GaussianBlur(Z, (0, 0), 0.4 / cell))
+    cand, imgs = [], []
+    for r in range(0, H, s):
+        for c in range(0, W, s):
+            blk = need[r:r + s, c:c + s]
+            if blk.mean() < 0.2:
+                continue
+            vb = valid[r:r + s, c:c + s]
+            if float(np.median(hp[r:r + s, c:c + s][vb])) > rough_m:
+                continue
+            cr, cc = r + s // 2, c + s // 2
+            a, b, e, f = max(0, cr - hc), min(H, cr + hc), max(0, cc - hc), min(W, cc + hc)
+            sub = rgb[a:b, e:f].copy()
+            sub[~valid[a:b, e:f]] = (124, 116, 104)
+            cand.append((r, c))
+            imgs.append(Image.fromarray(sub))
+    probs = M.classify(imgs, CLIP_TOP)
+    got, stat = 0, {}
+    lab0 = lab.copy()                                     # 옆 판정은 원래 칸 기준 (채운 조각이 줄줄이 번지지 않게)
+    for (r, c), p in zip(cand, probs):
+        pa = sum(p[k] for k in AREA)
+        best = max(AREA, key=lambda k: p[k])
+        j = KEYS.index(best)
+        a, b, e, f = max(0, r - s), min(H, r + 2 * s), max(0, c - s), min(W, c + 2 * s)
+        side = bool((lab0[a:b, e:f] == j).any())
+        if not ((pa >= 0.6 and p[best] >= 0.5) or (side and pa >= 0.5 and p[best] >= 0.4)):
+            continue
+        if best == 'unpaved' and not side:                # 흙 · 자갈은 맨흙 둑 · 마른 풀과 헷갈림 (1214 시험: 도랑 둑) → 이미 찾은 비포장 옆만 넓힘
+            continue
+        blk = need[r:r + s, c:c + s]
+        lab[r:r + s, c:c + s][blk] = j
+        mx[r:r + s, c:c + s][blk] = 0.8 * p[best]
+        got += int(blk.sum())
+        stat[best] = stat.get(best, 0) + 1
+    return got * cell * cell, len(cand), stat
+
+
+# ---------------------------------------------------------------- 3a. 원본 사진 조각 (JACK 1214 «원본 드론 사진으로 판단»)
+# 조각 = ai_photo.py (프로그램 쪽) 가 원본 사진을 땅 네모 (북쪽 위 · 칸 3 cm) 로 펴서 자른 그림 · patches.json = 자리마다 (e0, n1) · 사진 이름 · 숙인 정도
+CLIP_CURB_PH = {k: CLIP_CURB[k] + [{'concrete': 'an aerial photo of a concrete curb along the edge of an asphalt road',
+                                    'granite': 'an aerial photo of a granite curb stone along a road',
+                                    'none': 'an aerial photo of an asphalt road edge next to grass with no curb'}[k]] for k in CLIP_CURB}
+
+
+class Patches:
+    def __init__(self, path):
+        import numpy as np
+        d = json.load(open(path, encoding='utf-8'))
+        self.dir = os.path.dirname(path)
+        self.cell = float(d['cell'])
+        self.size = float(d['size_m'])
+        self.items = [it for it in d.get('items', []) if it.get('files')]
+        self.xy = np.array([[it['E'], it['N']] for it in self.items]) if self.items else np.zeros((0, 2))
+        self.info = {k: d.get(k) for k in ('gsd_med', 'n_photos', 'pitch', 'warn', 'dir')}
+        self._img = {}
+
+    def _get(self, f):
+        import numpy as np
+        from PIL import Image
+        if f not in self._img:
+            if len(self._img) > 64:
+                self._img.pop(next(iter(self._img)))
+            self._img[f] = np.asarray(Image.open(os.path.join(self.dir, f)).convert('RGB'))
+        return self._img[f]
+
+    def crop(self, E, N, half, kind='best'):
+        """땅 자리 (E, N) 둘레 ±half m → (RGB 그림, 사진 이름) · 그 자리를 덮는 조각이 없거나 사진 밖 (검은 칸) 이 많으면 None.
+        kind 'obl' = 비스듬한 사진이 있으면 그것 (없으면 가장 좋은 사진)."""
+        import numpy as np
+        if not len(self.xy):
+            return None
+        d = np.hypot(self.xy[:, 0] - E, self.xy[:, 1] - N)
+        for k in np.argsort(d)[:3]:
+            it = self.items[int(k)]
+            if abs(E - it['E']) + half > self.size / 2 or abs(N - it['N']) + half > self.size / 2:
+                continue
+            fs = it['files']
+            q = next((f for f in fs if f['kind'] == kind), fs[0])
+            im = self._get(q['f'])
+            e0, n1 = it['e0'] + q.get('de', 0.0), it['n1'] + q.get('dn', 0.0)     # 정사영상에 맞춘 자리 (ai_photo · 없으면 그대로)
+            c = (E - e0) / self.cell; r = (n1 - N) / self.cell; h = half / self.cell
+            a, b, e, f = int(round(r - h)), int(round(r + h)), int(round(c - h)), int(round(c + h))
+            if a < 0 or e < 0 or b > im.shape[0] or f > im.shape[1] or b - a < 8:
+                continue
+            sub = im[a:b, e:f]
+            if (sub.max(2) < 8).mean() > 0.1:                 # 사진 밖 (검은 칸)
+                continue
+            return sub, q['photo']
+        return None
+
+
+def photo_fill(M, PS, valid, lab, mx, core, x0, y1, cell, size_m=2.0, ctx_m=4.0):
+    """원본 사진 조각으로 띠 안 빈 칸 판정 (patch_fill 과 같은 2 m 조각 · 문턱 · 비포장 규칙 — 그림만 원본 해상도).
+    → (채운 넓이, 판정한 조각 수, 종류별 수, no bool 칸 (사진이 «포장 아님» 확신 = 정사로 안 채움), 채운 칸 → 사진 번호 칸, 사진 이름들)."""
+    import numpy as np
+    from PIL import Image
+    H, W = lab.shape
+    s = max(4, int(round(size_m / cell)))
+    paved = np.isin(lab, [KEYS.index(k) for k in AREA])
+    need = core & valid & ~paved
+    cand, imgs, names = [], [], []
+    for r in range(0, H, s):
+        for c in range(0, W, s):
+            blk = need[r:r + s, c:c + s]
+            if blk.mean() < 0.2:
+                continue
+            E = x0 + (c + s / 2) * cell; N = y1 - (r + s / 2) * cell
+            got = PS.crop(E, N, ctx_m / 2)
+            if got is None:
+                continue
+            cand.append((r, c)); imgs.append(Image.fromarray(got[0])); names.append(got[1])
+    probs = M.classify(imgs, CLIP_TOP)
+    lab0 = lab.copy()
+    got_px, stat, who = 0, {}, np.full((H, W), -1, np.int32)
+    no = np.zeros((H, W), bool)                           # 사진이 «포장 아님» 으로 확신한 칸 (포장 갈래 합 ≤ 0.3) = 정사로도 안 채움
+    for n_, ((r, c), p) in enumerate(zip(cand, probs)):
+        pa = sum(p[k] for k in AREA)
+        best = max(AREA, key=lambda k: p[k])
+        j = KEYS.index(best)
+        a, b, e, f = max(0, r - s), min(H, r + 2 * s), max(0, c - s), min(W, c + 2 * s)
+        side = bool((lab0[a:b, e:f] == j).any())
+        if pa <= 0.3:
+            no[r:r + s, c:c + s] |= need[r:r + s, c:c + s]
+        if not ((pa >= 0.6 and p[best] >= 0.5) or (side and pa >= 0.5 and p[best] >= 0.4)):
+            continue
+        if best == 'unpaved' and not side:
+            continue
+        blk = need[r:r + s, c:c + s]
+        lab[r:r + s, c:c + s][blk] = j
+        mx[r:r + s, c:c + s][blk] = 0.8 * p[best]
+        who[r:r + s, c:c + s][blk] = n_
+        got_px += int(blk.sum())
+        stat[best] = stat.get(best, 0) + 1
+    # 1214 시험: 원본 사진만 쓰면 정사보다 보수적 (옛 영역 채움 7.3 m² · 정사 12.6 m²) → 사진이 애매한 칸은 정사 판정에 맡기고, «포장 아님» 확신 칸만 막음
+    return got_px * cell * cell, len(cand), stat, no, who, names
+
+
+def _save_crop(project, stamp, i, img):
+    """근거 그림 → data/ai_photo/<stamp>_<i>.jpg (화면 «사진» 단추 · 웹 공유에도) → 프로젝트 기준 경로."""
+    from PIL import Image
+    d = os.path.join(project, 'data', 'ai_photo')
+    os.makedirs(d, exist_ok=True)
+    fn = '%s_%d.jpg' % (stamp, i)
+    im = Image.fromarray(img)
+    if max(im.size) > 480:
+        im = im.resize((480 * im.size[0] // max(im.size), 480 * im.size[1] // max(im.size)))
+    elif max(im.size) < 240:                              # 작은 조각은 사람이 보기 좋게 2배 (1214: 3 m 조각 = 100 화소)
+        im = im.resize((im.size[0] * 2, im.size[1] * 2), Image.BICUBIC)
+    im.save(os.path.join(d, fn), quality=86)
+    return 'data/ai_photo/' + fn
+
+
+def photo_tag_areas(feats, who, names, PS, project, stamp, x0, y1, cell):
+    """원본 사진으로 채운 칸이 든 넓이 항목 → src 'photo' · attrs.pname (가장 많이 쓴 사진) · attrs.pcrop (근거 그림 6 m)."""
+    import cv2
+    import numpy as np
+    n = 0
+    for i, f in enumerate(feats):
+        if f['kind'] != 'area':
+            continue
+        reg = np.zeros(who.shape, np.uint8)
+        cv2.fillPoly(reg, [np.round(f['_px']).astype(np.int32)], 1)
+        w = who[(reg > 0) & (who >= 0)]
+        if not len(w):
+            continue
+        k = int(np.bincount(w).argmax())
+        ys, xs = np.nonzero((reg > 0) & (who == k))
+        j = len(ys) // 2
+        E, N = x0 + (xs[j] + 0.5) * cell, y1 - (ys[j] + 0.5) * cell
+        f['src'] = f['src'] + ['photo']
+        f['attrs']['pname'] = names[k]
+        f['attrs']['photo_m2'] = round(float(len(w)) * cell * cell, 1)
+        got = PS.crop(E, N, 3.0) or PS.crop(E, N, 2.0)
+        if got is not None:
+            f['attrs']['pcrop'] = _save_crop(project, stamp, i, got[0])
+        f['note'] = (f['note'] + ' · 원본 사진으로 %.0f m² 판정' % f['attrs']['photo_m2']).strip(' ·')
+        n += 1
+    return n
+
+
+def photo_curbs(M, PS, cands, project, stamp, x0, y1, cell, every_m=1.0, max_n=10):
+    """연석 후보마다 원본 사진 (비스듬한 사진 먼저) 의 가장자리 둘레 1.6 m 조각 → CLIP (연석 콘크리트 · 화강석 · 없음).
+    연석 보임 (≥ 0.6) → 신뢰도 +0.15 · 재질 · 안 보임 (≤ 0.35) + DSM 턱도 없음 → 버림 (두 근거 다 없음) · 그 사이 = 그대로 (사람 확인).
+    → (본 후보 수, 연석 보임 수, 버린 수)."""
+    import numpy as np
+    from PIL import Image
+    seen = drop = checked = 0
+    keep = []
+    for i, f in enumerate(cands):
+        px = np.asarray(f['_px'], float)
+        seg = np.hypot(*np.diff(px, axis=0).T) * cell
+        cum = np.r_[0, np.cumsum(seg)]
+        L = cum[-1]
+        ts = np.linspace(0, L, max(2, min(max_n, int(L / every_m) + 1)))
+        pts = []
+        for t in ts:
+            k = min(len(seg) - 1, max(0, int(np.searchsorted(cum, t, 'right')) - 1))
+            u = (t - cum[k]) / (seg[k] or 1)
+            pts.append(px[k] + (px[k + 1] - px[k]) * u)
+        ims, nm = [], []
+        for q in pts:
+            got = PS.crop(x0 + (q[0] + 0.5) * cell, y1 - (q[1] + 0.5) * cell, 0.8, 'obl')
+            if got is not None:
+                ims.append(Image.fromarray(got[0])); nm.append(got[1])
+        if not ims:
+            keep.append(f)
+            continue
+        checked += 1
+        pr = M.classify(ims, CLIP_CURB_PH)
+        pc = float(np.mean([1 - p['none'] for p in pr]))
+        mat = max(('concrete', 'granite'), key=lambda k: float(np.mean([p[k] for p in pr])))
+        a = f['attrs']
+        a['pcurb'] = round(pc, 2)
+        a['pname'] = max(set(nm), key=nm.count)
+        f['src'] = f['src'] + ['photo']
+        mid = pts[len(pts) // 2]
+        me, mn = x0 + (mid[0] + 0.5) * cell, y1 - (mid[1] + 0.5) * cell
+        got = PS.crop(me, mn, 2.5, 'best') or PS.crop(me, mn, 1.5, 'best')   # 사람이 보는 근거 = 가장 선명한 사진 5 m
+        if got is not None:
+            a['pcrop'] = _save_crop(project, stamp, 1000 + i, got[0])
+        if pc >= 0.6:
+            seen += 1
+            f['conf'] = round(min(1.0, f['conf'] + 0.15), 2)
+            a['material'] = CURB_MAT[mat]
+            f['note'] += ' · 원본 사진: 연석 보임 (%s %.0f%%)' % (CURB_MAT[mat], 100 * pc)
+        elif pc <= 0.35 and not f.get('height'):
+            drop += 1
+            log('  연석 후보 버림 (원본 사진 연석 안 보임 %.0f%% · DSM 턱 없음) %.1f m' % (100 * pc, a['length']))
+            continue
+        else:
+            f['note'] += ' · 원본 사진: 연석 %s (%.0f%%)' % ('안 보임' if pc <= 0.35 else '애매', 100 * pc)
+        keep.append(f)
+    return keep, checked, seen, drop
+
+
+# ---------------------------------------------------------------- 3c. 미확인 구간 (JACK 1214)
+GUESS = {'veg': '풀 · 나무', 'field': '밭', 'roof': '건물', 'car': '차', 'water': '물', 'wall': '석축'}
+
+
+def unknown_areas(core, valid, feats, keep, lab0, dsm, x0, y1, cell, origin, min_m2=1.0, photo_no=None):
+    """임시점용 영역 − 인식된 넓이 항목 (포장 다각형) − 사람이 이미 고른 넓이 → 남은 덩어리 = «미확인» 넓이 항목.
+    JACK 1214 «인식이 되든 안 되든 터파기에서 빠진 부분은 사용자가 쳐서 넣을 수 있게» — 1 m² 아래 조각은 뺌.
+    note = AI 가 그 자리를 무엇으로 봤는지 (포장 아닌 종류 · 정사 없음) — 사람이 고르는 데 도움."""
+    import cv2
+    import numpy as np
+    H, W = core.shape
+    gx0, gy1 = x0 - origin[0], y1 - origin[1]
+    cov = np.zeros((H, W), np.uint8)
+    for f in feats:
+        if f['kind'] == 'area':
+            cv2.fillPoly(cov, [np.round(f['_px']).astype(np.int32)], 1)
+    un = (core & ~cov.astype(bool) & ~keep).astype(np.uint8)
+    k = max(1, int(round(0.1 / cell)))                    # 다각형 틈 (한두 칸) 정리
+    un = cv2.morphologyEx(un, cv2.MORPH_OPEN, np.ones((2 * k + 1,) * 2, np.uint8)) & core.astype(np.uint8)
+    out = []
+    cs, hier = cv2.findContours(un, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
+    for i, c in enumerate(cs):
+        if hier[0][i][3] >= 0:
+            continue
+        reg = np.zeros((H, W), np.uint8)
+        cv2.drawContours(reg, cs, i, 1, -1)
+        for h in range(len(cs)):
+            if hier[0][h][3] == i:
+                cv2.drawContours(reg, cs, h, 0, -1)
+        rb = reg.astype(bool) & un.astype(bool)
+        area = float(rb.sum()) * cell * cell
+        if area < min_m2:
+            continue
+        ap = cv2.approxPolyDP(c, max(1.0, 0.1 / cell), True)[:, 0, :].astype(float)
+        if len(ap) < 3:
+            continue
+        nv = float((~valid[rb]).mean())
+        lv = lab0[rb & valid]
+        g = ''
+        if nv > 0.5:
+            g = '정사 없음'
+        elif photo_no is not None and photo_no[rb].mean() > 0.5:   # 원본 사진이 «포장 아님» 으로 확신 (JACK 1214)
+            g = '포장 아님 (원본 사진)'
+        elif len(lv):
+            vals, cnt = np.unique(lv, return_counts=True)
+            top = int(vals[int(cnt.argmax())])
+            if top >= 0 and KEYS[top] in GUESS and cnt.max() >= 0.5 * len(lv):
+                g = GUESS[KEYS[top]]
+        pts = _px_to_xyz(ap, dsm, gx0, gy1, cell)
+        out.append({'cls': 'unk', 'kind': 'area', 'pts': pts, 'height': None, 'conf': 0.0, 'src': ['zone'],
+                    'attrs': {'state': '모름', 'material': '', 'photo': None, 'area': round(area, 1), 'guess': g},
+                    'status': 'ai', 'note': '인식 안 됨' + (' · AI 추정 %s' % g if g else ''), '_px': ap})
+    return out
+
+
 def _px_to_xyz(ap, dsm, gx0, gy1, cell):
     import numpy as np
     H, W = dsm.shape
@@ -720,6 +1048,110 @@ def curb_lines(lab, mx, dsm, curb_ai, x0, y1, cell, origin, step_min=0.06, step_
                               'status': 'ai', 'note': '%s 경계 턱%s' % (MAT_NAME.get(cls, cls), ' · AI 연석 상자 겹침' if ai > 0.3 else ''),
                               '_px': ap})
     return feats
+
+
+def edge_curbs(feats, lab, dsm, vz, core, curbs, x0, y1, cell, origin, near_m=1.0, min_m=1.0):
+    """연석 후보 (JACK 1214 «최대한 경계석까지»): 포장 (아스팔트 · 콘크리트) 다각형 가장자리 중
+    임시점용 영역 (+ 1 m) 안을 지나고 바깥이 포장이 아닌 곳 (보도블록 포함 — 차도 · 보도 사이가 연석 자리) → «미확인» 선 항목.
+    DSM 단면 (안쪽 · 바깥 0.25~0.9 m 가운데값) 에서 바깥이 6~35 cm 높으면 «연석 후보 · 높이 차» (신뢰도 0.5) · 아니면 «경계 · 연석 여부 확인» (0.3 = 문턱).
+    턱 문턱을 낮추지 않음 — 3D 면 세모 한 변이 0.4 m 넘으면 턱이 비탈로 퍼짐 (1214 실측) → 낮은 확신 후보로만 올려 사람이 고름.
+    빼는 곳: 결과 칸 (영역 + 3 m) 끝 (거기서 포장이 잘린 것은 경계가 아님) · 이미 찾은 연석 선 0.5 m 둘레."""
+    import cv2
+    import numpy as np
+    H, W = lab.shape
+    gx0, gy1 = x0 - origin[0], y1 - origin[1]
+    pav = np.zeros((H, W), np.uint8)
+    for f in feats:
+        if f['kind'] == 'area' and f['cls'] in ('asphalt', 'concrete'):
+            cv2.fillPoly(pav, [np.round(f['_px']).astype(np.int32)], 1)
+    if not pav.any():
+        return []
+    other = np.isin(lab, [KEYS.index('asphalt'), KEYS.index('concrete')])
+    nk = int(round(near_m / cell))
+    near = cv2.dilate(core.astype(np.uint8), np.ones((2 * nk + 1,) * 2, np.uint8)).astype(bool)
+    ek = int(round(0.5 / cell))
+    inner = cv2.erode(vz.astype(np.uint8), np.ones((2 * ek + 1,) * 2, np.uint8)).astype(bool)   # 결과 칸 끝 0.5 m 뺌
+    used = np.zeros((H, W), np.uint8)
+    for f in curbs:
+        cv2.polylines(used, [np.round(f['_px']).astype(np.int32)], False, 1, int(round(1.0 / cell)))
+    used = used.astype(bool)
+    Z = np.nan_to_num(dsm, nan=-999.0)
+    sp = max(1, int(round(0.25 / cell)))
+    tin = np.arange(0.25, 0.901, 0.05) / cell
+    out = []
+    cs, _ = cv2.findContours(pav, cv2.RETR_LIST, cv2.CHAIN_APPROX_NONE)
+    for c in cs:
+        c = c[:, 0, :].astype(float)
+        if len(c) < 8 * sp:
+            continue
+        c = c[::sp]
+        n = len(c)
+        sm = np.stack([np.convolve(np.r_[c[-3:, k], c[:, k], c[:3, k]], np.ones(7) / 7, 'valid') for k in (0, 1)], 1)
+        tg = np.roll(sm, -1, 0) - np.roll(sm, 1, 0)
+        nrm = np.stack([tg[:, 1], -tg[:, 0]], 1)
+        nrm /= np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-9
+        # 바깥 쪽으로 (0.4 m 앞이 포장이면 뒤집음)
+        q = np.round(c + nrm * (0.4 / cell)).astype(int)
+        qi = pav[np.clip(q[:, 1], 0, H - 1), np.clip(q[:, 0], 0, W - 1)] > 0
+        nrm[qi] *= -1
+        q = np.round(c + nrm * (0.4 / cell)).astype(int)
+        qr, qc = np.clip(q[:, 1], 0, H - 1), np.clip(q[:, 0], 0, W - 1)
+        ci_, cr_ = np.clip(c[:, 0].astype(int), 0, W - 1), np.clip(c[:, 1].astype(int), 0, H - 1)
+        ok = near[cr_, ci_] & inner[qr, qc] & ~other[qr, qc] & ~used[cr_, ci_]
+        # 단면: 바깥 (+) · 안쪽 (−) 0.25~0.9 m
+        Ro = c[:, 1][:, None] + nrm[:, 1][:, None] * tin[None, :]; Co = c[:, 0][:, None] + nrm[:, 0][:, None] * tin[None, :]
+        Ri = c[:, 1][:, None] - nrm[:, 1][:, None] * tin[None, :]; Ci = c[:, 0][:, None] - nrm[:, 0][:, None] * tin[None, :]
+        zo, zi = _bilinear(Z, Ro, Co), _bilinear(Z, Ri, Ci)
+        good = (zo > -900).all(1) & (zi > -900).all(1)
+        step = np.where(good, np.median(zo, 1) - np.median(zi, 1), 0.0)
+        top = np.where(good, np.median(zo, 1), np.nan)
+        idx = np.nonzero(ok)[0]
+        if len(idx) == 0:
+            continue
+        runs, cur = [], [idx[0]]
+        for a, b in zip(idx[:-1], idx[1:]):
+            if b - a <= 3:
+                cur.append(b)
+            else:
+                runs.append(cur); cur = [b]
+        runs.append(cur)
+        if len(runs) > 1 and runs[0][0] == 0 and runs[-1][-1] == n - 1:
+            runs[0] = runs[-1] + runs[0]; runs.pop()
+        for run in runs:
+            run = np.array(run)
+            full = np.arange(run[0], run[-1] + 1) if run[-1] >= run[0] else np.r_[np.arange(run[0], n), np.arange(0, run[-1] + 1)]
+            L = len(full) * sp * cell
+            if L < min_m:
+                continue
+            st = step[full]
+            raised = (st >= 0.06) & (st <= 0.35)
+            frac = float(raised.mean())
+            px = c[full]
+            ap = cv2.approxPolyDP(px.astype(np.float32)[:, None, :], max(0.5, 0.05 / cell), False)[:, 0, :].astype(float)
+            if len(ap) < 2:
+                continue
+            pts = _px_to_xyz(ap, dsm, gx0, gy1, cell)
+            olab = lab[qr[full], qc[full]]
+            if frac < 0.5 and (olab < 0).mean() > 0.5:      # 바깥이 인식 안 된 칸 (도로일 수 있음) + 턱 없음 → 경계라 할 근거 없음 (1214 시험: 교차로 안)
+                continue
+            if frac >= 0.5:
+                h = float(np.median(st[raised]))
+                for p_, q_ in zip(pts, ap):                  # 높이 = 바깥 (턱 위)
+                    k_ = int(np.argmin(np.hypot(px[:, 0] - q_[0], px[:, 1] - q_[1])))
+                    if np.isfinite(top[full][k_]):
+                        p_[2] = round(float(top[full][k_]), 3)
+                # «턱» 이 아니라 «높이 차» (1214 단면 실측: 3D 면에선 0.8 m 폭에 걸쳐 오름 → 연석 턱 · 풀 비탈 구분 못 함)
+                conf, note = 0.5, '연석 후보 · 높이 차 약 %d cm' % round(100 * h)
+            else:
+                h, conf, note = None, 0.3, '경계 · 연석 여부 확인'
+            side = MAT_NAME.get(KEYS[int(np.bincount(lab[cr_[full], ci_[full]][lab[cr_[full], ci_[full]] >= 0]).argmax())], '') \
+                if (lab[cr_[full], ci_[full]] >= 0).any() else ''
+            out.append({'cls': 'curb', 'kind': 'line', 'pts': pts, 'height': round(h, 2) if h else None, 'conf': conf,
+                        'src': ['ortho', 'dsm'],
+                        'attrs': {'state': '모름', 'material': '', 'photo': None, 'length': round(_len(pts), 1), 'side': side,
+                                  'cand': True, 'raised': round(frac, 2)},
+                        'status': 'ai', 'note': note + (' (%s 가장자리)' % side if side else ''), '_px': ap})
+    return out
 
 
 def _len(pts):
@@ -1040,7 +1472,8 @@ def _inner_points(pts, k=40, edge_m=1.0):
 
 # ---------------------------------------------------------------- 확인 그림
 COLORS = {'sidewalk': (255, 170, 0), 'asphalt': (90, 90, 255), 'concrete': (0, 220, 220), 'unpaved': (180, 120, 60),
-          'wall': (255, 0, 255), 'veg': (40, 160, 40), 'field': (200, 200, 60), 'roof': (120, 120, 120), 'car': (255, 255, 255), 'water': (0, 90, 200)}
+          'wall': (255, 0, 255), 'veg': (40, 160, 40), 'field': (200, 200, 60), 'roof': (120, 120, 120), 'car': (255, 255, 255), 'water': (0, 90, 200),
+          'unk': (235, 235, 235)}                         # 미확인 구간 (JACK 1214)
 
 
 def draw_check(path, rgb, lab, feats, cell):
@@ -1067,8 +1500,8 @@ def draw_check(path, rgb, lab, feats, cell):
         px = [(float(x) * s, float(y) * s) for x, y in f['_px']]
         if f['kind'] == 'area':
             dr.polygon(px, outline=COLORS[f['cls']])
-        elif f['cls'] == 'curb':
-            dr.line(px, fill=(255, 0, 0), width=3)
+        elif f['cls'] == 'curb':                          # 포장 가장자리 후보 = 주황 (턱 보임 = 굵게 · JACK 1214)
+            dr.line(px, fill=(255, 140, 0) if f['attrs'].get('cand') else (255, 0, 0), width=3 if not f['attrs'].get('cand') or f.get('height') else 2)
         elif f['cls'] == 'wall':
             dr.line(px, fill=(255, 0, 255) if f['attrs'].get('edge') == 'top' else (0, 200, 255), width=4)
     # 범례
@@ -1078,7 +1511,9 @@ def draw_check(path, rgb, lab, feats, cell):
         dr.rectangle([8, y, 26, y + 14], fill=COLORS[k]); dr.text((32, y), k, fill=(255, 255, 255)); y += 18
     dr.line([(8, y + 7), (26, y + 7)], fill=(255, 0, 0), width=3); dr.text((32, y), 'curb', fill=(255, 255, 255)); y += 18
     dr.line([(8, y + 7), (26, y + 7)], fill=(255, 0, 255), width=4); dr.text((32, y), 'wall top', fill=(255, 255, 255)); y += 18
-    dr.line([(8, y + 7), (26, y + 7)], fill=(0, 200, 255), width=4); dr.text((32, y), 'wall bottom', fill=(255, 255, 255))
+    dr.line([(8, y + 7), (26, y + 7)], fill=(0, 200, 255), width=4); dr.text((32, y), 'wall bottom', fill=(255, 255, 255)); y += 18
+    dr.line([(8, y + 7), (26, y + 7)], fill=(255, 140, 0), width=3); dr.text((32, y), 'curb cand', fill=(255, 255, 255)); y += 18
+    dr.rectangle([8, y, 26, y + 14], fill=COLORS['unk']); dr.text((32, y), 'unknown', fill=(255, 255, 255))
     im.save(path)
 
 
@@ -1100,9 +1535,9 @@ def run(a):
     say(5, '정사 · 3D 면 읽기')
     t = time.time()
     rgb, valid, x0, y1, c0, _ = read_ortho(a.project, a.cell)
-    zm = None
+    zm = core = None
     if a.zone:                                            # 임시점용 영역만 (JACK 1127 «관로를 불러왔을 때 · 터파기 임시점용에 걸린 것만»)
-        rgb, valid, x0, y1, zm = zone_crop(a.zone, rgb, valid, x0, y1, a.cell)
+        rgb, valid, x0, y1, zm, core = zone_crop(a.zone, rgb, valid, x0, y1, a.cell)
     dsm, dsm_src = mesh_dsm(a.project, origin, x0, y1, a.cell, valid.shape)
     tm['정사 · DSM'] = time.time() - t
     log('정사 %d×%d (원래 %.1f cm → %.1f cm) · DSM = %s · 빈칸 %.1f%%' % (
@@ -1115,13 +1550,49 @@ def run(a):
     lab, mx = label_map(lab0, mx0, vz, a.cell)
     cover = {k: round(float((lab == j).sum()) * a.cell ** 2, 1) for j, k in enumerate(KEYS)}
     log('영역 %d개 (타일 %d) · 넓이 m² %s' % (nmask, ntile, cover))
+    lab_ai = lab.copy()                                   # 조각 판정 전 (미확인 구간 «AI 추정» 글에 씀)
+    fill = {'m2': 0.0, 'n': 0, 'by': {}}
+    log('정사 AI 연석 상자 %.1f m² (근거 칸 · 선은 DSM 으로)' % (float(curb_ai.sum()) * a.cell ** 2))
+    PS, judged, who, pnames = None, None, None, []      # judged = 원본 사진이 «포장 아님» 으로 확신한 칸 (정사로 안 채움)
+    pho = {'used': False}
+    stamp = time.strftime('%m%d%H%M%S')
+    if core is not None and a.photos and os.path.exists(a.photos):   # 원본 사진 조각 먼저 (JACK 1214 · 정사보다 선명)
+        say(55, '원본 사진 조각 판정')
+        t = time.time()
+        PS = Patches(a.photos)
+        pm2, pn, pby, judged, who, pnames = photo_fill(M, PS, valid, lab, mx, core, x0, y1, a.cell)
+        tm['원본 사진 판정'] = time.time() - t
+        pho = {'used': True, 'patches': len(PS.items), 'judged': pn, 'fill_m2': round(pm2, 1), 'by': pby, 'no_m2': round(float((judged & core).sum()) * a.cell ** 2, 1)}
+        pho.update(PS.info)
+        log('원본 사진 조각 %d자리 · 판정 %d개 → 채움 %.1f m² %s · 포장 아님 확신 %.1f m²' % (len(PS.items), pn, pm2, pby, pho['no_m2']))
+    if core is not None:                                  # 임시점용 띠 안 빈 칸 = 2 m 조각마다 CLIP (JACK 1214 · 타일 끝 잘림 보완)
+        say(56, '빈 칸 조각 판정')
+        t = time.time()
+        fm2, fn, fby = patch_fill(M, rgb, valid, lab, mx, core, dsm, a.cell, skip=judged)
+        fill = {'m2': round(fm2, 1), 'n': fn, 'by': fby}
+        tm['조각 판정'] = time.time() - t
+        log('조각 판정 %d개 → 채움 %.1f m² %s' % (fn, fm2, fby))
     say(58, '영역 다각형 · 연석 · 석축')
     t = time.time()
     feats = area_features(lab, mx, dsm, x0, y1, a.cell, origin)
     feats, nd = area_filter(feats, valid.shape, a.cell)
     log('포장 영역 %d개 (거침 · 외딴 뭉툭 %d개 버림)' % (len(feats), nd))
+    if PS is not None and who is not None:
+        pho['areas'] = photo_tag_areas(feats, who, pnames, PS, a.project, stamp, x0, y1, a.cell)
+    cand = []
     if np.isfinite(dsm).any():
         curbs = curb_lines(lab, mx, dsm, curb_ai, x0, y1, a.cell, origin)
+        if core is not None:                              # 포장 가장자리 = 연석 후보 (JACK 1214)
+            cand = edge_curbs(feats, lab, dsm, vz, core, curbs, x0, y1, a.cell, origin)
+            log('연석 후보 (포장 가장자리) %d개 · %.1f m · 높이 차 보임 %d개' % (len(cand), sum(f['attrs']['length'] for f in cand),
+                                                         sum(1 for f in cand if f['height'])))
+            if PS is not None and cand:                   # 원본 사진으로 연석 확인 (JACK 1214)
+                t = time.time()
+                cand, pc_n, pc_seen, pc_drop = photo_curbs(M, PS, cand, a.project, stamp, x0, y1, a.cell)
+                tm['원본 사진 연석'] = time.time() - t
+                pho.update(curb_checked=pc_n, curb_seen=pc_seen, curb_drop=pc_drop)
+                log('원본 사진 연석 확인 %d개 → 보임 %d · 버림 %d' % (pc_n, pc_seen, pc_drop))
+            curbs = curbs + cand
         dg = read_grid(os.path.join(a.project, '결과물', 'DTM.tif'), x0, y1, a.cell, valid.shape)
         paved = np.isin(lab, [KEYS.index(k) for k in AREA]).astype(np.uint8)
         near = (cv2.distanceTransform(1 - paved, cv2.DIST_L2, 5) * a.cell <= NEAR_M) if paved.any() else None
@@ -1159,6 +1630,15 @@ def run(a):
     n_all = len(feats)
     feats = [f for f in feats if f['conf'] >= MIN_CONF]
     log('신뢰도 %.2f 아래 %d개 버림 → 후보 %d' % (MIN_CONF, n_all - len(feats), len(feats)))
+    unk = []
+    if core is not None:                                  # 미확인 구간 = 영역 − 인식된 넓이 − 사람이 고른 넓이 (JACK 1214 · 신뢰도 문턱과 무관)
+        keep = np.zeros(valid.shape, bool)
+        if a.keep and os.path.exists(a.keep):
+            keep = poly_mask(json.load(open(a.keep, encoding='utf-8')).get('polys', []), x0, y1, a.cell, valid.shape)
+        unk = unknown_areas(core, valid, feats, keep, lab_ai, dsm, x0, y1, a.cell, origin, photo_no=judged)
+        log('미확인 구간 %d개 · %.1f m² (임시점용 %.1f m² · 사람이 고른 넓이 %.1f m² 뺌)' % (
+            len(unk), sum(f['attrs']['area'] for f in unk), float(core.sum()) * a.cell ** 2, float((keep & core).sum()) * a.cell ** 2))
+        feats += unk
     if dbg:
         draw_check(os.path.join(dbg, '확인_정사.png'), rgb, lab, feats, a.cell)
         with open(os.path.join(dbg, 'dets.json'), 'w', encoding='utf-8') as fp:
@@ -1170,7 +1650,11 @@ def run(a):
         gpu = {'name': M.torch.cuda.get_device_name(0), 'peak_gb': round(M.torch.cuda.max_memory_allocated() / 1e9, 2)}
     res = {'features': feats, 'run': {'sec': {k: round(v, 1) for k, v in tm.items()}, 'total_sec': round(time.time() - T0, 1),
                                       'device': M.dev, 'gpu': gpu, 'cell': a.cell, 'dsm': dsm_src, 'masks': nmask, 'tiles': ntile,
-                                      'cover_m2': cover, 'n360': n360, 'models': models}}
+                                      'cover_m2': cover, 'n360': n360, 'models': models,
+                                      'fill': fill, 'unk_n': len(unk), 'unk_m2': round(sum(f['attrs']['area'] for f in unk), 1),   # JACK 1214
+                                      'photo': pho, 'ortho_cell': round(c0, 4),
+                                      'curb_cand': [len([f for f in feats if f['attrs'].get('cand')]),
+                                                    round(sum(f['attrs']['length'] for f in feats if f['attrs'].get('cand')), 1)]}}
     with open(a.out, 'w', encoding='utf-8') as fp:
         json.dump(res, fp, ensure_ascii=False)
     log('끝 · 후보 %d · 시간 %s · 그래픽 메모리 최대 %s GB' % (len(feats), res['run']['sec'], gpu.get('peak_gb', '-')))
@@ -1190,6 +1674,8 @@ def main(argv=None):
     r.add_argument('--p360', default=None)
     r.add_argument('--debug', default=None)
     r.add_argument('--zone', default=None, help='임시점용 영역 json {polys: [[[E, N], …], …]} · 없으면 정사 전체')
+    r.add_argument('--keep', default=None, help='사람이 이미 고른 넓이 json {polys: …} (도면 좌표 · 미확인에서 뺌 · JACK 1214)')
+    r.add_argument('--photos', default=None, help='원본 사진 조각 목록 patches.json (ai_photo.py · JACK 1214) · 없으면 정사영상만')
     a = ap.parse_args(argv)
     try:
         sys.stdout.reconfigure(encoding='utf-8', errors='replace')

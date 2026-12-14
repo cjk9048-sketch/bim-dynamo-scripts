@@ -37,7 +37,8 @@ HEAD = {'view': 'hd_view', 'pipe': 'hd_pipe', 'trench': 'hd_trench', 'shore': 't
 
 
 def opened(ed):
-    return J(ed, "[...document.querySelectorAll('#side .cat')].filter((c) => !c.hidden && getComputedStyle(c).display !== 'none' && !c.querySelector('.catB').hidden).map((c) => c.dataset.cat)")
+    # 위 탭 (JACK 1214): 다른 탭에 숨은 카테고리 (.tabOff) 도 펴진 것으로 셈
+    return J(ed, "[...document.querySelectorAll('#side .cat')].filter((c) => !c.hidden && (getComputedStyle(c).display !== 'none' || c.classList.contains('tabOff')) && !c.querySelector('.catB').hidden).map((c) => c.dataset.cat)")
 
 
 def vis(ed, eid):
@@ -464,7 +465,7 @@ def main():
         ed.js("__host.ckpicks = [{ ok: true, points: [{ name: 'K1', E: %f, N: %f, Z: null }], note: '' }]" % tuple(J(ed, '[window.RV_MAPPING.origin[0] + 5, window.RV_MAPPING.origin[1] + 5]')))
         ui('bCheck')
         ok = ed.wait_js("document.getElementById('ck').style.display === 'flex'", 5)
-        report('m 검사점 → 파일 고르기 → 칸 (재기 · 검사 안)', ok and len(calls(ed, 'pick_checkpoints')) == 1 and on(ed, 'bCheck') and J(ed, "document.getElementById('ck').closest('.cat').dataset.cat") == 'meas')
+        report('m 검사점 → 파일 고르기 → 칸 (재기 · 검사 안)', ok and len(calls(ed, 'pick_checkpoints')) == 1 and on(ed, 'bCheck') and J(ed, "document.getElementById('ck').closest('.cat').dataset.cat") == 'chk')   # 검사점 = 검토 탭 «검사점» (JACK 1214)
         ui('bCheck')
         report('m 검사점 끄기', J(ed, "document.getElementById('ck').style.display") == 'none' and not on(ed, 'bCheck'))
         errs(ed, '재기')

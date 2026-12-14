@@ -87,7 +87,7 @@ def run(w, api):
     ok('단계 띠: 사진 들어옴 → ① 체크 · ② «모든 사진»', steps[0][2] and steps[1][2] and '모든 사진' in J('__t.q(".mstep[data-step=area] em").textContent')
        and J('__t.q(".mlink[data-after=photo]").classList.contains("done")'), J('__t.q(".mstep[data-step=area] em").textContent'))
     ok('[3D 매핑] · [정지] · 이 설정 저장 · 상태 줄', J('document.getElementById("mBuild").textContent') == '3D 매핑' and J('document.getElementById("mStop").textContent') == '정지'
-       and J('document.getElementById("mTplSave").textContent') == '이 설정 저장' and J('__t.vis("#mDev") && __t.vis("#mLogBtn") && __t.vis("#mCrsBar") && __t.vis("#mBuild") && __t.vis("#mStop")'),
+       and J('document.getElementById("mTplSave").textContent') == '이 설정 저장' and J('__t.vis("#mDev") && !__t.vis("#mLogBtn") && __t.vis("#mRunLog") !== undefined && __t.vis("#mCrsBar") && __t.vis("#mBuild") && __t.vis("#mStop")'),
        J('document.getElementById("mCrsBar").textContent'))
     ok('이름 칸 «프로젝트 이름» (머리 오른쪽)', J('document.getElementById("mTitle").placeholder') == '프로젝트 이름' and J('__t.vis("#mTitle") && __t.vis("#mRen") && __t.vis("#mHdrLog") && __t.vis("#mHelp")'))
     TIPS = ['3D 매핑은 컴퓨터 성능에 따라 많은 재구성 시간이 소요됨', '매핑 중에 사진 폴더의 사진을 옮기거나 지우지 말 것', '재기 · 주석 = 결과 3D 화면 오른쪽 메뉴 «재기»',
@@ -194,7 +194,7 @@ def run(w, api):
     # 이름 연필 · 실행 기록 · 카드 줄 접기 · 도움말
     J('__t.click("#mRen")')
     ok('이름 연필 = 이름 칸', J('document.activeElement && document.activeElement.id') == 'mTitle')
-    J('__t.click("#mLogBtn")')
+    J('__t.click("#mHdrLog")')
     ok('실행 기록 펼치기', J('__t.vis("#mLogBox")'))
     J('__t.click("#mHdrLog")')
     ok('실행 기록 닫기 (머리 단추)', not J('__t.vis("#mLogBox")'))

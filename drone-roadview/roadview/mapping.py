@@ -951,7 +951,130 @@ def texture_tile_mvs(colmap, mvs, ws, tex_ws, ply, d, logp):
             shutil.rmtree(os.path.join(d, sub), ignore_errors=True)
         if os.path.exists(os.path.join(d, 'tex.ply')):
             os.remove(os.path.join(d, 'tex.ply'))
-    return scene(d, names, '') or tex(d, ply, '')
+    err = scene(d, names, '') or tex(d, ply, '', ['--empty-color', str(0xFF00FF)])
+    if not err:
+        n = _fix_empty_tex_ply(os.path.join(d, 'tex.ply'))
+        if n:
+            log('  못 칠한 면 %d → 이웃 면 색으로 메움' % n)
+    return err
+
+
+EMPTY_BGR = [255, 0, 255]            # 못 칠한 면 표시 색 (자홍 · --empty-color 0xFF00FF) — 사진에 없는 색이라 찾기 쉬움
+
+
+def _empty_faces(tc, TN, tx):
+    """질감 좌표가 «못 칠한 면 표시 색» 자리를 가리키는 면 → bool 배열 (세모 안 세 점이 모두 그 색) · 질감 그림을 못 읽으면 None."""
+    import cv2
+    emp = np.ones(len(tc), bool)
+    for k, x in enumerate(tx):
+        mk = TN == k
+        if not mk.any():
+            continue
+        im = cv2.imdecode(np.fromfile(x, np.uint8), cv2.IMREAD_COLOR)
+        if im is None:
+            return None
+        hh, ww = im.shape[:2]
+        for bw in ((1 / 3., 1 / 3., 1 / 3.), (0.6, 0.2, 0.2), (0.2, 0.2, 0.6)):
+            uv = np.einsum('j,fjk->fk', np.array(bw, np.float32), tc[mk])
+            c = im[np.clip((uv[:, 1] * hh).astype(int), 0, hh - 1), np.clip((uv[:, 0] * ww).astype(int), 0, ww - 1)]
+            emp[mk] &= (c == EMPTY_BGR).all(1)
+        del im
+    return emp
+
+
+def _fill_empty_faces(V, F, tc, TN, emp):
+    """못 칠한 면 (어느 사진에도 안 찍힌 면 — 나무 아래 · 파고든 옆면) 을 이웃 면의 색으로 (JACK 1214 «3D 에 파랗게 깨진 조각»).
+    엔진은 그런 면을 모두 «빈 면 색» 작은 조각 하나에 묶어 둠 (기본 = 파랑) → 면마다 가장 가까운 칠해진 면을 찾아
+    (꼭짓점을 함께 쓰는 이웃부터 한 겹씩 번져 감 · 끝까지 못 닿은 외딴 조각은 무게중심이 가장 가까운 면) 그 면 가운데 색을 가리키게 함.
+    → (tc, TN, 메운 면 수). 칠해진 면이 하나도 없으면 그대로."""
+    emp = np.asarray(emp, bool)
+    n_emp = int(emp.sum())
+    if not n_emp or n_emp == len(F):
+        return tc, TN, 0
+    tf = np.nonzero(~emp)[0]
+    donor_v = np.full(len(V), -1, np.int64)              # 꼭짓점 → 그 꼭짓점을 쓰는 칠해진 면 (번져 가며 채움)
+    donor_v[F[tf].ravel()] = np.repeat(tf, 3)
+    src = np.full(len(F), -1, np.int64)                  # 못 칠한 면 → 색을 빌릴 면
+    todo = np.nonzero(emp)[0]
+    for _ in range(500):
+        if not len(todo):
+            break
+        best = donor_v[F[todo]].max(1)
+        got = best >= 0
+        if not got.any():
+            break
+        f_ok = todo[got]
+        src[f_ok] = best[got]
+        vv = F[f_ok].ravel(); dd = np.repeat(best[got], 3)
+        m = donor_v[vv] < 0
+        donor_v[vv[m]] = dd[m]
+        todo = todo[~got]
+    if len(todo):                                        # 칠해진 면과 이어지지 않은 외딴 조각 → 무게중심이 가장 가까운 칠해진 면
+        pick = tf if len(tf) <= 200000 else tf[np.linspace(0, len(tf) - 1, 200000).astype(np.int64)]
+        ct = V[F[pick]].mean(1).astype(np.float32)
+        for i in range(0, len(todo), 256):
+            q = V[F[todo[i:i + 256]]].mean(1).astype(np.float32)
+            d2 = ((q[:, None, :] - ct[None, :, :]) ** 2).sum(2)
+            src[todo[i:i + 256]] = pick[d2.argmin(1)]
+    ff = np.nonzero(emp)[0]
+    tc = tc.copy(); TN = TN.copy()
+    tc[ff] = tc[src[ff]].mean(1)[:, None, :]             # 세 꼭짓점 모두 빌린 면의 가운데 점 = 그 색 한 가지로
+    TN[ff] = TN[src[ff]]
+    return tc, TN, n_emp
+
+
+def _paint_out_empty(paths):
+    """질감 그림에 남은 «못 칠한 면 표시 색» (조각 사이 틈 · 빈 면 조각 · 안 쓰는 바탕) 을 이웃 색으로 지움 → 지운 화소 수.
+    면을 다 메운 뒤에 부름 — 틈의 표시 색이 조각 가장자리 화소에 걸려 멀리서 색 테로 비치지 않게 (예전 = 엔진 기본 주황 · 지금 = 자홍).
+    둘레 색을 한 화소씩 8번 번지게 하고 (틈은 몇 화소 폭) 그래도 남은 넓은 바탕은 그림 가운데 색으로. 메모리를 아끼려 8비트 그대로 처리."""
+    import cv2
+    tot = 0
+    k3 = np.ones((3, 3), np.uint8)
+    for x in dict.fromkeys(paths):
+        im = cv2.imdecode(np.fromfile(x, np.uint8), cv2.IMREAD_COLOR)
+        if im is None:
+            continue
+        bad = (im == EMPTY_BGR).all(2)
+        n = int(bad.sum())
+        if not n:
+            continue
+        tot += n
+        if n == bad.size:
+            continue
+        med = np.median(im[~bad][::max(1, (bad.size - n) // 200000)], 0).astype(np.uint8)
+        for _ in range(8):
+            if not bad.any():
+                break
+            src = im.copy(); src[bad] = 0
+            grow = cv2.dilate(src, k3)                         # 둘레의 칠해진 화소 색 (채널마다 가장 밝은 이웃)
+            near = cv2.dilate((~bad).astype(np.uint8), k3) > 0
+            hit = bad & near
+            im[hit] = grow[hit]; bad = bad & ~hit
+        im[bad] = med
+        ok, buf = cv2.imencode(os.path.splitext(x)[1] or '.png', im)
+        if ok:
+            buf.tofile(x)
+    return tot
+
+
+def _fix_empty_tex_ply(path):
+    """질감 PLY 한 개에서 못 칠한 면을 이웃 색으로 (한 번에 칠하는 길 · texture_tile_mvs 끝) → 메운 면 수 (못 하면 0 · 그대로 둠)."""
+    try:
+        V, F, tc, TN, tx = read_tex_ply(path)
+        emp = _empty_faces(tc, TN, tx)
+        if emp is None:
+            return 0
+        if not emp.any():
+            _paint_out_empty(tx)                         # 못 칠한 면이 없어도 틈의 표시 색은 지움
+            return 0
+        tc, TN, n = _fill_empty_faces(V, F, tc, TN, emp)
+        if n:
+            write_tex_ply(path, V, F, tc, TN, [os.path.relpath(x, os.path.dirname(path)).replace('\\', '/') for x in tx])
+        _paint_out_empty(tx)
+        return n
+    except Exception as ex:                              # noqa: BLE001 — 메우기는 덤 (못 해도 질감은 그대로 씀)
+        log('  못 칠한 면 메우기 못 함 (%s)' % (str(ex)[:120] or type(ex).__name__))
+        return 0
 
 
 def _texture_nadir_first(scene, tex, V, F, split, names, d):
@@ -970,28 +1093,21 @@ def _texture_nadir_first(scene, tex, V, F, split, names, d):
     if err:
         return err
     V1, F1, tc1, TN1, tx1 = read_tex_ply(os.path.join(dn, 'tex.ply'))
-    emp = np.ones(len(F1), bool)
-    for k, x in enumerate(tx1):                          # 세모 안 세 점이 모두 자홍 = 못 칠한 면
-        im = cv2.imdecode(np.fromfile(x, np.uint8), cv2.IMREAD_COLOR)
-        if im is None:
-            return '질감 그림 못 읽음'
-        mk = TN1 == k; hh, ww = im.shape[:2]
-        for bw in ((1 / 3., 1 / 3., 1 / 3.), (0.6, 0.2, 0.2), (0.2, 0.2, 0.6)):
-            uv = np.einsum('j,fjk->fk', np.array(bw, np.float32), tc1[mk])
-            c = im[np.clip((uv[:, 1] * hh).astype(int), 0, hh - 1), np.clip((uv[:, 0] * ww).astype(int), 0, ww - 1)]
-            emp[mk] &= (c == [255, 0, 255]).all(1)
-        del im
+    emp = _empty_faces(tc1, TN1, tx1)                    # 세모 안 세 점이 모두 자홍 = 못 칠한 면
+    if emp is None:
+        return '질감 그림 못 읽음'
     F1m = _vert_map(V, V1)[F1]
     if (F1m < 0).any():
         return '나디르 질감 꼭짓점을 원래 조각에서 못 찾음'
     Fo = np.concatenate([F[~G], F1m[emp]])
     parts = [(F1m[~emp], tc1[~emp], TN1[~emp], tx1)]
+    emps = [np.zeros(int((~emp).sum()), bool)]           # 합친 뒤 못 칠한 면 (나머지 차례에서도 못 칠한 것) → 끝에서 이웃 색으로
     if len(Fo):
         err = scene(do, names, '_o')
         if err:
             return err
         _write_face_ply(os.path.join(do, 'o.ply'), V, Fo)
-        err = tex(do, os.path.join(do, 'o.ply'), '_o', ['--close-holes', '0'])
+        err = tex(do, os.path.join(do, 'o.ply'), '_o', ['--empty-color', str(0xFF00FF), '--close-holes', '0'])
         os.remove(os.path.join(do, 'o.ply'))
         if err:
             return err
@@ -1000,14 +1116,27 @@ def _texture_nadir_first(scene, tex, V, F, split, names, d):
         if (F2m < 0).any():
             return '나머지 질감 꼭짓점을 원래 조각에서 못 찾음'
         parts.append((F2m, tc2, TN2, tx2))
+        e2 = _empty_faces(tc2, TN2, tx2)                 # 모든 사진으로도 못 칠한 면 (어느 사진에도 안 찍힘) — 예전엔 엔진 기본 «빈 면 색» (파랑) 그대로
+        emps.append(e2 if e2 is not None else np.zeros(len(F2m), bool))
         os.remove(os.path.join(do, 'tex.ply'))
     os.remove(os.path.join(dn, 'tex.ply'))
     names_out, Fs, Ts, Ks = [], [], [], []
     for Fp, tcp, TNp, txp in parts:
         Fs.append(Fp); Ts.append(tcp); Ks.append(TNp + len(names_out))
         names_out += [os.path.relpath(x, d).replace('\\', '/') for x in txp]
-    write_tex_ply(os.path.join(d, 'tex.ply'), V.astype(np.float64), np.concatenate(Fs), np.concatenate(Ts), np.concatenate(Ks), names_out)
-    log('  나디르 먼저 · 땅 쪽 면 %d (나디르 %d장 · 못 칠함 %d) · 나머지 %d (사진 %d장)' % (int(G.sum()), len(nad), int(emp.sum()), len(Fo), len(names)))
+    Fa, Ta, Ka = np.concatenate(Fs), np.concatenate(Ts), np.concatenate(Ks)
+    n_fill = 0
+    try:
+        Ta, Ka, n_fill = _fill_empty_faces(V, Fa, Ta, Ka, np.concatenate(emps))
+    except Exception as ex:                              # noqa: BLE001 — 메우기는 덤 (못 해도 질감은 그대로)
+        log('  못 칠한 면 메우기 못 함 (%s)' % (str(ex)[:120] or type(ex).__name__))
+    write_tex_ply(os.path.join(d, 'tex.ply'), V.astype(np.float64), Fa, Ta, Ka, names_out)
+    try:
+        _paint_out_empty([x for _, _, _, txp in parts for x in txp])
+    except Exception as ex:                              # noqa: BLE001
+        log('  질감 그림의 표시 색 지우기 못 함 (%s)' % (str(ex)[:120] or type(ex).__name__))
+    log('  나디르 먼저 · 땅 쪽 면 %d (나디르 %d장 · 못 칠함 %d) · 나머지 %d (사진 %d장)%s' % (
+        int(G.sum()), len(nad), int(emp.sum()), len(Fo), len(names), ' · 어느 사진에도 없는 면 %d → 이웃 면 색으로 메움' % n_fill if n_fill else ''))
     return None
 
 
@@ -1828,7 +1957,7 @@ def _main(argv=None):
     ap.add_argument('--cell', type=float, default=0.0, help='정사 · DSM 격자 m (0 = 품질에 맞춰)')
     ap.add_argument('--title', help='제목')
     ap.add_argument('--keep-work', action='store_true', help='중간 자료(점 깊이 · 왜곡 편 사진) 남기기')
-    ap.add_argument('--drop-work', action='store_true', help='끝난 뒤 중간 파일 폴더(work)를 통째로 삭제 — 용량 절감 · 결과물 다듬기 · 원본 사진 보기는 못 함 (JACK 1214)')
+    ap.add_argument('--drop-work', action='store_true', help='끝난 뒤 중간 파일 폴더(work)를 통째로 삭제 · 용량 절감 · 결과물 다듬기 · 원본 사진 보기는 못 함 (JACK 1214)')
     ap.add_argument('--crs', default='EPSG:5186', choices=list(CRS_CHOICES), help='결과 좌표계 (기본 중부원점)')
     ap.add_argument('--mapper', choices=['auto', 'global', 'prior'], default='auto',
                     help='카메라 풀기: auto = %d장 이상이면 전역 · global · prior(한 장씩)' % GLOBAL_MIN)
@@ -2591,6 +2720,8 @@ def copy_viewer(out):
         shutil.copy2(base / 'river.js', os.path.join(out, 'viewer', 'river.js'))
     if (base / 'cost.js').exists():                  # 개략공사비 셈 (JACK 1127 · 없으면 수량만)
         shutil.copy2(base / 'cost.js', os.path.join(out, 'viewer', 'cost.js'))
+    if (base / 'road.js').exists():                  # 부지정지 안 도로 작성 셈 (JACK 1214 · 없으면 도로 단추만 숨음)
+        shutil.copy2(base / 'road.js', os.path.join(out, 'viewer', 'road.js'))
     for fn in ('gd_color.jpg', 'gd_normal.jpg', 'LICENSE.txt'):   # 부지정지 실사 질감 (JACK 1127 · 없으면 셰이더 결로)
         if (base / 'textures' / fn).exists():
             os.makedirs(os.path.join(out, 'viewer', 'textures'), exist_ok=True)

@@ -253,7 +253,7 @@
     let off = '', ray = '', shot = '';
     for (const p of S.photos) {
       const [x, y] = P(p.lat, p.lon), nm = esc(p.name), on = S.sel.has(p.name);
-      if (!on) { off += '<circle cx="' + x + '" cy="' + y + '" r="2.6" class="dOff"><title>' + nm + ' · 안 고름</title></circle>'; continue; }
+      if (!on) { off += '<circle cx="' + x + '" cy="' + y + '" r="2.6" class="dOff"><title>' + nm + ' · 미선택</title></circle>'; continue; }
       ray += viewShape(+x, +y, p.yaw, p.pitch);
       shot += '<circle cx="' + x + '" cy="' + y + '" r="3.2" class="dShot' + (p.rtk === 50 ? '' : ' noRtk') + '"><title>' + nm + (p.rtk === 50 ? '' : ' · RTK 아님') + '</title></circle>';
     }
@@ -429,7 +429,7 @@
       $('mLeft').textContent = left < 0 ? '재는 중' : left < 60 ? '1분 안' : fmtDur(left);
       $('mEta').textContent = j.eta || '–';
       $('mGone').textContent = (j.elapsed || 0) < 60 ? Math.max(0, j.elapsed || 0) + '초' : fmtDur(j.elapsed || 0);
-      clock('만드는 중', '', '지금 <b>' + esc(j.label || '준비') + '</b>' + (j.eta ? ' · <b>' + esc(j.eta) + '</b> 쯤 끝' : '') + '<br>창을 닫아도 계속 · 처음 화면 알약에서 다시 보기', 'run');
+      clock('만드는 중', '', '지금 <b>' + esc(j.label || '준비') + '</b>' + (j.eta ? ' · <b>' + esc(j.eta) + '</b> 쯤 끝' : '') + '<br>창을 닫아도 계속 진행', 'run');   // «알약» 낱말 뺌 (JACK 1214 · 백신 프로그램 이름과 헷갈림)
       $('mStatus').textContent = '';
     } else $('mStatus').textContent = (j.line || '') + (j.state === 'fail' && j.trace ? ' · 기록 파일 보기 ▸' : '');
     $('mStatus').title = $('mStatus').textContent;

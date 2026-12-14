@@ -309,6 +309,7 @@
     const h = !!HOST();
     document.querySelectorAll('[data-host]').forEach((e) => { e.hidden = !h; });
     document.body.classList.toggle('host', h);
+    if ($('sideTabs').dataset.ready) tabHost();                          // 위 탭 (아래 카테고리 뒤에 만들어짐 · JACK 1214)
   }
   let beforeHome = () => Promise.resolve(); // [처음] 전에 할 일 (맞춤 저장)
   $('hHome').addEventListener('click', () => {                  // 저장 안 한 것 → 묻기 (JACK 1127)
@@ -3309,6 +3310,7 @@
     if (!c) return;
     on = !!on;
     catUI(c, on);
+    if (on) tabGo(TAB_OF[name] || 'see');                                // 코드가 편 카테고리 → 그 탭으로 (JACK 1214)
     catSaved[name] = on;
     lsSet(CAT_KEY, catSaved);
     if (on && $('side').classList.contains('hidden')) sideShow(true);
@@ -3323,10 +3325,41 @@
     head.setAttribute('aria-controls', body.id || (body.id = 'cb_' + name));
     head.addEventListener('click', () => { const on = body.hidden; catSet(name, on); if (on) sec.scrollIntoView({ block: 'nearest' }); });   // 편 것이 칸 아래면 보이게
   });
+  // 위 탭 4개 (JACK 1214 «가» 안 · 3D 화면 map3d.js 와 같은 틀): #opts 맨 위 [보기] [설계] [검토] [내보내기] · 고른 탭의 카테고리만 (.cat.tabOff · 스마트폰 html.mob 은 CSS 가 무시)
+  // 처음 = 보기 (기억 안 함) · 코드가 카테고리를 펴면 (catSet · reveal) 그 탭으로 · 볼 것 없는 탭 = 숨김 (브라우저 = 내보내기) · 탭을 바꾸면 #opts 높이가 바뀜 → resizeAll
+  const TAB_OF = { view: 'see', pipe: 'design', trench: 'design', shore: 'design', river: 'design', cal: 'design', ai: 'review', qty: 'review', cf: 'review', out: 'export', web: 'export' };
+  const TAB = { cur: 'see' }, tabBtns = [...document.querySelectorAll('#sideTabs [data-tab]')];
+  function tabGo(t) {
+    if (!t) return;
+    const was = TAB.cur;
+    TAB.cur = t;
+    tabBtns.forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', String(on)); });
+    Object.keys(CAT).forEach((k) => CAT[k].sec.classList.toggle('tabOff', (TAB_OF[k] || 'see') !== t));
+    if (was !== t && typeof resizeAll === 'function') resizeAll();
+  }
+  function tabAvail() {                                                  // 볼 것 없는 탭 숨김 · 고른 탭이 숨으면 앞 탭으로
+    const has = {};
+    Object.keys(CAT).forEach((k) => { if (!CAT[k].sec.hidden) has[TAB_OF[k] || 'see'] = true; });
+    tabBtns.forEach((b) => { b.hidden = !has[b.dataset.tab]; });
+    if (!has[TAB.cur]) { const b = tabBtns.find((x) => !x.hidden); if (b) tabGo(b.dataset.tab); }
+  }
+  // 그림 저장 = 프로그램 → 내보내기 탭 결과물 · 브라우저 → 보기 (결과물 · 웹 공유가 없어 내보내기 탭이 숨으므로) + 탭 다시 셈
+  function tabHost() {
+    const vs = $('vShot'), vg = HOST() ? $('exBtns') : document.querySelector('#opts .cat[data-cat=view] .fgrid');
+    if (vs && vg && vs.parentNode !== vg) vg.appendChild(vs);
+    tabAvail();
+  }
+  function tabOf(id) { const el = typeof id === 'string' ? $(id) : id, sec = el && el.closest && el.closest('#opts .cat'); if (sec) tabGo(TAB_OF[sec.dataset.cat] || 'see'); return TAB.cur; }
+  const tabBadge = (t, n) => { const e = $('tabN_' + t); if (e) e.textContent = n > 0 ? String(n) : ''; };
+  tabBtns.forEach((b) => b.addEventListener('click', () => { tabGo(b.dataset.tab); $('opts').scrollTop = 0; $('side').scrollTop = Math.min($('side').scrollTop, $('opts').offsetTop); }));
+  tabGo('see');
+  $('sideTabs').dataset.ready = '1';
+  tabHost();
   // 단추 id → 그 카테고리를 펴고 오른쪽 칸을 띄워 보이게 굴림 (시험)
   function reveal(id) {
     const el = typeof id === 'string' ? $(id) : id, sec = el && el.closest('#opts .cat');
     if (!sec) return false;
+    tabGo(TAB_OF[sec.dataset.cat] || 'see');                             // 다른 탭 것이면 그 탭으로 (JACK 1214)
     if (!catIs(sec.dataset.cat) && el !== CAT[sec.dataset.cat].head) catSet(sec.dataset.cat, true);
     if ($('side').classList.contains('hidden')) sideShow(true);
     el.scrollIntoView({ block: 'nearest' });
@@ -3354,8 +3387,8 @@
     let W = Number(lsGet(WK)) || 0, H = Number(lsGet(HK)) || 0;
     function apply() {
       if (!narrow() && W > 0) side.style.flex = '0 0 ' + clamp1(W, WMIN, wMax()) + 'px'; else side.style.removeProperty('flex');
-      if (!narrow() && H > 0) { mapPane.style.flex = '0 0 ' + clamp1(H, HMIN, hMax()) + 'px'; mapPane.style.minHeight = HMIN + 'px'; opts.style.maxHeight = 'none'; }
-      else { mapPane.style.removeProperty('flex'); mapPane.style.removeProperty('min-height'); opts.style.removeProperty('max-height'); }
+      if (!narrow() && H > 0) { mapPane.style.flex = '0 0 ' + clamp1(H, HMIN, hMax()) + 'px'; mapPane.style.minHeight = HMIN + 'px'; opts.style.maxHeight = 'none'; opts.style.minHeight = '0'; }   // min 0 = 위 탭 58 % 풂 (JACK 1214)
+      else { mapPane.style.removeProperty('flex'); mapPane.style.removeProperty('min-height'); opts.style.removeProperty('max-height'); opts.style.removeProperty('min-height'); }
     }
     function place() {
       const hid = side.classList.contains('hidden') || narrow();
@@ -4870,13 +4903,13 @@
   // 패키지 저장 (JACK 1214): 프로젝트 (+ 3D 짝) → 파일 하나 (.aerosite) · 다른 PC 에서 처음 화면 «패키지 열기»
   if ($('exPkg')) $('exPkg').addEventListener('click', () => {
     const b = $('exPkg'); if (b.disabled) return;
-    const done = () => { b.disabled = false; b.querySelector('span').textContent = '패키지 저장'; };
-    b.disabled = true; b.querySelector('span').textContent = '저장하는 중';
+    const done = () => { b.disabled = false; b.querySelector('span').textContent = '패키지로 내보내기'; };
+    b.disabled = true; b.querySelector('span').textContent = '내보내는 중';
     pipesFlush().then(() => hostCall('export_package')).then((r) => {
       done();
       if (!r) return; // 취소
       const path = String(r.path || '');
-      if (r.ok) toast('패키지 저장 · ' + r.gb + ' GB' + (r.pair ? ' · 3D 포함' : '') + ' · ' + path, () => hostCall('copy_text', path).then(() => toast('복사됨'), () => copyText(path)));
+      if (r.ok) toast('패키지로 내보냄 · ' + r.gb + ' GB' + (r.pair ? ' · 3D 포함' : '') + ' · ' + path, () => hostCall('copy_text', path).then(() => toast('복사됨'), () => copyText(path)));
       else toast(String(r.msg || '저장 실패'));
     }, (e) => { done(); toast(errText(e)); });
   });
@@ -6375,6 +6408,7 @@
     const tg = $('aiTag');
     tg.textContent = !has || !nz ? '' : nAi ? '미확인 ' + nAi : '확인 끝';
     tg.classList.toggle('ok', has && nz > 0 && !nAi);
+    tabBadge('review', has && nz ? nAi : 0);                             // 검토 탭 숫자 = 미확인 (JACK 1214)
     if (!open) return;
     $('aiNone').hidden = has && nz > 0;
     $('aiNone').textContent = AI.bad ? 'AI 결과 못 씀 · ' + AI.bad : !AI.data ? 'AI 인식 안 함 → 3D 매핑 화면 [AI 인식] (이 360 함께 고름)'
@@ -6948,7 +6982,7 @@
   })();
 
   // ---------------------------------------------------------------- 시작
-  window.__rv360 = { reveal: reveal, catSet: catSet, catIs: catIs,
+  window.__rv360 = { reveal: reveal, catSet: catSet, catIs: catIs, tabOf: tabOf, tabGo: tabGo, tab: () => TAB.cur,   // 위 탭 (시험 · JACK 1214)
     dev: () => ({ dev: DEV, mt: document.documentElement.dataset.mt || '' }),
     ai: { st: () => ({ has: !!AI.data, n: AI.feats.length, sel: AI.sel, vis: Object.assign({}, AI.vis), gen: AI.gen, bad: AI.bad, saveT: !!AI.saveT }),
       feat: (id) => { const F = AI.byId.get(String(id)); return F ? { id: F.id, cls: F.f.cls, st: aiSt(F), line: F.line, meas: F.meas, c: F.c, P: F.P } : null; },

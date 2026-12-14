@@ -50,8 +50,13 @@ def ai_data(work):
         a = {'state': '모름', 'material': '', 'photo': photo}
         a.update(at)
         feats.append({'id': fid, 'cls': cls, 'kind': kind, 'pts': loc(pts), 'height': h, 'conf': conf, 'src': src, 'attrs': a, 'status': st, 'note': ''})
+    # 3D 화면만 쓰는 새 꼴 (JACK 1214) — 360 화면은 건너뜀 (개수 · 수량 그대로) · 저장 땐 그대로 넘김
+    feats.append({'id': 'uk1', 'cls': 'unk', 'kind': 'area', 'pts': loc(rect(-18, -12, 2.5, 3.5)), 'height': None, 'conf': 0.0, 'src': ['zone'],
+                  'attrs': {'state': '모름', 'material': '', 'photo': None, 'area': 6.0, 'guess': ''}, 'status': 'ai', 'note': '인식 안 됨'})
+    feats.append({'id': 'm1', 'cls': 'curb', 'kind': 'manual', 'pts': [], 'qty': 5.0, 'height': None, 'conf': 1, 'src': ['manual'],
+                  'attrs': {'state': '모름', 'material': '', 'photo': None, 'unit': 'm', 'pipe': 0}, 'status': 'ok', 'note': ''})
     return {'version': 1, 'made': '시험', 'crs': P.get('crs', 'EPSG:5186'), 'origin': o, 'src360': os.path.basename(work), 'src3d': '3D_시험',
-            'classes': {'curb': '연석', 'wall': '석축', 'sidewalk': '보도블록', 'asphalt': '아스팔트', 'concrete': '콘크리트', 'unpaved': '비포장'}, 'features': feats}
+            'classes': {'curb': '연석', 'wall': '석축', 'sidewalk': '보도블록', 'asphalt': '아스팔트', 'concrete': '콘크리트', 'unpaved': '비포장', 'unk': '미확인'}, 'features': feats}
 
 
 def main():
@@ -139,7 +144,7 @@ def main():
         ed.frames(10)
         sv = J(ed, 'window.__aiSaves || []')
         fs = {f['id']: f for f in (sv[-1]['d']['features'] if sv else [])}
-        report('m ai_save 한 번 (0.8 초 모아) · as1 아님 · c1 맞음 · 나머지 그대로', ok and len(sv) == 1 and fs['as1']['status'] == 'no' and fs['c1']['status'] == 'ok' and fs['far1']['status'] == 'ai' and len(fs) == 6,
+        report('m ai_save 한 번 (0.8 초 모아) · as1 아님 · c1 맞음 · 나머지 그대로', ok and len(sv) == 1 and fs['as1']['status'] == 'no' and fs['c1']['status'] == 'ok' and fs['far1']['status'] == 'ai' and len(fs) == 8 and fs['uk1']['status'] == 'ai' and fs['m1']['qty'] == 5.0,
                '%d 번 · %s' % (len(sv), {k: fs[k]['status'] for k in fs} if fs else None))
         q2 = J(ed, '__rv360.ai.qty()')
         asp = sum(v.get('bd_asphalt', 0) for kk, v in q2.items() if kk != 'un')

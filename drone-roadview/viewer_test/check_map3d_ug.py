@@ -79,7 +79,8 @@ def ui_click(ed, inp, eid):
 
 def cat_open(ed, inp, hid, fresh=False):
     """카테고리 머리줄을 진짜 마우스로 눌러 폄 (접혀 있을 때만 · fresh = 펴져 있으면 접었다 다시 펴서 상태를 새로 읽게)."""
-    ed.js("(() => { if (document.getElementById('side').hidden) document.getElementById('tgSide').click(); document.getElementById('%s').scrollIntoView({ block: 'nearest' }); })()" % hid)
+    # 위 탭 (JACK 1214): 그 머리줄의 탭으로 먼저 넘김 (펴져 있어도 다른 탭이면 안 보임)
+    ed.js("(() => { if (document.getElementById('side').hidden) document.getElementById('tgSide').click(); if (window.__map3d && window.__map3d.tabOf) window.__map3d.tabOf('%s'); document.getElementById('%s').scrollIntoView({ block: 'nearest' }); })()" % (hid, hid))
     ed.frames(2)
     if J(ed, "document.getElementById('%s').getAttribute('aria-expanded')" % hid) == 'true':
         if not fresh:

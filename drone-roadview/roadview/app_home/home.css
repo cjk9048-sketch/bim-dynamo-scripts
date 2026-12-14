@@ -164,3 +164,39 @@ pre#log { background:#141414; border-radius:6px; padding:8px 10px; color:#9a9a9a
 .tb { position:absolute; left:8px; top:140px; padding:2px 8px; border-radius:10px; background:rgba(0,0,0,.62); color:#fff; font-size:11px; pointer-events:none; }
 .card.busy { opacity:.6; cursor:progress; }
 #tutBox .bar { margin-top:26px; }
+
+/* 전국 촬영 지도 (JACK 1214) — 어두운 칸 · 강조 파랑 · 지도 = 3D 매핑 화면과 같은 .map (edit.css) */
+.sitesBtn { display:inline-flex; align-items:center; gap:6px; box-shadow:inset 0 0 0 1px rgba(47,129,247,.6); color:#e6edf3; }
+.sitesBtn svg { width:13px; height:13px; fill:var(--pri); }
+.st { --acc:#2f81f7; --accInk:#fff; position:fixed; inset:0; background:#000a; z-index:30; display:flex; align-items:center; justify-content:center; }
+.stBox { width:min(1280px, 94vw); height:min(880px, 88vh); background:#161b22; border:1px solid #30363d; border-radius:12px; display:flex; flex-direction:column; overflow:hidden; box-shadow:0 20px 60px #0009; }
+.stHead { display:flex; align-items:center; gap:12px; padding:10px 10px 10px 16px; border-bottom:1px solid #30363d; }
+.stHead b { font-size:15px; white-space:nowrap; }
+.stHead input[type=text] { width:230px; padding:6px 10px; background:#0d1117; border-color:#30363d; }
+.stHead input[type=text]:focus { outline:none; border-color:var(--pri); }
+#stCnt { color:#9aa4b2; font-size:12px; white-space:nowrap; }
+#stMsg { flex:1; min-width:0; color:#9aa4b2; font-size:12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#stMsg.warn { color:#f5a623; }
+.stx { width:32px; height:32px; flex:none; border:0; border-radius:8px; background:transparent; color:#aeb8c4; display:flex; align-items:center; justify-content:center; padding:0; }
+.stx:hover { background:#30363d; color:#fff; }
+.stx svg { width:18px; height:18px; }
+.stmap { flex:1; height:auto; border-radius:0; }
+.stmap.drag { cursor:grabbing; }
+.stmap .ov .sdot, .stmap .ov .sgrp { cursor:pointer; }
+.stmap .ov .sdot circle { fill:#2f81f7; stroke:#fff; stroke-width:2; }
+.stmap .ov .sdot.on circle { fill:#fff; stroke:#2f81f7; stroke-width:3; }
+.stmap .ov .sgrp circle { fill:rgba(47,129,247,.88); stroke:#fff; stroke-width:2; }
+.stmap .ov text { font:600 12px 'Malgun Gothic','Segoe UI',sans-serif; fill:#fff; paint-order:stroke; stroke:rgba(0,0,0,.8); stroke-width:3px; stroke-linejoin:round; pointer-events:none; }
+.stmap .ov .sgrp text { font-size:11px; font-weight:700; text-anchor:middle; stroke-width:0; }
+.stmap .mapnote { z-index:2; }
+.stempty { position:absolute; left:50%; top:50%; transform:translate(-50%, -50%); z-index:2; padding:10px 18px; border-radius:8px; background:rgba(13,17,23,.88); color:#9aa4b2; font-size:13px; pointer-events:none; }
+.stcard { position:absolute; z-index:4; width:244px; max-height:70%; overflow:auto; background:rgba(22,27,34,.97); border:1px solid #30363d; border-radius:10px; padding:12px 14px; box-shadow:0 10px 30px rgba(0,0,0,.55); cursor:default; }
+.stcard .sit + .sit { border-top:1px solid #30363d; margin-top:12px; padding-top:12px; }
+.stcard .sch { font-size:14px; font-weight:700; color:#fff; margin-bottom:6px; word-break:keep-all; overflow-wrap:anywhere; }
+.stcard .srow { display:flex; justify-content:space-between; gap:10px; font-size:12px; padding:2px 0; }
+.stcard .srow span { color:#8b949e; }
+.stcard .srow b { color:#e6edf3; font-weight:600; }
+.stcard .sgo { width:100%; margin-top:10px; padding:7px 0; }
+.stcard .swho { font-size:12px; color:#9fb6d8; margin:-2px 0 6px; overflow-wrap:anywhere; }
+.stcard .slock { display:inline-flex; align-items:center; gap:5px; margin:0 0 6px; padding:2px 8px 2px 6px; border-radius:6px; background:#3d2f0b; color:#f5a623; font-size:11.5px; font-weight:600; }
+.stcard .slock svg { width:12px; height:12px; fill:#f5a623; }

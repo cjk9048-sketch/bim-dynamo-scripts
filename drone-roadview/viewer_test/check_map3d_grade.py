@@ -41,7 +41,7 @@ from check_map3d_ctx import calls  # noqa: E402
 
 WIN = (1600, 900)
 ZF = 34.0                         # 평평한 땅 표고 (data/dem_flat.js)
-GK = ['gd_cut', 'gd_fill', 'gd_pad', 'gd_area']
+GK = ['gd_cut', 'gd_fill', 'gd_borrow_h', 'gd_borrow_m', 'gd_spoil', 'gd_pad', 'gd_area', 'gd_rlen', 'gd_rpave']   # 정지 수량 아홉 줄 (도로 연장 · 도로 포장 포함 · 1214)
 
 MOCK_JS = r"""(function () {
   const H = window.__host, api = window.pywebview && window.pywebview.api;
@@ -511,7 +511,7 @@ def main():
         rr = J(ed, '__map3d.gd.res(0)')
         okq = rows == GK and all(close(J(ed, "__g.q('%s')" % k), v, 1e-9, 1e-9) and close(J(ed, "__g.q('%s', 1)" % k), v, 1e-9, 1e-9)
                                  for k, v in (('gd_cut', rr['cut']), ('gd_fill', rr['fill']), ('gd_pad', rr['pad']), ('gd_area', rr['area'])))
-        report('q 수량 «정지» = 네 줄 · 고른 부지 · 전체 = 셈', okq and J(ed, "document.getElementById('qTab').children[1].textContent") == '고른 부지' and J(ed, "document.getElementById('qLine').textContent") == site['name'], str(rows))
+        report('q 수량 «정지» = 아홉 줄 · 고른 부지 · 전체 = 셈', okq and J(ed, "document.getElementById('qTab').children[1].textContent") == '고른 부지' and J(ed, "document.getElementById('qLine').textContent") == site['name'], str(rows))
         img_q = shot(ed, SD, '03_정지_수량.png')
         ui_click(ed, inp, 'tgQty')
         rows_all = J(ed, '__g.rows()')
@@ -615,19 +615,19 @@ def main():
         shot(ed, SD, '08_지운뒤.png')
         errs(ed, '다시 열기 · 지우기')
 
-        print('== b 브라우저 (웹 공유 · 보기만)')
+        print('== b 브라우저 (웹 공유 · 검토용 — 그리기 · 값 바꾸기는 됨 · 저장 안 됨 · SHP 는 프로그램 전용 · JACK 1214)')
         page(ed, base + 'index_grade_saved.html')
         cat_open(ed, inp, 'hd_grade')
         ed.frames(2)
-        report('b 부지 둘 · 그리기 · SHP · × 없음 · 칸 잠금', len(J(ed, '__map3d.gd.sites()')) == 2 and J(ed, "document.getElementById('gdDraw').hidden && document.getElementById('gdShp').hidden && "
-               "document.querySelectorAll('#gdList .shDel').length === 0 && [...document.querySelectorAll('#gdSet input')].every((i) => i.disabled) && !document.getElementById('gdMean')"))
+        report('b 부지 둘 · 그리기 보임 · SHP 숨김 · 칸 켜짐 · [정지 수량] 단추 없음', len(J(ed, '__map3d.gd.sites()')) == 2 and J(ed, "!document.getElementById('gdDraw').hidden && document.getElementById('gdShp').hidden && "
+               "[...document.querySelectorAll('#gdSet input')].every((i) => !i.disabled) && document.getElementById('gdQty').hidden"))
         el_b = J(ed, '__map3d.gd.sites()[0].el')
         ed.js("__g.setIn('el', %f)" % (el_b + 3))
-        report('b 칸 고쳐도 안 바뀜', abs(J(ed, '__map3d.gd.sites()[0].el') - el_b) < 1e-9)
+        report('b 칸 고치면 바뀜 (저장은 안 됨)', abs(J(ed, '__map3d.gd.sites()[0].el') - (el_b + 3)) < 1e-6 and J(ed, "typeof __host === 'undefined'"))
         report('b 그물 · 높이 질감', J(ed, '__map3d.gd.tris()') > 100 and J(ed, '__map3d.gd.tex()'))
-        ui_click(ed, inp, 'gdQty')
+        ui_click(ed, inp, 'qkGrade')                                # 정지 수량 = 개략공사비 «정지» 갈래에서 (부지정지 칸의 단추는 없앰 · JACK 1214)
         ed.frames(2)
-        report('b [정지 수량] → 수량 «정지» 갈래', J(ed, "__map3d.QT.on && __map3d.QT.view === 'grade'") and J(ed, '__g.rows()') == GK)
+        report('b 개략공사비 [정지] → 수량 «정지» 갈래', J(ed, "__map3d.QT.on && __map3d.QT.view === 'grade'") and J(ed, '__g.rows()') == GK)
         ed.js('__g.look(20, 0, 120, 45, 30)')
         shot(ed, SD, '05_브라우저.png')
         errs(ed, '브라우저')

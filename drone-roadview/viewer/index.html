@@ -87,6 +87,13 @@
         </div>
       </section>
       <div id="opts">
+        <!-- 위 탭 4개 (JACK 1214 «가» 안 · 3D 화면과 같음 · 카테고리 → 탭 = app.js TAB_OF · 처음 = 보기) -->
+        <nav id="sideTabs" role="tablist" aria-label="메뉴 갈래">
+          <button type="button" role="tab" id="tab_see" data-tab="see" class="on" aria-selected="true">보기</button>
+          <button type="button" role="tab" id="tab_design" data-tab="design" aria-selected="false">설계</button>
+          <button type="button" role="tab" id="tab_review" data-tab="review" aria-selected="false">검토<i class="n" id="tabN_review" title="AI 미확인"></i></button>
+          <button type="button" role="tab" id="tab_export" data-tab="export" aria-selected="false">내보내기</button>
+        </nav>
         <!-- 보기 (360 에만: 사진 넘기기 · 바로 아래 · 처음 시점 · 북쪽 · 그림 저장 · 레이어) -->
         <section class="cat" data-cat="view">
           <button class="catH" id="hd_view" type="button"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><b>보기</b><i class="chev"></i></button>
@@ -115,7 +122,6 @@
             <div class="fgrid c3">
               <button class="fb" id="hPipes" type="button" title="관로 불러오기 (SHP · DXF)" aria-label="관로 넣기" data-host hidden><svg viewBox="0 0 24 24"><path d="M3 8h9M3 16h9"/><path d="M12 8a2.2 4 0 0 1 0 8"/><path d="M18 8v8M14 12h8"/></svg><span>SHP 불러오기</span></button>
               <button class="fb" id="tgEdit" type="button" title="관로 고치기 (Esc 끝)" aria-label="관로 고치기"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span>고치기</span></button>
-              <button class="fb" id="bShpOut" type="button" title="지금 관로 (고친 것 포함) 를 SHP 로" data-host hidden><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span>SHP 내보내기</span></button>
               <button class="fb" id="hObst" type="button" title="지장물 가져오기 (SHP)" aria-label="지장물 넣기" data-host hidden><svg viewBox="0 0 24 24"><path d="M2 12h2.5M7 12h2.5M12 12h.5"/><path d="M2 7.5h10M2 16.5h10" opacity=".45"/><path d="M18 8v8M14 12h8"/></svg><span>지장물 가져오기</span></button>
             </div>
           </div>
@@ -233,9 +239,11 @@
         <section class="cat" data-cat="out" data-host hidden>
           <button class="catH" id="hd_out" type="button" title="결과물 (폴더로 내보내기)"><svg viewBox="0 0 24 24"><path d="M4 6h5l2 2h9v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><b>결과물</b><i class="chev"></i></button>
           <div class="catB">
-            <div class="fgrid c3" role="group" aria-label="결과물">
+            <!-- 폴더 · 패키지 · 관로 SHP · 그림 저장 (프로그램 = 여기 · 브라우저 = 보기 칸 · app.js tabHost · JACK 1214) -->
+            <div id="exBtns" class="fgrid" role="group" aria-label="결과물">
               <button class="fb" id="exFolder" type="button" title="로드뷰 폴더째 다른 곳으로 (사진 · 관로 · 위치 보정 포함)"><svg viewBox="0 0 24 24"><path d="M4 6h5l2 2h9v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M12 11v6M9.5 14.5 12 17l2.5-2.5"/></svg><span>폴더로 내보내기</span></button>
-              <button class="fb" id="exPkg" type="button" title="프로젝트를 파일 하나 (.aerosite) 로 저장 · 다른 PC 에서 «패키지 열기» 로 이어서 작업 (3D 짝 포함)"><svg viewBox="0 0 24 24"><path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="M4 7l8 4 8-4M12 11v10"/></svg><span>패키지 저장</span></button>
+              <button class="fb" id="exPkg" type="button" title="프로젝트를 파일 하나 (.aerosite) 로 저장 · 다른 PC 에서 «패키지 열기» 로 이어서 작업 (3D 짝 포함)"><svg viewBox="0 0 24 24"><path d="M12 3 4 7v10l8 4 8-4V7z"/><path d="M4 7l8 4 8-4M12 11v10"/></svg><span>패키지로 내보내기</span></button>
+              <button class="fb" id="bShpOut" type="button" title="지금 관로 (고친 것 포함) 를 SHP 로" data-host hidden><svg viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5"/><path d="M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg><span>SHP 내보내기</span></button>
             </div>
           </div>
         </section>

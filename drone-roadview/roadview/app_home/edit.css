@@ -172,7 +172,9 @@
 .mstep.cur .wp { border-color:var(--acc); color:var(--acc); box-shadow:0 0 0 4px rgba(34,211,238,.16); }
 .mstep.cur .st b { color:#fff; }
 .mstep.cur.done .wp { color:transparent; }
-.mstep.run .wp { border-color:rgba(34,211,238,.25); border-top-color:var(--acc); background:transparent; color:var(--acc); animation:mspin 1s linear infinite; }
+/* 만드는 중: 테두리만 돌고 숫자는 그대로 (JACK 1214 «숫자도 같이 돌아 정신없음») — 도는 테두리 = ::before */
+.mstep.run .wp { border-color:transparent; background:transparent; color:var(--acc); box-shadow:none; }
+.mstep.run .wp::before { content:''; position:absolute; inset:-2px; border-radius:50%; border:2px solid rgba(34,211,238,.25); border-top-color:var(--acc); animation:mspin 1s linear infinite; }
 .mstep.run .wp::after { display:none; }
 @keyframes mspin { to { transform:rotate(360deg); } }
 /* 단계 사이 = 비행 경로 점선 · 앞 단계를 끝내면 청록 실선 */
@@ -200,7 +202,7 @@
 .mpst.off { color:var(--warn); }
 .mp .tr { display:flex; align-items:center; justify-content:space-between; gap:10px; min-height:42px; width:100%; }
 .mp .tr + .tr { border-top:1px solid #2b2b2b; }
-.mp .tr[hidden], .mp .tr.hide { display:none; }
+.mp .tr[hidden], .mp .tr.hide, .mp .mbb[hidden] { display:none; }
 /* 저장한 설정 줄: 목록 + [이 설정 저장] · 이름 넣는 줄 (JACK 1214 «기본밖에 없던데» → 저장과 불러오기를 한자리에) */
 .tplbox { display:flex; align-items:center; gap:6px; min-width:0; }
 .tplbox select { min-width:0; }

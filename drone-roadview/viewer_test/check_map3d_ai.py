@@ -203,7 +203,8 @@ def main():
 
         print('== k 카테고리 · 종류 단추')
         cat_open(ed, inp, 'hd_ai')
-        kd = J(ed, "[...document.querySelectorAll('#aiKinds .tg')].map((b) => [b.dataset.k, Number(b.querySelector('.n').textContent), b.classList.contains('on')])")
+        # 보이는 단추만 (미확인 단추 = 미확인 구간 있을 때만 · 이 자료엔 없음 → 여섯 · JACK 1214)
+        kd = J(ed, "[...document.querySelectorAll('#aiKinds .tg')].filter((b) => !b.hidden).map((b) => [b.dataset.k, Number(b.querySelector('.n').textContent), b.classList.contains('on')])")
         wantn = {'curb': 3, 'wall': 1, 'sidewalk': 2, 'asphalt': 1, 'concrete': 0, 'unpaved': 1}   # 콘크리트 co1 = 영역 밖
         report('k 종류 단추 여섯 · 개수 (아님 뺌) · 모두 켜짐', len(kd) == 6 and all(n == wantn[k] and on for k, n, on in kd), str(kd))
         report('k 머리줄 «미확인 7» (영역 밖 co1 뺌)', J(ed, "document.getElementById('aiTag').textContent") == '미확인 7')

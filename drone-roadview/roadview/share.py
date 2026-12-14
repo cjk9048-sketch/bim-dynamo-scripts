@@ -7,7 +7,9 @@ import argparse
 import base64
 import ctypes
 import json
+import math
 import os
+import re
 import secrets
 import ssl
 import sys
@@ -271,6 +273,54 @@ class Session:
         _call(_http(f"{self.base}/webapi/{self.del_path}?api=SYNO.FileStation.Delete&version={self.del_ver}"
                     f"&method=delete&path={path}&_sid={self.sid}"), "지우기")
 
+    # ---- 읽기 (전국 촬영 지도 등록부 · 1214) — 위 메서드와 따로 · List · Download 경로는 처음 쓸 때 물어 봄
+    def _api(self, name):
+        apis = self.__dict__.setdefault("_apis", {})
+        if name not in apis:
+            path, ver = "entry.cgi", 2
+            try:
+                q = _call(_http(f"{self.base}/webapi/query.cgi?api=SYNO.API.Info&version=1&method=query&query={name}",
+                                timeout=60), "NAS 연결")
+                if name in q:
+                    path = q[name].get("path", path)
+                    ver = min(2, q[name].get("maxVersion", 2))
+            except (NasError, urllib.error.URLError, OSError):
+                pass
+            apis[name] = (path, ver)
+        return apis[name]
+
+    def list_folder(self, folder):
+        """폴더 안 파일 [(이름, 경로)] (하위 폴더 뺌) · 폴더 없음 = NasError 408."""
+        path, ver = self._api("SYNO.FileStation.List")
+        out, off = [], 0
+        while True:
+            q = urllib.parse.urlencode({"api": "SYNO.FileStation.List", "version": ver, "method": "list",
+                                        "folder_path": folder, "offset": off, "limit": 500, "_sid": self.sid})
+            d = _call(_http(f"{self.base}/webapi/{path}?{q}", timeout=60), "목록 읽기")
+            files = d.get("files") or []
+            out += [(f.get("name", ""), f.get("path", "")) for f in files if not f.get("isdir")]
+            off += len(files)
+            if not files or off >= int(d.get("total") or 0):
+                return out
+
+    def download(self, remote):
+        """파일 하나 → bytes · 없으면 NasError 408."""
+        path, ver = self._api("SYNO.FileStation.Download")
+        q = urllib.parse.urlencode({"api": "SYNO.FileStation.Download", "version": ver, "method": "download",
+                                    "path": remote, "mode": "download", "_sid": self.sid})
+        status, body, headers = _http(f"{self.base}/webapi/{path}?{q}", timeout=60)
+        if status < 200 or status >= 300:
+            raise NasError(f"받기 — NAS 응답 {status}")
+        if headers is not None and "json" in (headers.get_content_type() or ""):
+            try:
+                root = json.loads(body.decode("utf-8"))
+            except ValueError:
+                root = None
+            if isinstance(root, dict) and root.get("success") is False:     # NAS 오류 답 (등록 파일에는 success 칸이 없음)
+                code = (root.get("error") or {}).get("code", -1)
+                raise NasError(f"받기 — {why_file(code)}(코드 {code})", code)
+        return body
+
 
 def check_web(url):
     try:
@@ -345,6 +395,227 @@ def web_url(cfg, name):
     return cfg["Web"].rstrip("/") + "/" + urllib.parse.quote(name) + "/index.html"
 
 
+# ---------- 전국 촬영 지도 등록부 (JACK 1214) ----------
+# 웹 공유를 한 번이라도 올린 3D 매핑 프로젝트 = NAS «올릴 곳/_sites/<rv 이름>.json» 한 파일 (다시 올리면 덮어씀 · 공유 지우면 같이 지움).
+# 내용 = {v, name, lat, lon, url, date, updated, photos, area_m2, kind, dept, owner, locked} — PC 이름 · 사용자 이름 · 로컬 경로 · 비밀번호는 넣지 않음.
+# 360 로드뷰 프로젝트는 등록 안 함 (용량). 등록 실패는 웹 공유 실패가 아님 (알림 한 줄).
+SITES_DIR = "_sites"
+SITES_CACHE = os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "DH.Roadview", "sites_cache.json")
+
+
+def _sites_root(cfg):
+    return cfg["Folder"].rstrip("/") + "/" + SITES_DIR
+
+
+# 등록부는 «올릴 곳» 아래라 웹으로도 열린다 (1214 검토: 공유 링크만 가진 사람이 _sites/<rv 이름>.json 으로 잠근 현장의 이름 · 위치를 봄)
+# → 내용은 암호화하고 (AES-GCM), 파일 이름도 rv 이름에서 짐작 못 하게 (HMAC). 열쇠 = 프로그램끼리만 아는 값 (설치본 공유 계정 값에서 만듦 ·
+#   저장소에는 없음) → 어느 PC 의 프로그램이든 읽지만, 웹에서 파일을 받아도 못 읽는다. 프로그램을 뜯으면 알아낼 수 있는 수준 (가림) 임은 같다.
+def _sites_key(cfg):
+    import hashlib
+    secret = ""
+    try:
+        from .keys import install_keys
+        n = install_keys()[0].get("nas") or {}
+        p = n.get("Pass", "")
+        secret = reveal(p) if p.startswith("o1:") else ""
+    except Exception:                                    # noqa: BLE001
+        secret = ""
+    if not secret:                                       # 설치 키 없음 (개발 실행 · 내 설정만) → 그 설정 값으로 (같은 설정끼리만 서로 읽음)
+        try:
+            secret = password(cfg)
+        except Exception:                                # noqa: BLE001
+            secret = str(cfg.get("Pass", ""))
+    return hashlib.sha256(b"DH.AeroSite.Sites.v1\0" + secret.encode("utf-8")).digest()
+
+
+def _site_file(cfg, rn):
+    import hashlib
+    import hmac
+    return "s_" + hmac.new(_sites_key(cfg), rn.encode("utf-8"), hashlib.sha256).hexdigest()[:32] + ".bin"
+
+
+def _site_seal(cfg, entry):
+    from . import weblock
+    return weblock.seal(_sites_key(cfg), json.dumps(entry, ensure_ascii=False).encode("utf-8"))
+
+
+def _site_open(cfg, blob):
+    from . import weblock
+    return json.loads(weblock.unseal(_sites_key(cfg), blob).decode("utf-8"))
+
+
+def _read_mapping(folder):
+    """data/mapping.js (window.RV_MAPPING = {...}) → dict · 3D 매핑 프로젝트가 아니면 None."""
+    p = os.path.join(folder, "data", "mapping.js")
+    if not os.path.isfile(p):
+        return None
+    try:
+        with open(p, "r", encoding="utf-8") as f:
+            M = json.loads(f.read().split("=", 1)[1].strip().rstrip(";"))
+    except (OSError, ValueError, IndexError):
+        return {}
+    return M if isinstance(M, dict) else {}
+
+
+def _shot_date(folder, M):
+    """촬영일 = 사진 한 장의 EXIF 찍은 날 (YYYY-MM-DD) · 사진 폴더가 이 PC 에 없으면 None."""
+    me = os.path.normcase(os.path.abspath(folder))
+    for d in (M.get("photos_dir"), _photo_dir(folder)):
+        if not d or not os.path.isdir(d) or os.path.normcase(os.path.abspath(d)) == me:
+            continue
+        try:
+            names = sorted(n for n in os.listdir(d) if n.lower().endswith((".jpg", ".jpeg")))
+        except OSError:
+            continue
+        for n in names[:3]:
+            try:
+                from PIL import Image
+                with Image.open(os.path.join(d, n)) as im:
+                    ex = im.getexif()
+                    t = ex.get_ifd(0x8769).get(0x9003) or ex.get(0x0132)
+                s = str(t or "")[:10].replace(":", "-")
+                time.strptime(s, "%Y-%m-%d")
+                return s
+            except Exception:                        # noqa: BLE001 — 사진 하나 못 읽음 = 다음 사진
+                continue
+    return None
+
+
+def site_entry(folder, url, dept="", owner="", locked=False):
+    """등록 내용 dict · 3D 매핑 프로젝트가 아니면 None · 위치(원점 · 좌표계)를 못 구하면 ValueError.
+    dept · owner = 웹 공유 때 적은 부서 · 담당자 · locked = 비밀번호 잠금 여부 (비밀번호 자체는 어디에도 안 넣음)."""
+    M = _read_mapping(folder)
+    if M is None:
+        return None
+    o = M.get("origin")
+    try:
+        E, N = (float(o["E"]), float(o["N"])) if isinstance(o, dict) else (float(o[0]), float(o[1]))
+        from .geo import Geo
+        lat, lon = Geo(M.get("crs") or "EPSG:5186").en_to_ll(E, N)
+    except Exception as ex:                          # noqa: BLE001
+        raise ValueError("mapping.js 원점 · 좌표계 없음 (%s)" % type(ex).__name__)
+    if not (math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError("원점이 지도 밖")
+    area = None
+    try:                                             # bbox = 매핑 범위 네모 (도면 좌표 m) → 넓이 어림
+        bb = [float(v) for v in M["bbox"][:4]]
+        area = round(abs((bb[2] - bb[0]) * (bb[3] - bb[1]))) or None
+    except Exception:                                # noqa: BLE001
+        pass
+    try:
+        photos = int(M.get("photos") or 0) or None
+    except (TypeError, ValueError):
+        photos = None
+    return {"v": 1, "name": str(M.get("title") or os.path.basename(os.path.abspath(folder)))[:80],
+            "lat": round(lat, 6), "lon": round(lon, 6), "url": url, "date": _shot_date(folder, M),
+            "updated": time.strftime("%Y-%m-%d %H:%M:%S"), "photos": photos, "area_m2": area, "kind": "3d",
+            "dept": str(dept or "").strip()[:40], "owner": str(owner or "").strip()[:40], "locked": bool(locked)}
+
+
+def register_site(cfg, folder, rn, url, dept="", owner="", locked=False):
+    """웹 공유 끝 → 등록부에 올림 (3D 매핑만). 실패해도 웹 공유는 성공 — 알림 한 줄. → 등록했는지."""
+    try:
+        e = site_entry(folder, url, dept, owner, locked)
+    except ValueError as ex:
+        print("⚠ 전국 촬영 지도 등록 건너뜀 · 위치 모름 (%s)" % ex, flush=True)
+        return False
+    if e is None:                                    # 360 로드뷰 = 등록 안 함
+        return False
+    try:
+        s = Session(cfg)
+        try:
+            s.upload(_sites_root(cfg), _site_file(cfg, rn), _site_seal(cfg, e))
+        finally:
+            s.logout()
+    except Exception as ex:                          # noqa: BLE001
+        print("⚠ 전국 촬영 지도 등록 실패 (웹 공유는 됨) · %s" % ex, flush=True)
+        return False
+    print("전국 촬영 지도 등록 · " + e["name"], flush=True)
+    return True
+
+
+def unregister_site(s, cfg, rn):
+    """공유 지우기 때 등록 파일도 지움 (없어도 됨 · 실패 = 알림 한 줄)."""
+    try:
+        s.delete(_sites_root(cfg) + "/" + _site_file(cfg, rn))
+    except NasError as e:
+        if e.code != 408:
+            print("⚠ 전국 촬영 지도 등록 지우기 실패 · %s" % e)
+    except Exception as ex:                          # noqa: BLE001
+        print("⚠ 전국 촬영 지도 등록 지우기 실패 · %s" % ex)
+
+
+def _clean_site(d, rn):
+    """받은 등록 하나 → 화면에 넘길 dict · 깨졌거나 칸이 모자라면 None."""
+    if not isinstance(d, dict):
+        return None
+    try:
+        lat, lon = float(d["lat"]), float(d["lon"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    url = str(d.get("url") or "")
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180) or not url.startswith("https://"):
+        return None
+
+    def num(v):
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+    return {"id": rn, "name": str(d.get("name") or rn)[:80], "lat": lat, "lon": lon, "url": url,
+            "date": str(d.get("date"))[:10] if d.get("date") else None,
+            "updated": str(d.get("updated"))[:19] if d.get("updated") else None,
+            "photos": num(d.get("photos")), "area_m2": num(d.get("area_m2")), "kind": "3d",
+            "dept": str(d.get("dept") or "")[:40], "owner": str(d.get("owner") or "")[:40], "locked": d.get("locked") is True}
+
+
+def _save_sites_cache(items):
+    try:
+        os.makedirs(os.path.dirname(SITES_CACHE), exist_ok=True)
+        tmp = SITES_CACHE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"saved": time.strftime("%Y-%m-%d %H:%M"), "items": items}, f, ensure_ascii=False)
+        os.replace(tmp, SITES_CACHE)
+    except OSError:
+        pass
+
+
+def load_sites_cache():
+    """마지막으로 받은 목록 → (items, 받은 시각) · 없으면 ([], None)."""
+    try:
+        with open(SITES_CACHE, "r", encoding="utf-8") as f:
+            d = json.load(f)
+        items = [_clean_site(x, str(x.get("id") or "")) for x in d.get("items", []) if isinstance(x, dict)]
+        return [x for x in items if x], d.get("saved")
+    except (OSError, ValueError, AttributeError):
+        return [], None
+
+
+def list_sites(cfg):
+    """등록부 읽기 → [등록] (이름 차례) · _sites 폴더 없음 = [] · 깨진 파일은 건너뜀 · 받은 목록은 sites_cache.json 에 보관."""
+    root = _sites_root(cfg)
+    s = Session(cfg)
+    try:
+        try:
+            files = s.list_folder(root)
+        except NasError as e:
+            if e.code != 408:
+                raise
+            files = []
+        want = [n for n, _ in files if re.fullmatch(r"s_[0-9a-f]{32}\.bin", n)]
+
+        def get(n):
+            try:
+                blob = s.download(root + "/" + n)
+                return _clean_site(_site_open(cfg, blob), n[:-4]) if len(blob) <= 65536 else None
+            except Exception:                        # noqa: BLE001 — 파일 하나 깨짐 = 그것만 뺌
+                return None
+        with ThreadPoolExecutor(THREADS) as ex:
+            items = [x for x in ex.map(get, want) if x]
+    finally:
+        s.logout()
+    items.sort(key=lambda x: (x["name"], x["id"]))
+    _save_sites_cache(items)
+    return items
+
+
 # ---------- 동작 ----------
 def do_test(cfg):
     s = Session(cfg)
@@ -386,6 +657,7 @@ def do_remove(cfg, folder):
         except NasError as e:
             if e.code != 408:
                 raise
+        unregister_site(s, cfg, ent["name"])             # 전국 촬영 지도 등록도 지움 (1214)
     finally:
         s.logout()
     m.pop(key, None)
@@ -394,9 +666,23 @@ def do_remove(cfg, folder):
     return 0
 
 
-def do_upload(cfg, folder, name, new):
+def _lock_js():
+    """프로그램에 든 비밀번호 잠금 문 (viewer/lock.js) 경로 · 없으면 None."""
+    base = os.path.join(getattr(sys, "_MEIPASS", ""), "viewer") if getattr(sys, "frozen", False) \
+        else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "viewer")
+    p = os.path.join(base, "lock.js")
+    return p if os.path.exists(p) else None
+
+
+def do_upload(cfg, folder, name, new, dept="", owner="", password="", with_gs=True):
+    """dept · owner = 전국 촬영 지도 · 잠금 문에 보일 부서 · 담당자. password = 웹에서 볼 때 칠 비밀번호 (3D 매핑만 · 보관하지 않음).
+    with_gs = 실사 3D(가우시안) 파일도 올림."""
     key = os.path.abspath(folder)
     items = scan(key)
+    is3d = any(r == "data/mapping.js" for r, *_ in items)
+    if is3d:                                             # 올릴 때만 가벼운 꼴로 (PC 파일은 그대로 · 1214)
+        from . import webpack
+        items = webpack.web_items(key, items, with_gs)
     if not items:
         print("올릴 파일이 없습니다")
         return 1
@@ -421,6 +707,31 @@ def do_upload(cfg, folder, name, new):
     ent["url"] = web_url(cfg, rn)
     m[key] = ent
     done_files = ent["files"]
+    # 비밀번호 잠금 (3D 매핑만 · 1214): 지난번과 같은 비밀번호 = 같은 열쇠로 바뀐 파일만 · 다르거나 처음 = 새 열쇠로 전부 다시
+    lkey = None
+    if is3d and password:
+        from . import weblock
+        lkey = weblock.open_lock(ent["lock"], password) if ent.get("lock") else None
+        if lkey is None:
+            ent["lock"], lkey = weblock.new_lock(password)
+            for r in done_files:                         # 기록은 남겨 둠 (PC 에서 없어진 파일을 NAS 에서 지우는 데 씀)
+                done_files[r] = None
+            save_manifest(m)                             # 새 열쇠를 먼저 적음 (올리다 꺼져도 옛 비밀번호로 «올릴 것 0개» 가 되지 않게 · 1214 검토)
+        if not any(r == "viewer/lock.js" for r, *_ in items):
+            lj = _lock_js()
+            if not lj:
+                print("잠금 파일(lock.js) 없음 → 프로그램 다시 설치")
+                return 1
+            st_ = os.stat(lj)
+            items.append(("viewer/lock.js", lj, st_.st_size, st_.st_mtime_ns))
+    elif ent.get("lock"):
+        if is3d:
+            print("비밀번호 필요 → 넣고 다시 올리기 (잠가서 올린 공유본)")
+            return 2
+        ent.pop("lock", None)
+    dept, owner = dept or str(ent.get("dept") or ""), owner or str(ent.get("owner") or "")   # 안 넘어오면 지난번 값 (명령줄로 다시 올릴 때 빈칸으로 덮지 않게)
+    if dept or owner:
+        ent["dept"], ent["owner"] = dept, owner
     # index.html 은 아래에서 늘 다시 올림 (자료 주소에 ?v=올린 시각 · JACK 1127 «다시 올리기 해도 예전 것이 나와» = 브라우저가 예전 data/*.js 를 씀)
     todo = [(r, p, sz, mt) for r, p, sz, mt in items if r != "index.html" and done_files.get(r) != [sz, mt]]
     total_bytes = sum(sz for _, _, sz, _ in items)
@@ -437,6 +748,8 @@ def do_upload(cfg, folder, name, new):
             rel, p, sz, mt = item
             with open(p, "rb") as f:
                 data = f.read()
+            if lkey and weblock.is_locked_path(rel):
+                data = weblock.seal(lkey, data, rel)
             d, _, base = rel.rpartition("/")
             s.upload(remote_root + ("/" + d if d else ""), base, data)
             with lock:
@@ -509,12 +822,16 @@ def do_upload(cfg, folder, name, new):
     s = Session(cfg)
     try:
         with open(idx[0], "rb") as f:
-            s.upload(cfg["Folder"].rstrip("/") + "/" + rn, "index.html", bust(f.read(), stamp))
+            html = bust(f.read(), stamp)
+        if lkey:
+            html = weblock.lock_index(html, ent["lock"], dept, owner, stamp)
+        s.upload(cfg["Folder"].rstrip("/") + "/" + rn, "index.html", html)
     finally:
         s.logout()
     done_files["index.html"] = [idx[1], idx[2]]
     ent["url"] = web_url(cfg, rn) + "?v=" + stamp
     save_manifest(m)
+    register_site(cfg, key, rn, ent["url"], dept, owner, bool(lkey))         # 전국 촬영 지도 등록부 (3D 매핑만 · 실패해도 공유는 성공 · 1214)
     bad = check_web(ent["url"])
     if bad:
         print("⚠ " + bad)
@@ -626,6 +943,9 @@ def _main(argv=None):
     ap.add_argument("--new", action="store_true", help="새 무작위 이름으로")
     ap.add_argument("--remove", action="store_true", help="NAS에서 지우고 기록도 지움")
     ap.add_argument("--test", action="store_true", help="로그인 · 웹 응답만 확인")
+    ap.add_argument("--dept", default="", help="부서 (전국 촬영 지도 · 잠금 문에 보임)")
+    ap.add_argument("--owner", default="", help="담당자")
+    ap.add_argument("--no-gs", action="store_true", help="실사 3D(가우시안) 파일은 올리지 않음")
     a = ap.parse_args(argv)
     if not a.test and os.path.isdir(a.folder):
         key = os.path.abspath(a.folder)
@@ -645,7 +965,8 @@ def _main(argv=None):
             return 1
         if a.remove:
             return do_remove(cfg, a.folder)
-        return do_upload(cfg, a.folder, a.name, a.new)
+        # 비밀번호는 명령줄에 남지 않게 환경 변수로만 받는다 (DH_SHARE_PW)
+        return do_upload(cfg, a.folder, a.name, a.new, a.dept.strip(), a.owner.strip(), os.environ.get("DH_SHARE_PW", ""), not a.no_gs)
     except NasError as e:
         print("실패: " + str(e))
         trace.write("NAS 오류 코드 %s" % e.code, "✖ ")

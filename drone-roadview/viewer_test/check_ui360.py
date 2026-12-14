@@ -72,7 +72,8 @@ def on(ed, eid):
 
 
 def opened(ed):
-    return J(ed, "[...document.querySelectorAll('#opts .cat')].filter((c) => c.getClientRects().length && !c.querySelector('.catB').hidden).map((c) => c.dataset.cat)")
+    # 위 탭 (JACK 1214): 다른 탭의 카테고리는 안 보여도 펴진 것으로 셈 (숨김 = 프로그램 전용 hidden 만 뺌)
+    return J(ed, "[...document.querySelectorAll('#opts .cat')].filter((c) => !c.hidden && !c.querySelector('.catB').hidden).map((c) => c.dataset.cat)")
 
 
 def setup(src, work):
@@ -320,9 +321,10 @@ def main():
 
         # ------------------------------------------------------------ p 관로
         print('== p  관로')
+        ed.js("__rv360.tabGo('design')")      # 위 탭 (JACK 1214): 앞의 그림 저장이 내보내기 탭으로 넘겼음
         pc = J(ed, "[...document.querySelector('#opts .cat[data-cat=\"pipe\"]').querySelectorAll('.fb')].filter((b) => b.getClientRects().length).map((b) => b.querySelector('span').textContent)")
         draw = J(ed, "!!document.getElementById('pNew') || !!document.querySelector('[data-ms]') || document.body.innerText.indexOf('직접 그리기') >= 0")
-        report('p 관로 단추 = SHP 불러오기 · 고치기 · SHP 내보내기 · 지장물 가져오기 · 직접 그리기 없음', pc == ['SHP 불러오기', '고치기', 'SHP 내보내기', '지장물 가져오기'] and not draw, json.dumps(pc, ensure_ascii=False))
+        report('p 관로 단추 = SHP 불러오기 · 고치기 · 지장물 가져오기 · 직접 그리기 없음 (SHP 내보내기 = 내보내기 탭 · JACK 1214)', pc == ['SHP 불러오기', '고치기', '지장물 가져오기'] and not draw, json.dumps(pc, ensure_ascii=False))
         click(ed, inp, 'hPipes')
         p1 = vis(ed, 'pipeDlg')
         shot(ed, '04_관로_불러오기.png', SD)
@@ -528,7 +530,7 @@ def main():
         for c in ('pipe', 'trench'):
             click(ed, inp, HEAD[c])      # 처음엔 보기만 펼침 (JACK 1127) → 아래 시험이 기대하는 관로 · 터파기 펴 둠
         hid = J(ed, "['hHome', 'hPipes', 'hObst', 'bShpOut', 'tgTrim'].filter((i) => document.getElementById(i).getClientRects().length)")
-        cats = J(ed, "[...document.querySelectorAll('#opts .cat')].filter((c) => c.getClientRects().length).map((c) => c.dataset.cat)")
+        cats = J(ed, "[...document.querySelectorAll('#opts .cat')].filter((c) => !c.hidden).map((c) => c.dataset.cat)")   # 위 탭 (JACK 1214): 다른 탭 것도 셈
         report('b 프로그램 단추 · 결과물 · 웹 공유 숨김 · 고치기 보임 · 직접 그리기 없음', hid == [] and cats == CATS[:-2] and vis(ed, 'tgEdit') and not J(ed, "document.body.innerText.indexOf('직접 그리기') >= 0"),
                json.dumps([hid, cats]))
         ed.js("window.__dl = []; HTMLAnchorElement.prototype.click = function () { window.__dl.push([this.download, this.href.slice(0, 22), this.href.length]); };")

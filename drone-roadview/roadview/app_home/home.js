@@ -365,6 +365,171 @@
       $('chkList').innerHTML = r.items.map((it) => '<div class="chkRow"><i class="' + it.state + '">' + nm[it.state] + '</i><b>' + esc(it.name) + '<small>' + esc(it.use) + '</small></b><p>' + esc(it.msg) + '</p></div>').join('');
     });
   }
+  // ------------------------------------------------------------ 전국 촬영 지도 (JACK 1214)
+  // 웹 공유를 한 번이라도 올린 3D 매핑 현장 = NAS 등록부 (share.py list_sites · api.sites_list) → 대한민국 지도 위 점 + 이름.
+  // 점 누르면 카드 (이름 · 촬영일 · 사진 수 · 최신화 · [3D 보기] = api.site_open) · 가까운 점 = 묶음 (누르면 확대 → 풀림).
+  // 지도 = 3D 매핑 화면 (mapping.js) 과 같은 브이월드 타일 · 같은 키 · 같은 기억 칸 (rv.map.base).
+  const ST = { z: 7, cx: 0, cy: 0, imgs: new Map(), key: '', base: 'Satellite', items: [], q: '', sel: null, groups: [], busy: false };
+  const ST_KR = [33.0, 124.6, 38.7, 131.0];                     // 처음 범위 = 남한 전체 (제주 ~ 휴전선 · 서해 ~ 울릉도)
+  const ST_R = 18, ST_ZMIN = 6, ST_ZMAX = 19;                  // ST_R = 이보다 가까운 점 (화면 px) 은 한 묶음
+  const stWpx = (lat, lon, z) => { const s = 256 * Math.pow(2, z), r = lat * Math.PI / 180; return [(lon + 180) / 360 * s, (1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2 * s]; };
+  const stEl = () => $('stMap');
+  const stEsc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const stDay = (s) => (s ? String(s).slice(0, 10).replace(/-/g, '.') : '');
+  function stHome() {
+    const el = stEl(), w = el.clientWidth, h = el.clientHeight;
+    let z = 10, a, b;
+    for (; z > ST_ZMIN; z--) { a = stWpx(ST_KR[2], ST_KR[1], z); b = stWpx(ST_KR[0], ST_KR[3], z); if (b[0] - a[0] < w - 40 && b[1] - a[1] < h - 40) break; }
+    a = stWpx(ST_KR[2], ST_KR[1], z); b = stWpx(ST_KR[0], ST_KR[3], z);
+    ST.z = z; ST.cx = (a[0] + b[0]) / 2; ST.cy = (a[1] + b[1]) / 2;
+  }
+  function stTiles() {
+    const el = stEl(), box = el.querySelector('.tiles');
+    $('stNote').classList.toggle('hide', !!ST.key);
+    if (!ST.key) { box.textContent = ''; return; }
+    const w = el.clientWidth, h = el.clientHeight, z = Math.min(ST.z, 19), T = 256 * Math.pow(2, ST.z - z), x0 = ST.cx - w / 2, y0 = ST.cy - h / 2, n = Math.pow(2, z), want = new Set();
+    for (let ty = Math.floor(y0 / T); ty <= Math.floor((y0 + h) / T); ty++) for (let tx = Math.floor(x0 / T); tx <= Math.floor((x0 + w) / T); tx++) {
+      if (ty < 0 || ty >= n) continue;
+      const k = ST.base + '/' + z + '/' + tx + '/' + ty; want.add(k);
+      let im = ST.imgs.get(k);
+      if (!im) { im = document.createElement('img'); im.draggable = false; im.onerror = () => { im.style.visibility = 'hidden'; };
+        im.src = 'https://api.vworld.kr/req/wmts/1.0.0/' + ST.key + '/' + ST.base + '/' + z + '/' + ty + '/' + (((tx % n) + n) % n) + (ST.base === 'Base' ? '.png' : '.jpeg'); ST.imgs.set(k, im); box.appendChild(im); }
+      im.style.left = (tx * T - x0) + 'px'; im.style.top = (ty * T - y0) + 'px'; im.style.width = im.style.height = T + 'px';
+    }
+    for (const [k, im] of ST.imgs) if (!want.has(k)) { im.remove(); ST.imgs.delete(k); }
+  }
+  function stShown() {                                          // 검색 = 이름 · 부서 · 담당자
+    const q = ST.q.trim().toLowerCase();
+    return q ? ST.items.filter((x) => [x.name, x.dept, x.owner].some((v) => String(v || '').toLowerCase().indexOf(q) >= 0)) : ST.items;
+  }
+  function stCount() {
+    const n = stShown().length, all = ST.items.length;
+    $('stCnt').textContent = ST.busy ? '' : (ST.q.trim() ? n + ' / ' + all : all) + '건';
+    const e = $('stEmpty');
+    e.textContent = ST.busy ? '불러오는 중' : !all ? '등록된 현장 없음' : !n ? '검색 결과 없음' : '';
+    e.classList.toggle('hide', !e.textContent);
+  }
+  function stDraw() {
+    stTiles();
+    const el = stEl(), w = el.clientWidth, h = el.clientHeight, x0 = ST.cx - w / 2, y0 = ST.cy - h / 2;
+    const gs = [];
+    for (const it of stShown()) {                               // 가까운 점 = 한 묶음 (화면 px 기준 · 확대하면 풀림)
+      const p = stWpx(it.lat, it.lon, ST.z), x = p[0] - x0, y = p[1] - y0;
+      const g = gs.find((q) => Math.abs(q.x - x) < ST_R && Math.abs(q.y - y) < ST_R);
+      if (g) g.items.push(it); else gs.push({ x, y, items: [it] });
+    }
+    ST.groups = gs;
+    const sel = new Set(ST.sel || []), boxes = [];
+    const tw = (s) => [...s].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? 12.5 : 7), 0);
+    let dots = '', grps = '', labels = '';
+    gs.forEach((g, i) => {
+      const x = g.x.toFixed(1), y = g.y.toFixed(1);
+      if (g.x < -40 || g.y < -40 || g.x > w + 40 || g.y > h + 40) return;
+      if (g.items.length > 1) {
+        grps += '<g class="sgrp" data-g="' + i + '"><title>' + stEsc(g.items.map((t) => t.name).join(' · ')) + '</title><circle cx="' + x + '" cy="' + y + '" r="12"/>'
+          + '<text x="' + x + '" y="' + (g.y + 4).toFixed(1) + '">' + g.items.length + '</text></g>';
+        return;
+      }
+      const it = g.items[0], on = sel.has(it.id);
+      dots += '<g class="sdot' + (on ? ' on' : '') + '" data-k="' + i + '"><title>' + stEsc(it.name) + '</title><circle cx="' + x + '" cy="' + y + '" r="' + (on ? 7.5 : 6) + '"/></g>';
+      const r = [g.x + 10, g.y - 9, g.x + 10 + tw(it.name), g.y + 6];          // 이름 글 자리 · 앞 글과 겹치면 생략 (점 · 확대로 확인)
+      if (!on && boxes.some((b) => r[0] < b[2] && r[2] > b[0] && r[1] < b[3] && r[3] > b[1])) return;
+      boxes.push(r);
+      labels += '<text x="' + r[0].toFixed(1) + '" y="' + (g.y + 4).toFixed(1) + '">' + stEsc(it.name) + '</text>';
+    });
+    el.querySelector('.ov').innerHTML = grps + dots + labels;
+    stPlace();
+  }
+  function stPlace() {
+    const c = $('stCard'), el = stEl();
+    if (!ST.sel || c.classList.contains('hide')) return;
+    const it = ST.items.find((t) => t.id === ST.sel[0]);
+    if (!it) { c.classList.add('hide'); return; }
+    const p = stWpx(it.lat, it.lon, ST.z), x = p[0] - (ST.cx - el.clientWidth / 2), y = p[1] - (ST.cy - el.clientHeight / 2);
+    const cw = c.offsetWidth, ch = c.offsetHeight, W = el.clientWidth, H = el.clientHeight;
+    let L = x + 16; if (L + cw > W - 8) L = x - 16 - cw;
+    c.style.left = Math.max(8, Math.min(W - cw - 8, L)) + 'px';
+    c.style.top = Math.max(8, Math.min(H - ch - 8, y - ch / 2)) + 'px';
+  }
+  function stCard(items) {
+    const c = $('stCard');
+    if (!items || !items.length) { ST.sel = null; c.classList.add('hide'); c.textContent = ''; return; }
+    ST.sel = items.map((t) => t.id);
+    const row = (k, v) => '<div class="srow"><span>' + k + '</span><b>' + stEsc(v || '–') + '</b></div>';
+    const who = (t) => [t.dept, t.owner].filter(Boolean).join(' · ');          // 부서 · 담당자 (둘 다 비면 줄 없음)
+    const lock = '<div class="slock"><svg viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3h1a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1zm2 0h6V7a3 3 0 0 0-6 0z"/></svg>비밀번호 필요</div>';
+    c.innerHTML = items.map((t, i) => '<div class="sit"><div class="sch">' + stEsc(t.name) + '</div>' + (who(t) ? '<div class="swho">' + stEsc(who(t)) + '</div>' : '')
+      + (t.locked ? lock : '') + row('촬영일', stDay(t.date)) + row('사진 수', t.photos ? t.photos + '장' : '')
+      + row('최신화', stDay(t.updated)) + '<button class="pri sgo" data-i="' + i + '">3D 보기</button></div>').join('');
+    c.querySelectorAll('.sgo').forEach((b) => b.addEventListener('click', async () => {
+      const r = await call('site_open', items[+b.dataset.i].url);
+      if (r && !r.ok) toast(r.msg || '열 수 없는 주소');
+    }));
+    c.classList.remove('hide');
+  }
+  function stZoomAt(nz, mx, my) {
+    nz = Math.max(ST_ZMIN, Math.min(ST_ZMAX, nz)); if (nz === ST.z) return;
+    const el = stEl(), w = el.clientWidth, h = el.clientHeight, f = Math.pow(2, nz - ST.z);
+    const wx = (ST.cx - w / 2 + mx) * f, wy = (ST.cy - h / 2 + my) * f; ST.z = nz; ST.cx = wx - mx + w / 2; ST.cy = wy - my + h / 2;
+  }
+  async function stLoad() {
+    ST.busy = true; ST.items = []; stCard(null); stCount(); stDraw();
+    $('stMsg').textContent = ''; $('stMsg').classList.remove('warn');
+    const r = (await call('sites_list')) || { ok: false, items: [], msg: 'NAS 연결 안 됨' };
+    ST.busy = false;
+    ST.items = (r.items || []).filter((t) => t && Number.isFinite(+t.lat) && Number.isFinite(+t.lon) && t.url);
+    $('stMsg').textContent = r.ok ? '' : (r.msg || 'NAS 연결 안 됨') + (r.cached && r.saved && ST.items.length ? ' (' + stDay(r.saved) + ')' : '');
+    $('stMsg').title = r.why || '';
+    $('stMsg').classList.toggle('warn', !r.ok);
+    stCount(); stDraw();
+  }
+  function stOpen() {
+    $('st').classList.remove('hide');
+    stHome(); stDraw();                                           // 칸 크기는 지금 읽음 (숨은 창에서 rAF 가 멈춰도 그려지게)
+    stLoad();
+  }
+  function stClose() { $('st').classList.add('hide'); stCard(null); }
+  function sitesInit(info) {
+    ST.key = (info && info.vworld) || '';
+    const el = stEl(); let dn = null;
+    const baseSet = (b) => { ST.base = b === 'Base' ? 'Base' : 'Satellite'; document.querySelectorAll('#stBase button').forEach((e) => e.classList.toggle('on', e.dataset.base === ST.base)); };
+    try { baseSet(localStorage.getItem('rv.map.base')); } catch (e) { baseSet('Satellite'); }
+    document.querySelectorAll('#stBase button').forEach((e) => e.addEventListener('click', () => {
+      baseSet(e.dataset.base); try { localStorage.setItem('rv.map.base', ST.base); } catch (e2) { /* 저장소 없음 */ } stDraw();
+    }));
+    $('bSites').addEventListener('click', stOpen);
+    $('stX').addEventListener('click', stClose);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('st').classList.contains('hide')) stClose(); });
+    $('stQ').addEventListener('input', () => { ST.q = $('stQ').value; stCard(null); stCount(); stDraw(); });
+    el.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('.stcard, .mbase')) return;
+      dn = { x: e.clientX, y: e.clientY, cx: ST.cx, cy: ST.cy, hit: e.target.closest('[data-k], [data-g]'), moved: false };
+      try { el.setPointerCapture(e.pointerId); } catch (e2) { /* 이미 뗀 포인터 */ }
+    });
+    el.addEventListener('pointermove', (e) => {
+      if (!dn) return; const dx = e.clientX - dn.x, dy = e.clientY - dn.y;
+      if (!dn.moved && Math.abs(dx) + Math.abs(dy) > 4) { dn.moved = true; el.classList.add('drag'); }
+      if (dn.moved) { ST.cx = dn.cx - dx; ST.cy = dn.cy - dy; stDraw(); }
+    });
+    const up = () => {
+      const d = dn; dn = null; el.classList.remove('drag');
+      if (!d || d.moved) return;
+      const g = d.hit ? ST.groups[+(d.hit.dataset.g != null ? d.hit.dataset.g : d.hit.dataset.k)] : null;
+      if (g && g.items.length > 1 && ST.z < ST_ZMAX) {                // 묶음 = 그 자리로 두 단계 확대 (점이 풀림)
+        stCard(null); stZoomAt(ST.z + 2, g.x, g.y); stDraw();
+      } else if (g) { stCard(g.items); stDraw(); }                    // 점 (또는 끝까지 확대해도 같은 자리인 묶음) = 카드
+      else { stCard(null); stDraw(); }
+    };
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', () => { dn = null; el.classList.remove('drag'); });
+    el.addEventListener('wheel', (e) => {
+      e.preventDefault(); const r = el.getBoundingClientRect();
+      stZoomAt(ST.z + (e.deltaY < 0 ? 1 : -1), e.clientX - r.left, e.clientY - r.top); stDraw();
+    }, { passive: false });
+    window.addEventListener('resize', () => { if (!$('st').classList.contains('hide')) stDraw(); });
+    window.RVSites = { open: stOpen, close: stClose, draw: stDraw, _S: ST };
+  }
+
   ready(checkInit);
   ready(async () => {
     api = window.pywebview.api;
@@ -385,6 +550,7 @@
     if (window.RVEdit) window.RVEdit.init(info);
     if (window.RVMap) window.RVMap.init(info);
     if (window.RVCluster) window.RVCluster.init();
+    sitesInit(info);
   });
   heroStart();           // 그림은 파이썬 연결과 무관 (먼저 움직이기 시작)
 })();

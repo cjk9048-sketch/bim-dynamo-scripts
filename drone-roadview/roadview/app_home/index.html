@@ -47,7 +47,7 @@
     </div>
     <div class="bar">
       <div class="h">최근 프로젝트 <span id="cnt"></span></div>
-      <div class="tools"><button id="bHelper" class="tog" title="이 PC 가 옆 PC 의 3D 매핑을 나눠 처리 (병렬 처리 · 공유 폴더 = 왼쪽 «함께 처리»)">병렬 처리 참여</button><button id="bCheck" class="mini" title="위성지도 · 지형 DB · 엔진 · 웹 공유가 이 PC 에서 되는지 시험">연결 점검</button><button id="bOpenPkg" class="mini" title="패키지 파일 (.aerosite) 을 풀어 이어서 작업">패키지 열기</button><button id="bOpen" class="mini">폴더 열기</button></div>
+      <div class="tools"><button id="bSites" class="mini sitesBtn" title="웹 공유한 3D 매핑 현장 · 전국 지도에서 찾기"><svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>전국 촬영 지도</button><button id="bHelper" class="tog" title="이 PC 가 옆 PC 의 3D 매핑을 나눠 처리 (병렬 처리 · 공유 폴더 = 왼쪽 «함께 처리»)">병렬 처리 참여</button><button id="bCheck" class="mini" title="위성지도 · 지형 DB · 엔진 · 웹 공유가 이 PC 에서 되는지 시험">연결 점검</button><button id="bOpenPkg" class="mini" title="패키지 파일 (.aerosite) 을 풀어 이어서 작업">패키지 열기</button><button id="bOpen" class="mini">폴더 열기</button></div>
     </div>
     <div id="grid" class="grid"></div>
     <div id="empty" class="empty hide">아직 없음 · 위 카드를 눌러 시작</div>
@@ -74,6 +74,17 @@
 <div id="chk" class="chk hide"><div class="chkBox">
   <div class="chkHead"><b>연결 점검</b><span id="chkSum"></span><button id="chkFile" class="mini" disabled>기록 파일</button><button id="chkClose" class="mini">닫기</button></div>
   <div id="chkList" class="chkList"></div>
+</div></div>
+<!-- 전국 촬영 지도 (JACK 1214 · 웹 공유를 한 번이라도 올린 3D 매핑 현장 · NAS 등록부 · home.js «전국 촬영 지도») -->
+<div id="st" class="st hide" role="dialog" aria-label="전국 촬영 지도"><div class="stBox">
+  <div class="stHead"><b>전국 촬영 지도</b><input id="stQ" type="text" placeholder="이름 검색" spellcheck="false"><span id="stCnt"></span><span id="stMsg"></span>
+    <button id="stX" class="stx" title="닫기" aria-label="닫기"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></div>
+  <div id="stMap" class="map stmap"><div class="tiles"></div><svg class="ov"></svg>
+    <div id="stEmpty" class="stempty hide"></div>
+    <div id="stCard" class="stcard hide"></div>
+    <div id="stNote" class="mapnote hide">지도 키 없음</div>
+    <div id="stBase" class="mbase" role="group" aria-label="지도 종류"><button data-base="Satellite" class="on">위성지도</button><button data-base="Base">일반지도</button></div>
+  </div>
 </div></div>
 <button id="jobPill" class="pill hide"><span class="spin"></span><span id="jobPillText">만드는 중</span></button>
 
@@ -240,9 +251,9 @@
     </div>
     <div id="mBase" class="mbase" role="group" aria-label="지도 종류"><button data-base="Satellite" class="on">위성지도</button><button data-base="Base">일반지도</button></div>
     <div id="mLegend" class="mlegend hide">
-      <span><svg viewBox="0 0 26 12"><path d="M14 1.5L23 1.5L23 10.5L14 10.5ZM5 6L14 1.5M5 6L23 1.5M5 6L23 10.5M5 6L14 10.5" class="dView"/><circle cx="5" cy="6" r="3.2" class="dShot"/></svg>촬영 위치 · 촬영 방향</span>
+      <span><svg viewBox="0 0 26 12"><path d="M14 1.5L23 1.5L23 10.5L14 10.5ZM5 6L14 1.5M5 6L23 1.5M5 6L23 10.5M5 6L14 10.5" class="dView"/><circle cx="5" cy="6" r="3.2" class="dShot"/></svg>촬영 지점</span>
       <span class="lgNoRtk"><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.3" class="dShot noRtk"/></svg>RTK 아님</span>
-      <span><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="2.6" class="dOff"/></svg>안 고름</span>
+      <span><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="2.6" class="dOff"/></svg>미선택</span>
       <span><svg viewBox="0 0 16 12"><rect x="1.5" y="1.5" width="13" height="9" class="dRange"/></svg>작업 영역</span>
     </div>
     <div id="mLogBox" class="mlogbox hide"><pre id="mLog"></pre></div>
@@ -400,7 +411,7 @@
     <div class="mchips">
       <button id="mDev" class="mbb" title="장치 성능"><span id="mDevDot" class="dot"></span><span id="mDevName">장치</span></button>
       <span class="mbcrs">좌표계 <b id="mCrsBar"></b></span>
-      <button id="mLogBtn" class="mbb">실행 기록 <i class="car"></i></button>
+      <button id="mLogBtn" class="mbb" hidden>실행 기록 <i class="car"></i></button><!-- 맨 아래 실행 기록 단추 숨김 (JACK 1214 · 머리줄 · 시간 옆에 이미 있음) -->
     </div>
     <button id="mStop" class="mstop" disabled>정지</button>
     <button id="mBuild" class="mgo"><svg viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zm0 2.3 6.6 3.7L12 11.7 5.4 8zM5 9.7l6 3.4v6.6l-6-3.4zm8 10V13.1l6-3.4v6.6z"/></svg>3D 매핑</button>

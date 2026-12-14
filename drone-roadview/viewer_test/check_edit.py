@@ -118,6 +118,9 @@ class Inp:
         self.ed.frames(3)
 
     def el_click(self, eid):
+        # 위 탭 (JACK 1214): 다른 탭에 든 단추면 그 탭으로 · 접힌 카테고리 안 단추면 폄 (reveal · 머리줄은 탭만 넘기고 펴고 접기는 누르기가 함 · 칸 밖 단추 = 그대로)
+        if self.ed.js("JSON.stringify((function (i) { var m = window.__map3d || window.__rv360; return !!(m && m.tabOf && m.reveal && m.reveal(i)); })('%s'))" % eid) == 'true':
+            self.ed.frames(2)
         # 오른쪽 칸 카테고리 (#opts · 굴림) 안 단추는 먼저 보이게 굴림 (1126 배치)
         self.ed.js("(function (e) { if (e && e.closest('#opts')) e.scrollIntoView({block: 'nearest'}); })(document.getElementById('%s'))" % eid)
         r = rect(self.ed, eid)

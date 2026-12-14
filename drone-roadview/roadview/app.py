@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = 'DH 에어로사이트'   # JACK 1127 (드론 로드뷰 → 360 · 3D 매핑 · 노선검토 · 실행 파일 · 설정 폴더 이름은 그대로)
-APP_VERSION = '1.0.27'
+APP_VERSION = '1.0.28'
 FROZEN = getattr(sys, 'frozen', False)
 BASE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent      # noqa: SLF001
 HOME_HTML = (BASE / 'roadview' / 'app_home' / 'index.html') if not FROZEN else (BASE / 'app_home' / 'index.html')
@@ -111,6 +111,7 @@ MAP_OPT_KEYS = ('feat', 'ortho_res', 'ortho_fill', 'mesh_ratio', 'mesh_formats',
 #   화면의 예상 시간 식은 기준 PC (20 코어 · NVIDIA) 실측값 → 이 PC 는 그 값 × 배수.
 #   배수 = 실제 걸린 시간 ÷ 기준 예상 (처음부터 끝까지 새로 돌린 매핑만 · 처리 수준마다 · 새 값과 옛 값을 반씩 섞음) · 기록이 없으면 사양 어림.
 SPEED_FILE = CFG_DIR / 'speed.json'
+SHARE_WHO = CFG_DIR / 'share_who.json'      # 웹 공유 팝업에 지난번 부서 · 담당자를 채움 (비밀번호는 보관하지 않음 · 1214)
 
 
 def _speed_load():
@@ -175,7 +176,7 @@ JOB_NAME = {'map': '매핑', 'build': '360만들기', 'share': '웹공유', 'ai'
 
 
 class Job:
-    def __init__(self, kind, args, cwd, out=None, src=None):
+    def __init__(self, kind, args, cwd, out=None, src=None, env_add=None):
         """src = 사진(영상)을 부른 폴더 — 명령 프로그램을 띄우지도 못했을 때 그 까닭을 적을 곳 (1209 전 과정 기록)."""
         self.trace = ''          # 전 과정 기록 파일 (명령 프로그램이 «전 과정 기록 = …» 줄로 알려 줌 · roadview/trace.py)
         self.id = uuid.uuid4().hex[:10]
@@ -196,6 +197,9 @@ class Job:
         self.reused = False      # 앞 단계를 다시 쓴 실행 (지난번 것 씀) = 전체 시간이 아님 → 배우지 않음
         env = dict(os.environ, PYTHONIOENCODING='utf-8')
         env.pop('RV_TRACE', None)
+        env.pop('DH_SHARE_PW', None)
+        if env_add:                                  # 명령줄에 남기지 않을 값 (웹 공유 비밀번호)
+            env.update(env_add)
         try:
             self.proc = subprocess.Popen(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                          creationflags=NO_WINDOW, env=env)
@@ -689,6 +693,33 @@ class Api:
             webbrowser.open(url)
         return {'ok': True}
 
+    # ------------------------------------------------------------ 전국 촬영 지도 (JACK 1214 · NAS «_sites» 등록부 · share.py)
+    def sites_list(self):
+        """{ok, items, cached, msg} — NAS 등록부 (pywebview 가 부르는 스레드에서 돎 · 화면 안 멈춤) · 연결 안 되면 마지막으로 받은 목록."""
+        from . import share
+        cfg = share.load_config()
+        why = 'NAS 공유 설정 없음'
+        if cfg is not None:
+            try:
+                return {'ok': True, 'items': share.list_sites(cfg), 'cached': False, 'msg': ''}
+            except Exception as ex:                      # noqa: BLE001
+                why = str(ex)[:160]
+        items, saved = share.load_sites_cache()
+        return {'ok': False, 'items': items, 'cached': True, 'saved': saved or '', 'why': why,
+                'msg': 'NAS 연결 안 됨 · 마지막 목록 표시' if items else 'NAS 연결 안 됨'}
+
+    def site_open(self, url):
+        """[3D 보기] — https 이고 설정의 웹 주소로 시작하는 주소만 기본 브라우저로 (그 밖 = 거절)."""
+        import webbrowser
+        from . import share
+        u = str(url or '')
+        web = str((share.load_config() or {}).get('Web') or '').rstrip('/') + '/'
+        if not (web.startswith('https://') and u.startswith(web) and len(u) > len(web)
+                and not any(c in u for c in ' "<>\\\r\n\t')):
+            return {'ok': False, 'msg': '열 수 없는 주소'}
+        webbrowser.open(u)
+        return {'ok': True}
+
     def remove_project(self, path):
         self._save_list([x for x in self._load_list() if os.path.normcase(x['path']) != os.path.normcase(path)])
         return {'ok': True}
@@ -706,6 +737,7 @@ class Api:
         if (dst / 'data' / 'mapping.js').exists():      # 3D 매핑 프로젝트 = 3D 보기 화면
             pairs = [(src / 'map3d.js', dst / 'viewer' / 'map3d.js'), (src / 'river.js', dst / 'viewer' / 'river.js'),   # river.js = 하천 추진 · 횡단 셈 (1126)
                      (src / 'cost.js', dst / 'viewer' / 'cost.js'),   # 개략공사비 셈 (1127)
+                     (src / 'road.js', dst / 'viewer' / 'road.js'),   # 부지정지 안 도로 작성 셈 (1214)
                      (src / 'map3d.html', dst / 'index.html'), (src / 'open3d.cmd', dst / '3D_보기.cmd')]   # 3D_보기.cmd = 프로그램 없는 PC 에서 여는 파일 (1209)
             pairs += [(src / 'textures' / fn, dst / 'viewer' / 'textures' / fn) for fn in ('gd_color.jpg', 'gd_normal.jpg', 'LICENSE.txt')]   # 부지정지 질감 (1127)
             try:                                        # 위성지도 키 (data/basemap.js · 웹으로 올려도 위성 · 옛 프로젝트도 열 때 넣음 · 1209)
@@ -1674,11 +1706,49 @@ class Api:
         os.replace(tmp, p)
         return {'ok': True}
 
-    def export_web(self):
+    def share_form(self):
+        """웹 공유 팝업에 채울 값 (JACK 1214): 3D 매핑인지 · 지난번 부서 · 담당자 · 잠가 올렸는지 · 실사 3D 파일 유무. 비밀번호는 보관하지 않음."""
         if not self._project:
             return {'ok': False, 'msg': '열린 프로젝트 없음'}
-        cmd, cwd = _cli('share', [self._project])
-        j = Job('share', cmd, cwd, out=self._project)
+        root = Path(self._project)
+        who = {}
+        try:
+            who = json.loads(SHARE_WHO.read_text(encoding='utf-8'))
+        except Exception:
+            pass
+        ent = {}
+        try:
+            m = json.loads((Path(os.environ.get('APPDATA', '')) / 'DH.Grading' / 'roadview_share.json').read_text(encoding='utf-8'))
+            ent = m.get(os.path.abspath(self._project)) or {}
+        except Exception:
+            pass
+        return {'ok': True, 'is3d': (root / 'data' / 'mapping.js').exists(),
+                'dept': str(ent.get('dept') or who.get('dept') or ''), 'owner': str(ent.get('owner') or who.get('owner') or ''),
+                'locked': bool(ent.get('lock')), 'shared': bool(ent.get('url')),
+                'gs': (root / 'data' / 'gs' / 'gs.json').exists(), 'gs_on': who.get('gs', True) is not False}
+
+    def export_web(self, opts=None):
+        """opts = {dept, owner, pw, gs} (3D 매핑: 비밀번호 필수 · 웹에서 볼 때 침) · 360 로드뷰는 opts 없이."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        args, env_add = [self._project], None
+        if (Path(self._project) / 'data' / 'mapping.js').exists():
+            o = opts if isinstance(opts, dict) else {}
+            dept, owner, pw = str(o.get('dept') or '').strip()[:40], str(o.get('owner') or '').strip()[:40], str(o.get('pw') or '')
+            if not dept or not owner:
+                return {'ok': False, 'msg': '부서 · 담당자 입력 필요'}
+            if len(pw) < 8 or pw.isdigit():              # 웹 페이지만 있으면 서버 없이 대입해 볼 수 있음 → 짧거나 숫자만인 것은 금방 풀림 (1214 검토)
+                return {'ok': False, 'msg': '비밀번호 8자 이상 · 숫자만은 불가'}
+            gs = o.get('gs', True) is not False
+            args += ['--dept', dept, '--owner', owner] + ([] if gs else ['--no-gs'])
+            env_add = {'DH_SHARE_PW': pw}
+            try:
+                SHARE_WHO.parent.mkdir(parents=True, exist_ok=True)
+                SHARE_WHO.write_text(json.dumps({'dept': dept, 'owner': owner, 'gs': gs}, ensure_ascii=False), encoding='utf-8')
+            except OSError:
+                pass
+        cmd, cwd = _cli('share', args)
+        j = Job('share', cmd, cwd, out=self._project, env_add=env_add)
         self._jobs[j.id] = j
         return {'ok': True, 'job': j.id}
 
@@ -1949,6 +2019,82 @@ class Api:
         if out_n:
             note.append('범위 밖 %d곳 뺌' % out_n)
         return {'ok': True, 'polys': polys, 'note': ' · '.join(note)}
+
+    def road_shp(self):
+        """도로 중심선 SHP (선) 고르기 → {ok, lines: [{name, pts: [[E, N], …]}], note} (좌표 = 프로젝트 좌표계 · JACK 1214 부지정지 안 도로 작성)."""
+        import webview
+        r = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=('도로 중심선 SHP (*.shp;*.SHP)', '모든 파일 (*.*)'))
+        if not r:
+            return None
+        return self._road_read(r[0] if isinstance(r, (list, tuple)) else r)
+
+    def _road_read(self, path):
+        """선 SHP (3 · 13 · 23) → 선 조각마다 도로 하나 · .prj 가 다르면 프로젝트 좌표계로 · 매핑 범위 (+100 m) 밖 · 5 m 보다 짧은 것은 뺌 · 50개까지."""
+        import struct
+        from .shp import prj_crs, read_dbf, read_shp_lines
+        try:
+            with open(path, 'rb') as f:
+                head = f.read(100)
+            if len(head) < 100 or struct.unpack_from('>i', head, 0)[0] != 9994:
+                return {'ok': False, 'msg': 'SHP 파일이 아님'}
+            if struct.unpack_from('<i', head, 32)[0] not in (3, 13, 23):
+                return {'ok': False, 'msg': '선 SHP 아님'}
+            parts = read_shp_lines(path)
+            fields, recs = read_dbf(path)
+        except (OSError, ValueError, struct.error) as ex:
+            return {'ok': False, 'msg': 'SHP 못 읽음 · %s' % str(ex)[:120]}
+        M = {}
+        try:
+            if self._project:
+                M = json.loads((Path(self._project) / 'data' / 'mapping.js').read_text(encoding='utf-8').split('=', 1)[1].strip().rstrip(';'))
+        except (OSError, ValueError, IndexError):
+            M = {}
+        dst = M.get('crs') or 'EPSG:5186'
+        note, tr = [], None
+        src = prj_crs(path)
+        if src is not None:
+            try:
+                from pyproj import CRS, Transformer
+                if not src.equals(CRS.from_user_input(dst)):
+                    tr = Transformer.from_crs(src, CRS.from_user_input(dst), always_xy=True)
+                    note.append('좌표계 → %s' % dst)
+            except Exception:                           # noqa: BLE001
+                tr = None
+        else:
+            note.append('.prj 없음 → %s 로 봄' % dst)
+        names = [f[0] for f in fields]
+        f_name = next((n for n in names if any(w.lower() in n.lower() for w in ('이름', '명칭', '도로', 'NAME', 'NAM'))), None)
+        bb = M.get('bbox') or []
+        lines, out_n, short_n = [], 0, 0
+        for idx, pts in parts:
+            q = []
+            for p in pts:
+                e, n = (tr.transform(float(p[0]), float(p[1])) if tr is not None else (float(p[0]), float(p[1])))
+                if not (math.isfinite(e) and math.isfinite(n)):
+                    continue
+                if not q or abs(q[-1][0] - e) + abs(q[-1][1] - n) > 1e-3:
+                    q.append([round(e, 3), round(n, 3)])
+            if len(q) < 2 or sum(math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]) for i in range(1, len(q))) < 5:
+                short_n += 1
+                continue
+            if len(bb) == 4 and (max(p[0] for p in q) < bb[0] - 100 or min(p[0] for p in q) > bb[2] + 100
+                                 or max(p[1] for p in q) < bb[1] - 100 or min(p[1] for p in q) > bb[3] + 100):
+                out_n += 1
+                continue
+            d = {'pts': q}
+            rec = (recs[idx] if idx < len(recs) else None) or {}
+            nm = str(rec.get(f_name) or '').strip() if f_name else ''
+            if nm:
+                d['name'] = nm[:40]
+            lines.append(d)
+            if len(lines) >= 50:
+                note.append('50개까지만')
+                break
+        if out_n:
+            note.append('범위 밖 %d개 뺌' % out_n)
+        if short_n:
+            note.append('5 m 미만 %d개 뺌' % short_n)
+        return {'ok': True, 'lines': lines, 'note': ' · '.join(note)}
 
     def save_grade(self, text):
         """보기 화면의 부지정지 목록 (window.RV_GRADE = …;) → data/grade.js."""

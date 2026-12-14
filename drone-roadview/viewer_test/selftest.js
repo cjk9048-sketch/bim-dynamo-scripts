@@ -367,7 +367,7 @@
     // 1126 배치: 윗줄 [처음] · 관로 카테고리 프로그램 단추 · 결과물 · 웹 공유 카테고리 (옛 윗줄 묶음 · [내보내기] 대신)
     const catEl = (c) => document.querySelector('#opts .cat[data-cat="' + c + '"]');
     check('프로그램 단추 숨김 (pywebview 없음)', !window.pywebview && !shown($('hPipes')) && !shown($('hObst')) && !shown($('bShpOut')) && !shown($('hHome'))
-      && !shown(catEl('out')) && !shown(catEl('web')) && !shown($('tgTrim')) && shown($('tgEdit')) && !shown($('dlgBack')));
+      && !shown(catEl('out')) && !shown(catEl('web')) && !shown($('tgTrim')) && !$('tgEdit').hidden && !shown($('dlgBack')));   // 고치기 = 설계 탭 · 접힌 관로 칸 안 (JACK 1214 위 탭) → hidden 만 봄
     check('이름 단추 숨김 (VWorld 아님)', !shown($('mNames')));
     $('mDepth').click();
     check('깊이 on', $('mDepth').classList.contains('on') && !$('mSurf').classList.contains('on'));
@@ -588,8 +588,14 @@
       await until(() => shown($('hHome')), 6000);
     }
     const bName = (b) => b.getAttribute('aria-label') || b.textContent; // 그림 단추 = 이름은 aria-label
-    check('프로그램 단추 보임 (처음 · 관로 넣기 · 지장물 넣기 · SHP 내보내기 · 결과물 · 웹 공유)', [['hPipes', '관로 넣기'], ['hObst', '지장물 넣기'], ['hHome', '처음']].every(([id, t]) => shown($(id)) && bName($(id)) === t)
-      && shown($('bShpOut')) && shown(catEl('out')) && shown(catEl('web')) && shown($('tgTrim')),
+    // 위 탭 (JACK 1214): 관로 단추 = 설계 탭 · SHP 내보내기 · 결과물 · 웹 공유 = 내보내기 탭 (SHP 내보내기 = 접힌 결과물 칸 안 → hidden 만 봄)
+    const tabGo = (t) => { if (window.__rv360 && window.__rv360.tabGo) window.__rv360.tabGo(t); };
+    tabGo('design');
+    const pipeOk = [['hPipes', '관로 넣기'], ['hObst', '지장물 넣기'], ['hHome', '처음']].every(([id, t]) => (id === 'hHome' ? shown($(id)) : !$(id).hidden) && bName($(id)) === t);   // 관로 칸은 처음에 접힘 (1127) → hidden 만 봄
+    tabGo('export');
+    const outOk = !$('bShpOut').hidden && shown(catEl('out')) && shown(catEl('web'));
+    tabGo('see');
+    check('프로그램 단추 보임 (처음 · 관로 넣기 · 지장물 넣기 · SHP 내보내기 · 결과물 · 웹 공유)', pipeOk && outOk && shown($('tgTrim')),
       ['hPipes', 'hObst', 'hHome'].map((id) => bName($(id))).join(','));
   }
   const saveNow = async () => { $('hSave').click(); await sleep(250); }; // JACK 1127: 저절로 안 씀 · 윗줄 [저장] 을 눌러야 씀

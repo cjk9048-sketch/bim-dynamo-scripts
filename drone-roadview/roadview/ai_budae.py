@@ -41,7 +41,8 @@ PKGS = ['torch', 'transformers>=4.51,<5', 'numpy', 'pillow', 'opencv-python-head
 # 모델 (모두 Hugging Face · 라이선스: Grounding DINO · SAM = Apache-2.0 · CLIP = MIT (openai/CLIP 저장소))
 # CLIP 은 large-patch14 (재질 · 균열 같은 잔 무늬 판정이 base-patch32 보다 나음 · safetensors 있음 — base 는 .bin 만)
 MODELS = {'det': 'IDEA-Research/grounding-dino-base', 'sam': 'facebook/sam-vit-base', 'clip': 'openai/clip-vit-large-patch14'}
-CLASSES = {'curb': '연석', 'wall': '석축', 'sidewalk': '보도블록', 'asphalt': '아스팔트', 'concrete': '콘크리트', 'unpaved': '비포장'}
+CLASSES = {'curb': '연석', 'wall': '석축', 'sidewalk': '보도블록', 'asphalt': '아스팔트', 'concrete': '콘크리트', 'unpaved': '비포장',
+           'unk': '미확인'}      # unk = 임시점용 안 인식 안 된 넓이 (사람이 종류를 고름 · JACK 1214)
 WORKER = 'ai_worker.py'
 
 
@@ -320,8 +321,22 @@ def _inside(pt, poly):
     return c
 
 
+def keep_polys(old):
+    """사람이 고른 넓이 항목 (ok · no · 미확인에서 고른 것 · 해당 없음 포함) → 도면 좌표 다각형들 (엔진이 새 미확인 구간에서 뺌 · JACK 1214)."""
+    o = (old or {}).get('origin') or [0, 0, 0]
+    out = []
+    for f in (old or {}).get('features', []):
+        if f.get('status') in ('ok', 'no') and f.get('kind') == 'area' and len(f.get('pts') or []) >= 3:
+            try:
+                out.append([[float(q[0]) + float(o[0]), float(q[1]) + float(o[1])] for q in f['pts']])
+            except (TypeError, ValueError, IndexError):
+                pass
+    return out
+
+
 def merge(old, new):
-    """사람이 고른 것(ok · no)은 그대로 · 그 자리와 겹치는 새 AI 후보는 버림 · 새 id 는 겹치지 않게."""
+    """사람이 고른 것(ok · no)은 그대로 · 그 자리와 겹치는 새 AI 후보는 버림 · 새 id 는 겹치지 않게.
+    직접 입력 (kind manual · 도형 없음 · status ok) 도 사람이 고른 것이라 그대로 남음 (JACK 1214)."""
     keep = [f for f in (old or {}).get('features', []) if f.get('status') in ('ok', 'no')]
     used = {f.get('id') for f in keep}
     out = list(keep)
@@ -337,6 +352,20 @@ def merge(old, new):
         out.append(f)
     new['features'] = out
     return new, len(keep)
+
+
+def _prune_crops(project, data):
+    """data/ai_photo 의 근거 그림 중 어느 항목도 안 쓰는 것 지움 (다시 인식할 때마다 쌓이지 않게 · 사람이 고른 항목 그림은 남음 · JACK 1214)."""
+    d = os.path.join(project, 'data', 'ai_photo')
+    if not os.path.isdir(d):
+        return
+    used = {os.path.basename(str((f.get('attrs') or {}).get('pcrop') or '')) for f in data.get('features', [])}
+    for fn in os.listdir(d):
+        if fn.endswith('.jpg') and fn not in used:
+            try:
+                os.remove(os.path.join(d, fn))
+            except OSError:
+                pass
 
 
 def _is360(d):
@@ -400,6 +429,29 @@ def run(project, p360=None, cell=0.05, dets=None, zone=None):
         if not os.path.exists(zone):
             raise RuntimeError('임시점용 영역 파일 없음')
         args += ['--zone', os.path.abspath(zone)]
+        kp = keep_polys(load(project))                 # 사람이 고른 넓이 = 새 미확인에서 뺌 (JACK 1214)
+        if kp:
+            kf = os.path.join(work, 'keep.json')
+            with open(kf, 'w', encoding='utf-8') as fp:
+                json.dump({'polys': kp}, fp)
+            args += ['--keep', kf]
+    # 원본 드론 사진 조각 (JACK 1214 · 정사보다 선명 · 카메라 자료 = work 폴더 · 원본 사진 폴더) — 못 쓰면 정사영상만 (멈추지 않음)
+    notes, basis = [], 'ortho'
+    if zone:
+        try:
+            from . import ai_photo
+            pp = ai_photo.make_patches(project, zone, os.path.join(work, 'photo'), say=lambda p, s: _say(1 + 3 * p / 100.0, s))
+        except Exception as ex:                    # noqa: BLE001 — 사진 · 카메라 자료가 이상해도 정사로는 돎
+            pp = {'ok': False, 'msg': str(ex)[:120]}
+        if pp.get('ok'):
+            basis = 'photo'
+            args += ['--photos', pp['json']]
+            notes += pp.get('warn') or []
+            print('  원본 사진 조각 %d / %d 자리 · 사진 %d장 · 원본 한 화소 %.1f cm · %.1f초' % (
+                pp['n'], pp['n_all'], pp['n_photos'], 100 * pp['gsd_med'], pp['sec']), flush=True)
+        else:
+            notes.append('원본 사진 없음 → 정사영상 기준')
+            print('  원본 사진 없음 (%s) → 정사영상 기준' % pp.get('msg', ''), flush=True)
     env = _env()
     env['HF_HUB_OFFLINE'] = '1'                 # 모델은 준비 때 받음 (작업 중엔 인터넷 안 씀)
     t0 = time.time()
@@ -415,9 +467,11 @@ def run(project, p360=None, cell=0.05, dets=None, zone=None):
     new = json.load(open(raw, encoding='utf-8'))
     new.pop('run', None)                        # 걸린 시간 · 그래픽 메모리 등은 work/ai/result_raw.json 에만 (결과 파일은 정한 꼴 그대로)
     new.update(version=1, made=time.strftime('%Y-%m-%d %H:%M'), crs=crs, origin=origin,
-               src360=os.path.basename(os.path.normpath(p360)) if p360 else None, classes=CLASSES)
+               src360=os.path.basename(os.path.normpath(p360)) if p360 else None, classes=CLASSES,
+               basis=basis if zone else 'ortho', notes=notes)   # basis = 판단 근거 (photo = 원본 사진 + 정사 · ortho = 정사만) · notes = 화면 한 줄 알림 (JACK 1214)
     data, kept = merge(load(project), new)
     _write(project, data)
+    _prune_crops(project, data)
     if p360:                                    # 같은 구간 360 에도 (360 화면 «AI 부대공» · 웹 공유에도 보임) · 짝 기억 (확인 저장을 같이)
         try:
             _write(p360, dict(data, src3d=os.path.basename(os.path.normpath(project))))

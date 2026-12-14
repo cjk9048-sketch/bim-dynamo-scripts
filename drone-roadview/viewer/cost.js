@@ -64,6 +64,12 @@
     { id: 'walk', name: '보도용 블록 포장', spec: '소형고압블록 / B-Type', unit: 'm²', price: 11011, src: SMP + '87쪽(토목-82) · LG802.10080' },
     { id: 'gcut', name: '흙깎기 / 보통토사', spec: '중규모 (10만 m³ 미만)', unit: 'm³', price: 1798, src: SMP + '23쪽(토목-18) · DD100.10000' },
     { id: 'gfill', name: '흙쌓기 / 토사', spec: '두께 30cm', unit: 'm³', price: 2400, src: SMP + '38쪽(토목-33) · DG100.10000' },
+    // 흙 수지 줄 (JACK 1214): 흙쌓기 단가는 펴고 다지는 품뿐 → 모자란 흙을 사 오고 나르는 값 · 남는 흙을 버리러 나르는 값은 따로. 공인 단가를 원문에서 확인하지 못해 비워 둠 (직접 넣기)
+    { id: 'ghaul_in', name: '순성토 운반 (덤프)', spec: '운반 거리에 따라', unit: 'm³', price: null, src: '공인 단가 미확인 (표준시장단가 원문 확인 필요) · 운반 거리별 단가 직접 넣기' },
+    { id: 'gsoil', name: '순성토 재료 (흙 값)', spec: '토취장 · 구입토', unit: 'm³', price: null, src: '공인 단가 없음 (물가 자료 · 견적) · 직접 넣기' },
+    { id: 'ghaul_out', name: '사토 운반 (덤프)', spec: '운반 거리에 따라', unit: 'm³', price: null, src: '공인 단가 미확인 (표준시장단가 원문 확인 필요) · 운반 거리별 단가 직접 넣기' },
+    // 도로 포장 (JACK 1214 · 부지정지 안 도로 작성): 포장 단면 (표층 · 기층 · 보조기층) 에 따라 크게 달라 공인 단가 하나로 못 정함 → 비워 둠 (직접 넣기)
+    { id: 'rpave', name: '도로 포장 (아스팔트)', spec: '포장 단면에 따라', unit: 'm²', price: null, src: '공인 단가 미확인 (포장 단면별 표준시장단가 원문 확인 필요) · 직접 넣기' },
     { id: 'panel', name: '조립식 간이흙막이', spec: '-', unit: 'm', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
     { id: 'jack', name: '강관 압입 (추진)', spec: '-', unit: 'm', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
     { id: 'shaft', name: '수직구', spec: '-', unit: '개소', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
@@ -87,6 +93,8 @@
     bd_curb: [['curb', 'bd_curb']], bd_wall: 'sub', bd_wallA: [['wall', 'bd_wallA']], bd_sidewalk: [['walk', 'bd_sidewalk']],
     bd_asphalt: 'incl', bd_concrete: 'incl', bd_unpaved: 'incl',
     gd_cut: [['gcut', 'gd_cut']], gd_fill: [['gfill', 'gd_fill']],
+    gd_borrow_h: [['ghaul_in', 'gd_borrow_h']], gd_borrow_m: [['gsoil', 'gd_borrow_m']], gd_spoil: [['ghaul_out', 'gd_spoil']],
+    gd_rpave: [['rpave', 'gd_rpave']],                                // 도로 포장 면적 (차로 + 길어깨)
   };
   const SUB_NOTE = { rv_exc: '수직구 줄에 포함', rv_dam: '톤마대 · 시트파일 줄로', bd_wall: '석축 면적 줄로' };
   const EXTRA = ['tlen', 'sh_hpN', 'sh_hpA', 'sh_spN', 'rv_spN'];

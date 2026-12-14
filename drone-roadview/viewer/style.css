@@ -118,6 +118,21 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
 /* 오른쪽 옵션 칸 = 접는 카테고리 (머리줄 누르기 = 펴고 접기 · 이 PC 에 기억 · 틀은 map3d.html 과 같음) */
 #opts { flex: 0 1 auto; max-height: 58%; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .cat { flex: none; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--r); box-shadow: 0 1px 2px rgba(0, 0, 0, .25); }
+/* 위 탭 4개 (JACK 1214 «가» 안 · 3D 화면 map3d.html 과 같은 꼴): #opts 맨 위 [보기] [설계] [검토] [내보내기] · 고른 탭의 카테고리만 (.cat.tabOff · app.js TAB_OF)
+   굴려도 위에 붙음 · 고른 탭 = 파랑 · .n = 알림 숫자 (검토 = AI 미확인) · 볼 것 없는 탭 = hidden · 스마트폰 (html.mob) = 탭 없음 */
+#sideTabs { position: sticky; top: 0; z-index: 4; flex: none; display: flex; gap: 3px; padding: 3px; background: var(--wall, #181818); border: 1px solid var(--line); border-radius: var(--r);
+  box-shadow: 0 3px 8px rgba(0, 0, 0, .35); }
+#sideTabs button { flex: 1 1 0; min-width: 0; height: 32px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; border-radius: var(--r-s);
+  background: transparent; color: var(--sub); font-size: 13px; font-weight: 600; white-space: nowrap; transition: background .12s, color .12s; }
+#sideTabs button:hover { background: var(--panel-3); color: var(--ink); }
+#sideTabs button.on { background: var(--dh); color: #fff; }
+#sideTabs button:focus-visible { outline: 2px solid var(--dhLn); outline-offset: 1px; }
+#sideTabs .n { flex: none; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 999px; background: #f59e0b; color: #1b1b1b; font: normal 700 10.5px/17px var(--font); text-align: center; }
+#sideTabs .n:empty { display: none; }
+html:not(.mob) #opts .cat.tabOff { display: none; }
+/* 굴려 보이게 할 때 (scrollIntoView) 붙은 탭 줄 밑에 가려지지 않게 · 탭마다 칸 길이가 달라도 지도 높이 그대로 (옵션 칸 = 예전처럼 58 % · 지도 높이를 끌어 정하면 app.js 가 풂) */
+html:not(.mob) #opts, html:not(.mob) #side { scroll-padding-top: 46px; }
+html:not(.mob) #opts { min-height: 58%; }
 .catH { display: flex; align-items: center; gap: 8px; width: 100%; height: 38px; padding: 0 12px 0 11px; border: 0; border-radius: var(--r); background: transparent; color: var(--ink); text-align: left; }
 .catH:hover { background: var(--panel-3); }
 .cat.open > .catH { border-radius: var(--r) var(--r) 0 0; }
@@ -451,7 +466,7 @@ input[type=number]::-webkit-outer-spin-button, input[type=number]::-webkit-inner
   html:not(.tab) #side { flex: 40 1 0; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   html:not(.tab) #side > * { flex: none; }
   html:not(.tab) #side > #mapPane { height: 30vh; min-height: 160px; }
-  html:not(.tab) #opts { max-height: none; overflow: visible; }
+  html:not(.tab) #opts { max-height: none; min-height: 0; overflow: visible; }
   html:not(.tab) #title { max-width: 30vw; }
   html:not(.tab) .nav { width: 38px; height: 38px; }
 }
@@ -464,6 +479,8 @@ html.tab .ib, html.tab #top .ib { width: 40px; height: 40px; }
 html.tab .ib.s { width: 36px; height: 36px; }
 html.tab .x { width: 36px; height: 36px; font-size: 18px; }
 html.tab .catH { height: 46px; }
+html.tab #sideTabs button { height: 38px; font-size: 13.5px; }   /* 탭 줄 44 px (JACK 1214) */
+html.tab #opts, html.tab #side { scroll-padding-top: 52px; }
 html.tab .fb { height: 60px; }
 html.tab .tg { height: 36px; padding: 0 14px; }
 html.tab .pb2, html.tab .svb { height: 36px; }
@@ -479,7 +496,7 @@ html.tab #ov, html.mob #ov { -webkit-touch-callout: none; -webkit-user-select: n
    html[data-mt] = 연 칸 (view 시점 · layer 레이어 · qty 수량 · more 더보기) · html.mapOn = 위치 지도 (#mapPane 을 body 로 옮겨 띄움) · 작업 단추는 숨김 (지우지 않음) */
 #mBar, #mMore { display: none; }
 html.mob { --barH: 58px; --barB: calc(var(--barH) + env(safe-area-inset-bottom, 0px)); }
-html.mob #bHelp, html.mob #helpPop, html.mob #tgMap, html.mob #sideGrip, html.mob #mapGrip { display: none !important; }
+html.mob #bHelp, html.mob #helpPop, html.mob #tgMap, html.mob #sideGrip, html.mob #mapGrip, html.mob #sideTabs { display: none !important; }   /* 위 탭 = PC · 태블릿만 (JACK 1214) */
 html.mob #main { padding: 0 0 var(--barB); gap: 0; }
 html.mob #viewPane { flex: 1 1 auto; border-radius: 0; }
 html.mob .nav { width: 48px; height: 48px; }
