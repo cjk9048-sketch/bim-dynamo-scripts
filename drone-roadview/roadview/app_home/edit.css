@@ -305,8 +305,9 @@
 .mp.hasph .mpb svg { width:15px; height:15px; color:#9a9a9a; }
 .mp.hasph .mpb:hover:not(:disabled) { background:rgba(255,255,255,.09); }
 /* 범례 */
-.mp .dShot { fill:#16B3BA; stroke:#fff; stroke-width:1.6; }
+.mp .dShot { fill:#16B3BA; stroke:#fff; stroke-width:1.3; }
 .mp .dShot.noRtk { fill:#FF7A45; }
+.mp .dView { fill:#4ade80; fill-opacity:.14; stroke:#5cf07a; stroke-opacity:.95; stroke-width:1.1; stroke-linejoin:round; fill-rule:nonzero; }
 .mp .dLook { fill:#FFE08A; stroke:rgba(0,0,0,.45); stroke-width:.8; }
 .mp .dRay { stroke:#fff; stroke-opacity:.6; stroke-width:1.2; }
 .mp .dOff { fill:#c9d3d4; fill-opacity:.75; stroke:#fff; stroke-opacity:.6; stroke-width:.8; }

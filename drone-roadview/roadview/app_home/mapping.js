@@ -49,6 +49,16 @@
     const w = workers(), share = w > 1 ? 0.1 + 0.9 / w : 1;
     return k.base + (pts ? k.pts : k.mesh) * share + (mesh ? (pts ? k.mP : k.mM) * (S.v.meshRatio || 100) / 100 + k.tex : 0) + (pts ? k.out : 0.05);
   };
+  // 예상 시간 배수 (JACK 1214): 이 PC 에서 돌린 기록이 있으면 그 값 (처리 수준마다 · 없으면 다른 수준 평균) · 없으면 사양 어림 · 장치 확인 전 = 1
+  const speedF = () => {
+    const sp = S.sys && S.sys.speed, L = (sp && sp.learned) || {};
+    if (L[S.q] && L[S.q].f > 0) return { f: L[S.q].f, src: '이 PC 실측 기준 (' + L[S.q].n + '회)' };
+    const o = Object.values(L).filter((v) => v && v.f > 0);
+    if (o.length) return { f: o.reduce((a, v) => a + v.f, 0) / o.length, src: '이 PC 실측 기준 (다른 처리 수준)' };
+    if (sp && sp.guess > 0) return { f: sp.guess, src: '사양 기준 어림 · 첫 실행 후 실측 반영' };
+    return { f: 1, src: '' };
+  };
+  const baseSec = () => S.sel.size * perPhoto() + (S.outs.has('gs') ? GS_SEC[S.v.gsQ] || 0 : 0);   // 기준 PC 예상 초
   const gsOk = () => !!(S.sys && S.sys.gs_ok);
   const gsWhy = () => (S.sys ? (S.sys.gs_why || '실사 3D(가우시안 스플래팅)를 쓸 수 없음') : '장치 확인 중');
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -217,6 +227,20 @@
     }
     for (const [k, im] of MAP.imgs) if (!want.has(k)) { im.remove(); MAP.imgs.delete(k); }
   }
+  // 촬영 방향 = 사진마다 작은 초록 카메라 뿔 (사각뿔 선 그림 · JACK 1214 «이런 느낌이면 돼» — 꼭짓점 = 찍은 자리 · 밑면 = 사진이 향한 쪽)
+  //   작은 3D 뿔을 위에서 내려다본 그림: 방위각(yaw · 북 기준 시계방향)과 아래로 숙인 각(pitch)으로 밑면 자리를 셈 → 비스듬히 찍은 사진은 그쪽으로 뻗고,
+  //   바로 아래를 찍은 사진은 점 둘레 네모 + 대각선. 크기는 화면 기준 고정 (D px) — 실제 찍힌 범위가 아님.
+  function viewShape(x, y, yawDeg, pitchDeg) {
+    const D = 24, HW = 0.55, HH = 0.41, f = (v) => v.toFixed(1);
+    const az = (Number(yawDeg) || 0) * Math.PI / 180, dn = Math.min(90, Math.max(5, -(Number.isFinite(Number(pitchDeg)) ? Number(pitchDeg) : -90))) * Math.PI / 180;
+    const fx = Math.sin(az), fy = -Math.cos(az), rx = Math.cos(az), ry = Math.sin(az);            // 화면: 오른쪽 = 동 · 아래 = 남
+    const cf = Math.cos(dn), su = Math.sin(dn);                                                    // 앞 방향의 수평 성분 · 카메라 위 방향의 수평 성분
+    const q = (a, b) => [x + D * (fx * (cf + b * su) + rx * a), y + D * (fy * (cf + b * su) + ry * a)];
+    const c = [q(-HW, HH), q(HW, HH), q(HW, -HH), q(-HW, -HH)];
+    let d = 'M' + c.map((p) => f(p[0]) + ' ' + f(p[1])).join('L') + 'Z';
+    for (const p of c) d += 'M' + f(x) + ' ' + f(y) + 'L' + f(p[0]) + ' ' + f(p[1]);
+    return '<path d="' + d + '" class="dView"/>';
+  }
   function draw() {
     $('mLoadT').textContent = S.photos.length ? '사진 추가' : '사진 부르기';
     $('mp').classList.toggle('hasph', S.photos.length > 0);       // 사진 칸 꼴 (없음 = 가운데 큰 단추 · 있음 = 왼쪽 아래 작은 칸)
@@ -225,14 +249,13 @@
     const [w, h] = size(), x0 = MAP.cx - w / 2, y0 = MAP.cy - h / 2;
     const P = (la, lo) => { const p = wpx(la, lo, MAP.z); return [(p[0] - x0).toFixed(1), (p[1] - y0).toFixed(1)]; };
     let s = '';
-    // 찍은 자리 ● → 바라본 곳 ◦ 를 선으로 이음 (어느 사진이 어디를 찍었는지 한눈에 · JACK 1126 «파란점 노란점 구려»)
+    // 찍은 자리 ● + 촬영 방향 (작은 초록 카메라 뿔 · viewShape) (JACK 1126 · 1214)
     let off = '', ray = '', shot = '';
     for (const p of S.photos) {
       const [x, y] = P(p.lat, p.lon), nm = esc(p.name), on = S.sel.has(p.name);
       if (!on) { off += '<circle cx="' + x + '" cy="' + y + '" r="2.6" class="dOff"><title>' + nm + ' · 안 고름</title></circle>'; continue; }
-      const [lx, ly] = P(p.look_lat, p.look_lon);
-      ray += '<line x1="' + x + '" y1="' + y + '" x2="' + lx + '" y2="' + ly + '" class="dRay"/><circle cx="' + lx + '" cy="' + ly + '" r="2.4" class="dLook"/>';
-      shot += '<circle cx="' + x + '" cy="' + y + '" r="4.3" class="dShot' + (p.rtk === 50 ? '' : ' noRtk') + '"><title>' + nm + (p.rtk === 50 ? '' : ' · RTK 아님') + '</title></circle>';
+      ray += viewShape(+x, +y, p.yaw, p.pitch);
+      shot += '<circle cx="' + x + '" cy="' + y + '" r="3.2" class="dShot' + (p.rtk === 50 ? '' : ' noRtk') + '"><title>' + nm + (p.rtk === 50 ? '' : ' · RTK 아님') + '</title></circle>';
     }
     s += off + ray + shot;
     const lg = $('mLegend'); if (lg) lg.classList.toggle('hide', !S.photos.length);
@@ -250,12 +273,12 @@
     $$('#mp .roi').forEach((e) => { e.textContent = S.range ? '지정 영역' : '모든 사진'; });
     steps();
     if (S.job) return;                                                  // 만드는 중 = poll 이 단계 시간표 · 남은 시간을 그림 (예상 시간과 섞이지 않게)
-    const outs = [...S.outs], sec = n * perPhoto() + (S.outs.has('gs') ? GS_SEC[S.v.gsQ] || 0 : 0);
+    const outs = [...S.outs], F = speedF(), sec = baseSec() * F.f;
     const head = '결과물 ' + outs.length + '개' + (outs.length ? ' (' + outs.map((o) => OUT_NAME[o]).join(' · ') + ')' : '');
     const qn = '처리 수준 ' + QNAME[S.q] + (workers() > 1 ? ' · PC ' + workers() + '대' : '');
     if (!n) clock('예상 시간', '–', '사진을 넣으면 나옴 · ' + qn + '<br>' + esc(head), 'idle');
     else if (!outs.length) clock('예상 시간', '–', '사진 ' + n + '장 · ' + qn + '<br>받을 결과 카드 켜기', 'idle');
-    else clock('예상 시간', fmtDur(sec), '사진 ' + n + '장 · ' + qn + ' · ' + esc(head) + '<br>지금 누르면 <b>' + hhmm(Date.now() + sec * 1000) + '</b> 쯤 끝');
+    else clock('예상 시간', fmtDur(sec), '사진 ' + n + '장 · ' + qn + ' · ' + esc(head) + '<br>지금 누르면 <b>' + hhmm(Date.now() + sec * 1000) + '</b> 쯤 끝' + (F.src ? ' · ' + F.src : ''));
   }
   function take(r) {
     if (!r) return;
@@ -295,7 +318,11 @@
   // 지도: 끌기 = 옮기기 · 휠 = 확대 · «작업 영역 지정» 켜면 끌기 = 네모 (바라보는 곳이 안에 든 사진을 고름 · Shift = 더하기)
   function mapInit() {
     const el = mapEl(); let dn = null;
-    el.addEventListener('pointerdown', (e) => { dn = { x: e.clientX, y: e.clientY, cx: MAP.cx, cy: MAP.cy, area: S.area, add: e.shiftKey }; el.setPointerCapture(e.pointerId); });
+    // 휠 단추(가운데) · 오른쪽 단추 끌기 = 늘 지도 옮기기 — «작업 영역 지정» 이 켜져 있어도 네모는 왼쪽 단추만 (JACK 1214)
+    el.addEventListener('pointerdown', (e) => { if (e.button === 1) e.preventDefault();
+      dn = { x: e.clientX, y: e.clientY, cx: MAP.cx, cy: MAP.cy, area: S.area && e.button === 0, add: e.shiftKey }; el.setPointerCapture(e.pointerId); });
+    el.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); });   // 휠 단추의 자동 스크롤 표시 막기
+    el.addEventListener('auxclick', (e) => e.preventDefault());
     el.addEventListener('pointermove', (e) => {
       if (!dn) return; const dx = e.clientX - dn.x, dy = e.clientY - dn.y, r = el.getBoundingClientRect();
       if (dn.area) { const b = $('mBox'); b.classList.remove('hide'); b.style.left = (Math.min(e.clientX, dn.x) - r.left) + 'px'; b.style.top = (Math.min(e.clientY, dn.y) - r.top) + 'px'; b.style.width = Math.abs(dx) + 'px'; b.style.height = Math.abs(dy) + 'px'; return; }
@@ -371,7 +398,7 @@
   async function build() {
     popClose();
     if (S.sel.size < 3) { toast('사진 3장 이상 고르기'); stepGo(S.photos.length ? 'area' : 'photo'); return; }
-    if (S.outs.has('gs') && !gsOk()) { toast('실사 3D 못 함 · ' + gsWhy()); return; }
+    if (S.outs.has('gs') && !gsOk()) { toast('실사 3D 사용 불가 · ' + gsWhy()); return; }
     if (!S.outs.size) { toast('받을 결과 카드 켜기'); stepGo('outs'); return; }
     const v = S.v;
     $('mBuild').disabled = true;                                        // 시작 요청 기다리는 동안 두 번 누르기 막음
@@ -379,7 +406,8 @@
       outputs: [...S.outs], contour: clamp('ct', $('mCt').value), range: S.range,
       feat: v.feat, ortho_res: v.orthoRes, ortho_fill: v.orthoFill, mesh_ratio: v.meshRatio, mesh_formats: v.meshFmt, gs_quality: v.gsQ, gs_dom: v.gsDom,
       las_density: v.lasDensity, las_classify: v.lasClassify, dem_cell: v.demCell, contour_base: 0 /* 기준 높이 칸 뺌 (JACK 1214) → 늘 0 · 옛 저장값 안 씀 */, contour_label: v.ctLabel,
-      contour_clean: v.ctClean, tin_step: v.tinStep / 100, keep_work: v.keepWork !== false });
+      contour_clean: v.ctClean, tin_step: v.tinStep / 100, keep_work: v.keepWork !== false,
+      est_sec: workers() > 1 ? 0 : Math.round(baseSec()) });               // 기준 PC 예상 초 → 끝나면 실제 시간과 견줘 이 PC 배수를 배움 (함께 처리 = 안 배움)
     if (!r || !r.ok) { $('mBuild').disabled = false; if (r) toast(r.msg); return; }
     S.job = r.job; $('mBuild').disabled = true; $('mStop').disabled = false; $('mBar').style.width = '0%'; $('mStatus').textContent = '';
     runStart(); logShow(false); lockUi(true); poll();                     // 실행 기록은 접어 둠 (단계 시간표가 먼저 · JACK 1127)
@@ -414,6 +442,7 @@
     if (j.state === 'done' && S.run) { const R = S.run, now = Date.now(); R.te[R.idx] = now; R.idx = R.plan.length - 1; R.ts[R.idx] = now; timeline(); }
     $('mBuild').disabled = false; $('mStop').disabled = true; $('jobPill').classList.add('hide');
     const out = j.out; S.job = null; lockUi(false); est();
+    if (j.state === 'done') sysinfo();                                   // 이번 실행으로 배운 예상 시간 배수를 다시 읽음 (JACK 1214)
     if (j.state === 'done') { $('mStatus').textContent = '끝 · 여는 중…'; const q = await call('open_project', out); if (q && !q.ok) toast(q.msg); }
   }
   // 만드는 중 = 사진 · 작업 영역 · 설정 잠금 (JACK 1126 «시작 누르고 나서도 범위가 그려져» · 바꿔도 이미 도는 처리엔 안 들어감)
@@ -480,7 +509,7 @@
     $('mDevName').textContent = d.gpu_nvidia ? String(d.gpu || 'NVIDIA').replace(/^NVIDIA\s+(GeForce\s+)?/i, '') : 'CPU 처리 (저속)';
     $('mDev').title = '장치 성능 · ' + (good ? '준비됨' : (!d.gpu_nvidia ? 'NVIDIA 그래픽카드 없음 → CPU 처리 (저속)' : '엔진 = 처음 만들 때 내려받음'));
     if (S.outs.has('gs') && !gsOk()) S.outs.delete('gs');       // 이 PC 에서 못 하는 결과물은 꺼 둠
-    paint();
+    paint(); est();                                           // 예상 시간 = 이 PC 배수로 다시 (JACK 1214)
   }
   function devPop() {
     const p = $('mDevPop');
@@ -491,7 +520,8 @@
       '<b>메모리</b>' + d.ram_gb + ' GB' + (d.ram_free_gb != null ? ' (남은 ' + d.ram_free_gb + ' GB)' : ''),
       '<b>그래픽카드</b>' + (d.gpu_nvidia ? esc(d.gpu) + ' · ' + d.vram_gb + ' GB' : 'NVIDIA 없음 → CPU 처리 (저속)'),
       '<b>엔진</b>' + (d.engines ? 'COLMAP · OpenMVS 준비됨' : '처음 만들 때 내려받음'),
-      '<b>가우시안</b>' + (d.gs_ok ? '됨' : '안 됨') + (d.gs_why ? ' · ' + esc(d.gs_why) : ''),
+      '<b>가우시안</b>' + (d.gs_ok ? '사용 가능' : '사용 불가') + (d.gs_why ? ' · ' + esc(d.gs_why) : ''),
+      '<b>예상 시간</b>기준 PC 의 ' + speedF().f.toFixed(2) + '배' + (speedF().src ? ' · ' + speedF().src : ''),
     ];
     p.innerHTML = L.join('<br>');
     p.classList.remove('hide'); $('mDev').classList.add('on');
@@ -541,7 +571,7 @@
     tipInit(); logGripInit(); popInit();
     $('mBuild').addEventListener('click', build);
     $('mStop').addEventListener('click', async () => { if (S.job) await call('stop_job', S.job); });
-    $('mAll').addEventListener('click', () => { S.sel = new Set(S.photos.map((p) => p.name)); S.range = null; draw(); est(); });
+    $('mAll').addEventListener('click', () => { areaMode(false); S.sel = new Set(S.photos.map((p) => p.name)); S.range = null; draw(); est(); });   // 모든 사진 = 작업 영역 지정도 풀림 (JACK 1214)
     $('mNone').addEventListener('click', () => { S.sel.clear(); S.range = null; draw(); est(); });
     $('mArea').title = '지도에서 끌어 네모 → 그 안을 찍은 사진만 쓰고 결과물도 그 안만 · Shift = 넓히기';
     $('mArea').addEventListener('click', () => { areaMode(!S.area); if (S.area) toast('지도에서 끌어 네모 → 그 안만 만듦 · Shift = 넓히기'); });
@@ -604,6 +634,6 @@
     sysinfo();
     mapInit();
   }
-  window.RVMap = { init, open, close, _S: S, _est: est, _test: { addMore: (r) => addMore(r), lockUi: (on) => lockUi(on), poll: () => poll(), est: () => est(), setPhotos: (folder, photos, out) => { S.folder = folder; S.photos = photos; S.sel = new Set(photos.map((p) => p.name)); $('mOut').value = out || ''; MAP.fitted = false; draw(); est(); },
+  window.RVMap = { init, open, close, _S: S, _est: est, _test: { baseSec: () => baseSec(), addMore: (r) => addMore(r), lockUi: (on) => lockUi(on), poll: () => poll(), est: () => est(), setPhotos: (folder, photos, out) => { S.folder = folder; S.photos = photos; S.sel = new Set(photos.map((p) => p.name)); $('mOut').value = out || ''; MAP.fitted = false; draw(); est(); },
     take, build, draw, values, apply, runStart, stageOf, timeline, popClose } };
 })();

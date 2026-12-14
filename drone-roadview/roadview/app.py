@@ -107,6 +107,47 @@ MAP_OPT_KEYS = ('feat', 'ortho_res', 'ortho_fill', 'mesh_ratio', 'mesh_formats',
                 'contour_base', 'contour_label', 'contour_clean', 'tin_step')   # 매핑 세부 설정 (화면 · args.json · _opt_args)
 
 
+# ---- 예상 시간을 이 PC 에 맞추기 (JACK 1214 «처음 = 사양으로 어림 · 그 뒤 = 실제 기록으로 배움»)
+#   화면의 예상 시간 식은 기준 PC (20 코어 · NVIDIA) 실측값 → 이 PC 는 그 값 × 배수.
+#   배수 = 실제 걸린 시간 ÷ 기준 예상 (처음부터 끝까지 새로 돌린 매핑만 · 처리 수준마다 · 새 값과 옛 값을 반씩 섞음) · 기록이 없으면 사양 어림.
+SPEED_FILE = CFG_DIR / 'speed.json'
+
+
+def _speed_load():
+    try:
+        d = json.loads(SPEED_FILE.read_text(encoding='utf-8'))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _speed_learn(q, ratio, n_photos=0):
+    """매핑 한 번의 결과 (실제 ÷ 기준 예상) 를 기록 → 새 배수. 터무니없는 값 (0.15 미만 · 40 초과) 은 버림."""
+    if q not in ('fast', 'normal', 'fine') or not math.isfinite(ratio) or not (0.15 <= ratio <= 40):
+        return None
+    d = _speed_load()
+    old = d.get(q) if isinstance(d.get(q), dict) else None
+    f = ratio if not old else 0.5 * float(old.get('f', ratio)) + 0.5 * ratio
+    d[q] = {'f': round(f, 3), 'n': int((old or {}).get('n', 0)) + 1, 'last': round(ratio, 3), 'photos': int(n_photos), 'at': time.strftime('%Y-%m-%d %H:%M')}
+    try:
+        CFG_DIR.mkdir(parents=True, exist_ok=True)
+        SPEED_FILE.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding='utf-8')
+    except OSError:
+        return None
+    return d[q]
+
+
+def _speed_guess(cores, gpu_nvidia, vram_gb):
+    """기록이 없을 때: 사양으로 어림한 배수 (기준 = 20 코어 · NVIDIA 8 GB 이상 = 1.0). 실제로 재 본 PC 가 한 대뿐이라 «어림» 이다 —
+    무거운 단계 (모양 계산 · 면 · 텍스처) 는 CPU 코어 수를 따라가고, NVIDIA 가 없으면 사진 맞추기까지 CPU 로 돈다."""
+    f = (20.0 / max(2, int(cores or 0) or 8)) ** 0.8
+    if not gpu_nvidia:
+        f *= 1.6
+    elif (vram_gb or 0) < 6:
+        f *= 1.2
+    return round(min(8.0, max(0.7, f)), 2)
+
+
 def _cli(cmd, args):
     """하위 일 (만들기 · 올리기) 명령줄."""
     if FROZEN:
@@ -151,6 +192,8 @@ class Job:
         self.eta_at = None       # 끝날 시각 (time.time 기준) · 모르면 None
         self.stage = None        # «@단계 <시작 %> <끝 %> <어림 초>» — 엔진 진행 글이 없는 동안 막대를 시간으로 밀어 줌 (JACK 1126 «한꺼번에 쑥쑥»)
         self.inner = False       # 이 단계 안에서 엔진 진행(@진행)을 받았으면 그 값을 씀
+        self.est = None          # {'q', 'sec', 'n'} = 기준 PC 예상 초 (매핑 화면이 보냄) → 끝나면 실제 시간과 견줘 이 PC 배수를 배움 (JACK 1214)
+        self.reused = False      # 앞 단계를 다시 쓴 실행 (지난번 것 씀) = 전체 시간이 아님 → 배우지 않음
         env = dict(os.environ, PYTHONIOENCODING='utf-8')
         env.pop('RV_TRACE', None)
         try:
@@ -203,6 +246,8 @@ class Job:
                 except ValueError:
                     self.stage = None
                 continue
+            if '지난번 것 씀' in s:
+                self.reused = True
             self.lines.append(s)
             if len(self.lines) > 400:
                 self.lines = self.lines[-300:]
@@ -214,6 +259,10 @@ class Job:
             self.state = 'done' if code == 0 else 'fail'
             if code == 0:
                 self.pct = 100.0
+                if self.kind == 'map' and self.est and not self.reused and self.est.get('sec', 0) >= 60:   # 처음부터 끝까지 돌린 매핑만 배움
+                    got = _speed_learn(self.est.get('q'), (time.time() - self.t0) / float(self.est['sec']), self.est.get('n', 0))
+                    if got:
+                        self._note('예상 시간 배움 · 처리 수준 %s · 이번 %.2f배 → 이 PC 배수 %.2f (%d회)' % (self.est.get('q'), got['last'], got['f'], got['n']))
             elif not self.line.startswith('멈춤'):
                 last = next((x for x in reversed(self.lines) if x.strip() and not x.startswith(('전 과정 기록', '자세한 내용'))), '')
                 self.line = '실패 · ' + (last.split(' ', 1)[-1] if re.match(r'^\d\d:\d\d:\d\d ', last) else last)[:160]
@@ -1162,6 +1211,9 @@ class Api:
             d['engines'] = bool(find_engines()[0])
         except Exception:                                    # noqa: BLE001
             d['engines'] = False
+        sp = _speed_load()                                   # 예상 시간 배수: 배운 값 (처리 수준마다) + 사양 어림 (JACK 1214)
+        d['speed'] = {'learned': {k: {'f': float(v.get('f', 1.0)), 'n': int(v.get('n', 0))} for k, v in sp.items() if isinstance(v, dict) and k in ('fast', 'normal', 'fine')},
+                      'guess': _speed_guess(d.get('cores'), d.get('gpu_nvidia'), d.get('vram_gb'))}
         d['gs_ok'], d['gs_why'] = False, '이 판에 가우시안 스플래팅 엔진 없음'
         try:                                                 # gsplat.available() → bool · (ok, why) · {'ok', 'why'}
             from . import gsplat
@@ -1520,6 +1572,12 @@ class Api:
             args += ['--drop-work']
         cmd, cwd = _cli('map', args + self._cluster_args())
         j = Job('map', cmd, cwd, out=out, src=folder)
+        try:                                             # 기준 PC 예상 초 (함께 처리 중이면 화면이 0 을 보냄 → 안 배움)
+            es = float(p.get('est_sec') or 0)
+        except (TypeError, ValueError):
+            es = 0.0
+        if es >= 60 and math.isfinite(es):
+            j.est = {'q': q, 'sec': es, 'n': len(names)}
         self._jobs[j.id] = j
         return {'ok': True, 'job': j.id}
 

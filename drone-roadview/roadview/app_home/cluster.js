@@ -29,7 +29,7 @@
     C.cfg = c; paintMe(c.me);
     $('cBoard').value = c.board || '';
     $('cUse').classList.toggle('on', !!c.use);
-    $('cUseSub').textContent = !c.board ? '공유 폴더 먼저' : (c.board_ok ? '' : (c.why || '공유 폴더 안 됨'));
+    $('cUseSub').textContent = !c.board ? '공유 폴더 먼저' : (c.board_ok ? '' : (c.why || '공유 폴더 사용 불가'));
     const L = (c.helpers || []);
     const alive = L.filter((h) => h.alive);
     $('cCnt').textContent = '(' + alive.length + ')';

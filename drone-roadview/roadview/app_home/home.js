@@ -358,7 +358,7 @@
     $('bCheck').addEventListener('click', async () => {
       $('chk').classList.remove('hide'); $('chkSum').textContent = '시험 중 · 30초쯤'; $('chkList').innerHTML = ''; $('chkFile').disabled = true;
       const r = await call('self_check', false);
-      if (!r || !r.ok) { $('chkSum').textContent = '점검 못 함 · ' + ((r && r.msg) || ''); return; }
+      if (!r || !r.ok) { $('chkSum').textContent = '점검 실패 · ' + ((r && r.msg) || ''); return; }
       file = r.path || ''; $('chkFile').disabled = !file;
       $('chkSum').textContent = '오류 ' + r.bad + ' · 점검 필요 ' + r.warn + ' · 확인됨 ' + (r.items.length - r.bad - r.warn);
       const nm = { ok: '확인됨', warn: '점검 필요', bad: '오류' };   // JACK 1214 «됨 → 확인됨»
