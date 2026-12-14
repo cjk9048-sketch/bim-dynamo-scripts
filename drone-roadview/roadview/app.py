@@ -2060,10 +2060,12 @@ class Api:
                     note.append('좌표계 → %s' % dst)
             except Exception:                           # noqa: BLE001
                 tr = None
+                note.append('좌표계 변환 실패 → %s 로 봄' % dst)
         else:
             note.append('.prj 없음 → %s 로 봄' % dst)
-        names = [f[0] for f in fields]
-        f_name = next((n for n in names if any(w.lower() in n.lower() for w in ('이름', '명칭', '도로', 'NAME', 'NAM'))), None)
+        # 이름 칸 = 글자 칸만 («도로폭» 같은 숫자 칸을 이름으로 잡지 않게 · 1214 검토)
+        names = [f[0] for f in fields if len(f) < 2 or str(f[1]).upper() == 'C']
+        f_name = next((n for n in names if any(w.lower() in n.lower() for w in ('도로명', '이름', '명칭', 'NAME', 'NAM'))), None)
         bb = M.get('bbox') or []
         lines, out_n, short_n = [], 0, 0
         for idx, pts in parts:

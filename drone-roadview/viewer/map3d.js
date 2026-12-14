@@ -5749,12 +5749,12 @@
   // 파일 · 그린 것 → 도로 (점 둘 이상 · 5 m 이상 · 값은 RV_ROAD.clean 이 한도 안으로)
   function gdRoadClean(q, i) {
     if (!RD || !q || !Array.isArray(q.pts)) return null;
-    const pts = [];
-    for (const p of q.pts) {
-      if (!Array.isArray(p) || !isNum(p[0]) || !isNum(p[1])) continue;
+    const pts = [], zq = Array.isArray(q.zs) ? q.zs : [], zk = [];        // zk = 남긴 점의 높이 (겹친 점을 뺄 때 같은 번호로 같이 뺌 · 1214 검토)
+    q.pts.forEach((p, pi) => {
+      if (!Array.isArray(p) || !isNum(p[0]) || !isNum(p[1])) return;
       const e = round(Number(p[0]), 3), n = round(Number(p[1]), 3), l = pts[pts.length - 1];
-      if (!l || Math.hypot(l[0] - e, l[1] - n) > 0.01) pts.push([e, n]);
-    }
+      if (!l || Math.hypot(l[0] - e, l[1] - n) > 0.01) { pts.push([e, n]); zk.push(zq[pi]); }
+    });
     let len = 0;
     for (let k = 1; k < pts.length; k++) len += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
     if (pts.length < 2 || len < 5) return null;
@@ -5762,7 +5762,7 @@
     RD_F.forEach(([k, rk]) => { raw[rk] = isNum(q[k]) ? Number(q[k]) : d[rk]; });
     raw.type = type; raw.profile = RD.PROFILES.includes(q.pf) ? q.pf : d.profile;
     raw.z0 = isNum(q.z0) ? Number(q.z0) : null; raw.z1 = isNum(q.z1) ? Number(q.z1) : null;
-    raw.zs = Array.isArray(q.zs) ? q.zs.map((v) => (isNum(v) ? Number(v) : null)) : [];
+    raw.zs = zk.map((v) => (isNum(v) ? Number(v) : null));
     const c = RD.clean(raw);
     if (!c || !c.ok) return null;
     const s = { kind: 'road', name: String(q.name || '').slice(0, 40) || '도로 ' + (i + 1), pts: pts, el: H0, id: 0, v: 0 };

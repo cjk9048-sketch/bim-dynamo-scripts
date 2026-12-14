@@ -859,7 +859,7 @@ def photo_curbs(M, PS, cands, project, stamp, x0, y1, cell, every_m=1.0, max_n=1
         me, mn = x0 + (mid[0] + 0.5) * cell, y1 - (mid[1] + 0.5) * cell
         got = PS.crop(me, mn, 2.5, 'best') or PS.crop(me, mn, 1.5, 'best')   # 사람이 보는 근거 = 가장 선명한 사진 5 m
         if got is not None:
-            a['pcrop'] = _save_crop(project, stamp, 1000 + i, got[0])
+            a['pcrop'] = _save_crop(project, stamp, 1000000 + i, got[0])   # 넓이 항목 번호 (0 ~) 와 안 겹치게
         if pc >= 0.6:
             seen += 1
             f['conf'] = round(min(1.0, f['conf'] + 0.15), 2)
