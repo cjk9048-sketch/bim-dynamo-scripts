@@ -21,6 +21,13 @@ internal sealed class DbfGrid : Grid
     private readonly Border _handle = new() { Width = 8, Height = 8, Background = PipeUi.Ink, BorderBrush = PipeUi.View, BorderThickness = new Thickness(1), Cursor = Cursors.Cross, Visibility = Visibility.Collapsed, ToolTip = "끌어서 채우기" };
     private readonly System.Windows.Shapes.Rectangle _dragBox = new() { Stroke = PipeUi.Ink, StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 3, 2 }, Visibility = Visibility.Collapsed, IsHitTestVisible = false };
     private readonly Dictionary<string, HashSet<string>> _filters = new();
+    // ★[JACK 1214 «필터에서 연장 같은 경우 수식으로 >100 이런 식으로»] 열마다 수식 필터(글 그대로 — «>100» · «100~200» · «>10 <30»)
+    private readonly Dictionary<string, string> _exprs = new();
+    /// <summary>★[JACK 1214 «DBF 편집기가 자료가 많으면 느려져 — 최적화»] 필터 결과를 줄마다 적어 두는 숨은 열(«1» = 보임) — 표 맨 뒤 · 화면 · 열 이름 목록에는 없음.
+    /// (전: 값 수천 개를 늘어놓은 식을 표가 줄마다 풀었다 — 체크 하나에 1초쯤)</summary>
+    private const string FltCol = "\u0001flt";
+    // 줄 → 보이는 차례(필터 · 정렬 · 줄 수가 바뀌면 다시 만든다). 전: 고른 칸마다 표 전체를 훑어 전체 선택(Ctrl+A)에서 멈췄다(8천 줄 × 20열 × 8천)
+    private Dictionary<DataRow, int>? _viewIx; private int _viewIxCount = -1; private DataView? _viewIxOf;
     // ★[JACK 1207 «엑셀처럼 필터 · 찾기 · 열 추가 · 삭제는 마우스 오른쪽 단추 · 열 제목을 끌어 앞뒤로»] 찾기 줄 · 필터 창 · 이름 적는 창
     private readonly DockPanel _bar = new() { Margin = new Thickness(0, 0, 0, 6), LastChildFill = false };
     private readonly TextBox _find = Box(190, "찾을 글 — Enter = 다음 · Shift+Enter = 앞 · Esc = 지움 (Ctrl+F)");
@@ -64,6 +71,8 @@ internal sealed class DbfGrid : Grid
     /// <summary>★[JACK 1204 «목록에서 덮어서 다중 선택했으면 뷰도 다중 선택된 채로»] 고른 칸들이 걸친 줄 모두(첫 칸 값 · 표의 차례대로).</summary>
     internal event Action<List<string>>? RowsPicked;
     internal event Action? FilterChanged;
+    /// <summary>★[JACK 1214 «모든 DBF 속성편집기에서 필터나 다중 · 개별 선택 후 마우스 오른쪽 버튼에 도면에서 객체 선택하기»] 줄 열쇠(첫 열) 목록 — 듣는 쪽이 도면 객체를 찾아 고른다.</summary>
+    internal event Action<List<string>>? SelectAsked;
     internal Func<DataRow, Brush?>? RowTint;
     /// <summary>
     /// ★[JACK 1210 «필터에 색상으로 필터 기능도 — 구경이 없거나 관재질이 없는 걸 필터 걸 수 있게»] 줄 색의 이름(색 · 뜻) — 주면 필터 창에 «색으로 필터»가 뜬다.
@@ -95,7 +104,7 @@ internal sealed class DbfGrid : Grid
         ApplyFilter();
     }
     internal Action<string, bool>? Tell;
-    internal bool HasFilter => _filters.Count > 0 || _tintFilter != null;
+    internal bool HasFilter => _filters.Count > 0 || _exprs.Count > 0 || _tintFilter != null;
     /// <summary>보기만 하는 표(칸을 못 고침).</summary>
     internal bool ViewOnly { get => _grid.IsReadOnly; set => _grid.IsReadOnly = value; }
 
@@ -186,10 +195,11 @@ internal sealed class DbfGrid : Grid
                 try { RowPicked?.Invoke(rv.Row[0] as string ?? ""); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             if (RowsPicked != null)
             {
-                var rows = new List<DataRowView>();
-                foreach (var cell in _grid.SelectedCells) if (cell.Item is DataRowView r && !rows.Contains(r)) rows.Add(r);
-                rows.Sort((a, b) => _grid.Items.IndexOf(a).CompareTo(_grid.Items.IndexOf(b)));
-                try { RowsPicked.Invoke(rows.Select(r => r.Row[0] as string ?? "").ToList()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                // [JACK 1214] 줄 모으기 = 집합 · 차례 = 줄 번호 사전(전: 칸마다 목록 훑기 + 정렬할 때마다 표 훑기)
+                var seenRows = new HashSet<DataRow>(); var rows = new List<DataRowView>();
+                foreach (var cell in _grid.SelectedCells) if (cell.Item is DataRowView r && seenRows.Add(r.Row)) rows.Add(r);
+                var keyed = rows.Select(r => (R: r, I: ViewIndex(r))).OrderBy(q => q.I).Select(q => q.R).ToList();
+                try { RowsPicked.Invoke(keyed.Select(r => r.Row[0] as string ?? "").ToList()); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             }
         };
         _grid.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler((_, _) => PlaceHandle()));
@@ -259,6 +269,8 @@ internal sealed class DbfGrid : Grid
         Table = t;
         if (TintNames.Count > 0 && RowTint != null) { t.Columns.Add(TintCol, typeof(string)); int ti = t.Columns.Count - 1; foreach (DataRow dr in t.Rows) dr[ti] = TintKey(dr); }
         else _tintFilter = null;
+        t.Columns.Add(FltCol, typeof(string));      // 필터 결과(숨은 열 — 맨 뒤)
+        _viewIx = null;
         _undo.Clear();      // 다른 표(열 · 줄이 바뀜) — 앞의 기록은 맞지 않는다
         // 열은 «자리 번호»로 묶는다 — 열 이름에 «.» · «/» · 빈칸이 있어도 값이 보이고 고쳐지게
         _grid.Columns.Clear();
@@ -277,6 +289,7 @@ internal sealed class DbfGrid : Grid
         _grid.ItemsSource = t.DefaultView;
         _hitsOld = true; _hitAt = -1;
         foreach (string gone in _filters.Keys.Where(k => !heads.Contains(k)).ToList()) _filters.Remove(gone);
+        foreach (string gone in _exprs.Keys.Where(k => !heads.Contains(k)).ToList()) _exprs.Remove(gone);
         ApplyFilter(false);
     }
 
@@ -295,7 +308,7 @@ internal sealed class DbfGrid : Grid
         if (keep.Count == 0) _filters.Remove(head); else _filters[head] = new HashSet<string>(keep);
         ApplyFilter(tell);
     }
-    internal void ClearFilter() { _filters.Clear(); _tintFilter = null; ApplyFilter(); }
+    internal void ClearFilter() { _filters.Clear(); _exprs.Clear(); _tintFilter = null; ApplyFilter(); }
 
     /// <summary>보이는 줄의 바탕색을 다시 칠한다(값이 바뀐 뒤).</summary>
     internal void Repaint()
@@ -360,7 +373,17 @@ internal sealed class DbfGrid : Grid
     }
 
     // ───────────────────────────────────────────────────────── 보이는 줄의 차례(필터가 걸려 있으면 표의 차례와 다르다)
-    private int ViewIndex(DataRowView rv) { var v = Table.DefaultView; for (int i = 0; i < v.Count; i++) if (ReferenceEquals(v[i].Row, rv.Row)) return i; return -1; }
+    private int ViewIndex(DataRowView rv)
+    {
+        var v = Table.DefaultView;
+        if (_viewIx == null || !ReferenceEquals(_viewIxOf, v) || _viewIxCount != v.Count)
+        {
+            var map = new Dictionary<DataRow, int>(v.Count);
+            for (int i = 0; i < v.Count; i++) map[v[i].Row] = i;
+            _viewIx = map; _viewIxOf = v; _viewIxCount = v.Count;
+        }
+        return _viewIx.TryGetValue(rv.Row, out int ix) ? ix : -1;
+    }
 
     private (int R0, int R1, int C0, int C1)? SelBlock()
     {
@@ -493,35 +516,82 @@ internal sealed class DbfGrid : Grid
     // ───────────────────────────────────────────────────────── 필터
     private static string ColRef(string name) => "[" + name.Replace("\\", "\\\\").Replace("]", "\\]") + "]";
 
+    /// <summary>수식 한 줄 → 판정 함수. 조건은 빈칸으로 나눠 모두 맞아야 함(그리고). «>100» · «>=100» · «<50» · «<=50» · «=3» · «<>0» · «100~200»(두 끝 포함) · 수만 적으면 «같음». 못 읽으면 null.</summary>
+    internal static Func<double, bool>? ParseExpr(string text)
+    {
+        var tests = new List<Func<double, bool>>();
+        // «> 100» · «100 ~ 200»처럼 띄어 써도 받는다
+        text = (text ?? "").Replace("≥", ">=").Replace("≤", "<=").Replace("≠", "<>");
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"\s*~\s*", "~");
+        text = System.Text.RegularExpressions.Regex.Replace(text, @"(>=|<=|<>|!=|==|>|<|=)\s+", "$1");
+        foreach (string raw in text.Split(new[] { ' ', '\t', '&' }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string tk = raw.Replace(",", "");
+            if (string.Equals(tk, "and", StringComparison.OrdinalIgnoreCase)) continue;
+            static bool Num(string v, out double d) => double.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out d);
+            int tilde = tk.IndexOf('~', 1);
+            if (tilde > 0 && Num(tk[..tilde], out double lo) && Num(tk[(tilde + 1)..], out double hi)) { double a = Math.Min(lo, hi), b = Math.Max(lo, hi); tests.Add(v => v >= a && v <= b); continue; }
+            string op = tk.StartsWith(">=") || tk.StartsWith("<=") || tk.StartsWith("<>") || tk.StartsWith("!=") || tk.StartsWith("==") ? tk[..2] : tk.Length > 0 && "><=".IndexOf(tk[0]) >= 0 ? tk[..1] : "";
+            if (!Num(tk[op.Length..], out double x)) return null;
+            switch (op)
+            {
+                case ">": tests.Add(v => v > x); break;
+                case ">=": tests.Add(v => v >= x); break;
+                case "<": tests.Add(v => v < x); break;
+                case "<=": tests.Add(v => v <= x); break;
+                case "<>": case "!=": tests.Add(v => Math.Abs(v - x) > 1e-9); break;
+                default: tests.Add(v => Math.Abs(v - x) <= 1e-9); break;
+            }
+        }
+        if (tests.Count == 0) return null;
+        return v => { foreach (var t in tests) if (!t(v)) return false; return true; };
+    }
+
     private void ApplyFilter(bool tell = true)
     {
-        var parts = new List<string>();
-        foreach (var (col, vals) in _filters)
+        _viewIx = null;
+        try
         {
-            if (!Table.Columns.Contains(col)) continue;
-            if (vals.Count == 0) { parts.Add($"({ColRef(col)} IS NULL AND {ColRef(col)} IS NOT NULL)"); continue; }      // 하나도 안 고름 = 보일 줄 없음
-            var ors = new List<string>();
-            var named = vals.Where(v => v.Length > 0).Select(v => "'" + v.Replace("'", "''") + "'").ToList();
-            if (named.Count > 0) ors.Add($"{ColRef(col)} IN ({string.Join(",", named)})");
-            if (vals.Contains("")) ors.Add($"({ColRef(col)} IS NULL OR {ColRef(col)} = '')");
-            parts.Add("(" + string.Join(" OR ", ors) + ")");
+            int fi = Table.Columns.IndexOf(FltCol);
+            if (!HasFilter || fi < 0) Table.DefaultView.RowFilter = "";
+            else
+            {
+                // 줄마다 한 번 판정해 숨은 열에 적고, 표는 그 열만 본다(값 집합 = 바로 찾기 · 수식 = 수로 견줌)
+                var sets = _filters.Where(kv => Table.Columns.Contains(kv.Key)).Select(kv => (Ci: Heads.IndexOf(kv.Key), kv.Value)).Where(q => q.Ci >= 0).ToList();
+                var exps = new List<(int Ci, Func<double, bool> Test)>();
+                foreach (var (col, text) in _exprs.ToList())
+                {
+                    int ci = Heads.IndexOf(col); var test = ParseExpr(text);
+                    if (ci < 0 || test == null) { _exprs.Remove(col); continue; }
+                    exps.Add((ci, test));
+                }
+                int ti = _tintFilter != null ? Table.Columns.IndexOf(TintCol) : -1;
+                if (ti >= 0) UpdateTints();
+                Table.DefaultView.RowFilter = "";
+                Table.BeginLoadData();
+                try
+                {
+                    foreach (DataRow r in Table.Rows)
+                    {
+                        bool ok = true;
+                        foreach (var (ci, vals) in sets) if (!vals.Contains((r[ci] as string ?? "").Trim())) { ok = false; break; }
+                        if (ok) foreach (var (ci, test) in exps) { string v = (r[ci] as string ?? "").Trim(); if (!IsNum(v) || !test(NumOf(v))) { ok = false; break; } }
+                        if (ok && ti >= 0 && !_tintFilter!.Contains(r[ti] as string ?? "")) ok = false;
+                        string mark = ok ? "1" : "";
+                        if ((r[fi] as string ?? "") != mark) r[fi] = mark;
+                    }
+                }
+                finally { Table.EndLoadData(); }
+                Table.DefaultView.RowFilter = ColRef(FltCol) + " = '1'";
+            }
         }
-        if (_tintFilter != null && Table.Columns.Contains(TintCol))
-        {
-            var tors = new List<string>();
-            var tn = _tintFilter.Where(v => v.Length > 0).Select(v => "'" + v.Replace("'", "''") + "'").ToList();
-            if (tn.Count > 0) tors.Add($"{ColRef(TintCol)} IN ({string.Join(",", tn)})");
-            if (_tintFilter.Contains("")) tors.Add($"({ColRef(TintCol)} IS NULL OR {ColRef(TintCol)} = '')");
-            if (tors.Count > 0) parts.Add("(" + string.Join(" OR ", tors) + ")");
-        }
-        try { Table.DefaultView.RowFilter = string.Join(" AND ", parts); }
-        catch (Exception ex) { Table.DefaultView.RowFilter = ""; _filters.Clear(); _tintFilter = null; Tell?.Invoke("필터를 못 검 — " + ex.Message, true); }
+        catch (Exception ex) { try { Table.DefaultView.RowFilter = ""; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } _filters.Clear(); _exprs.Clear(); _tintFilter = null; Tell?.Invoke("필터 불가 — 사유: " + ex.Message, true); }
         _hitsOld = true; _hitAt = -1;
         _filterOff.Visibility = HasFilter ? Visibility.Visible : Visibility.Collapsed;
         MarkHeaders();
         if (_find.Text.Trim().Length > 0) FindAll();
         try { FilterChanged?.Invoke(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
-        if (tell) Tell?.Invoke(!HasFilter ? "필터 없음" : $"필터 {_filters.Count + (_tintFilter != null ? 1 : 0)}개{(_tintFilter != null ? "(색: " + string.Join(" · ", _tintFilter.Select(v => v.Length > 0 ? v : "색 없음")) + ")" : "")} — {Table.DefaultView.Count:N0}줄", false);
+        if (tell) Tell?.Invoke(!HasFilter ? "필터 없음" : $"필터 {_filters.Count + _exprs.Count + (_tintFilter != null ? 1 : 0)}개{(_tintFilter != null ? "(색: " + string.Join(" · ", _tintFilter.Select(v => v.Length > 0 ? v : "색 없음")) + ")" : "")} — {Table.DefaultView.Count:N0}줄", false);
         Dispatcher.BeginInvoke(new Action(PlaceHandle), System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
@@ -548,7 +618,7 @@ internal sealed class DbfGrid : Grid
         var hd = Up<System.Windows.Controls.Primitives.DataGridColumnHeader>(b);
         if (hd?.Column == null) { b.Visibility = Visibility.Collapsed; return; }      // 표 오른쪽의 빈 머리(열이 아님)
         string name = hd.Column.Header as string ?? "";
-        bool on = name.Length > 0 && _filters.ContainsKey(name);
+        bool on = name.Length > 0 && (_filters.ContainsKey(name) || _exprs.ContainsKey(name));
         t.Text = on ? "▼" : "▾";
         t.Foreground = on ? PipeUi.Accent : PipeUi.Sub;
     }
@@ -623,6 +693,25 @@ internal sealed class DbfGrid : Grid
             ColorRow(null, "", "색 없음");
         }
         sp.Children.Add(new Border { Height = 1, Background = PipeUi.Line, Margin = new Thickness(0, 4, 0, 8) });
+        // ★[JACK 1214 «필터에서 연장 같은 경우 수식으로 >100 이런 식으로»] 수식 칸 — Enter = 적용 · 비우고 Enter = 풀기
+        {
+            var ex = Box(230, "수식 — 예: >100 · <=50 · 100~200 · >10 <30 (Enter)");
+            ex.Margin = new Thickness(0, 0, 0, 6);
+            if (_exprs.TryGetValue(name, out string? cur)) ex.Text = cur;
+            ex.PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape) { e.Handled = true; _pop.IsOpen = false; _grid.Focus(); return; }
+                if (e.Key != Key.Enter) return;
+                e.Handled = true;
+                string text = ex.Text.Trim();
+                if (text.Length == 0) { if (_exprs.Remove(name)) ApplyFilter(); return; }
+                if (ParseExpr(text) == null) { Tell?.Invoke("수식 오류 → 예: >100 · <=50 · 100~200", true); return; }
+                _exprs[name] = text;
+                ApplyFilter();
+                _pop.IsOpen = false;
+            };
+            sp.Children.Add(ex);
+        }
         _fSearch = Box(230, "값 찾기 — 적은 글이 든 값만 아래에 보임");
         _fSearch.Margin = new Thickness(0, 0, 0, 6);
         sp.Children.Add(_fSearch);
@@ -689,6 +778,7 @@ internal sealed class DbfGrid : Grid
             Table.EndLoadData();
         }
         finally { _busy = false; }
+        _viewIx = null;
         _undo.Clear();      // 되돌리기 기록은 줄의 차례로 적혀 있다 — 차례가 바뀌면 맞지 않는다
         _hitsOld = true; _hitAt = -1;
         Dispatcher.BeginInvoke(new Action(() => { Repaint(); PlaceHandle(); }), System.Windows.Threading.DispatcherPriority.Loaded);
@@ -717,13 +807,6 @@ internal sealed class DbfGrid : Grid
     }
 
     // ───────────────────────────────────────────────────────── 오른쪽 단추 메뉴(열 제목 · 칸) — 열 넣기 · 지우기 · 정렬 · 필터 · 복사 · 붙여 넣기
-    private static MenuItem Item(string text, Action run, bool enabled = true)
-    {
-        var it = new MenuItem { Header = text, IsEnabled = enabled };
-        it.Click += (_, _) => run();
-        return it;
-    }
-
     /// <summary>열에 얽힌 항목들 — ci = 그 열의 자리.</summary>
     private void ColumnItems(ContextMenu m, UIElement target, int ci)
     {
@@ -731,28 +814,28 @@ internal sealed class DbfGrid : Grid
         if (name.Length == 0) return;
         if (InsertAsked != null)
         {
-            m.Items.Add(Item("왼쪽에 열 삽입", () => AskName(target, ci - _fixed), ci >= _fixed));
-            m.Items.Add(Item("오른쪽에 열 삽입", () => AskName(target, ci + 1 - _fixed), ci + 1 >= _fixed));
+            m.Items.Add(PipeMenu.Item("왼쪽에 열 삽입", "left", () => AskName(target, ci - _fixed), ci >= _fixed));
+            m.Items.Add(PipeMenu.Item("오른쪽에 열 삽입", "right", () => AskName(target, ci + 1 - _fixed), ci + 1 >= _fixed));
         }
         if (DeleteAsked != null)
         {
             var names = SelectedHeads();
             if (!names.Contains(name)) names = new List<string> { name };
-            m.Items.Add(Item(names.Count > 1 ? $"열 삭제 ({names.Count}개)" : "열 삭제", () => DeleteAsked?.Invoke(names), ci >= _fixed));
+            m.Items.Add(PipeMenu.Item("열 삭제", "trash", () => DeleteAsked?.Invoke(names), ci >= _fixed, names.Count > 1 ? $"{names.Count}개" : "", warn: true));
         }
-        if (m.Items.Count > 0) m.Items.Add(new Separator());
-        m.Items.Add(Item("오름차순 정렬", () => SortBy(name, true)));
-        m.Items.Add(Item("내림차순 정렬", () => SortBy(name, false)));
-        m.Items.Add(new Separator());
-        m.Items.Add(Item("필터 …", () => OpenFilter(target, name)));
-        if (_filters.ContainsKey(name)) m.Items.Add(Item("이 열의 필터 풀기", () => { _filters.Remove(name); ApplyFilter(); }));
-        if (_filters.Count > 0) m.Items.Add(Item("모든 필터 풀기", ClearFilter));
+        PipeMenu.Split(m);
+        m.Items.Add(PipeMenu.Item("오름차순 정렬", "asc", () => SortBy(name, true)));
+        m.Items.Add(PipeMenu.Item("내림차순 정렬", "desc", () => SortBy(name, false)));
+        PipeMenu.Split(m);
+        m.Items.Add(PipeMenu.Item("필터 …", "filter", () => OpenFilter(target, name)));
+        if (_filters.ContainsKey(name) || _exprs.ContainsKey(name)) m.Items.Add(PipeMenu.Item("이 열의 필터 풀기", "unfilter", () => { _filters.Remove(name); _exprs.Remove(name); ApplyFilter(); }));
+        if (HasFilter) m.Items.Add(PipeMenu.Item("모든 필터 풀기", "unfilter", ClearFilter));
     }
 
     private void HeaderMenu(object sender, MouseButtonEventArgs e)
     {
         if (sender is not System.Windows.Controls.Primitives.DataGridColumnHeader h || h.Column == null) return;
-        var m = new ContextMenu();
+        var m = PipeMenu.New();
         ColumnItems(m, h, h.Column.DisplayIndex);
         if (m.Items.Count == 0) return;
         m.PlacementTarget = h; m.IsOpen = true;
@@ -767,16 +850,30 @@ internal sealed class DbfGrid : Grid
             var info = new DataGridCellInfo(cell);
             _grid.SelectedCells.Clear(); _grid.SelectedCells.Add(info); _grid.CurrentCell = info;
         }
-        var m = new ContextMenu();
         string value = cell.DataContext is DataRowView rv ? (rv.Row[cell.Column.DisplayIndex] as string ?? "").Trim() : "";
         string name = cell.Column.Header as string ?? "";
-        m.Items.Add(Item("복사", () => { try { ApplicationCommands.Copy.Execute(null, _grid); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }));
-        m.Items.Add(Item("붙여 넣기", Paste, Clipboard.ContainsText()));
-        m.Items.Add(Item("지우기", () => { Remember(); FillSelected(""); Done(); }));
-        m.Items.Add(new Separator());
-        m.Items.Add(Item($"이 값만 보기 — «{(value.Length == 0 ? "(빈 칸)" : value)}»", () => { _filters[name] = new HashSet<string> { value }; ApplyFilter(); }, name.Length > 0));
-        m.Items.Add(Item("찾기 …", () => { _find.Focus(); _find.SelectAll(); }));
-        m.Items.Add(new Separator());
+        var m = PipeMenu.New(name);
+        m.Items.Add(PipeMenu.Item("복사", "copy", () => { try { ApplicationCommands.Copy.Execute(null, _grid); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); } }, hint: "Ctrl+C"));
+        m.Items.Add(PipeMenu.Item("붙여 넣기", "paste", Paste, Clipboard.ContainsText(), "Ctrl+V"));
+        m.Items.Add(PipeMenu.Item("지우기", "erase", () => { Remember(); FillSelected(""); Done(); }, hint: "Delete"));
+        PipeMenu.Split(m);
+        m.Items.Add(PipeMenu.Item($"이 값만 보기 — «{(value.Length == 0 ? "(빈 칸)" : value)}»", "only", () => { _filters[name] = new HashSet<string> { value }; ApplyFilter(); }, name.Length > 0));
+        m.Items.Add(PipeMenu.Item("찾기 …", "find", () => { _find.Focus(); _find.SelectAll(); }, hint: "Ctrl+F"));
+        if (SelectAsked != null)
+        {
+            // 고른 줄(칸을 고른 줄들) · 필터가 걸려 있으면 보이는 줄 전부도
+            var pickedSet = new HashSet<DataRow>(); var keys = new List<string>();
+            foreach (var c in _grid.SelectedCells) if (c.Item is DataRowView r && pickedSet.Add(r.Row)) keys.Add(r.Row[0] as string ?? "");
+            PipeMenu.Split(m);
+            m.Items.Add(PipeMenu.Item("도면에서 객체 선택 — 고른 줄", "pick", () => { try { SelectAsked?.Invoke(keys); } catch (Exception ex) { Tell?.Invoke("선택 불가 — 사유: " + ex.Message, true); } }, keys.Count > 0, $"{keys.Count:N0}"));
+            if (HasFilter)
+            {
+                var shown = new List<string>();
+                foreach (var it in _grid.Items) if (it is DataRowView r) shown.Add(r.Row[0] as string ?? "");
+                m.Items.Add(PipeMenu.Item("도면에서 객체 선택 — 보이는 줄 전부", "pickall", () => { try { SelectAsked?.Invoke(shown); } catch (Exception ex) { Tell?.Invoke("선택 불가 — 사유: " + ex.Message, true); } }, shown.Count > 0, $"{shown.Count:N0}"));
+            }
+        }
+        PipeMenu.Split(m);
         ColumnItems(m, cell, cell.Column.DisplayIndex);
         m.PlacementTarget = cell; m.IsOpen = true;
         e.Handled = true;

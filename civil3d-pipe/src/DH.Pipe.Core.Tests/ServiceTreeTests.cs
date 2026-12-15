@@ -548,13 +548,16 @@ public class ServiceTreeTests
 
     /// <summary>[JACK 1211] 흩어진 계량기 — 급수관끼리 가로지르지 않고 · 배수관을 가로질러 건너가지 않는다(길이 있을 때 · 없을 때).</summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void 급수관은_서로_가로지르지_않고_배수관을_건너가지_않는다(bool roads)
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]      // [JACK 1214] 도로 경계를 못 받은 날 — 중심선만
+    public void 급수관은_서로_가로지르지_않고_배수관을_건너가지_않는다(int mode)
     {
         var net = new RawNet();
         net.Pipes.Add(P(200, (0, 0), (300, 0)));
         net.Pipes.Add(P(100, (150, 0), (150, 200)));
+        bool roads = mode == 1;
+        if (mode == 2) { net.Roads.Add(new RoadLine { Pts = new() { new P2(0, 0), new P2(300, 0) }, Width = 12 }); net.Roads.Add(new RoadLine { Pts = new() { new P2(150, 0), new P2(150, 200) }, Width = 8 }); net.Roads.Add(new RoadLine { Pts = new() { new P2(42, 0), new P2(42, 98), new P2(150, 98) }, Width = 4 }); }
         if (roads) { net.RoadAreas.Add(Rect(0, -6, 300, 6)); net.RoadAreas.Add(Rect(146, 6, 154, 200)); net.RoadAreas.Add(Rect(40, 6, 44, 150)); net.RoadAreas.Add(Rect(44, 96, 146, 100)); }
         uint seed = 12345;
         double Rnd() { seed = seed * 1664525u + 1013904223u; return (seed >> 8) / 16777216.0; }
@@ -570,6 +573,24 @@ public class ServiceTreeTests
             foreach (var mp in net.Pipes)
                 for (int k = 0; k + 1 < mp.Pts.Count; k++)
                     Assert.False(Crosses(sg.A, sg.B, mp.Pts[k], mp.Pts[k + 1]), $"배수관을 건넘 {sg.A.X:0.0},{sg.A.Y:0.0} ~ {sg.B.X:0.0},{sg.B.Y:0.0}");
+    }
+
+    /// <summary>[JACK 1214 스샷] 길 자료가 없을 때(도로 받기 실패) — 한데 모인 계량기들이 저마다 배수관까지 긴 선을 긋지 않는다(다발 금지).</summary>
+    [Theory]
+    [InlineData(100, 5)]
+    [InlineData(150, 12)]
+    [InlineData(40, 4)]
+    public void 길이_없어도_모인_계량기는_다발로_긋지_않는다(double far, double gap)
+    {
+        var net = new RawNet();
+        net.Pipes.Add(P(200, (0, 0), (400, 0)));
+        for (int i = 0; i < 4; i++) { net.Meters.Add(new RawMeter { At = new P2(200 + gap * i, -far - gap * 0.6 * i), Demand = 1 }); net.Meters.Add(new RawMeter { At = new P2(200 + gap * i + gap * 0.8, -far - gap * 0.6 * i - gap), Demand = 1 }); }
+        var r = ServiceTree.Build(net, new RepairOptions());
+        Assert.Equal(8, r.Links.Count);
+        var polys = NetRepair.ServicePolys(r.Links);
+        double sum = polys.Sum(q => Len(q));
+        Assert.True(r.Taps.Count <= 2, $"배수관에 붙은 자리 {r.Taps.Count}");
+        Assert.True(sum < far * 2.2 + gap * 16, $"길이 합 {sum:0}");
     }
 
     /// <summary>[JACK 1211] 급수관 = 이어진 선 — 긴 길부터 한 줄 · 선 수는 계량기 수를 넘지 않고 · 길이의 합은 토막으로 셀 때와 같다.</summary>

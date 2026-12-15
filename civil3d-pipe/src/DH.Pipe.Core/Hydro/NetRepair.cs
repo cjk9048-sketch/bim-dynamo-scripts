@@ -1484,7 +1484,9 @@ public static class NetRepair
     public static List<MeterLink> LinkMeters(RawNet net, RepairOptions o)
     {
         // ★[JACK 1210] 도로 경계(면)나 기존 급수관이 있으면 새 방식(도로 경계 안 · 기존 급수관에 이어 붙임 · 가지를 함께 씀) — 없으면 아래 옛 방식(중심선)
-        if ((net.RoadAreas.Count > 0 || net.Services.Count > 0) && net.Pipes.Count > 0) return ServiceTree.Cached(net, o).Links;
+        // ★[JACK 1214 스샷 «예전엔 잘되던 게 마구잡이로 · 크로스로»] 원인: 도로 경계를 못 받은 날(시간 한도 — 경계 0면)은 이 조건에 안 걸려 아래 옛 방식(가로지름 검사 없는 곧은 선 · 다발)으로 떨어졌다
+        //   → 관만 있으면 늘 새 방식(길 자료가 중심선뿐이거나 없어도 — 가지를 함께 쓰고 가로지르지 않음)
+        if (net.Pipes.Count > 0) return ServiceTree.Cached(net, o).Links;
         var res = new List<MeterLink>();
         var pipes = net.Pipes;
         if (pipes.Count == 0) return res;
@@ -1645,12 +1647,15 @@ public static class NetRepair
     public static List<List<P2>> ServicePolys(IEnumerable<MeterLink> links) => ServicePolysOf(links).Select(q => q.Pts).ToList();
 
     /// <summary>이어진 선마다 — 그 선이 딸린 배수관(번호).</summary>
-    public static List<(List<P2> Pts, int Pipe)> ServicePolysOf(IEnumerable<MeterLink> links)
+    public static List<(List<P2> Pts, int Pipe)> ServicePolysOf(IEnumerable<MeterLink> links) => ServicePolysWith(links).Select(q => (q.Pts, q.Pipe)).ToList();
+
+    /// <summary>이어진 선마다 — 딸린 배수관(번호) · 그 선을 낸 계량기(번호). [JACK 1214] 급수관 객체 자료(구경 · 행정구역)를 그 계량기에서 가져온다.</summary>
+    public static List<(List<P2> Pts, int Pipe, int Meter)> ServicePolysWith(IEnumerable<MeterLink> links)
     {
         static double Len(List<P2> q) { double s = 0; for (int k = 0; k + 1 < q.Count; k++) s += RawPipe.Dist(q[k], q[k + 1]); return s; }
         var seen = new HashSet<(long, long, long, long)>();
-        var res = new List<(List<P2> Pts, int Pipe)>();
-        foreach (var (l, _, main) in links.Where(q => q.Path.Count >= 2).Select(q => (q.Path, L: Len(q.Path), q.Pipe)).OrderByDescending(q => q.L))
+        var res = new List<(List<P2> Pts, int Pipe, int Meter)>();
+        foreach (var (l, _, main, meter) in links.Where(q => q.Path.Count >= 2).Select(q => (q.Path, L: Len(q.Path), q.Pipe, q.Meter)).OrderByDescending(q => q.L))
         {
             List<P2>? run = null;
             for (int k = 0; k + 1 < l.Count; k++)
@@ -1661,11 +1666,11 @@ public static class NetRepair
                 long ax = (long)Math.Round(a.X * 100), ay = (long)Math.Round(a.Y * 100), bx = (long)Math.Round(b2.X * 100), by = (long)Math.Round(b2.Y * 100);
                 if (ax == bx && ay == by) continue;
                 var key = ax < bx || (ax == bx && ay <= by) ? (ax, ay, bx, by) : (bx, by, ax, ay);
-                if (!seen.Add(key)) { if (run != null) { res.Add((run, main)); run = null; } continue; }      // 이미 그은 토막 — 여기서 닿고 끝
+                if (!seen.Add(key)) { if (run != null) { res.Add((run, main, meter)); run = null; } continue; }      // 이미 그은 토막 — 여기서 닿고 끝
                 if (run == null) run = new List<P2> { a };
                 run.Add(b2);
             }
-            if (run != null) res.Add((run, main));
+            if (run != null) res.Add((run, main, meter));
         }
         return res;
     }

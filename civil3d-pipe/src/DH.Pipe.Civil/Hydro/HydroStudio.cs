@@ -456,6 +456,12 @@ internal sealed partial class HydroStudio : Window
             foreach (string key in keys) if (int.TryParse(key, out int k) && _meterBy.TryGetValue(k, out var mm)) pts.Add(mm.At);
             if (pts.Count > 1) _view.FocusPoints(pts, 60);
         };
+        _meterGrid.SelectAsked += keys => Safe(() =>
+        {
+            var pts = new List<P2>();
+            foreach (string key in keys) if (int.TryParse(key, out int k) && _meterBy.TryGetValue(k, out var mm)) pts.Add(mm.At);
+            SelectInDrawing(Array.Empty<RawPipe>(), pts);
+        });
         _meterGrid.Changed += () => Safe(MeterChanged, later: true);
         // ★[JACK 1210 스샷 «작업이라는 큰 박스 안에 ① 사용량 설정과 목록이 하나의 박스 그룹 ② 수요점 수동추가와 수요점 목록이 하나의 박스 그룹»]
         //   ④ 에서만: 이 상자에 테두리 + 머리(«사용량 설정» · [사용량 가져오기] · 요약) — 다른 단계에서는 테두리 없이 전처럼 제목 + 목록
@@ -607,6 +613,12 @@ internal sealed partial class HydroStudio : Window
         _cover.Click += (_, _) => Safe(() => { _p.UseCover = _cover.IsChecked == true; _depth.IsEnabled = _p.UseCover; _built = null; Go(2); }, later: true);
         _dem.Tell = (m, w) => Say(m, w);
         _dem.RowPicked += key => _demPick = key;
+        _dem.SelectAsked += keys => Safe(() =>
+        {
+            var pts = new List<P2>();
+            foreach (string key in keys) { var m = _p.Meters.FirstOrDefault(q => q.Layer == DemLayer && q.Key == key); if (m != null) pts.Add(m.At); }
+            SelectInDrawing(Array.Empty<RawPipe>(), pts);
+        });
         // 여러 줄을 고르면 그 수요점들을 모두 고리로(다 들어오게 맞춤)
         _dem.RowsPicked += keys =>
         {
@@ -1389,21 +1401,45 @@ internal sealed partial class HydroStudio : Window
         layer.Service = map.Use == "급수관";
         _p.Layers.Add(layer);
         var list = NetImport.Pipes(shp, layer.DiaField, "", layer.Name);
-        // ★[JACK 1210 «기존 SHP 를 부른 상태에서 또 SHP 로 불러 두 개가 중복 — SHP 로 가져온 객체가 기존 것과 겹치면 경고를 띄우고 계속 진행할지 취소할지»]
+        // ★[JACK 1214 «이미 도면에 관로가 있는 상태에서 SHP 를 가져오면 겹쳐져서 생성 — 막을 방법» · «연결된 모양은 같은데 나눠진 길이가 다를 경우» · «추천대로 진행해»]
+        //   이미 불러온 관이 깔린 자리를 지나는 관은 안 넣는다(통째로 겹침 = 건너뜀 · 일부만 겹침 = 겹친 부분만 잘라 냄 · 나뉜 자리가 달라도 자리로 견줌).
+        //   (전 1210: 양 끝 · 길이가 꼭 같은 관만 세어 «계속 / 취소»를 물음 — 나뉜 자리가 다르면 못 잡았고, 계속하면 한 벌이 더 들어갔다)
+        int total = list.Count; string overNote = "";
+        var cutParts = new List<(RawPipe Src, List<List<P2>> More)>();
+        // [독립 검토 1214] 같은 종류끼리만 견준다 — 먼저 넣은 급수관이 뒤에 넣는 배수관을 잘라 내지 않게(급수관은 해석에서 빠질 수 있다)
+        var svcLayers = new HashSet<string>(_p.Layers.Where(l => l.Service).Select(l => l.Name));
+        var haveSame = _p.Pipes.Where(q => svcLayers.Contains(q.Layer) == layer.Service && q.Pts.Count >= 2).ToList();
+        if (haveSame.Count > 0 && total > 0)
         {
-            var have = new HashSet<string>(_p.Pipes.Where(q => q.Pts.Count >= 2).Select(PipeSpot));
-            int dup = have.Count == 0 ? 0 : list.Count(q => q.Pts.Count >= 2 && have.Contains(PipeSpot(q)));
-            if (dup > 0 && !AskOverlap($"불러올 관 {list.Count:N0}개 가운데 {dup:N0}개가 이미 불러온 관과 같은 자리에 겹칩니다."))
+            var ov = PipeOverlap.Filter(haveSame, list);
+            var kept = new List<RawPipe>(list.Count);
+            for (int k = 0; k < list.Count; k++)
+            {
+                var ps = ov.Parts[k];
+                if (ps.Count == 0) continue;
+                if (!ReferenceEquals(ps[0], list[k].Pts)) list[k].Pts = ps[0];
+                kept.Add(list[k]);
+                if (ps.Count > 1) cutParts.Add((list[k], ps.Skip(1).ToList()));
+            }
+            list = kept;
+            if (ov.Skipped + ov.Trimmed > 0)
+            {
+                overNote = $" · 기입력 관과 겹침 {ov.Skipped:N0}개 제외" + (ov.Trimmed > 0 ? $" · 일부 겹침 {ov.Trimmed:N0}개는 겹친 부분 절단" : "") + (ov.AttrDiff > 0 ? $" · 제외분 중 관경 불일치 {ov.AttrDiff:N0}개(확인 필요)" : "");
+                PipeLog.Line($"[관망] SHP 겹침 — 불러올 관 {total:N0} · 통째 겹침 {ov.Skipped:N0} · 일부 겹침 {ov.Trimmed:N0} · 버린 길이 {ov.CutLen:N0} m · 관경 불일치 {ov.AttrDiff:N0}");
+            }
+            if (list.Count == 0)
             {
                 _p.Layers.Remove(layer);
-                Say($"불러오기 취소 — 사유: 기입력 관과 겹침 {dup:N0}개", true); return;
+                Say($"불러오기 제외 — 사유: {total:N0}개 모두 기입력 관과 겹침" + (ov.AttrDiff > 0 ? $" · 관경 불일치 {ov.AttrDiff:N0}개(확인 필요)" : ""), true); return;
             }
         }
+        // 한 관에서 남은 조각이 둘 이상(가운데만 겹침) — 나머지 조각을 더한 뒤 속성을 채운다(같은 SHP 줄의 속성 · 관리번호를 새로 매길 때는 조각마다 번호)
+        foreach (var (srcPipe, more) in cutParts) foreach (var pts in more) { var c = CloneP(srcPipe); c.Pts = pts; c.Uid = ""; list.Add(c); }
         ShpAttrs(layer, shp, list);
         _p.Pipes.AddRange(list);
         _pickLayer = layer.Name;
         Rebuild(fit: true); Go(0);
-        Say($"불러오기 완료 · «{layer.Name}» {(layer.Service ? "급수관" : "관로")} {list.Count:N0}개 · 관경 칸 «{(layer.DiaField.Length > 0 ? layer.DiaField : "미지정")}» · 관경 미입력 {list.Count(q => q.DiaMm < 1):N0}개" + prjNote, list.Any(q => q.DiaMm < 1) || prjNote.Length > 0);
+        Say($"불러오기 완료 · «{layer.Name}» {(layer.Service ? "급수관" : "관로")} {list.Count:N0}개 · 관경 칸 «{(layer.DiaField.Length > 0 ? layer.DiaField : "미지정")}» · 관경 미입력 {list.Count(q => q.DiaMm < 1):N0}개" + overNote + prjNote, list.Any(q => q.DiaMm < 1) || prjNote.Length > 0 || overNote.Contains("불일치"));
     }
 
     private void LoadMeterShp() => LoadMeterShp(null);
@@ -2161,8 +2197,7 @@ internal sealed partial class HydroStudio : Window
             _joins = new List<List<P2>>();
             if (_raw.Pipes.Count == 0 || (_raw.Meters.Count == 0 && _raw.Services.Count == 0)) _links = new List<NetRepair.MeterLink>();
             else if (_built != null) { _links = _built.Links; _joins = _built.Joins; }
-            else if (_raw.RoadAreas.Count > 0 || _raw.Services.Count > 0) { var tree = ServiceTree.Cached(_raw, _p.Options); _links = tree.Links; _joins = tree.Joins; }
-            else _links = NetRepair.LinkMeters(_raw, _p.Options);
+            else { var tree = ServiceTree.Cached(_raw, _p.Options); _links = tree.Links; _joins = tree.Joins; }      // [JACK 1214] 도로 경계가 없어도 늘 나뭇가지 방식(전: 경계 0면이면 옛 곧은 선 방식)
         }
         // [JACK 1211] 급수관 = 이어진 꺾은선(긴 길부터 한 줄 · 나머지는 닿는 데까지) — 토막마다 선 하나였던 것을 줄임(뷰도 가벼워짐)
         var svcPolys = NetRepair.ServicePolys(_links);
@@ -2263,13 +2298,120 @@ internal sealed partial class HydroStudio : Window
             System.Windows.Threading.DispatcherPriority.ApplicationIdle);
     }
 
+    /// <summary>
+    /// ★[JACK 1214 «SAA005(자동작성)도 OD — 구경 · 행정구역(읍면동) …»] 계량기 자리 → (구경 · 행정구역). 계량기 SHP 의 칸에서 읽는다
+    /// (구경 = 이름에 «구경»이 든 칸 · 행정구역 = «행정구역» 또는 «읍면동»이 든 칸 · 표에서 고친 값이 먼저). 그런 칸이 없으면 빈칸.
+    /// </summary>
+    private Func<P2, (string Dia, string Dong)> MeterAttrs()
+    {
+        var map = new Dictionary<(long, long), (string, string)>();
+        static (long, long) K(P2 q) => ((long)Math.Round(q.X * 100), (long)Math.Round(q.Y * 100));
+        try
+        {
+            foreach (var l in _p.Layers.Where(x => x.Kind == "계량기" && x.Path.Length > 0))
+            {
+                var shp = SeenShp(l.Path);
+                if (shp == null || shp.Fields.Count == 0) continue;
+                int di = shp.Fields.FindIndex(f => f.Contains("계량기구경")); if (di < 0) di = shp.Fields.FindIndex(f => f.Contains("구경"));
+                int gi = shp.Fields.FindIndex(f => f.Contains("행정구역")); if (gi < 0) gi = shp.Fields.FindIndex(f => f.Contains("읍면동"));
+                if (di < 0 && gi < 0) continue;
+                var mine = _p.Meters.Where(m => m.Layer == l.Name).ToList();
+                if (!GiveMeterRows(l, shp, mine)) continue;
+                var match = RowsOf(l, shp);
+                string V(RawMeter m, int fi) => fi < 0 ? "" : m.Props.TryGetValue(DbfKey + shp.Fields[fi], out string? ev) ? (ev ?? "").Trim() : MeterRaw(m, shp, match, fi);
+                foreach (var m in mine) map[K(m.At)] = (V(m, di), V(m, gi));
+            }
+        }
+        catch (System.Exception ex) { PipeLog.Line("[관망] 급수관 객체 자료 — 계량기 칸 읽기: " + ex.Message); }
+        return at => map.TryGetValue(K(at), out var v) ? v : ("", "");
+    }
+
+    /// <summary>
+    /// ★[JACK 1214 «모든 DBF 속성편집기에서 필터나 다중 · 개별 선택 후 마우스 오른쪽 버튼 기능에 도면에서 객체 선택하기»]
+    /// 표에서 고른 줄의 객체를 도면에서 고른 상태로 — 도면에서 고른 관은 그 객체(핸들) · 그 밖은 같은 자리의 객체(관 = 양 끝이 같은 선 · 점 = 자리가 같은 점 · 블록 · 원 · 1 cm).
+    /// </summary>
+    private void SelectInDrawing(IReadOnlyList<RawPipe> pipes, IReadOnlyList<P2> points)
+    {
+        if (pipes.Count + points.Count == 0) { Say("선택 불가 — 사유: 고른 줄 없음", true); return; }
+        if (CmdActive()) { Say("선택 불가 — 사유: 도면 명령 실행 중(Esc 필요)", true); return; }
+        var db = _doc.Database;
+        var ids = new List<ObjectId>(); var seen = new HashSet<ObjectId>();
+        static (long, long) K(double x, double y) => ((long)Math.Round(x * 100), (long)Math.Round(y * 100));
+        var ends = new HashSet<((long, long), (long, long))>(); var spots = new HashSet<(long, long)>();
+        double x0 = double.MaxValue, y0 = double.MaxValue, x1 = double.MinValue, y1 = double.MinValue;
+        void Grow(double x, double y) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+        int hidden = 0;
+        using (_doc.LockDocument())
+        using (var tr = db.TransactionManager.StartTransaction())
+        {
+            foreach (var q in pipes)
+            {
+                if (q.Pts.Count < 2) continue;
+                if (q.Source.StartsWith("DWG:", StringComparison.Ordinal) && q.Source.Length > 4)
+                {
+                    try
+                    {
+                        if (db.TryGetObjectId(new Handle(Convert.ToInt64(q.Source[4..], 16)), out var hid) && !hid.IsErased && seen.Add(hid)) { ids.Add(hid); Grow(q.Pts[0].X, q.Pts[0].Y); Grow(q.Pts[^1].X, q.Pts[^1].Y); continue; }
+                    }
+                    catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                }
+                var a = K(q.Pts[0].X, q.Pts[0].Y); var b = K(q.Pts[^1].X, q.Pts[^1].Y);
+                ends.Add(a.CompareTo(b) <= 0 ? (a, b) : (b, a));
+            }
+            foreach (var pt in points) spots.Add(K(pt.X, pt.Y));
+            if (ends.Count > 0 || spots.Count > 0)
+            {
+                var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+                foreach (ObjectId id in ms)
+                {
+                    if (seen.Contains(id)) continue;
+                    try
+                    {
+                        var ent = tr.GetObject(id, OpenMode.ForRead) as Entity;
+                        if (ent == null) continue;
+                        bool hit = false; double hx = 0, hy = 0;
+                        if (ends.Count > 0 && ent is Curve cv && ent is not Circle && (ent is Line || ent is Autodesk.AutoCAD.DatabaseServices.Polyline || ent is Polyline2d || ent is Polyline3d))
+                        {
+                            var s = cv.StartPoint; var e = cv.EndPoint;
+                            var a = K(s.X, s.Y); var b = K(e.X, e.Y);
+                            if (ends.Contains(a.CompareTo(b) <= 0 ? (a, b) : (b, a))) { hit = true; hx = s.X; hy = s.Y; Grow(e.X, e.Y); }
+                        }
+                        else if (spots.Count > 0)
+                        {
+                            Autodesk.AutoCAD.Geometry.Point3d? at = ent is BlockReference br ? br.Position : ent is DBPoint dp ? dp.Position : ent is Circle ci ? ci.Center : null;
+                            if (at is { } v && spots.Contains(K(v.X, v.Y))) { hit = true; hx = v.X; hy = v.Y; }
+                        }
+                        if (!hit || !seen.Add(id)) continue;
+                        ids.Add(id); Grow(hx, hy);
+                        try { var lay = (LayerTableRecord)tr.GetObject(ent.LayerId, OpenMode.ForRead); if (lay.IsOff || lay.IsFrozen) hidden++; } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                    }
+                    catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+                }
+            }
+            tr.Commit();
+        }
+        int asked = pipes.Count + points.Count;
+        if (ids.Count == 0) { Say($"선택 불가 — 사유: 도면에 해당 객체 없음({asked:N0}줄) → [모형에 표시] 후 재시도", true); return; }
+        try
+        {
+            try { HydroBlink.Stop(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+            _doc.Editor.SetImpliedSelection(ids.ToArray());
+            if (x1 >= x0) { double r = Math.Max(10, Math.Max(x1 - x0, y1 - y0) * 0.6); using (_doc.LockDocument()) HydroOps.ZoomTo(_doc, (x0 + x1) / 2, (y0 + y1) / 2, r); }
+            try { _doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+            try { Autodesk.AutoCAD.Internal.Utils.SetFocusToDwgView(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
+        }
+        catch (System.Exception ex) { Say("선택 불가 — 사유: " + ex.Message, true); PipeLog.Line("[관망] 도면에서 객체 선택 — " + ex); return; }
+        Say($"도면 객체 선택 · {ids.Count:N0}개(줄 {asked:N0})" + (hidden > 0 ? $" · 꺼진 레이어 {hidden:N0}개 포함" : ""), hidden > 0);
+        PipeLog.Line($"[관망] 도면에서 객체 선택 — 줄 {asked:N0} · 객체 {ids.Count:N0} · 꺼진 레이어 {hidden:N0}");
+    }
+
     private void DrawToModel(bool quiet)
     {
         try
         {
             double scale = 1000;
             try { scale = Math.Max(1, PipeStore.Current(_doc.Database)?.Std.ProfileHScale ?? 1000); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
-            int n = HydroOps.Draw(_doc, _raw, _built, _res, _verdicts, null, scale, ServiceMade ? _links : null, ServiceMade ? _joins : null);
+            int n = HydroOps.Draw(_doc, _raw, _built, _res, _verdicts, null, scale, ServiceMade ? _links : null, ServiceMade ? _joins : null, ServiceMade ? MeterAttrs() : null);
             try { _doc.Editor.UpdateScreen(); } catch (System.Exception ignored) { PipeLog.Swallow(ignored); }
             if (!quiet) Say($"모형 표시 완료 · 객체 {n:N0}개(레이어 DHP-관망-*)");
         }
@@ -2372,10 +2514,27 @@ internal sealed partial class HydroStudio : Window
         bool gapsLeft = NetRepair.Check(stored, _p.Options).Any(i => i.Kind == NetCheck.Gap && i.Fixable);      // 붙일 수 있는 끝만(«곁을 지남 — 확인»은 붙을 것이 아니다)
         if (kind == NetCheck.Isolated && gapsLeft) { Say("독립 관로 보정 불가 — 사유: 벌어진 끝 잔존(선행 보정 필요)", true); _undo = null; return; }
         var fixNotes = new List<string>();      // ★[중간 점검 1209] 엔진이 «못 나눈 엇갈림 · 상한(50건)에 걸려 남은 건»을 알려 줌 → 끝 알림에 붙임
-        var done = NetRepair.Fix(stored, _p.Options, kind == null ? (gapsLeft ? BulkKinds.Where(k => k != NetCheck.Isolated).ToArray() : BulkKinds) : new[] { kind.Value }, fixNotes);
+        var kinds = kind == null ? (gapsLeft ? BulkKinds.Where(k => k != NetCheck.Isolated).ToArray() : BulkKinds) : new[] { kind.Value };
+        // ★[JACK 1214 스샷 «하나하나 보정 누른 건 목록에 남는데 자동 보정한 건 그냥 없어져 버렸어»] 고치기 전 목록(이번에 고칠 종류)을 쥐어 두고,
+        //   고친 뒤 검증에서 사라진 줄을 «✓ 보정»으로 목록에 남긴다(독립 관로는 묶음마다 한 줄) — [검색]을 다시 누르거나 되돌리면 비움
+        var before = _issues.Where(i => kinds.Contains(i.Kind) && i.Fixable).ToList();
+        static (NetCheck, long, long) IssKey(NetIssue i) => (i.Kind, (long)Math.Round(i.At.X * 100), (long)Math.Round(i.At.Y * 100));
+        var done = NetRepair.Fix(stored, _p.Options, kinds, fixNotes);
         _p.TakePipes(stored);
         Rebuild();
-        Check(); ShowIssues();
+        Check();
+        {
+            var left = new HashSet<(NetCheck, long, long)>(_allIssues.Select(IssKey));
+            foreach (var d in _doneIssues) left.Add(IssKey(d));
+            var seenGroup = new HashSet<int>();
+            foreach (var i in before)
+            {
+                if (i.Kind == NetCheck.Isolated && i.Group >= 0 && !seenGroup.Add(i.Group)) continue;
+                if (!left.Add(IssKey(i))) continue;
+                _doneIssues.Add(i with { Group = -1, Fixable = false });
+            }
+        }
+        ShowIssues();
         int gaps = _issues.Count(i => i.Kind == NetCheck.Gap && i.Fixable);
         Say("자동 보정 완료 · " + (done.Count == 0 ? "보정 대상 해당 없음" : string.Join(" · ", done.Select(kv => $"{NameOf(kv.Key)} {kv.Value:N0}"))) + (_issues.Count > 0 ? $" · 잔여 {IssueTops:N0}건" : " · 잔여 오류 해당 없음")
             + (gaps > 0 ? $" · 벌어진 끝 {gaps:N0}건 건별 [보정] 필요" : "") + (fixNotes.Count > 0 ? " · " + string.Join(" · ", fixNotes) : ""), fixNotes.Count > 0);
@@ -2710,7 +2869,7 @@ internal sealed partial class HydroStudio : Window
             _roadBusy = true;
             int gen = _roadGen;
             Say("도로 수신 중… (작업 계속 가능)");
-            System.Threading.Tasks.Task.Run(() => { var a = HydroOps.FetchRoads(x0, y0, x1, y1, epsg, near); var b2 = HydroOps.FetchRoadAreas(x0, y0, x1, y1, epsg, near); var b3 = HydroOps.FetchBuildings(x0, y0, x1, y1, epsg, near); var b4 = ForestFetch.Fetch(x0, y0, x1, y1, epsg, near); return (a.Roads, Areas: b2.Note.Length == 0 ? b2.Areas : null, Builds: b3.Areas, Woods: b4.Note.Length == 0 ? b4.Areas : null, Note: JoinNote(JoinNote(JoinNote(a.Note, b2.Note), b3.Note), b4.Note)); }).ContinueWith(t => Dispatcher.BeginInvoke(new Action(() =>
+            System.Threading.Tasks.Task.Run(() => { var a = HydroOps.FetchRoads(x0, y0, x1, y1, epsg, near); var b2 = HydroOps.FetchRoadAreas(x0, y0, x1, y1, epsg, near); var b3 = HydroOps.FetchBuildings(x0, y0, x1, y1, epsg, near); var b4 = ForestFetch.Fetch(x0, y0, x1, y1, epsg, near); return (a.Roads, Areas: b2.Note.Length == 0 || _p.RoadAreas.Count == 0 ? b2.Areas : null, Builds: b3.Areas, Woods: b4.Note.Length == 0 ? b4.Areas : null, Note: JoinNote(JoinNote(JoinNote(a.Note, b2.Note), b3.Note), b4.Note)); }).ContinueWith(t => Dispatcher.BeginInvoke(new Action(() =>
             {
                 _roadBusy = false;
                 if (_dead || _gone) return;      // 그사이 창 · 도면이 닫힘 — 버림
@@ -2730,7 +2889,7 @@ internal sealed partial class HydroStudio : Window
         BusyBar.Stage("임상도 받는 중", 78, 85);
         var (woods, note4) = ForestFetch.Fetch(x0, y0, x1, y1, epsg, near);
         BusyBar.Stage("급수관 작성 중", 85, 100); BusyBar.Report(1, 3);
-        RoadsGot(roads, note2.Length == 0 ? areas : null, JoinNote(JoinNote(JoinNote(note, note2), note3), note4), cs, builds, note4.Length == 0 ? woods : null);
+        RoadsGot(roads, note2.Length == 0 || _p.RoadAreas.Count == 0 ? areas : null, JoinNote(JoinNote(JoinNote(note, note2), note3), note4), cs, builds, note4.Length == 0 ? woods : null);
         BusyBar.Report(3, 3);
     }
     private static string JoinNote(string a, string b) => a.Length > 0 && b.Length > 0 ? a + " · " + b : a + b;
@@ -3055,6 +3214,12 @@ internal sealed partial class HydroStudio : Window
         };
         _dbf.Changed += () => Safe(DbfChanged, later: true);
         _dbf.DeleteAsked += names => Safe(() => DeleteDbfColumns(names));
+        _dbf.SelectAsked += keys => Safe(() =>
+        {
+            var qs = new List<RawPipe>();
+            foreach (string key in keys) if (int.TryParse(key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int no) && no >= 1 && no <= _p.Pipes.Count) qs.Add(_p.Pipes[no - 1]);
+            SelectInDrawing(qs, Array.Empty<P2>());
+        });
         _dbf.InsertAsked += (name, at) => Safe(() => InsertDbfColumn(name, at));
         _dbf.OrderChanged += order => PipeSettings.SaveText(DbfOrderKey, string.Join("|", order));
         // ★[JACK 1204 «목록에서 덮어서 다중 선택했으면 뷰도 다중 선택된 채로»] 고른 줄의 관을 모두 고른 선으로(다 들어오게 맞춤)

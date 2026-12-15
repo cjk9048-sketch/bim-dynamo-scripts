@@ -1677,7 +1677,7 @@ internal static class HydroOps
         var res = new List<RoadArea>();
         string key = VWorldKey();
         if (key.Length == 0) return (res, "지도 열쇠 없음");
-        int limitSec = typeName == "lt_c_n3a0010000" ? RoadLimitSec : 180;      // 건물은 더 빽빽하다
+        int limitSec = RoadLimitSec;      // 건물은 더 빽빽하다
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(limitSec));
         string Partial() { string n = $"{label} 받기 시간 한도({limitSec}초) 넘음 — 받은 데까지만({res.Count:N0}면)"; PipeLog.Line("[관망] " + n); return n; }
         try
@@ -1749,7 +1749,8 @@ internal static class HydroOps
     }
 
     /// <summary>★[중간 점검 1209 W10] 도로 받기 한 번의 합계 시간 한도(초).</summary>
-    private const int RoadLimitSec = 60;
+    // [JACK 1214 스샷] 60 → 300초 — 넓은 관망(요청 1,000번쯤)은 60초에 절반밖에 못 받아 급수관이 길 없이 그려졌다(진행 막대가 보이는 작업)
+    private const int RoadLimitSec = 300;
 
     // ───────────────────────────────────────────────────────── 도면에 그리기
     internal const string Group = "DHP_HYDRO";
@@ -1957,7 +1958,7 @@ internal static class HydroOps
 
     private static readonly HashSet<IntPtr> _roadLayersOff = new();      // 도로 레이어를 한 번 꺼 둔 도면
     internal static int Draw(Document doc, RawNet raw, NetRepair.Built? built, HydroResult? res, List<HydroCriteria.Verdict>? verdicts, IEnumerable<NetIssue>? issues, double scale,
-        IReadOnlyList<NetRepair.MeterLink>? links = null, IReadOnlyList<List<P2>>? joins = null)
+        IReadOnlyList<NetRepair.MeterLink>? links = null, IReadOnlyList<List<P2>>? joins = null, Func<P2, (string Dia, string Dong)>? svcAttr = null)
     {
         var db = doc.Database;
         double f = Math.Max(1, scale) / 1000.0;
@@ -2062,15 +2063,20 @@ internal static class HydroOps
             // ★[JACK 1211 «만들어진 급수관에도 OD 를 급수관자동이라는 이름으로 — 관리번호 자동 · 상수관용도 = 급수관 · 상수관번호 = 모 배수관 관리번호 · 나머지는 빈칸»]
             using var svcOd = ServiceOd.Open(db);
             int odNo = 0, odOk = 0;
-            foreach (var (sp, main) in NetRepair.ServicePolysOf(links ?? Array.Empty<NetRepair.MeterLink>()))
+            int odDia = 0, odDong = 0;
+            foreach (var (sp, main, meter) in NetRepair.ServicePolysWith(links ?? Array.Empty<NetRepair.MeterLink>()))
             {
                 var spl = new Autodesk.AutoCAD.DatabaseServices.Polyline();
                 for (int k = 0; k < sp.Count; k++) spl.AddVertexAt(k, new Point2d(sp[k].X, sp[k].Y), 0, 0, 0);
                 Put(spl, ls, 256);
                 string mainId = main >= 0 && main < raw.Pipes.Count && raw.Pipes[main].Props.TryGetValue(NetRepair.IdKey, out string? mid) ? mid : "";
-                if (svcOd != null && ServiceOd.Put(svcOd, spl, $"SA{++odNo:00000}", mainId)) odOk++;
+                // [JACK 1214 «SAA005(자동작성)도 OD — 구경 · 관리번호 · 지물부호 · 행정구역 · 상수관용도 · 상수관번호»] 구경 · 행정구역 = 그 선을 낸 계량기의 칸
+                var (aDia, aDong) = svcAttr != null && meter >= 0 && meter < raw.Meters.Count ? svcAttr(raw.Meters[meter].At) : ("", "");
+                if (aDia.Length > 0) odDia++;
+                if (aDong.Length > 0) odDong++;
+                if (svcOd != null && ServiceOd.Put(svcOd, spl, $"SA{++odNo:00000}", mainId, aDia, aDong)) odOk++;
             }
-            if (svcOd != null) PipeLog.Line($"[관망] 급수관(자동) {odNo:N0}줄 · 객체 자료(OD) «급수관자동» {odOk:N0}줄");
+            if (svcOd != null) PipeLog.Line($"[관망] 급수관(자동) {odNo:N0}줄 · 객체 자료(OD) «급수관자동» {odOk:N0}줄 · 구경 {odDia:N0} · 행정구역 {odDong:N0}");
             if (joins != null)
                 foreach (var j in joins)
                 {

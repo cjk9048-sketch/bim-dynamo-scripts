@@ -84,7 +84,7 @@ public class NetRepairTests
         var road = NetRepair.LinkMeters(net, o).Single();
         Assert.Equal(0, road.Pipe);
         Assert.True(road.ByRoad);
-        Assert.Equal(0.25, road.T, 6);
+        Assert.InRange(road.T, 0.22, 0.28);      // [JACK 1214] 늘 나뭇가지 방식 — 닿는 자리는 길 칸(2.5 m) 가운데
         net.Sources.Add(new RawSource { At = new P2(0, 100), Head = 80 });
         net.Pipes.Add(P(100, (0, 100), (60, 100)));
         var b = NetRepair.Build(net, o, _ => 30.0, depth: 1.5);
@@ -136,12 +136,12 @@ public class NetRepairTests
         foreach (var (x, y) in new[] { (92.0, 30.0), (108.0, 60.0), (92.0, 90.0), (108.0, 110.0) }) net.Meters.Add(new RawMeter { At = new P2(x, y), Demand = 1 });
         var links = NetRepair.LinkMeters(net, new RepairOptions());
         Assert.Equal(4, links.Count);
-        Assert.All(links, l => { Assert.True(l.ByRoad); Assert.Equal(0, l.Pipe); Assert.Equal(0.5, l.T, 2); });   // 모두 골목 어귀(x = 100)에서 배수관에 닿는다
+        Assert.All(links, l => { Assert.True(l.ByRoad); Assert.Equal(0, l.Pipe); Assert.InRange(l.T, 0.47, 0.53); });   // 모두 골목 어귀(x = 100)에서 배수관에 닿는다
         // 길: 계량기 → 골목의 점 → 골목을 따라 내려와 → 배수관
         var far = links.Single(l => l.Meter == 3);
         Assert.Equal(new P2(108, 110), far.Path[0]);
-        Assert.Equal(100, far.Path[1].X, 6);
-        Assert.Equal(100, far.Path[^1].X, 1);
+        Assert.InRange(far.Path[1].X, 97, 103);      // [JACK 1214] 골목(폭 6 m) 안의 길 칸
+        Assert.InRange(far.Path[^1].X, 97, 103);
         Assert.Equal(0, far.Path[^1].Y, 1);
         Assert.True(far.Distance > 110);
         // 줄기는 함께 쓴다: 겹치는 토막을 하나로 치면 골목 길이(110 m)쯤 — 계량기마다 따로였다면 30 + 60 + 90 + 110 = 290 m

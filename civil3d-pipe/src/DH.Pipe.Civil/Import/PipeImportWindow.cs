@@ -377,11 +377,134 @@ internal sealed class PipeImportWindow : Window
     /// <summary>[노선으로 만들기]로 닫았을 때 — 노선으로 만들 관 객체들.</summary>
     internal List<ObjectId> ToRoutes { get; } = new();
 
-    internal static PipeImportWindow ShowIt(Document doc)
+    internal static PipeImportWindow ShowIt(Document doc, List<ObjectId>? preload = null, string preloadName = "")
     {
         var w = new PipeImportWindow(doc);
+        // [JACK 1214] 평면도 창의 [노선 가져오기] 아래 단추(객체 선택 · 선택객체 레이어 · 선택객체 연결관)로 미리 고른 것 — 창이 뜨면 바로 표에
+        if (preload is { Count: > 0 })
+            w.ContentRendered += (_, _) => { try { w.LoadIds(preload, preloadName); } catch (System.Exception ex) { w.Say("불러오기 실패 — 사유: " + ex.Message, true); } };
         AcadApp.ShowModalWindow(w);
         return w;
+    }
+
+    private static bool IsPipeLine(Entity e) => e is Polyline or Line or Polyline2d or Polyline3d;
+    private static List<Point2d> PtsOf(Transaction tr, Entity e)
+    {
+        var pts = new List<Point2d>();
+        switch (e)
+        {
+            case Polyline pl: for (int i = 0; i < pl.NumberOfVertices; i++) pts.Add(pl.GetPoint2dAt(i)); break;
+            case Line ln: pts.Add(new Point2d(ln.StartPoint.X, ln.StartPoint.Y)); pts.Add(new Point2d(ln.EndPoint.X, ln.EndPoint.Y)); break;
+            case Polyline3d p3: foreach (ObjectId vid in p3) if (tr.GetObject(vid, OpenMode.ForRead) is PolylineVertex3d v) pts.Add(new Point2d(v.Position.X, v.Position.Y)); break;
+            case Polyline2d p2: foreach (ObjectId vid in p2) if (tr.GetObject(vid, OpenMode.ForRead) is Vertex2d v2) pts.Add(new Point2d(v2.Position.X, v2.Position.Y)); break;
+        }
+        return pts;
+    }
+
+    /// <summary>
+    /// ★[JACK 1214 «노선 가져오기를 누르면 버튼이 아래로 확장 — 객체 선택 · 선택객체 레이어 · 선택객체 연결관 · 각각에 알맞는 실행 ·
+    ///   객체 선택은 하나씩 누르거나 다중 선택 · 엔터나 스페이스바로 선택 완료»] 창을 띄우기 전에 도면에서 고른다.
+    ///   pick = 고른 것만 · layer = 누른 객체의 레이어 전체 · linked = 누른 객체에 이어진(끝이 닿은) 선 전부. 돌려줌 = (객체들 · 표 제목) · 취소면 null.
+    /// </summary>
+    internal static (List<ObjectId> Ids, string Name)? PickForImport(Document doc, string mode)
+    {
+        var db = doc.Database; var ed = doc.Editor;
+        var ids = new List<ObjectId>();
+        if (mode == "pick")
+        {
+            var filter = new SelectionFilter(new[] { new TypedValue((int)DxfCode.Start, "LINE,LWPOLYLINE,POLYLINE") });
+            var pso = new PromptSelectionOptions { MessageForAdding = "\n가져올 관 객체 고르기(하나씩 · 여러 개 · Enter 또는 Space = 선택 완료): ", MessageForRemoval = "\n뺄 객체 고르기: " };
+            var psr = ed.GetSelection(pso, filter);
+            if (psr.Status != PromptStatus.OK || psr.Value == null) return null;
+            ids.AddRange(psr.Value.GetObjectIds());
+            return ids.Count == 0 ? null : (ids, $"고른 객체 {ids.Count:N0}개");
+        }
+        var peo = new PromptEntityOptions(mode == "linked" ? "\n관 객체 하나 누르기(그 객체에 이어진 선 · 폴리선이 모두 잡힘): " : "\n관 객체 하나 누르기(그 레이어의 모든 선 · 폴리선이 잡힘): ");
+        peo.SetRejectMessage("\n선 · 폴리선만 가능");
+        peo.AddAllowedClass(typeof(Polyline), false); peo.AddAllowedClass(typeof(Line), false); peo.AddAllowedClass(typeof(Polyline2d), false); peo.AddAllowedClass(typeof(Polyline3d), false);
+        var per = ed.GetEntity(peo);
+        if (per.Status != PromptStatus.OK) return null;
+        using var tr = db.TransactionManager.StartTransaction();
+        var ms = (BlockTableRecord)tr.GetObject(SymbolUtilityServices.GetBlockModelSpaceId(db), OpenMode.ForRead);
+        string layer = ((Entity)tr.GetObject(per.ObjectId, OpenMode.ForRead)).Layer;
+        if (mode != "linked")
+        {
+            foreach (ObjectId id in ms)
+                if (tr.GetObject(id, OpenMode.ForRead) is Entity e && e.Layer == layer && IsPipeLine(e)) ids.Add(id);
+            tr.Commit();
+            return (ids, "레이어 «" + layer + "»");
+        }
+        // 이어진 관: 끝이 다른 선의 끝 · 가운데에 닿은(Touch 안) 것을 따라 퍼져 나간다 — 가운데끼리 엇갈린 선(상월 · 하월)은 이어진 것이 아님
+        const double Touch = 0.05, CellSize = 10;
+        var all = new List<(ObjectId Id, List<Point2d> Pts)>();
+        foreach (ObjectId id in ms)
+        {
+            if (id.ObjectClass.DxfName is not ("LINE" or "LWPOLYLINE" or "POLYLINE")) continue;
+            if (tr.GetObject(id, OpenMode.ForRead) is not Entity e || !IsPipeLine(e)) continue;
+            var pts = PtsOf(tr, e);
+            if (pts.Count >= 2) all.Add((id, pts));
+        }
+        tr.Commit();
+        static (long, long) Key(Point2d p) => ((long)Math.Floor(p.X / CellSize), (long)Math.Floor(p.Y / CellSize));
+        var segCells = new Dictionary<(long, long), List<int>>();      // 칸 → 그 칸을 지나는 선(번호)
+        var endCells = new Dictionary<(long, long), List<int>>();      // 칸 → 그 칸에 끝이 있는 선
+        void Put(Dictionary<(long, long), List<int>> d, (long, long) k, int i) { if (!d.TryGetValue(k, out var l)) d[k] = l = new(); if (l.Count == 0 || l[^1] != i) l.Add(i); }
+        for (int i = 0; i < all.Count; i++)
+        {
+            var pts = all[i].Pts;
+            Put(endCells, Key(pts[0]), i); Put(endCells, Key(pts[^1]), i);
+            for (int k = 0; k + 1 < pts.Count; k++)
+            {
+                double len = pts[k].GetDistanceTo(pts[k + 1]);
+                int n = Math.Max(1, (int)Math.Ceiling(len / (CellSize * 0.5)));
+                for (int q = 0; q <= n; q++) Put(segCells, Key(new Point2d(pts[k].X + (pts[k + 1].X - pts[k].X) * q / n, pts[k].Y + (pts[k + 1].Y - pts[k].Y) * q / n)), i);
+            }
+        }
+        static double DistTo(List<Point2d> line, Point2d p)
+        {
+            double best = double.MaxValue;
+            for (int k = 0; k + 1 < line.Count; k++)
+            {
+                double vx = line[k + 1].X - line[k].X, vy = line[k + 1].Y - line[k].Y, l2 = vx * vx + vy * vy;
+                double t = l2 < 1e-18 ? 0 : Math.Clamp(((p.X - line[k].X) * vx + (p.Y - line[k].Y) * vy) / l2, 0, 1);
+                double dx = p.X - (line[k].X + vx * t), dy = p.Y - (line[k].Y + vy * t);
+                best = Math.Min(best, dx * dx + dy * dy);
+            }
+            return Math.Sqrt(best);
+        }
+        IEnumerable<int> Near(Dictionary<(long, long), List<int>> d, Point2d p)
+        {
+            var (cx, cy) = Key(p);
+            for (long ax = -1; ax <= 1; ax++) for (long ay = -1; ay <= 1; ay++) if (d.TryGetValue((cx + ax, cy + ay), out var l)) foreach (int i in l) yield return i;
+        }
+        int start = all.FindIndex(a => a.Id == per.ObjectId);
+        if (start < 0) return null;
+        var seen = new HashSet<int> { start };
+        var todo = new Queue<int>(); todo.Enqueue(start);
+        while (todo.Count > 0)
+        {
+            int cur = todo.Dequeue();
+            var cp = all[cur].Pts;
+            // ① 내 끝이 닿은 선
+            foreach (var e in new[] { cp[0], cp[^1] })
+                foreach (int j in Near(segCells, e))
+                    if (!seen.Contains(j) && DistTo(all[j].Pts, e) <= Touch) { seen.Add(j); todo.Enqueue(j); }
+            // ② 끝이 내 위에 닿은 선
+            var cand = new HashSet<int>();
+            for (int k = 0; k + 1 < cp.Count; k++)
+            {
+                double len = cp[k].GetDistanceTo(cp[k + 1]);
+                int n = Math.Max(1, (int)Math.Ceiling(len / (CellSize * 0.5)));
+                for (int q = 0; q <= n; q++) foreach (int j in Near(endCells, new Point2d(cp[k].X + (cp[k + 1].X - cp[k].X) * q / n, cp[k].Y + (cp[k + 1].Y - cp[k].Y) * q / n))) if (!seen.Contains(j)) cand.Add(j);
+            }
+            foreach (int j in cand)
+            {
+                var jp = all[j].Pts;
+                if (DistTo(cp, jp[0]) <= Touch || DistTo(cp, jp[^1]) <= Touch) { seen.Add(j); todo.Enqueue(j); }
+            }
+        }
+        ids.AddRange(seen.Select(i => all[i].Id));
+        return (ids, $"이어진 관 {ids.Count:N0}개(«{layer}» 의 객체에서)");
     }
 
     private PipeImportWindow(Document doc)
@@ -575,8 +698,15 @@ internal sealed class PipeImportWindow : Window
             }
             tr.Commit();
         }
+        LoadIds(ids, "레이어 «" + layer + "»");
+    }
+
+    /// <summary>고른 객체(선 · 폴리선)를 표에 올린다 — 레이어 통째 · 하나씩 고른 것 · 이어진 관 모두 같은 길.</summary>
+    private void LoadIds(List<ObjectId> ids, string source)
+    {
+        var db = _doc.Database;
         _rows.Clear(); _cols.Clear();
-        _fromShp = false; _source = "레이어 «" + layer + "»";
+        _fromShp = false; _source = source;
         var cols = new List<string>();
         int no = 0, haveAttr = 0;
         string odTable = "";
@@ -806,12 +936,12 @@ internal sealed class PipeImportWindow : Window
         if (!_table.Columns.Contains(name)) return;
         int ci = _table.Columns.IndexOf(name);
         var values = _table.Rows.Cast<DataRow>().Select(r => (r[ci] as string ?? "").Trim()).GroupBy(v => v).OrderBy(g => g.Key.Length == 0 ? 0 : 1).ThenBy(g => NetImport.Number(g.Key)).ThenBy(g => g.Key).ToList();
-        m.Items.Add(new MenuItem { Header = $"필터 — «{name}»의 값", IsEnabled = false });
+        m.Items.Add(PipeMenu.Head($"필터 — «{name}»의 값"));
         _filters.TryGetValue(name, out var on);
         foreach (var g in values.Take(40))
         {
             string v = g.Key;
-            var it = new MenuItem { Header = (v.Length == 0 ? "(빈 칸)" : v) + $"  · {g.Count():N0}", IsCheckable = true, IsChecked = on != null && on.Contains(v), StaysOpenOnClick = true };
+            var it = new MenuItem { Header = v.Length == 0 ? "(빈 칸)" : v, InputGestureText = $"{g.Count():N0}", IsCheckable = true, IsChecked = on != null && on.Contains(v), StaysOpenOnClick = true };
             it.Click += (_, _) =>
             {
                 if (!_filters.TryGetValue(name, out var set)) _filters[name] = set = new HashSet<string>();
@@ -821,12 +951,10 @@ internal sealed class PipeImportWindow : Window
             };
             m.Items.Add(it);
         }
-        if (values.Count > 40) m.Items.Add(new MenuItem { Header = $"… 값이 {values.Count - 40:N0}가지 더 있음", IsEnabled = false });
+        if (values.Count > 40) m.Items.Add(PipeMenu.Head($"… 값이 {values.Count - 40:N0}가지 더 있음"));
         if (on != null)
         {
-            var off = new MenuItem { Header = "이 열의 필터 풀기" };
-            off.Click += (_, _) => { _filters.Remove(name); ApplyFilter(); };
-            m.Items.Add(off);
+            m.Items.Add(PipeMenu.Item("이 열의 필터 풀기", "unfilter", () => { _filters.Remove(name); ApplyFilter(); }));
         }
     }
 
@@ -939,12 +1067,11 @@ internal sealed class PipeImportWindow : Window
     {
         if (sender is not System.Windows.Controls.Primitives.DataGridColumnHeader h || h.Column == null) return;
         string name = h.Column.Header as string ?? "";
-        var m = new ContextMenu();
+        var m = PipeMenu.New();
         FilterItems(m, name);
         if (Core(name)) { m.PlacementTarget = h; m.IsOpen = true; e.Handled = true; return; }
-        m.Items.Add(new Separator());
-        var ren = new MenuItem { Header = "이름 바꾸기…" };
-        ren.Click += (_, _) => Safe(() =>
+        PipeMenu.Split(m);
+        var ren = PipeMenu.Item("이름 바꾸기 …", "rename", () => Safe(() =>
         {
             string? neo = Ask("열 이름 바꾸기", name);
             if (neo == null || neo == name) return;
@@ -956,16 +1083,15 @@ internal sealed class PipeImportWindow : Window
             foreach (var r in _rows) { r.Attr.TryGetValue(name, out string? v); r.Attr.Remove(name); r.Attr[neo] = v ?? ""; }
             RefreshCombos(); Fill();
             Say($"열 «{name}» → «{neo}»");
-        });
-        var del = new MenuItem { Header = "열 지우기" };
-        del.Click += (_, _) => Safe(() =>
+        }));
+        var del = PipeMenu.Item("열 지우기", "trash", () => Safe(() =>
         {
             FromTable();
             _cols.Remove(name);
             foreach (var r in _rows) r.Attr.Remove(name);
             RefreshCombos(); Map(); Fill();
             Say($"열 «{name}» 지움 — 저장하면 객체 자료(OD)에서도 빠짐");
-        });
+        }), warn: true);
         m.Items.Add(ren); m.Items.Add(del);
         m.PlacementTarget = h; m.IsOpen = true;
         e.Handled = true;

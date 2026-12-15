@@ -246,9 +246,22 @@ internal sealed partial class PipePanel : UserControl
         // ★[JACK 1202 «노선 그리기를 누르면 바로 수행하지 말고 팝업 — 구경별 단추 · 이어서 작업 / 폴리선으로 노선 만들기는 노선 가져오기로»]
         var drawBtn = A("노선 그리기", "DHPIPEDRAW", "노선 그리기 창을 엶 — 구경 단추를 누르면 그 구경으로 그리기 시작(이어서 다른 구경으로)", null, "창 열기", primary: true, send: false, demo: "route");
         drawBtn.Click += (_, _) => RouteDrawWindow.ShowIt(_rName.Text);
+        b2.Children.Add(Btns(drawBtn));
+        // ★[JACK 1214 «노선 가져오기를 누르면 마우스 옆 설명문 말고 — 버튼이 아래로 확장되고 객체선택 · 선택객체 레이어 · 선택객체 연결관 버튼 · 각각에 알맞는 실행»]
+        //   누르면 아래로 세 단추가 펼쳐진다(다시 누르면 접힘) · 설명 풍선 · 움직이는 설명은 뺌. 고른 뒤에는 전처럼 «노선 가져오기» 창(속성 표 → 노선으로 만들기).
+        {
+            var impBtn = A("노선 가져오기", "DHPIPEIMPORT", "", null, null, primary: true, send: false);
+            var impSub = new StackPanel { Margin = new Thickness(14, 0, 0, 2), Visibility = Visibility.Collapsed };
+            Dictionary<string, string> Mode(string m) { var a = pipeArgs(); a["mode"] = m; return a; }
+            impSub.Children.Add(A("객체 선택", "DHPIPEIMPORT", "", () => Mode("pick"), "고른 뒤 Enter · Space"));
+            impSub.Children.Add(A("선택객체 레이어", "DHPIPEIMPORT", "", () => Mode("layer"), "객체 하나 누르기"));
+            impSub.Children.Add(A("선택객체 연결관", "DHPIPEIMPORT", "", () => Mode("linked"), "객체 하나 누르기"));
+            impSub.Children.Add(A("SHP · 창에서 고르기", "DHPIPEIMPORT", "", pipeArgs, "창 열기"));
+            impBtn.Click += (_, _) => impSub.Visibility = impSub.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+            b2.Children.Add(impBtn);
+            b2.Children.Add(impSub);
+        }
         b2.Children.Add(Btns(
-            drawBtn,
-            A("노선 가져오기", "DHPIPEIMPORT", "SHP 또는 도면의 기존 관(레이어)을 불러 구경 · 재질을 맞추고 속성을 넣음 — 고른 관을 노선으로도 만듦", pipeArgs, "창 열기", primary: true, demo: "poly"),
             // ★[JACK 1202 «관 바꾸기 · 다룰 노선 고르기가 뭔지 모르겠어 — 복잡하니 빼도 되면 빼자»]
             //   «다룰 노선 고르기»는 뺐다 — 도면에서 노선(선형)이나 그 종단선을 누르면 그 노선이 지금 노선이 된다.
             //   관 바꾸기는 남긴다(노선을 만든 뒤 관종 · 관경을 바꾸는 길이 이것뿐이다) — 이름만 뜻이 드러나게.

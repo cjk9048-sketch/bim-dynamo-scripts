@@ -29,7 +29,17 @@ public sealed partial class PipeCommands
     public void ImportPipes() => Run("노선 가져오기", doc =>
     {
         var keep = _args;                       // 창에서 온 이름 · 관 값(노선으로 만들 때 쓴다)
-        var w = PipeImportWindow.ShowIt(doc);
+        // [JACK 1214] 평면도 창의 아래 단추: mode = pick(객체 선택) · layer(선택객체 레이어) · linked(선택객체 연결관) — 먼저 도면에서 고르고 창을 띄움
+        string mode = Arg("mode") ?? "";
+        System.Collections.Generic.List<Autodesk.AutoCAD.DatabaseServices.ObjectId>? pre = null; string preName = "";
+        if (mode is "pick" or "layer" or "linked")
+        {
+            var got = PipeImportWindow.PickForImport(doc, mode);
+            if (got == null) { Say("노선 가져오기 취소"); return; }
+            pre = got.Value.Ids; preName = got.Value.Name;
+            Say($"노선 가져오기 — {preName}");
+        }
+        var w = PipeImportWindow.ShowIt(doc, pre, preName);
         if (w.ToRoutes.Count == 0) return;
         doc.Editor.SetImpliedSelection(w.ToRoutes.ToArray());
         PipeArgs.Set("DHPIPEROUTE", keep ?? new System.Collections.Generic.Dictionary<string, string>());
