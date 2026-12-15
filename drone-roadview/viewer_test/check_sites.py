@@ -123,8 +123,13 @@ def backend(tmp):
     reg = share._site_open(CFG, FakeNas.files[sf[0]])
     rn = share.load_manifest()[os.path.abspath(p3)]['name']
     print('등록 json 실제 모양 · ' + json.dumps(reg, ensure_ascii=False))
-    ok('등록 칸 = v · name · lat · lon · url · date · updated · photos · area_m2 · kind · dept · owner · locked',
-       set(reg) == {'v', 'name', 'lat', 'lon', 'url', 'date', 'updated', 'photos', 'area_m2', 'kind', 'dept', 'owner', 'locked'}, sorted(reg))
+    ok('등록 칸 = v · name · lat · lon · url · date · updated · photos · area_m2 · kind · dept · owner · locked · range',
+       set(reg) == {'v', 'name', 'lat', 'lon', 'url', 'date', 'updated', 'photos', 'area_m2', 'kind', 'dept', 'owner', 'locked', 'range'}, sorted(reg))
+    rg = reg.get('range') or []
+    ok('촬영 범위 = 매핑 범위 네모 4점 (위도 · 경도 · 가로 200 m · 세로 100 m)', len(rg) == 4 and all(len(q) == 2 and 33 < q[0] < 39 and 124 < q[1] < 132 for q in rg)
+       and 150 < abs(rg[1][1] - rg[0][1]) * 88000 < 250 and 80 < abs(rg[2][0] - rg[1][0]) * 111000 < 120, rg)
+    ok('깨진 촬영 범위 = 버림 · 옛 등록(칸 없음) = None', share._clean_range([[1, 2], [3, 'x'], [5, 6]]) is None and share._clean_range(None) is None
+       and share._clean_range([[37, 127], [37.1, 127], [37.1, 127.1]]) == [[37.0, 127.0], [37.1, 127.0], [37.1, 127.1]])
     ok('지금 do_upload = 부서 · 담당자 빈칸 · 잠금 false', reg['dept'] == '' and reg['owner'] == '' and reg['locked'] is False)
     ok('등록 값 (이름 · 위치 · 주소 · 촬영일 · 사진 · 넓이 · 3d)', reg['name'] == '시험현장A' and abs(reg['lat'] - 36.5) < 1e-4 and abs(reg['lon'] - 127.3) < 1e-4
        and reg['url'] == share.load_manifest()[os.path.abspath(p3)]['url'] and reg['url'].startswith(CFG['Web'] + '/' + rn + '/index.html?v=')
@@ -268,7 +273,8 @@ ITEMS = [
     {'id': 'rv_a', 'name': '서울시험', 'lat': 37.55, 'lon': 126.98, 'url': CFG['Web'] + '/rv_a/index.html?v=1', 'date': '2026-11-03', 'updated': '2026-12-01 10:00:00', 'photos': 123, 'area_m2': 20000, 'kind': '3d',
      'dept': '상수도부', 'owner': '시험담당', 'locked': True},
     {'id': 'rv_b', 'name': '부산시험', 'lat': 35.15, 'lon': 129.05, 'url': CFG['Web'] + '/rv_b/index.html?v=1', 'date': None, 'updated': '2026-12-02 10:00:00', 'photos': 40, 'area_m2': None, 'kind': '3d'},
-    {'id': 'rv_c', 'name': '제주시험', 'lat': 33.45, 'lon': 126.55, 'url': CFG['Web'] + '/rv_c/index.html?v=1', 'date': '2026-10-01', 'updated': '2026-12-03 10:00:00', 'photos': 77, 'area_m2': 500, 'kind': '3d'},
+    {'id': 'rv_c', 'name': '제주시험', 'lat': 33.45, 'lon': 126.55, 'url': CFG['Web'] + '/rv_c/index.html?v=1', 'date': '2026-10-01', 'updated': '2026-12-03 10:00:00', 'photos': 77, 'area_m2': 500, 'kind': '3d',
+     'range': [[33.4490, 126.5490], [33.4490, 126.5520], [33.4512, 126.5520], [33.4512, 126.5490]]},
     {'id': 'rv_d', 'name': '대전시험', 'lat': 36.33, 'lon': 127.40, 'url': 'https://evil.example.test/3d/rv_d/index.html', 'date': None, 'updated': None, 'photos': None, 'area_m2': None, 'kind': '3d'},
     {'id': 'rv_e1', 'name': '대구시험1', 'lat': 35.85, 'lon': 128.60, 'url': CFG['Web'] + '/rv_e1/index.html?v=1', 'date': None, 'updated': '2026-12-04 10:00:00', 'photos': 10, 'area_m2': None, 'kind': '3d'},
     {'id': 'rv_e2', 'name': '대구시험2', 'lat': 35.86, 'lon': 128.62, 'url': CFG['Web'] + '/rv_e2/index.html?v=1', 'date': None, 'updated': '2026-12-05 10:00:00', 'photos': 11, 'area_m2': None, 'kind': '3d'},
@@ -307,9 +313,14 @@ def ui(w, api):
           tap: (s) => { const e = typeof s === 'string' ? document.querySelector(s) : s, m = document.getElementById('stMap'), b = e.getBoundingClientRect();
             const o = { bubbles: true, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, pointerId: 7, button: 0 };
             e.dispatchEvent(new PointerEvent('pointerdown', o)); m.dispatchEvent(new PointerEvent('pointerup', o)); return true; } };''')
-        ok('단추 «전국 촬영 지도» · 기존 큰 카드 · 최근 프로젝트 그대로', J('__t.vis("#bSites")') and J('document.getElementById("bSites").textContent.trim()') == '전국 촬영 지도'
-           and J('__t.vis("#bMapping") && __t.vis("#bCreate") && !!document.getElementById("grid") && __t.vis("#bCheck") && __t.vis("#bOpen")'))
+        ok('단추 «전국 촬영 지도» (왼쪽 메뉴) · 기존 큰 카드 · 최근 프로젝트 그대로', J('__t.vis("#bSites") && !!document.getElementById("bSites").closest("#side") && !!document.getElementById("bCheck").closest("#side") && !!document.getElementById("bOpen").closest("#side") && !!document.getElementById("bOpenPkg").closest("#side")') and J('document.getElementById("bSites").textContent.trim()') == '촬영 이력' and J('document.querySelector("#st .stHead b").textContent') == '촬영 이력'
+           and J('(() => { const a = document.getElementById("bSites").getBoundingClientRect(), b = document.getElementById("bSet").getBoundingClientRect(); return a.bottom <= b.top && b.top - a.bottom < 12; })()')
+           and J('__t.vis("#bMapping") && __t.vis("#bCreate") && !!document.getElementById("grid") && !!document.querySelector("#side #setBox #bCheck") && __t.vis("#bOpen")'))
         ok('팝업 처음엔 숨김', not J('__t.vis("#st")'))
+        J('RVMap.open()')
+        cover = jv('[...document.querySelectorAll(".mstep .st")].map(e => { const c = getComputedStyle(e), b = e.getBoundingClientRect(); return [c.position, Math.round(b.width), Math.round(b.height)]; })')
+        ok('매핑 화면 단계 글이 화면을 안 덮음 (지도 창 모양과 이름 겹침 · 1215)', len(cover) == 4 and all(p == 'static' and w < 300 and h < 80 for p, w, h in cover), cover)
+        J('RVMap.close()')
         J('document.getElementById("bSites").click()')
         ok('단추 → 팝업 · 목록 받음', J('__t.vis("#st")') and wait('!RVSites._S.busy && RVSites._S.items.length === 6', 10))
         cnt = jv('({ dot: __t.n("#stMap .ov .sdot"), grp: __t.n("#stMap .ov .sgrp"), grpN: [...document.querySelectorAll("#stMap .ov .sgrp text")].map(e => e.textContent), '
@@ -353,6 +364,23 @@ def ui(w, api):
         J('''(() => { const m = document.getElementById("stMap"), b = m.getBoundingClientRect(), o = { bubbles: true, clientX: b.left + 5, clientY: b.bottom - 5, pointerId: 7, button: 0 };
               m.dispatchEvent(new PointerEvent("pointerdown", o)); m.dispatchEvent(new PointerEvent("pointerup", o)); })()''')
         ok('빈 곳 누르면 카드 닫힘', not J('__t.vis("#stCard")'))
+
+        # 촬영 범위 (JACK 1215 «점을 누르면 촬영 범위가 노란색 점선») · 범위 없는 옛 등록 = 선 없음 · 확대 안 함
+        J('__t.tap([...document.querySelectorAll("#stMap .ov .sdot")].find(g => g.querySelector("title").textContent === "부산시험").querySelector("circle"))')
+        ok('범위 없는 등록 = 점선 없음 · 확대 그대로', J('__t.n("#stMap .ov .srng")') == 0 and J('RVSites._S.z') == z0 and J('__t.vis("#stCard")'))
+        J('__t.tap([...document.querySelectorAll("#stMap .ov .sdot")].find(g => g.querySelector("title").textContent === "제주시험").querySelector("circle"))')
+        rg = jv('''(() => { const e = document.querySelector("#stMap .ov .srng"); if (!e) return null; const c = getComputedStyle(e), b = e.getBoundingClientRect(), m = document.getElementById("stMap").getBoundingClientRect(),
+            k = document.getElementById("stCard").getBoundingClientRect(), mb = document.getElementById("stBase").getBoundingClientRect();
+            return { n: e.points.numberOfItems, stroke: c.stroke, dash: c.strokeDasharray, w: b.width, h: b.height, inside: b.left >= m.left && b.right <= m.right && b.top >= m.top && b.bottom <= m.bottom,
+              clear: k.left >= b.right || k.right <= b.left || k.top >= b.bottom || k.bottom <= b.top, fill: c.fill, fixed: k.bottom <= mb.top && Math.abs(k.right - mb.right) < 2, z: RVSites._S.z, on: document.querySelector("#stMap .ov .sdot.on title").textContent }; })()''')
+        ok('점 누르면 촬영 범위 = 노란 점선 다각형 (4점)', bool(rg) and rg['n'] == 4 and rg['stroke'] == 'rgb(255, 214, 10)' and rg['dash'] not in ('none', '') and rg['fill'].startswith('rgba(255, 255, 255'), rg)
+        ok('카드 = 지도 종류 단추 바로 위 고정', bool(rg) and rg['fixed'], rg)
+        ok('범위가 보이게 확대 · 지도 안 · 카드가 범위를 안 가림', bool(rg) and rg['z'] > z0 and rg['w'] >= 90 and rg['inside'] and rg['clear'] and rg['on'] == '제주시험' and J('__t.vis("#stCard")'), rg)
+        J('''(() => { const m = document.getElementById("stMap"), b = m.getBoundingClientRect(), o = { bubbles: true, clientX: b.left + 5, clientY: b.bottom - 5, pointerId: 7, button: 0 };
+              m.dispatchEvent(new PointerEvent("pointerdown", o)); m.dispatchEvent(new PointerEvent("pointerup", o)); })()''')
+        ok('빈 곳 누르면 점선도 지움', J('__t.n("#stMap .ov .srng")') == 0 and not J('__t.vis("#stCard")'))
+        J('RVSites.close(); document.getElementById("bSites").click();')
+        wait('!RVSites._S.busy', 10)
 
         # 검색
         J('(() => { const q = document.getElementById("stQ"); q.value = "부산"; q.dispatchEvent(new Event("input")); })()')

@@ -61,6 +61,7 @@ def main():
             J = ed.js
             ed.goto(url + "?view=pc")
             ed.wait_js(Edge.NEW + " && window.__map3d && document.getElementById('load').style.display === 'none'", 120)
+            J("window.__errs = []; window.addEventListener('error', (e) => __errs.push(String(e.message) + ' @' + e.lineno + ':' + e.colno))")
             ok("밸브실 단추 보임 · 처음 목록 비었음", J("!document.getElementById('vcAdd').hidden && __map3d.vc.list().length === 0"))
             z0 = len(J("__map3d.ai.zonePolys()"))
             info = J("""(() => { const m = __map3d, Ls = m.lines().slice().sort((a, b) => b.len - a.len), L = Ls[0];
@@ -80,8 +81,12 @@ def main():
             row = J("(() => { const e = document.querySelector('#vcList .vcRow'); return e ? e.innerText : ''; })()") or ''
             ok("넣기 = 목록 1 · 이름 «밸브실 1» · 고름", i0 == 0 and len(L1) == 1 and L1[0]['name'] == '밸브실 1' and '밸브실 1' in row and J("__map3d.vc.sel()") == 0, row)
             v = L1[0]
-            ok("처음 값 = 사각 1.5 × 1.5 · 벽 0.2 · 여유 0.5 · 비탈 · 가시설 없음 · 깊이 자동",
-               v['shape'] == 'rect' and v['w'] == 1.5 and v['l'] == 1.5 and v['wall'] == 0.2 and v['margin'] == 0.5 and v['dig'] == 'slope' and not v['shore'] and v['depth'] is None, v)
+            # 초안 = 그 관경 (D)의 제수밸브실 표준도 (JACK 1215 · 표는 map3d.js VC_STD — 여기 따로 옮긴 값과 견줌)
+            STD = [(350, 2.4, 1.5, 0.25, 0.25, 0.25), (700, 4.1, 2.3, 0.3, 0.35, 0.3), (900, 4.5, 3.5, 0.4, 0.4, 0.4), (1100, 4.7, 4.0, 0.4, 0.4, 0.4), (1350, 4.7, 4.3, 0.4, 0.4, 0.4), (1500, 4.8, 5.0, 0.4, 0.4, 0.4)]
+            sd = next((r for r in STD if round(D * 1000) <= r[0]), None)
+            ok("처음 값 = 표준도 (사각 · 도로구간 · 길이 × 폭 · 벽) · 여유 0.5 · 비탈 · 가시설 없음 · 깊이 자동",
+               sd is not None and v['shape'] == 'rect' and v['road'] is True and abs(v['l'] - sd[1]) < 1e-9 and abs(v['w'] - sd[2]) < 1e-9 and abs(v['wall'] - sd[3]) < 1e-9 and v['margin'] == 0.5 and v['dig'] == 'slope' and v['shore'] is False and v['depth'] is None and v['off'] == 0 and v['h'] is None, v)
+            J("__map3d.vc.set(0, { w: 1.5, l: 1.5, wall: 0.2 })")       # 아래 손셈은 작은 치수로 (안 높이 · 슬래브 · 내밈은 표준도 값 그대로)
             tris_rect = J("__map3d.vc.tris()")
             ok("모형 그물 세모 (몸통 + 뚜껑)", tris_rect >= 12 + 2 * 48, tris_rect)
             # 기본 깊이 = 그 자리 관 바닥 − 0.3 m (관 중심 높이는 시험 쪽에서 따로 보간)
@@ -89,44 +94,63 @@ def main():
               while (k + 2 < L.cum.length && L.cum[k + 1] < s) k++; const t = (s - L.cum[k]) / (L.cum[k + 1] - L.cum[k]);
               return m.zcAt(L, k) + (m.zcAt(L, k + 1) - m.zcAt(L, k)) * t; })()""" % (src, s0))
             G = J("__map3d.vc.geo(0)")
-            want = G['g'] - (zc - D / 2 - 0.3)
-            ok("기본 깊이 = 관 바닥 − 0.3 m (땅 → 바닥)", abs(G['H'] - want) < 0.002 and abs(G['zb'] - (zc - D / 2 - 0.3)) < 0.002, (round(G['H'], 3), round(want, 3)))
+            want = max(G['g'] - (zc - D / 2 - 0.4 - G['tbs']), 0.25 + G['ts'] + G['hin'] + G['tbs'])
+            ok("기본 깊이 = 큰 쪽 (관 바닥 − 0.4 − 바닥 슬래브 · 표준 0.25 + 윗슬래브 + 안 높이 + 바닥 슬래브)", abs(G['H'] - want) < 0.002 and abs(G['ts'] - sd[4]) < 1e-9 and abs(G['tbs'] - sd[5]) < 1e-9 and G['toe'] == 0.3, (round(G['H'], 3), round(want, 3)))
+            ok("몸통 윗면 = 땅 − 0.25 아래 · 맨홀 목 있음", G['zt'] <= G['g'] - 0.25 + 1e-6 and G['neck'] is True, round(G['g'] - G['zt'], 3))
             ok("바깥 = 안 + 2 × 벽 (1.9 × 1.9)", abs(G['W'] - 1.9) < 1e-9 and abs(G['Lo'] - 1.9) < 1e-9, (G['W'], G['Lo']))
             # 비탈 (기울기 = 터파기 설정 n) · 각뿔대
             trn = J("__map3d.tr().n")
-            a0, b0 = G['W'] / 2 + 0.5, G['Lo'] / 2 + 0.5
-            hv = pit_vol('rect', a0, b0, trn, G['H'])
+            a0, b0 = G['W'] / 2 + 0.3 + 0.5, G['Lo'] / 2 + 0.3 + 0.5          # 굴착 바닥 = 바닥판 (벽 바깥 + 0.3) + 여유 0.5
+            TB, base = 0.1, (1.9 + 0.6 + 0.2) ** 2      # 기초 = 버림 콘크리트 0.1 · 넓이 = 바닥판 + 0.1 내밈
+            vs = lambda g: (1.9 + 0.6) ** 2 * g['tbs'] + 1.9 * 1.9 * (g['zt'] - g['zb'] - g['tbs']) + (math.pi * 0.5 ** 2 * (g["g"] - g["zt"]) if g['neck'] else 0)
+            hv = pit_vol('rect', a0, b0, trn, G['H'] + TB)
             ok("비탈 기울기 = 터파기 설정 값 · 부피 = 각뿔대 손셈 ±5 %", abs(G['nn'] - trn) < 1e-9 and near(G['V'], hv), (round(G['V'], 3), round(hv, 3), 'n', trn))
-            ok("되메우기 = 굴착 − 구조물 바깥 부피 · 굴착 = 구덩이 − 관로 겹침", abs(G['fill'] - max(0, G['cut'] - 1.9 * 1.9 * G['H'])) < 1e-6 and 0 < G['ov'] <= G['V'] and abs(G['cut'] - (G['V'] - G['ov'])) < 1e-9,
+            ok("되메우기 = 굴착 − 구조물 바깥 부피 · 굴착 = 구덩이 − 관로 겹침", abs(G['fill'] - max(0, G['cut'] - vs(G) - base * 0.1)) < 1e-6 and abs(G['lean'] - base * 0.1) < 1e-9 and 'stone' not in G and abs(G['zx'] - (G['zb'] - TB)) < 1e-9 and 0 < G['ov'] <= G['V'] and abs(G['cut'] - (G['V'] - G['ov'])) < 1e-9,
                (round(G['cut'], 2), round(G['ov'], 2), round(G['fill'], 2)))
             # 직각 = 직육면체
             J("__map3d.vc.set(0, { dig: 'vert' })")
             G = J("__map3d.vc.geo(0)")
-            ok("직각 = 직육면체 손셈 ±5 %", G['nn'] == 0 and near(G['V'], (2 * a0) * (2 * b0) * G['H']), (round(G['V'], 3), round(4 * a0 * b0 * G['H'], 3)))
+            ok("직각 = 직육면체 손셈 ±5 %", G['nn'] == 0 and near(G['V'], (2 * a0) * (2 * b0) * (G['H'] + TB)), (round(G['V'], 3), round(4 * a0 * b0 * G['H'], 3)))
             # 직각 · 가시설 없음 · 깊이 1.5 m 넘음 = ⚠
             J("__map3d.vc.set(0, { depth: 2.0 })")
-            time.sleep(0.4)
+            ed.wait_js("document.getElementById('vcWarn').textContent.includes('⚠')", 10)
             wt = J("document.getElementById('vcWarn').textContent")
             ok("직각 + 가시설 없음 + 깊이 2.0 = ⚠ (막지 않음)", J("__map3d.vc.geo(0)").get('warn') and '⚠' in (wt or ''), wt)
             # 가시설 있음 = 둘레 × 깊이
             J("__map3d.vc.set(0, { shore: true })")
             G = J("__map3d.vc.geo(0)")
-            ok("가시설 있음 = 직각 · 면적 = 둘레 × 깊이", G['vert'] and abs(G['sh'] - 4 * (a0 + b0) * 2.0) < 1e-6 and not G['warn'], (round(G['sh'], 3), 4 * (a0 + b0) * 2.0))
+            ok("가시설 있음 = 직각 · 면적 = 둘레 × 깊이", G['vert'] and G['shore'] == 'hpile' and abs(G['sh'] - 4 * (a0 + b0) * (2.0 + TB)) < 1e-6 and not G['warn'], (round(G['sh'], 3), 4 * (a0 + b0) * 2.0))
             # 원형 = 그물 바뀜 · 원뿔대 (비탈) · 원기둥 (가시설)
             J("__map3d.vc.set(0, { shape: 'round', dia: 1.2, shore: false, dig: 'slope', depth: null })")
             J("__map3d.redraw()")
             ed.wait_js("__map3d.vc.tris() !== %d" % tris_rect, 10)
             tris_round = J("__map3d.vc.tris()")
             G = J("__map3d.vc.geo(0)")
-            r0 = (1.2 + 0.4) / 2 + 0.5
-            ok("원형으로 = 그물 바뀜 · 원뿔대 손셈 ±5 %", tris_round != tris_rect and near(G['V'], pit_vol('round', r0, r0, trn, G['H'])), (tris_rect, tris_round, round(G['V'], 3)))
+            r0 = (1.2 + 0.4) / 2 + 0.5                  # 원형 = 바닥판 없음 (옛 꼴)
+            ok("원형으로 = 그물 바뀜 · 굴착은 네모 (각뿔대 손셈 ±5 %) · 구조물 테두리만 원", tris_round != tris_rect and near(G['V'], pit_vol('rect', r0, r0, trn, G['H'] + TB)) and len(G['bot']) == 4 and len(G['top']) == 4 and len(G['out']) == 24, (tris_rect, tris_round, round(G['V'], 3)))
             J("__map3d.vc.set(0, { shore: true })")
             G = J("__map3d.vc.geo(0)")
-            ok("원형 가시설 = 원기둥 · 면적 = 2πr × 깊이", near(G['V'], math.pi * r0 * r0 * G['H']) and abs(G['sh'] - 2 * math.pi * r0 * G['H']) < 1e-6, round(G['sh'], 3))
+            ok("원형 가시설 = 직육면체 굴착 · 면적 = 네모 둘레 × 깊이", near(G['V'], 4 * r0 * r0 * (G['H'] + TB)) and abs(G['sh'] - 8 * r0 * (G['H'] + TB)) < 1e-6, round(G['sh'], 3))
             J("__map3d.vc.set(0, { shape: 'rect', shore: false, dig: 'slope' })")
+            # 좌우 이동 (타이밸브실 · JACK 1215): 중심이 관에 직각으로 옮겨감 · 자리 x · y 는 관 위 그대로 · 원형 = 무시
+            Ga = J("__map3d.vc.geo(0)")
+            J("__map3d.vc.set(0, { off: 0.8 })")
+            Gb = J("__map3d.vc.geo(0)"); vb = J("__map3d.vc.list()")[0]
+            dd = math.hypot(Gb['e'] - Ga['e'], Gb['n'] - Ga['n'])
+            ok("좌우 이동 0.8 = 중심 0.8 m 옮김 · 관 위 자리 (x · y) 그대로", abs(dd - 0.8) < 1e-6 and abs(Gb['pe'] - Ga['e']) < 1e-6 and abs(vb['x'] - Ga['e']) < 2e-3 and abs(vb['y'] - Ga['n']) < 2e-3, round(dd, 4))
+            J("__map3d.vc.set(0, { shape: 'round' })")
+            ok("원형 = 좌우 이동 안 씀", abs(J("__map3d.vc.geo(0)")['e'] - Ga['e']) < 1e-6)
+            J("__map3d.vc.set(0, { shape: 'rect', off: 0 })")
+            # 가시설 = 종류 (직각일 때만 고름)
+            J("__map3d.vc.set(0, { dig: 'vert', shore: 'sheet' })"); ed.wait_js("document.getElementById('vcSh_sheet').classList.contains('on')", 10)
+            ok("가시설 종류 = 시트파일 · 단추 켜짐", J("__map3d.vc.geo(0)")['shore'] == 'sheet' and J("document.getElementById('vcSh_sheet').classList.contains('on') && !document.getElementById('vcSh_sheet').disabled"))
+            J("document.getElementById('vcSlope').click()"); ed.wait_js("document.getElementById('vcShN').disabled", 10)
+            ok("비탈 = 가시설 꺼짐 · 종류 단추 못 고름", J("__map3d.vc.geo(0)")['shore'] is False and J("['vcShN','vcSh_panel','vcSh_hpile','vcSh_sheet'].every((id) => document.getElementById(id).disabled)"))
+            # 합집합: 구덩이 목록이 셰이더로 (1 개) · 구덩이 면에 조각 번호
+            ok("터파기 합집합에 밸브실 구덩이 1 개", J("__map3d.vc.cutN()") == 1)
             # 설정 칸
             ok("설정 칸 = 모양 · 방향 · 굴착 · 가시설 · 숫자 줄 (가로 · 세로 · 벽 · 깊이 · 여유 · 기울기)",
-               J("['vcRound','vcRect','vcOriP','vcOriG','vcSlope','vcVert','vcShN','vcShY','vc_w','vc_l','vc_wall','vc_depth','vc_margin','vc_n','vcAuto'].every((id) => !!document.getElementById(id)) && !document.getElementById('vcSet').hidden"))
+               J("['vcRound','vcRect','vcOriP','vcOriG','vcSlope','vcVert','vcShN','vcSh_panel','vcSh_hpile','vcSh_sheet','vc_off','vc_w','vc_l','vc_wall','vc_depth','vc_margin','vc_n','vcAuto'].every((id) => !!document.getElementById(id)) && !document.getElementById('vcSet').hidden"))
             J("(() => { const i = document.getElementById('vc_margin'); i.value = '0.8'; i.dispatchEvent(new Event('input')); })()")
             ok("숫자 칸 바꾸면 바로 반영 (여유폭 0.8)", J("__map3d.vc.list()[0].margin") == 0.8)
             ok("마지막으로 쓴 값 기억 (새 밸브실 기본)", J("__map3d.vc.defs().margin") == 0.8)
@@ -174,12 +198,13 @@ def main():
             J("(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); })()")
             ok("Esc = 찍기 끝", not J("__map3d.vc.armed()"))
             J("__map3d.vc.arm(true); __map3d.setPipes(false)")
-            time.sleep(0.3)
+            ed.wait_js("!__map3d.vc.armed()", 10)       # 찍기 끝내기는 화면 한 바퀴 (vcUI) 뒤 — 소프트 그래픽은 한 바퀴가 0.3 초 넘기도 함
             ok("관로 보기 끄면 찍기 끝 · 관로 꺼짐 = 안 찍힘", not J("__map3d.vc.armed()") and J("__map3d.vc.tap(%f, %f)" % (p[0], p[1])) is False)
+            ok("화면 오류 없음 (여기까지)", J("window.__errs") == [], J("window.__errs"))
             J("__map3d.setPipes(true)")
             # 관 없음 (관 번호가 없는 밸브실) = 목록 «관 없음» · 셈에서 뺌
             J("__map3d.vc.set(1, { src: 99999 })")
-            time.sleep(0.4)
+            ed.wait_js("(document.querySelectorAll('#vcList .vcRow')[1] || { innerText: '' }).innerText.includes('관 없음')", 10)
             row2 = J("(() => { const e = document.querySelectorAll('#vcList .vcRow')[1]; return e ? e.innerText : ''; })()") or ''
             ok("관 없음 = 목록 표시 · 지우지 않음 · 셈 1 개만", '관 없음' in row2 and len(J("__map3d.vc.list()")) == 2 and J("__map3d.vc.geo(1)") is None and J("__map3d.rv.lineQty(%d)" % src)['vc_n'] == 1, row2)
             J("__map3d.vc.del(1)")
@@ -191,13 +216,13 @@ def main():
             if sp:
                 J("""(() => { const c = document.getElementById('c'), r = c.getBoundingClientRect();
                   c.dispatchEvent(new MouseEvent('dblclick', { clientX: r.left + %f, clientY: r.top + %f, bubbles: true })); })()""" % (sp[0], sp[1]))
-            time.sleep(0.4)
+            ed.wait_js("!document.getElementById('vcPop').hidden", 10)
             pop = J("(() => { const p = document.getElementById('vcPop'); return { open: !p.hidden, name: document.getElementById('vcPopName').textContent, ins: [...p.querySelectorAll('input')].map((i) => i.id), seg: p.querySelectorAll('.obSeg button').length, ob: getComputedStyle(p).width }; })()")
             ok("두 번 누르기 = 작은 창 (모양 둘 · 가로 · 세로 · 높이)", sp and J("__map3d.vc.pop()") == 0 and pop['open'] and pop['name'] == '밸브실 1' and pop['ins'] == ['vpW', 'vpL', 'vpH'] and pop['seg'] == 2, pop)
             J("(() => { const i = document.getElementById('vpH'); i.value = '2.5'; i.dispatchEvent(new Event('input')); })()")
             ok("창에서 높이 2.5 = 바로 반영", abs(J("__map3d.vc.geo(0)")['H'] - 2.5) < 1e-9)
             J("(() => { const b = document.querySelector('#vcPop .obSeg button[data-k=round]'); b.click(); })()")
-            time.sleep(0.3)
+            ed.wait_js("__map3d.vc.list()[0].shape === 'round' && [...document.querySelectorAll('#vcPop input')].map((i) => i.id).join(',') === 'vpDia,vpH'", 10)
             ok("창에서 원형 = 지름 칸으로 바뀜", J("__map3d.vc.list()[0].shape") == 'round' and J("[...document.querySelectorAll('#vcPop input')].map((i) => i.id).join(',')") == 'vpDia,vpH')
             J("document.getElementById('vcPopX').click()")
             ok("× = 창 닫힘", J("document.getElementById('vcPop').hidden && __map3d.vc.pop() === -1"))

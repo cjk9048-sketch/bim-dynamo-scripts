@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = 'DH 에어로사이트'   # JACK 1127 (드론 로드뷰 → 360 · 3D 매핑 · 노선검토 · 실행 파일 · 설정 폴더 이름은 그대로)
-APP_VERSION = '1.0.28'
+APP_VERSION = '1.0.30'
 FROZEN = getattr(sys, 'frozen', False)
 BASE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent      # noqa: SLF001
 HOME_HTML = (BASE / 'roadview' / 'app_home' / 'index.html') if not FROZEN else (BASE / 'app_home' / 'index.html')
@@ -427,6 +427,56 @@ class Api:
         except Exception:
             return {'ok': False}
 
+    def copy_image(self, data_url):
+        """PNG (data:image/png;base64,…) 를 클립보드에 그림으로 — 웹 공유 QR [QR 복사] (JACK 1215 · 메신저에 바로 붙여 넣기).
+        윈도우 클립보드 CF_DIB (BMP 에서 파일 머리 14 바이트를 뺀 것) · 5 MB 넘는 그림은 거절."""
+        try:
+            import base64
+            import ctypes
+            import io as _io
+            from ctypes import wintypes
+            from PIL import Image
+            head, _, b64 = str(data_url or '').partition(',')
+            if not head.startswith('data:image/png') or len(b64) > 7_000_000:
+                return {'ok': False}
+            im = Image.open(_io.BytesIO(base64.b64decode(b64))).convert('RGB')
+            buf = _io.BytesIO()
+            im.save(buf, 'BMP')
+            dib = buf.getvalue()[14:]
+            k32, u32 = ctypes.windll.kernel32, ctypes.windll.user32
+            k32.GlobalAlloc.restype = wintypes.HGLOBAL
+            k32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+            k32.GlobalLock.restype = ctypes.c_void_p
+            k32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+            k32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+            k32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+            u32.SetClipboardData.restype = wintypes.HANDLE
+            u32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+            u32.OpenClipboard.argtypes = [wintypes.HWND]
+            h = k32.GlobalAlloc(0x0002, len(dib))            # GMEM_MOVEABLE
+            if not h:
+                return {'ok': False}
+            ptr = k32.GlobalLock(h)
+            ctypes.memmove(ptr, dib, len(dib))
+            k32.GlobalUnlock(h)
+            for _ in range(10):                              # 다른 프로그램이 잠깐 쥐고 있으면 다시
+                if u32.OpenClipboard(None):
+                    break
+                time.sleep(0.05)
+            else:
+                k32.GlobalFree(h)
+                return {'ok': False}
+            try:
+                u32.EmptyClipboard()
+                if not u32.SetClipboardData(8, h):           # CF_DIB · 성공하면 메모리는 클립보드 것
+                    k32.GlobalFree(h)
+                    return {'ok': False}
+            finally:
+                u32.CloseClipboard()
+            return {'ok': True}
+        except Exception:                                    # noqa: BLE001
+            return {'ok': False}
+
     def job(self, jid):
         j = self._jobs.get(jid)
         return j.info() if j else {'state': 'fail', 'line': '작업 없음'}
@@ -686,6 +736,16 @@ class Api:
             return []
         return [{'path': k, 'title': Path(k).name, 'url': v.get('url', ''), 'files': len(v.get('files', {}))}
                 for k, v in m.items() if v.get('url')]
+
+    def share_pending(self, path):
+        """웹 공유를 올린 뒤 바뀐 파일 수 {ok, shared, n, names} — 3D 보기 화면의 [공유 업데이트] 단추 (JACK 1215) · 올린 기록과만 견줌 (NAS 안 씀)."""
+        from . import share
+        try:
+            r = share.pending(str(path or ''))
+            r['ok'] = True
+            return r
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'shared': False, 'n': 0, 'names': [], 'msg': str(ex)[:160]}
 
     def open_url(self, url):
         import webbrowser

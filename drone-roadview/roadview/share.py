@@ -273,7 +273,7 @@ class Session:
         _call(_http(f"{self.base}/webapi/{self.del_path}?api=SYNO.FileStation.Delete&version={self.del_ver}"
                     f"&method=delete&path={path}&_sid={self.sid}"), "지우기")
 
-    # ---- 읽기 (전국 촬영 지도 등록부 · 1214) — 위 메서드와 따로 · List · Download 경로는 처음 쓸 때 물어 봄
+    # ---- 읽기 (촬영 이력 등록부 · 1214) — 위 메서드와 따로 · List · Download 경로는 처음 쓸 때 물어 봄
     def _api(self, name):
         apis = self.__dict__.setdefault("_apis", {})
         if name not in apis:
@@ -395,7 +395,7 @@ def web_url(cfg, name):
     return cfg["Web"].rstrip("/") + "/" + urllib.parse.quote(name) + "/index.html"
 
 
-# ---------- 전국 촬영 지도 등록부 (JACK 1214) ----------
+# ---------- 촬영 이력 등록부 (JACK 1214) ----------
 # 웹 공유를 한 번이라도 올린 3D 매핑 프로젝트 = NAS «올릴 곳/_sites/<rv 이름>.json» 한 파일 (다시 올리면 덮어씀 · 공유 지우면 같이 지움).
 # 내용 = {v, name, lat, lon, url, date, updated, photos, area_m2, kind, dept, owner, locked} — PC 이름 · 사용자 이름 · 로컬 경로 · 비밀번호는 넣지 않음.
 # 360 로드뷰 프로젝트는 등록 안 함 (용량). 등록 실패는 웹 공유 실패가 아님 (알림 한 줄).
@@ -506,10 +506,50 @@ def site_entry(folder, url, dept="", owner="", locked=False):
         photos = int(M.get("photos") or 0) or None
     except (TypeError, ValueError):
         photos = None
+    rng = _site_range(M, bb if area else None)
     return {"v": 1, "name": str(M.get("title") or os.path.basename(os.path.abspath(folder)))[:80],
             "lat": round(lat, 6), "lon": round(lon, 6), "url": url, "date": _shot_date(folder, M),
             "updated": time.strftime("%Y-%m-%d %H:%M:%S"), "photos": photos, "area_m2": area, "kind": "3d",
-            "dept": str(dept or "").strip()[:40], "owner": str(owner or "").strip()[:40], "locked": bool(locked)}
+            "dept": str(dept or "").strip()[:40], "owner": str(owner or "").strip()[:40], "locked": bool(locked),
+            "range": rng}
+
+
+RANGE_MAX = 120                                      # 촬영 범위 꼭짓점 한도 (넘으면 솎음)
+
+
+def _site_range(M, bb):
+    """촬영 범위 = [[위도, 경도], …] (JACK 1215 «점을 누르면 촬영 범위 노란 점선») · 잘라내기 경계가 있으면 그것 · 없으면 매핑 범위 네모 · 못 구하면 None."""
+    poly = None
+    try:
+        c = [[float(p[0]), float(p[1])] for p in (M.get("crop") or [])]
+        if len(c) >= 3:
+            poly = c[::max(1, -(-len(c) // RANGE_MAX))]
+    except (TypeError, ValueError, IndexError):
+        poly = None
+    if poly is None and bb:
+        poly = [[bb[0], bb[1]], [bb[2], bb[1]], [bb[2], bb[3]], [bb[0], bb[3]]]
+    if not poly:
+        return None
+    try:
+        from .geo import Geo
+        g = Geo(M.get("crs") or "EPSG:5186")
+        out = [[round(v, 6) for v in g.en_to_ll(e, n)] for e, n in poly]
+    except Exception:                                # noqa: BLE001
+        return None
+    return out if all(math.isfinite(a) and math.isfinite(b) and -90 <= a <= 90 and -180 <= b <= 180 for a, b in out) else None
+
+
+def _clean_range(v):
+    """받은 촬영 범위 → [[위도, 경도], …] (3점 이상 · 한도 안) 또는 None (옛 등록 = 칸 없음)."""
+    if not isinstance(v, list) or not 3 <= len(v) <= RANGE_MAX + 1:
+        return None
+    out = []
+    for p in v:
+        if not (isinstance(p, (list, tuple)) and len(p) == 2 and all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in p)
+                and -90 <= p[0] <= 90 and -180 <= p[1] <= 180):
+            return None
+        out.append([float(p[0]), float(p[1])])
+    return out
 
 
 def register_site(cfg, folder, rn, url, dept="", owner="", locked=False):
@@ -517,7 +557,7 @@ def register_site(cfg, folder, rn, url, dept="", owner="", locked=False):
     try:
         e = site_entry(folder, url, dept, owner, locked)
     except ValueError as ex:
-        print("⚠ 전국 촬영 지도 등록 건너뜀 · 위치 모름 (%s)" % ex, flush=True)
+        print("⚠ 촬영 이력 등록 건너뜀 · 위치 모름 (%s)" % ex, flush=True)
         return False
     if e is None:                                    # 360 로드뷰 = 등록 안 함
         return False
@@ -528,9 +568,9 @@ def register_site(cfg, folder, rn, url, dept="", owner="", locked=False):
         finally:
             s.logout()
     except Exception as ex:                          # noqa: BLE001
-        print("⚠ 전국 촬영 지도 등록 실패 (웹 공유는 됨) · %s" % ex, flush=True)
+        print("⚠ 촬영 이력 등록 실패 (웹 공유는 됨) · %s" % ex, flush=True)
         return False
-    print("전국 촬영 지도 등록 · " + e["name"], flush=True)
+    print("촬영 이력 등록 · " + e["name"], flush=True)
     return True
 
 
@@ -540,9 +580,9 @@ def unregister_site(s, cfg, rn):
         s.delete(_sites_root(cfg) + "/" + _site_file(cfg, rn))
     except NasError as e:
         if e.code != 408:
-            print("⚠ 전국 촬영 지도 등록 지우기 실패 · %s" % e)
+            print("⚠ 촬영 이력 등록 지우기 실패 · %s" % e)
     except Exception as ex:                          # noqa: BLE001
-        print("⚠ 전국 촬영 지도 등록 지우기 실패 · %s" % ex)
+        print("⚠ 촬영 이력 등록 지우기 실패 · %s" % ex)
 
 
 def _clean_site(d, rn):
@@ -563,7 +603,8 @@ def _clean_site(d, rn):
             "date": str(d.get("date"))[:10] if d.get("date") else None,
             "updated": str(d.get("updated"))[:19] if d.get("updated") else None,
             "photos": num(d.get("photos")), "area_m2": num(d.get("area_m2")), "kind": "3d",
-            "dept": str(d.get("dept") or "")[:40], "owner": str(d.get("owner") or "")[:40], "locked": d.get("locked") is True}
+            "dept": str(d.get("dept") or "")[:40], "owner": str(d.get("owner") or "")[:40], "locked": d.get("locked") is True,
+            "range": _clean_range(d.get("range"))}
 
 
 def _save_sites_cache(items):
@@ -657,7 +698,7 @@ def do_remove(cfg, folder):
         except NasError as e:
             if e.code != 408:
                 raise
-        unregister_site(s, cfg, ent["name"])             # 전국 촬영 지도 등록도 지움 (1214)
+        unregister_site(s, cfg, ent["name"])             # 촬영 이력 등록도 지움 (1214)
     finally:
         s.logout()
     m.pop(key, None)
@@ -672,6 +713,39 @@ def _lock_js():
         else os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "viewer")
     p = os.path.join(base, "lock.js")
     return p if os.path.exists(p) else None
+
+
+PENDING_SKIP = ("index.html", "data/basemap.js", "viewer/lock.js")   # 프로그램이 열 때 · 올릴 때마다 다시 쓰는 파일 (고친 것이 아님)
+
+
+def pending(folder):
+    """올린 뒤 PC 에서 바뀐 파일 (JACK 1215 «올린 이후로 수정사항이 발생했으면 공유 업데이트») → {shared, n, names}.
+    올린 기록 (크기 · 수정 시각) 과 견줌 · NAS 에 안 물음 (빠름). 안 올린 폴더 = shared False.
+    세지 않는 것: 프로그램이 저절로 다시 쓰는 파일 · 지난번에 뺀 실사 3D · 보기 화면 파일은 크기가 바뀐 것만 (프로그램을 새로 깔았을 때)."""
+    key = os.path.abspath(folder)
+    ent = load_manifest().get(key)
+    if not ent or not ent.get("url"):
+        return {"shared": False, "n": 0, "names": []}
+    done = ent.get("files") or {}
+    items = scan(key)
+    if any(r == "data/mapping.js" for r, *_ in items):
+        from . import webpack
+        items = webpack.web_items(key, items, True, log=lambda *a, **k: None)
+    names = []
+    for r, _p, sz, mt in items:
+        if r in PENDING_SKIP:
+            continue
+        old = done.get(r)
+        if old == [sz, mt]:
+            continue
+        if old is None and r.startswith("data/gs/"):     # 지난번에 실사 3D 를 빼고 올림
+            continue
+        if r.startswith("viewer/") and old and old[0] == sz:
+            continue
+        names.append(r)
+    have = {r for r, *_ in items}
+    names += [r for r in done if r not in have and r not in PENDING_SKIP and not r.startswith("viewer/")]   # PC 에서 지운 것
+    return {"shared": True, "n": len(names), "names": names[:20]}
 
 
 def do_upload(cfg, folder, name, new, dept="", owner="", password="", with_gs=True):
@@ -831,7 +905,7 @@ def do_upload(cfg, folder, name, new, dept="", owner="", password="", with_gs=Tr
     done_files["index.html"] = [idx[1], idx[2]]
     ent["url"] = web_url(cfg, rn) + "?v=" + stamp
     save_manifest(m)
-    register_site(cfg, key, rn, ent["url"], dept, owner, bool(lkey))         # 전국 촬영 지도 등록부 (3D 매핑만 · 실패해도 공유는 성공 · 1214)
+    register_site(cfg, key, rn, ent["url"], dept, owner, bool(lkey))         # 촬영 이력 등록부 (3D 매핑만 · 실패해도 공유는 성공 · 1214)
     bad = check_web(ent["url"])
     if bad:
         print("⚠ " + bad)

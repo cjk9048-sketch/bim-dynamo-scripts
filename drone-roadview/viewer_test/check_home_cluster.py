@@ -58,15 +58,29 @@ def run(w, api):
     try:
         ok('화면 준비', wait('!!window.RVCluster && !!window.RV', 20))
         time.sleep(1.5)
-        ok('처음 화면 [병렬 처리 참여] 보임 · 꺼짐', vis('bHelper') and not on('bHelper') and txt('bHelper') == '병렬 처리 참여', txt('bHelper'))
-        ok('왼쪽 메뉴 «함께 처리»', J('!!document.querySelector(".nav[data-page=cluster]")'))
+        ok('왼쪽 맨 밑 [설정] (톱니바퀴) · 접힘 = 병렬 처리 · 연결 점검 숨김', vis('bSet') and txt('bSet').strip() == '설정' and not vis('bHelper') and not vis('bCheck')
+           and J('(() => { const s = document.getElementById("bSet").getBoundingClientRect(), o = document.getElementById("bOpen").getBoundingClientRect(); return s.top > o.bottom; })()'))
+        click('bSet')
+        ok('[설정] 누르면 두 단추 펼침', vis('bHelper') and vis('bCheck') and J('document.querySelectorAll("#setBox > button").length') == 2)
+        click('bSet')
+        ok('다시 누르면 접힘', not vis('bHelper') and not vis('bCheck'))
+        click('bSet')
+        ok('[병렬 처리] 보임 · 꺼짐 · 접힘', vis('bHelper') and not on('bHelper') and txt('bHelper').strip() == '병렬 처리'
+           and J('!!document.getElementById("bHelper").closest("#side")') and not vis('cUse'), txt('bHelper'))
+        ok('옛 «함께 처리» 화면 · 메뉴 없음', not J('!!document.getElementById("pageCluster")') and not J('!!document.querySelector(".nav[data-page=cluster]")'))
         # 큰 카드 = 움직이는 3D 드론 + 영상 바탕 (사진 안 씀 · JACK 1127 «애니메이션으로»)
         wait("[...document.querySelectorAll('.hero .art')].every((a) => a.classList.contains('g3on'))", 10)
         r = J("[...document.querySelectorAll('.hero .art')].map((a) => [a.classList.contains('g3on'), !!a.querySelector('img.photo'), a.classList.contains('phon')])")
         ok('큰 카드 둘 = 움직이는 3D 드론 (사진 없음)', len(r) == 2 and all(x[0] and not x[1] and not x[2] for x in r), r)
-        # 공유 폴더 없이 도우미 모드 → 알림 + «함께 처리» 화면으로
+        # 누르면 펼침 → 메인 / 참여 고르기 (JACK 1215) · 다시 누르면 접힘
         click('bHelper')
-        ok('공유 폴더 없음 → «함께 처리» 화면', wait('!document.getElementById("pageCluster").classList.contains("hide")', 5))
+        ok('누르면 펼침 · 메인 / 참여 두 단추', wait('!document.getElementById("cPanel").classList.contains("hide")', 5) and vis('cUse') and vis('cHelp')
+           and txt('cUse').startswith('메인') and txt('cHelp').startswith('참여') and J('document.getElementById("bHelper").getAttribute("aria-expanded")') == 'true')
+        click('bHelper')
+        ok('다시 누르면 접힘', not vis('cUse'))
+        click('bHelper')
+        # 공유 폴더 없이 참여 → 알림 · 안 켜짐
+        click('cHelp'); time.sleep(0.8)
         ok('도우미 안 켜짐', api._helper is None and not on('cHelp'))
         ok('«공유 폴더 먼저»', wait('document.getElementById("cUseSub").textContent.indexOf("공유 폴더") >= 0', 5), txt('cUseSub'))
         # 공유 폴더 고르기 (파일 창 대신 시험 폴더)
@@ -76,11 +90,13 @@ def run(w, api):
         ok('게시판 폴더 만듦', os.path.isdir(os.path.join(BOARD, 'helpers')) and os.path.isdir(os.path.join(BOARD, 'runs')))
         ok('켜 둔 도우미 없음 글', vis('cEmpty'), txt('cEmpty'))
         click('cUse')
-        ok('내 매핑에 쓰기 켬', wait('document.getElementById("cUse").classList.contains("on")', 5) and cfg().get('use') is True, cfg())
+        ok('메인 켬', wait('document.getElementById("cUse").classList.contains("on")', 5) and cfg().get('use') is True, cfg())
+        ok('왼쪽 단추 글 «메인» · [설정] 에도', wait('document.getElementById("cState").textContent.indexOf("메인") === 0', 5) and on('bHelper') and on('bSet') and txt('sState') == '메인', txt('cState'))
         # 도우미 모드 켬 → 실제 도우미 프로세스 · 게시판 심장박동 → 목록
         click('cHelp')
         ok('도우미 켬 (단추)', wait('document.getElementById("cHelp").classList.contains("on")', 5))
         ok('설정 저장 · 도우미', cfg().get('helper') is True, cfg())
+        ok('참여 켜면 메인 꺼짐 (둘 중 하나)', wait('!document.getElementById("cUse").classList.contains("on")', 5) and cfg().get('use') is False, cfg())
         hp = api._helper.proc.pid if api._helper else None
         ok('도우미 프로세스', bool(hp) and api._helper.alive(), hp)
         ok('도우미 목록 (1)', wait('document.getElementById("cCnt").textContent === "(1)" && !!document.querySelector("#cList .share:not(.gone)")', 60),
@@ -89,13 +105,18 @@ def run(w, api):
         ok('목록 글 (코어 · GB)', '코어' in txt('cList') and 'GB' in txt('cList'), txt('cList'))
         ok('빈 글 숨김', not vis('cEmpty'))
         # 처음 화면 단추도 켜짐
-        J('RV.page("home")')
-        ok('처음 화면 단추 켜짐', wait('document.getElementById("bHelper").classList.contains("on")', 10), txt('bHelper'))
-        ok('처음 화면 단추 글', wait('document.getElementById("bHelper").textContent.indexOf("병렬 처리 · ") === 0', 10), txt('bHelper'))
+        ok('왼쪽 단추 켜짐', wait('document.getElementById("bHelper").classList.contains("on")', 10), txt('bHelper'))
+        ok('왼쪽 단추 글 «참여»', wait('document.getElementById("cState").textContent.indexOf("참여") === 0', 10), txt('cState'))
+        # 메인 고르면 참여 꺼짐 → 다시 참여 (목록 · 매핑 화면 시험용으로 둘 다 필요 = 같은 PC 도우미는 시험에서만)
+        click('cUse')
+        ok('메인 고르면 참여 꺼짐', wait('document.getElementById("cUse").classList.contains("on") && !document.getElementById("cHelp").classList.contains("on")', 10)
+           and cfg().get('use') is True and cfg().get('helper') is False and api._helper is None, cfg())
+        api.helper_toggle(True)                      # 시험: 메인 PC 에 도우미를 직접 띄움 (화면에서는 못 함)
+        hp_b = api._helper.proc.pid if api._helper else None
         # 매핑 화면 «함께 처리» 줄 · 예상 시간
         J('RVMap.open()')
         ok('매핑 화면 «함께 처리» 줄', wait('document.getElementById("mClu").textContent === "켜짐"', 10) and vis('mClu'), [txt('mClu'), txt('mCluSub')])
-        ok('«도우미 1대»', wait('document.getElementById("mCluSub").textContent === "도우미 1대"', 10), txt('mCluSub'))
+        ok('«참여 PC 1대»', wait('document.getElementById("mCluSub").textContent === "참여 PC 1대"', 60), txt('mCluSub'))
         ph = [{'name': 'P%03d.JPG' % i, 'lat': 37.0 + i * 1e-5, 'lon': 127.0 + i * 1e-5, 'look_lat': 37.0 + i * 1e-5, 'look_lon': 127.0 + i * 1e-5, 'rtk': 50}
               for i in range(100)]
         J('RVMap._test.setPhotos("C:/시험", %s, "C:/시험_결과")' % json.dumps(ph))
@@ -108,12 +129,15 @@ def run(w, api):
         def num(t):                                  # 예상 시간 «1시간 54분» · «8분» → 분
             m = __import__('re').search(r'(?:(\d+)시간)?\s*(?:(\d+)분)?', t.split('사진')[0].replace('예상 시간', ''))
             return int(m.group(1) or 0) * 60 + int(m.group(2) or 0)
-        ok('함께 처리가 예상 시간을 줄임', num(e_on) < num(e_off) and 'PC' not in e_off, [e_on, e_off])
+        ok('함께 처리가 예상 시간을 줄임', num(e_on) < num(e_off) and 'PC 2대' not in e_off, [e_on, e_off])
         click('mClu')
-        ok('다시 켬', wait('document.getElementById("mClu").textContent === "켜짐"', 5) and cfg().get('use') is True)
+        ok('다시 켬 (참여 중이었으면 참여 끔)', wait('document.getElementById("mClu").textContent === "켜짐"', 10) and cfg().get('use') is True and api._helper is None, cfg())
         J('RVMap.close()')
-        # 도우미 모드 끔 → 프로세스 끝 · 게시판에서 빠짐
-        J('RV.page("cluster")')
+        ok('프로세스 %s 끝' % hp_b, not A_alive(hp_b))
+        # 참여 켰다 끔 → 프로세스 끝 · 게시판에서 빠짐
+        click('cHelp')
+        ok('참여 다시 켬', wait('document.getElementById("cHelp").classList.contains("on")', 10) and api._helper is not None)
+        hp = api._helper.proc.pid
         click('cHelp')
         ok('도우미 끔 (단추)', wait('!document.getElementById("cHelp").classList.contains("on")', 10))
         ok('설정 저장 · 도우미 끔', cfg().get('helper') is False, cfg())
@@ -121,9 +145,9 @@ def run(w, api):
         time.sleep(2)
         ok('이 PC 상태 글 비움', txt('cMe') == '', txt('cMe'))
         # 다시 켰다 끄기 (빠르게 두 번 · 남는 프로세스 없음)
-        click('cHelp'); time.sleep(1.0)
-        hp2 = api._helper.proc.pid if api._helper else None
         click('cHelp'); time.sleep(1.5)
+        hp2 = api._helper.proc.pid if api._helper else None
+        click('cHelp'); time.sleep(2.0)
         ok('다시 켰다 끄기', hp2 is not None and api._helper is None, hp2)
         for pid in (hp, hp2):
             if pid:

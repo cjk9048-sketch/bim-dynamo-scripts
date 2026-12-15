@@ -14,12 +14,38 @@
   <img class="brand" src="dohwa_logo.png" alt="DOHWA">
   <nav>
     <a class="nav on" data-page="home"><svg viewBox="0 0 24 24"><path d="M3 11.5 12 4l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>홈</a>
-    <a class="nav" data-page="cluster"><svg viewBox="0 0 24 24" fill-rule="evenodd"><path d="M1 5h10v8H1zM2.5 6.5v5h7v-5zM5.4 13h1.2v2H5.4zM3.5 15h5v1.6h-5zM13 5h10v8H13zM14.5 6.5v5h7v-5zM17.4 13h1.2v2h-1.2zM15.5 15h5v1.6h-5z"/></svg>함께 처리</a>
+    <button id="bOpenPkg" class="nav" title="패키지 파일 (.aerosite) 을 풀어 이어서 작업"><svg viewBox="0 0 24 24"><path d="M12 2 3 6.5v11L12 22l9-4.5v-11zm0 2.2 5.900 3L12 10.2 6.100 7.2zM5 8.800l6 3v7.400l-6-3zm8 10.400v-7.400l6-3v7.400z"/></svg><span>패키지 열기</span></button>
+    <button id="bOpen" class="nav"><svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H10l2 2h7.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg><span>폴더 열기</span></button>
   </nav>
   </div>
+  <div class="bot">
+    <!-- 촬영 이력 (옛 이름 «전국 촬영 지도» · JACK 1215 «이름 바꾸고 설정 위로») -->
+    <button id="bSites" class="nav" title="웹 공유한 3D 매핑 현장 · 전국 지도"><svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg><span>촬영 이력</span></button>
+    <!-- 설정 (JACK 1215 «연결 점검 · 병렬 처리는 패널 맨 밑 · 톱니바퀴 «설정» · 누르면 두 단추가 펼쳐짐») -->
+    <div class="setgrp">
+      <button id="bSet" class="nav navx" aria-expanded="false" aria-controls="setBox"><svg viewBox="0 0 24 24"><path d="M19.14 12.94a7.3 7.3 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.59-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.48-.41h-3.84a.5.5 0 0 0-.47.41l-.36 2.54a7 7 0 0 0-1.62.94l-2.39-.96a.5.5 0 0 0-.59.22L2.74 8.87a.5.5 0 0 0 .12.61l2.03 1.58a7.3 7.3 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54a7 7 0 0 0 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.5.5 0 0 0-.12-.61zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg><span>설정</span><em id="sState" class="nst"></em><i class="chev"></i></button>
+      <div id="setBox" class="setbox hide">
+      <!-- 병렬 처리 (JACK 1215 · 옛 «함께 처리» 화면 + [병렬 처리 참여] 단추를 하나로) : 누르면 펼침 → 메인 / 참여 고르기 · cluster.js -->
+      <button id="bHelper" class="nav navx" aria-expanded="false" aria-controls="cPanel" title="3D 매핑 포인트 클라우드를 여러 PC 가 분산 처리"><svg viewBox="0 0 24 24" fill-rule="evenodd"><path d="M1 5h10v8H1zM2.5 6.5v5h7v-5zM5.4 13h1.2v2H5.4zM3.5 15h5v1.6h-5zM13 5h10v8H13zM14.5 6.5v5h7v-5zM17.4 13h1.2v2h-1.2zM15.5 15h5v1.6h-5z"/></svg><span>병렬 처리</span><em id="cState" class="nst"></em><i class="chev"></i></button>
+      <div id="cPanel" class="cpanel hide">
+        <div class="croles" role="group" aria-label="이 PC 역할">
+          <button id="cUse" class="crole" title="본 PC 의 3D 매핑을 참여 PC 와 분산 처리"><b>메인</b><span>작업 배분</span></button>
+          <button id="cHelp" class="crole" title="다른 PC 의 3D 매핑 작업을 받아 처리 (프로그램 실행 유지)"><b>참여</b><span>작업 수신</span></button>
+        </div>
+        <div class="cfold"><input id="cBoard" type="text" readonly placeholder="공유 폴더"><button id="cPick" class="mini">선택</button></div>
+        <div id="cUseSub" class="cnote"></div>
+        <div id="cMe" class="cnote"></div>
+        <div class="chead">참여 PC <span id="cCnt"></span></div>
+        <div id="cList" class="clist"></div>
+        <div id="cEmpty" class="cnote hide">참여 PC 없음</div>
+      </div>
+      <button id="bCheck" class="nav" title="위성지도 · 지형 DB · 엔진 · 웹 공유가 이 PC 에서 되는지 시험"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5zm-1.2 14.2-3.5-3.5 1.400-1.400 2.100 2.100 4.5-4.5 1.400 1.400z"/></svg><span>연결 점검</span></button>
+      </div>
+    </div>
   <div class="appcard">
     <img class="logo" src="aerosite_icon.png" alt="" draggable="false">
     <div><b>DH 에어로사이트</b><br><span id="ver"></span></div>
+  </div>
   </div>
 </aside>
 
@@ -47,26 +73,9 @@
     </div>
     <div class="bar">
       <div class="h">최근 프로젝트 <span id="cnt"></span></div>
-      <div class="tools"><button id="bSites" class="mini sitesBtn" title="웹 공유한 3D 매핑 현장 · 전국 지도에서 찾기"><svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5.2 7 13 7 13s7-7.8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>전국 촬영 지도</button><button id="bHelper" class="tog" title="이 PC 가 옆 PC 의 3D 매핑을 나눠 처리 (병렬 처리 · 공유 폴더 = 왼쪽 «함께 처리»)">병렬 처리 참여</button><button id="bCheck" class="mini" title="위성지도 · 지형 DB · 엔진 · 웹 공유가 이 PC 에서 되는지 시험">연결 점검</button><button id="bOpenPkg" class="mini" title="패키지 파일 (.aerosite) 을 풀어 이어서 작업">패키지 열기</button><button id="bOpen" class="mini">폴더 열기</button></div>
     </div>
     <div id="grid" class="grid"></div>
     <div id="empty" class="empty hide">아직 없음 · 위 카드를 눌러 시작</div>
-  </section>
-
-  <!-- 함께 처리 (JACK 1126 · 옆 PC 와 3D 매핑 점구름을 나눠 처리 · cluster.js) -->
-  <section id="pageCluster" class="hide">
-    <div class="bar"><div class="h">함께 처리</div></div>
-    <div class="cbox form">
-      <label>공유 폴더</label>
-      <div class="row"><input id="cBoard" type="text" readonly placeholder="옆 PC 와 같이 쓰는 폴더 (NAS 등)"><button id="cPick" class="mini">고르기</button></div>
-      <label>내 매핑</label>
-      <div class="row crow"><button id="cUse" class="tog" title="본 PC 의 3D 매핑 포인트 클라우드를 인접 PC 와 분산 처리">옆 PC 와 나눠 처리</button><span id="cUseSub" class="sub"></span></div>
-      <label>이 PC</label>
-      <div class="row crow"><button id="cHelp" class="tog" title="이 PC 가 옆 PC 의 매핑 일감을 받아 나눠 처리 (앱을 켜 두면 됨)">병렬 처리 참여</button><span id="cMe" class="sub"></span></div>
-    </div>
-    <div class="bar"><div class="h">도우미 <span id="cCnt"></span></div></div>
-    <div id="cList" class="shares"></div>
-    <div id="cEmpty" class="empty hide">참여한 PC 없음 · 옆 PC 에서 앱 → [병렬 처리 참여]</div>
   </section>
 </main>
 
@@ -76,8 +85,8 @@
   <div id="chkList" class="chkList"></div>
 </div></div>
 <!-- 전국 촬영 지도 (JACK 1214 · 웹 공유를 한 번이라도 올린 3D 매핑 현장 · NAS 등록부 · home.js «전국 촬영 지도») -->
-<div id="st" class="st hide" role="dialog" aria-label="전국 촬영 지도"><div class="stBox">
-  <div class="stHead"><b>전국 촬영 지도</b><input id="stQ" type="text" placeholder="이름 검색" spellcheck="false"><span id="stCnt"></span><span id="stMsg"></span>
+<div id="st" class="st hide" role="dialog" aria-label="촬영 이력"><div class="stBox">
+  <div class="stHead"><b>촬영 이력</b><input id="stQ" type="text" placeholder="이름 검색" spellcheck="false"><span id="stCnt"></span><span id="stMsg"></span>
     <button id="stX" class="stx" title="닫기" aria-label="닫기"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></div>
   <div id="stMap" class="map stmap"><div class="tiles"></div><svg class="ov"></svg>
     <div id="stEmpty" class="stempty hide"></div>
@@ -365,7 +374,7 @@
       <div class="mrow"><span class="ml">처리 수준</span>
         <button id="mQBtn" class="mdrop" aria-haspopup="true"><b id="mQName">표준</b><span id="mQSub" class="mqsub"></span><i class="car"></i></button></div>
       <div class="mrow"><span class="ml">저장 위치</span><input id="mOut" type="text" spellcheck="false"><button id="mOutB" class="mmini">바꾸기</button></div>
-      <div class="mrow"><span class="ml">병렬 처리 참여<i class="qi" title="꺼짐 = 본 PC 단독 처리 · 켜짐 = 인접 PC 와 포인트 클라우드 분산 처리 (공유 폴더 = 처음 화면 왼쪽 «함께 처리»)">i</i></span>
+      <div class="mrow"><span class="ml">병렬 처리<i class="qi" title="꺼짐 = 본 PC 단독 처리 · 켜짐 = 본 PC 가 메인 · 참여 PC 와 포인트 클라우드 분산 처리 (공유 폴더 = 처음 화면 왼쪽 «병렬 처리»)">i</i></span>
         <button id="mClu" class="tog" title="인접 PC 와 포인트 클라우드 분산 처리">꺼짐</button><span id="mCluSub" class="sub"></span></div>
       <div id="mTplBtns" class="mrow mbtns"><button id="mSetBtn" class="mmini" aria-haspopup="true"><svg viewBox="0 0 24 24"><path d="M19.14 12.94a7.3 7.3 0 0 0 0-1.88l2.03-1.58a.5.5 0 0 0 .12-.61l-1.92-3.32a.5.5 0 0 0-.59-.22l-2.39.96a7 7 0 0 0-1.62-.94l-.36-2.54a.5.5 0 0 0-.48-.41h-3.84a.5.5 0 0 0-.47.41l-.36 2.54a7 7 0 0 0-1.62.94l-2.39-.96a.5.5 0 0 0-.59.22L2.74 8.87a.5.5 0 0 0 .12.61l2.03 1.58a7.3 7.3 0 0 0 0 1.88l-2.03 1.58a.5.5 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54a7 7 0 0 0 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.5.5 0 0 0-.12-.61zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z"/></svg>작업 설정</button></div>
 

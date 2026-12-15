@@ -497,7 +497,7 @@ def main():
         url = J(ed, "document.getElementById('tbUrl').value")
         report('w 올리기 → 진행 (웹 공유 안) → 주소', ok1 and okw and url.startswith('https://') and len(calls(ed, 'export_web')) == 1, url)
         report('w 머리줄 «올림» · 상태 · 다시 올리기', J(ed, "document.getElementById('webTag').textContent") == '올림' and J(ed, "document.getElementById('webState').textContent").startswith('올림')
-               and J(ed, "document.querySelector('#tbWeb span').textContent") == '다시 올리기')
+               and J(ed, "document.querySelector('#tbWeb span').textContent") == '공유 업로드')
         ui('tbCopy')
         time.sleep(0.2)
         report('w 주소 복사 (copy_text)', calls(ed, 'copy_text')[-1:] == [url])

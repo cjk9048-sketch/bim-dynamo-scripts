@@ -17,11 +17,9 @@
   window.RV = { call, toast, $, page: showPage };
 
   // ------------------------------------------------------------ 메뉴
-  function showPage(p) {
-    document.querySelectorAll('.nav').forEach((a) => a.classList.toggle('on', a.dataset.page === p));
-    $('pageHome').classList.toggle('hide', p !== 'home');
-    $('pageCluster').classList.toggle('hide', p !== 'cluster');
-    if (p === 'home') { loadList(); loadTutorials(); } else if (window.RVCluster) window.RVCluster.show();
+  function showPage(p) {                                         // 화면은 홈 하나 (옛 «함께 처리» 화면 = 왼쪽 [병렬 처리] 펼침 칸 · JACK 1215)
+    if (p === 'cluster') { if (window.RVCluster) window.RVCluster.open(true); return; }
+    loadList(); loadTutorials();
   }
 
   // ------------------------------------------------------------ 최근 프로젝트
@@ -422,6 +420,11 @@
     const sel = new Set(ST.sel || []), boxes = [];
     const tw = (s) => [...s].reduce((a, c) => a + (c.charCodeAt(0) > 255 ? 12.5 : 7), 0);
     let dots = '', grps = '', labels = '';
+    let rng = '';                                                 // 고른 현장의 촬영 범위 = 노란 점선 (JACK 1215 · 등록에 range 가 있을 때)
+    for (const it of ST.items) {
+      if (!sel.has(it.id) || !it.range) continue;
+      rng += '<polygon class="srng" points="' + it.range.map((q) => { const p = stWpx(q[0], q[1], ST.z); return (p[0] - x0).toFixed(1) + ',' + (p[1] - y0).toFixed(1); }).join(' ') + '"/>';
+    }
     gs.forEach((g, i) => {
       const x = g.x.toFixed(1), y = g.y.toFixed(1);
       if (g.x < -40 || g.y < -40 || g.x > w + 40 || g.y > h + 40) return;
@@ -437,20 +440,10 @@
       boxes.push(r);
       labels += '<text x="' + r[0].toFixed(1) + '" y="' + (g.y + 4).toFixed(1) + '">' + stEsc(it.name) + '</text>';
     });
-    el.querySelector('.ov').innerHTML = grps + dots + labels;
+    el.querySelector('.ov').innerHTML = rng + grps + dots + labels;
     stPlace();
   }
-  function stPlace() {
-    const c = $('stCard'), el = stEl();
-    if (!ST.sel || c.classList.contains('hide')) return;
-    const it = ST.items.find((t) => t.id === ST.sel[0]);
-    if (!it) { c.classList.add('hide'); return; }
-    const p = stWpx(it.lat, it.lon, ST.z), x = p[0] - (ST.cx - el.clientWidth / 2), y = p[1] - (ST.cy - el.clientHeight / 2);
-    const cw = c.offsetWidth, ch = c.offsetHeight, W = el.clientWidth, H = el.clientHeight;
-    let L = x + 16; if (L + cw > W - 8) L = x - 16 - cw;
-    c.style.left = Math.max(8, Math.min(W - cw - 8, L)) + 'px';
-    c.style.top = Math.max(8, Math.min(H - ch - 8, y - ch / 2)) + 'px';
-  }
+  function stPlace() { /* 카드 = 지도 종류 단추 위에 늘 같은 자리 (JACK 1215 «절점 옆에 두지 말고 상시 고정») · 자리는 home.css .stcard */ }
   function stCard(items) {
     const c = $('stCard');
     if (!items || !items.length) { ST.sel = null; c.classList.add('hide'); c.textContent = ''; return; }
@@ -467,6 +460,19 @@
     }));
     c.classList.remove('hide');
   }
+  // 고른 현장의 촬영 범위가 화면에서 너무 작거나(전국 화면에서는 점보다 작음) 넘치면 그 범위에 맞춰 확대 · 이동 (범위 없는 옛 등록 = 그대로)
+  function stFit(items) {
+    const pts = []; for (const t of items) if (t.range) for (const q of t.range) pts.push(q);
+    if (!pts.length) return;
+    const el = stEl(), w = el.clientWidth, h = el.clientHeight;
+    const ext = (z) => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const q of pts) { const p = stWpx(q[0], q[1], z); a = Math.min(a, p[0]); b = Math.min(b, p[1]); c = Math.max(c, p[0]); d = Math.max(d, p[1]); } return [a, b, c, d]; };
+    let e = ext(ST.z);
+    const big = Math.max(e[2] - e[0], e[3] - e[1]), fits = e[2] - e[0] < w * 0.7 && e[3] - e[1] < h * 0.7;
+    if (big >= 90 && fits) return;                              // 이미 잘 보임
+    let z = ST_ZMAX;
+    for (; z > ST_ZMIN; z--) { e = ext(z); if (e[2] - e[0] < w * 0.5 && e[3] - e[1] < h * 0.5) break; }
+    e = ext(z); ST.z = z; ST.cx = (e[0] + e[2]) / 2; ST.cy = (e[1] + e[3]) / 2;
+  }
   function stZoomAt(nz, mx, my) {
     nz = Math.max(ST_ZMIN, Math.min(ST_ZMAX, nz)); if (nz === ST.z) return;
     const el = stEl(), w = el.clientWidth, h = el.clientHeight, f = Math.pow(2, nz - ST.z);
@@ -478,6 +484,7 @@
     const r = (await call('sites_list')) || { ok: false, items: [], msg: 'NAS 연결 안 됨' };
     ST.busy = false;
     ST.items = (r.items || []).filter((t) => t && Number.isFinite(+t.lat) && Number.isFinite(+t.lon) && t.url);
+    for (const t of ST.items) t.range = Array.isArray(t.range) && t.range.length >= 3 && t.range.every((q) => Array.isArray(q) && Number.isFinite(+q[0]) && Number.isFinite(+q[1])) ? t.range.map((q) => [+q[0], +q[1]]) : null;
     $('stMsg').textContent = r.ok ? '' : (r.msg || 'NAS 연결 안 됨') + (r.cached && r.saved && ST.items.length ? ' (' + stDay(r.saved) + ')' : '');
     $('stMsg').title = r.why || '';
     $('stMsg').classList.toggle('warn', !r.ok);
@@ -517,7 +524,7 @@
       const g = d.hit ? ST.groups[+(d.hit.dataset.g != null ? d.hit.dataset.g : d.hit.dataset.k)] : null;
       if (g && g.items.length > 1 && ST.z < ST_ZMAX) {                // 묶음 = 그 자리로 두 단계 확대 (점이 풀림)
         stCard(null); stZoomAt(ST.z + 2, g.x, g.y); stDraw();
-      } else if (g) { stCard(g.items); stDraw(); }                    // 점 (또는 끝까지 확대해도 같은 자리인 묶음) = 카드
+      } else if (g) { stCard(g.items); stFit(g.items); stDraw(); }                    // 점 (또는 끝까지 확대해도 같은 자리인 묶음) = 카드
       else { stCard(null); stDraw(); }
     };
     el.addEventListener('pointerup', up);
@@ -535,12 +542,12 @@
     api = window.pywebview.api;
     const info = (await call('app_info')) || {};
     $('ver').textContent = 'v' + (info.version || '');
-    document.querySelectorAll('.nav').forEach((a) => a.addEventListener('click', () => showPage(a.dataset.page)));
+    document.querySelectorAll('.nav[data-page]').forEach((a) => a.addEventListener('click', () => showPage(a.dataset.page)));
     showPage('home');
     $('bOpen').addEventListener('click', async () => { const r = await call('pick_open'); if (r && !r.ok) toast(r.msg); });
     // 패키지 파일 (.aerosite) 열기 = 문서 폴더에 풀고 그 프로젝트로 (JACK 1214)
-    $('bOpenPkg').addEventListener('click', async () => { const b = $('bOpenPkg'); if (b.disabled) return; b.disabled = true; b.textContent = '여는 중';
-      try { const r = await call('open_package'); if (r && !r.ok) toast(r.msg); } finally { b.disabled = false; b.textContent = '패키지 열기'; } });
+    $('bOpenPkg').addEventListener('click', async () => { const b = $('bOpenPkg'), t = b.querySelector('span'); if (b.disabled) return; b.disabled = true; t.textContent = '여는 중';
+      try { const r = await call('open_package'); if (r && !r.ok) toast(r.msg); } finally { b.disabled = false; t.textContent = '패키지 열기'; } });
     window.__rvToast = (m) => toast(m);
     $('bCreate').addEventListener('click', () => window.RVEdit && window.RVEdit.open());
     $('jobPill').addEventListener('click', () => {
