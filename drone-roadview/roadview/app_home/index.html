@@ -40,6 +40,7 @@
         <div id="cEmpty" class="cnote hide">참여 PC 없음</div>
       </div>
       <button id="bCheck" class="nav" title="위성지도 · 지형 DB · 엔진 · 웹 공유가 이 PC 에서 되는지 시험"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5zm-1.2 14.2-3.5-3.5 1.400-1.400 2.100 2.100 4.5-4.5 1.400 1.400z"/></svg><span>연결 점검</span></button>
+        <button id="bKeys" class="nav" title="지도 · 로드뷰 API 키 바꾸기"><svg viewBox="0 0 24 24"><path d="M14.5 3a6.5 6.5 0 0 0-6.2 8.5L2 17.8V22h4.2l1.3-1.3V19h1.7l1.3-1.3V16h1.3l.7-.7A6.5 6.5 0 1 0 14.5 3zm2 3.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg><span>API 키</span></button>
         <button id="bNas" class="nav" title="웹 공유 · 촬영 이력에 쓰는 NAS 바꾸기"><svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v5H3V5a1 1 0 0 1 1-1zm-1 8h18v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zm3-5.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm0 8a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg><span>NAS 설정</span></button>
       </div>
     </div>
@@ -84,6 +85,16 @@
 <div id="chk" class="chk hide"><div class="chkBox">
   <div class="chkHead"><b>연결 점검</b><span id="chkSum"></span><button id="chkFile" class="mini" disabled>기록 파일</button><button id="chkClose" class="mini">닫기</button></div>
   <div id="chkList" class="chkList"></div>
+</div></div>
+<!-- API 키 (JACK 1215 «설정 안에서 관리 · 기본은 안 나타나게 · 추가하면 그걸로») -->
+<div id="keys" class="chk hide" role="dialog" aria-label="API 키"><div class="chkBox nasBox">
+  <div class="chkHead"><b>API 키</b><span></span><button id="keysClose" class="mini">닫기</button></div>
+  <div class="nasForm keysForm">
+    <label>지도 (VWorld)</label><input id="keyVworld" type="password" spellcheck="false" autocomplete="off" title="위성지도 · 일반지도 · 지적도"><button id="keyVworldX" class="mini" title="넣은 키를 지우고 기본 키로">기본값</button>
+    <label>로드뷰 (카카오)</label><input id="keyKakao" type="password" spellcheck="false" autocomplete="off" title="카카오 JavaScript 키 · 카카오 개발자 사이트에 도메인 https://dh.map 등록 필요"><button id="keyKakaoX" class="mini" title="넣은 키를 지우고 기본 키로">기본값</button>
+  </div>
+  <div id="keysMsg" class="nasMsg"></div>
+  <div class="nasFoot"><span class="sp"></span><button id="keysSave" class="pri">저장</button></div>
 </div></div>
 <!-- NAS 설정 (JACK 1215 «회사 NAS 로 전환 · 사용자가 설정») -->
 <div id="nas" class="chk hide" role="dialog" aria-label="NAS 설정"><div class="chkBox nasBox">

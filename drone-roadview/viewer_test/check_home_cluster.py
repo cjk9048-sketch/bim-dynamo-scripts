@@ -61,7 +61,7 @@ def run(w, api):
         ok('왼쪽 맨 밑 [설정] (톱니바퀴) · 접힘 = 병렬 처리 · 연결 점검 숨김', vis('bSet') and txt('bSet').strip() == '설정' and not vis('bHelper') and not vis('bCheck')
            and J('(() => { const s = document.getElementById("bSet").getBoundingClientRect(), o = document.getElementById("bOpen").getBoundingClientRect(); return s.top > o.bottom; })()'))
         click('bSet')
-        ok('[설정] 누르면 두 단추 펼침', vis('bHelper') and vis('bCheck') and J('document.querySelectorAll("#setBox > button").length') == 3 and vis('bNas'))
+        ok('[설정] 누르면 두 단추 펼침', vis('bHelper') and vis('bCheck') and J('document.querySelectorAll("#setBox > button").length') == 4 and vis('bNas') and vis('bKeys'))
         click('bSet')
         ok('다시 누르면 접힘', not vis('bHelper') and not vis('bCheck'))
         click('bSet')

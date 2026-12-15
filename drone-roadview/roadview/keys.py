@@ -43,6 +43,98 @@ def _unprotect(b64: str, entropy: bytes) -> str:
         ctypes.windll.kernel32.LocalFree(bo.pbData)
 
 
+def _protect(text: str, entropy: bytes) -> str:
+    import ctypes
+    from ctypes import wintypes
+
+    class BLOB(ctypes.Structure):
+        _fields_ = [('cbData', wintypes.DWORD), ('pbData', ctypes.POINTER(ctypes.c_char))]
+
+    data = text.encode('utf-8')
+    bin_ = ctypes.create_string_buffer(data, len(data))
+    bent = ctypes.create_string_buffer(entropy, len(entropy))
+    bi = BLOB(len(data), ctypes.cast(bin_, ctypes.POINTER(ctypes.c_char)))
+    be = BLOB(len(entropy), ctypes.cast(bent, ctypes.POINTER(ctypes.c_char)))
+    bo = BLOB()
+    f = ctypes.windll.crypt32.CryptProtectData
+    f.argtypes = [ctypes.POINTER(BLOB), ctypes.c_wchar_p, ctypes.POINTER(BLOB), ctypes.c_void_p, ctypes.c_void_p,
+                  wintypes.DWORD, ctypes.POINTER(BLOB)]
+    f.restype = wintypes.BOOL
+    if not f(ctypes.byref(bi), None, ctypes.byref(be), None, None, 0, ctypes.byref(bo)):
+        raise OSError('DPAPI')
+    try:
+        return base64.b64encode(ctypes.string_at(bo.pbData, bo.cbData)).decode('ascii')
+    finally:
+        ctypes.windll.kernel32.LocalFree(bo.pbData)
+
+
+# ---------- 에어로사이트 설정에서 넣은 키 (JACK 1215 «API 키도 설정 안에서 관리 · 기본은 안 나타나게 · 추가하면 그걸로») ----------
+# %APPDATA%\DH.Roadview\keys.json = {"vworld": DPAPI, "kakao": DPAPI} · 있으면 이것이 가장 먼저 · 지우면 예전 차례 (내 키 → 설치 키)
+OWN_SRC = '에어로사이트 설정'
+OWN_NAMES = ('vworld', 'kakao')
+_OWN_ENTROPY = b'DH.Roadview.ApiKeys.v1'
+
+
+def own_keys_path():
+    return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'DH.Roadview', 'keys.json')
+
+
+def _own_load():
+    try:
+        d = json.load(open(own_keys_path(), encoding='utf-8-sig'))
+        return d if isinstance(d, dict) else {}
+    except Exception:                                    # noqa: BLE001 — 없음 · 깨짐
+        return {}
+
+
+def own_key(name):
+    """설정에서 넣은 키 (못 풀거나 없으면 '') · 값은 찍지 않는다."""
+    enc = _own_load().get(name)
+    if not isinstance(enc, str) or not enc:
+        return ''
+    try:
+        return _unprotect(enc, _OWN_ENTROPY)
+    except Exception:                                    # noqa: BLE001 — 다른 PC 에서 옮겨 온 파일
+        return ''
+
+
+def check_key(name, value):
+    """꼴 검사 → 틀리면 까닭 글 · 맞으면 ''."""
+    v = str(value or '').strip()
+    if name == 'vworld':
+        return '' if _KEY_RE.match(v) else '지도 키 꼴 아님 (8-4-4-4-12 자리 영문 · 숫자)'
+    if name == 'kakao':
+        return '' if re.fullmatch(r'[0-9A-Za-z]{20,64}', v) else '카카오 키 꼴 아님 (영문 · 숫자 20~64자)'
+    return '모르는 키'
+
+
+def set_own_key(name, value):
+    """넣기 (value 빈칸 = 지움 → 기본 키로). 꼴이 틀리면 ValueError."""
+    if name not in OWN_NAMES:
+        raise ValueError('모르는 키')
+    d = {k: v for k, v in _own_load().items() if k in OWN_NAMES and isinstance(v, str) and v}
+    v = str(value or '').strip()
+    if v:
+        why = check_key(name, v)
+        if why:
+            raise ValueError(why)
+        d[name] = _protect(v, _OWN_ENTROPY)
+    else:
+        d.pop(name, None)
+    p = own_keys_path()
+    if not d:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+        return
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as f:
+        json.dump(d, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, p)
+
+
 def install_key_files():
     """설치 키 파일 후보 [(경로, 출처 이름)] — 부지정지 설치 폴더 → 에어로사이트 설치 폴더 (실행 파일 옆 · 개발 중에는 drone-roadview 폴더)."""
     appd = os.environ.get('APPDATA', '')
@@ -69,6 +161,9 @@ def install_keys():
 
 def vworld_key():
     """→ (키, 출처) — 없으면 ('', '키 없음')."""
+    k = own_key('vworld')
+    if _KEY_RE.match(k or ''):
+        return k, OWN_SRC
     appd = os.environ.get('APPDATA', '')
     p = os.path.join(appd, 'DH.Grading', 'vworld.json')
     if os.path.exists(p):
@@ -115,6 +210,9 @@ def _unseal(text, purpose):
 
 def kakao_key():
     """카카오 지도 JavaScript 키 → (키, 출처) — 내 키 (%APPDATA%\\DH.Grading\\kakao.json · DPAPI) → 설치 키 파일 «kakao» (가린 값). 값은 찍지 않는다."""
+    k = own_key('kakao')
+    if k:
+        return k, OWN_SRC
     p = os.path.join(os.environ.get('APPDATA', ''), 'DH.Grading', 'kakao.json')
     if os.path.exists(p):
         try:

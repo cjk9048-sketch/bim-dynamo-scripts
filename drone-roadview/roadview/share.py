@@ -836,9 +836,11 @@ def pending(folder):
     items = scan(key)
     if not same_nas(ent, load_config()):                 # 다른 NAS 에 올린 기록 = 지금 NAS 에는 아무것도 없음 → 전부 다시
         return {"shared": True, "n": len(items), "names": ["다른 NAS 에 올린 기록 · 전체 다시 올림"], "other_nas": True}
-    if any(r == "data/mapping.js" for r, *_ in items):
-        from . import webpack
-        items = webpack.web_items(key, items, True, log=lambda *a, **k: None)
+    # 읽기만 한다 (1215 검토): 예전에는 여기서 webpack.web_items 를 불러 조각을 다시 줄이고 보관함의 .part 를 지웠음
+    #   → 15초마다 도는 확인이 올리는 중인 임시 파일을 지우거나 화면을 멈출 수 있었음.
+    #   가볍게 올린 조각 (.binz) 은 원본 .bin 의 수정 시각을 그대로 달고 있으므로 그 시각만 견줌.
+    from .webpack import EXT as _BINZ
+    packed = any(isinstance(k, str) and k.endswith(_BINZ) for k in done)
     names = []
     for r, _p, sz, mt in items:
         if r in PENDING_SKIP:
@@ -846,12 +848,19 @@ def pending(folder):
         old = done.get(r)
         if old == [sz, mt]:
             continue
+        if packed and r.startswith("data/tiles/") and r.endswith(".bin"):
+            o2 = done.get(r[:-4] + _BINZ)
+            if o2 and o2[1] == mt:
+                continue
+        if packed and r == "data/mesh.json":             # 가벼운 판의 목록 파일을 올렸음 (조각이 바뀌면 조각에서 잡힘)
+            continue
         if old is None and r.startswith("data/gs/"):     # 지난번에 실사 3D 를 빼고 올림
             continue
         if r.startswith("viewer/") and old and old[0] == sz:
             continue
         names.append(r)
     have = {r for r, *_ in items}
+    have |= {r[:-4] + _BINZ for r in have if r.startswith("data/tiles/") and r.endswith(".bin")}
     names += [r for r in done if r not in have and r not in PENDING_SKIP and not r.startswith("viewer/")]   # PC 에서 지운 것
     return {"shared": True, "n": len(names), "names": names[:20]}
 

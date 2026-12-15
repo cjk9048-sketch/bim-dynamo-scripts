@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = 'DH 에어로사이트'   # JACK 1127 (드론 로드뷰 → 360 · 3D 매핑 · 노선검토 · 실행 파일 · 설정 폴더 이름은 그대로)
-APP_VERSION = '1.0.31'
+APP_VERSION = '1.0.32'
 FROZEN = getattr(sys, 'frozen', False)
 BASE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent      # noqa: SLF001
 HOME_HTML = (BASE / 'roadview' / 'app_home' / 'index.html') if not FROZEN else (BASE / 'app_home' / 'index.html')
@@ -399,6 +399,21 @@ class HelperProc:
         return d
 
 
+def _vworld_try(key):
+    """지도 키로 위성 그림 한 장을 받아 봄 → 안 되면 까닭 글 · 되면 '' (키는 주소에만 · 기록 안 함)."""
+    import urllib.request
+    import urllib.error
+    url = 'https://api.vworld.kr/req/wmts/1.0.0/%s/Satellite/7/49/109.jpeg' % key
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'}), timeout=12) as r:
+            body = r.read(64)
+            return '' if body[:2] == b'\xff\xd8' or body[:4] == b'\x89PNG' else '지도 키 확인 실패 (그림이 안 옴 · 키 · 사용 범위 확인)'
+    except urllib.error.HTTPError as ex:
+        return '지도 키 확인 실패 (응답 %d · 키 · 사용 범위 확인)' % ex.code
+    except Exception:                                    # noqa: BLE001 — 인터넷 없음
+        return '지도 서버 연결 실패 (인터넷 확인)'
+
+
 class Api:
     def __init__(self):
         self._window = None
@@ -737,6 +752,46 @@ class Api:
         return [{'path': k, 'title': Path(k).name, 'url': v.get('url', ''), 'files': len(v.get('files') or {})}
                 for k, v in m.items() if v.get('url')]
 
+    # ------------------------------------------------------------ API 키 (JACK 1215 «설정 안에서 관리 · 기본은 안 나타나게 · 추가하면 그걸로»)
+    def keys_get(self):
+        """키마다 어느 것을 쓰는지만 (값은 어떤 경우에도 화면에 안 보냄)."""
+        from . import keys
+        out = {'ok': True}
+        for name, fn in (('vworld', keys.vworld_key), ('kakao', keys.kakao_key)):
+            k, src = fn()
+            out[name] = {'own': src == keys.OWN_SRC, 'have': bool(k)}
+        return out
+
+    def keys_set(self, p):
+        """{vworld, kakao} — 빈칸 = 그대로 둠 · 넣은 것만 바꿈. 지도 키는 실제로 지도 한 장을 받아 본 뒤 저장."""
+        from . import keys
+        done = []
+        try:
+            for name, label in (('vworld', '지도 키'), ('kakao', '로드뷰 키')):
+                v = str((p or {}).get(name) or '').strip()
+                if not v:
+                    continue
+                why = keys.check_key(name, v)
+                if why:
+                    return {'ok': False, 'msg': why}
+                if name == 'vworld':
+                    why = _vworld_try(v)
+                    if why:
+                        return {'ok': False, 'msg': why}
+                keys.set_own_key(name, v)
+                done.append(label)
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:160]}
+        return {'ok': True, 'msg': (' · '.join(done) + ' 저장 · 다시 여는 화면부터 적용') if done else '바꾼 것 없음'}
+
+    def keys_reset(self, name):
+        from . import keys
+        try:
+            keys.set_own_key(str(name), '')
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:160]}
+        return {'ok': True, 'msg': '기본 키로'}
+
     # ------------------------------------------------------------ NAS 설정 (JACK 1215 «회사 NAS 로 전환할 수 있게 사용자가 설정»)
     def nas_get(self):
         """지금 쓰는 NAS 설정 (비밀번호는 안 돌려줌 · 설치본 공유 계정은 계정 이름도 가림)."""
@@ -752,7 +807,9 @@ class Api:
     def _nas_from(self, p):
         from . import share
         cur = share.load_config()
-        keep = cur.get('Pass', '') if cur and cur.get('_src') == '에어로사이트 설정' and not str((p or {}).get('Pass') or '') else ''
+        same = bool(cur) and cur.get('_src') == '에어로사이트 설정' and str((p or {}).get('Dsm') or '').strip().rstrip('/').lower() == str(cur.get('Dsm') or '').rstrip('/').lower() \
+            and str((p or {}).get('User') or '').strip() == share.account(cur)
+        keep = cur.get('Pass', '') if same and not str((p or {}).get('Pass') or '') else ''   # 주소 · 계정이 그대로일 때만 옛 비밀번호를 이어 씀 (1215 검토)
         return share.clean_nas(p, keep)
 
     def nas_test(self, p):
@@ -1653,7 +1710,13 @@ class Api:
             if not c['board']:
                 return {'ok': False, 'msg': '공유 폴더 먼저'}
             cmd, cwd = _cli('helper', ['--board', c['board'], '--parent-pid', str(os.getpid())])
-            self._helper = HelperProc(cmd, cwd)
+            try:
+                self._helper = HelperProc(cmd, cwd)
+            except OSError as ex:                        # 실행 파일이 없음 · 백신이 막음 → 켜졌다고 적지 않음 (1215 검토)
+                self._helper = None
+                c['helper'] = False
+                self._cluster_save(c)
+                return {'ok': False, 'msg': '참여 시작 실패 (%s)' % (getattr(ex, 'strerror', '') or type(ex).__name__)}
         c['helper'] = bool(on)
         self._cluster_save(c)
         return {'ok': True, 'me': self.helper_status()}

@@ -14,6 +14,10 @@ shutil.copy2(imageio_ffmpeg.get_ffmpeg_exe(), FF)          # 이름을 ffmpeg.ex
 
 # 보기 화면은 «마지막으로 커밋된 것»을 넣는다 — 다른 일이 viewer/ 를 고치는 중이어도 설치본이 섞이지 않게 (1123)
 import subprocess
+# viewer/ 에 커밋 안 한 변경이 있으면 멈춤 — 설치본에 «옛 보기 화면 + 새 프로그램» 이 섞이는 것을 막음 (1215 검토 · 일부러 할 때만 RV_ALLOW_DIRTY_VIEWER=1)
+_dirty = subprocess.run(['git', 'status', '--porcelain', '--', 'drone-roadview/viewer'], cwd=os.path.dirname(ROOT), capture_output=True, text=True).stdout.strip()
+if _dirty and os.environ.get('RV_ALLOW_DIRTY_VIEWER') != '1':
+    raise SystemExit('viewer/ 에 커밋 안 한 변경이 있음 → 커밋 먼저 (설치본은 마지막 커밋의 보기 화면을 넣음):\n' + _dirty)
 SNAP = os.path.join(WORK, 'viewer')
 os.makedirs(SNAP, exist_ok=True)
 for fn in ('index.html', 'app.js', 'style.css', 'map3d.html', 'map3d.js', 'river.js', 'cost.js', 'lock.js', 'road.js', 'open3d.cmd',     # river.js = 하천 추진 · 횡단 셈 (1126) · cost.js = 개략공사비 셈 (1127) · 커밋돼 있어야 함

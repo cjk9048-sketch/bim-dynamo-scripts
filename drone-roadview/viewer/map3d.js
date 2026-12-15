@@ -641,6 +641,14 @@
   CAT.web.hook = (on) => { if (on) webGet(); };
   // 올리기 = 팝업 (JACK 1214): 부서 · 담당자 (전국 촬영 지도 · 비밀번호 칸에 보임) · 비밀번호 (웹에서 볼 때 침 · 보관하지 않음) · 실사 3D 포함
   const wmMsg = (t) => { $('wmMsg').textContent = t || ''; };
+  // 팝업 바탕 · 열기 · 닫기 = 여기 (앞쪽) 에 둠: 3D 를 안 만든 프로젝트는 아래에서 일찍 끝나는데 웹 공유 팝업은 그때도 써야 함
+  //   (뒤쪽에 두면 선언 전에 불려 ReferenceError · 다른 AI 검토 1215). 새 관 창을 그냥 닫을 때 할 일은 dlgOnClose 로 나중에 이음.
+  const dlgBack = $('dlgBack');
+  let dlgOnClose = null;
+  function dlgShow(id) { dlgBack.hidden = false; ['pipeDlg', 'obstDlg', 'npDlg', 'webDlg'].forEach((k) => { $(k).hidden = k !== id; }); }
+  function dlgClose() { dlgBack.hidden = true; if (dlgOnClose) dlgOnClose(); }
+  dlgBack.addEventListener('click', (e) => { if (e.target === dlgBack) dlgClose(); });
+  dlgBack.querySelectorAll('.dlgX').forEach((b) => b.addEventListener('click', dlgClose));
   $('tbWeb').addEventListener('click', () => {
     if (TB.id != null) { toast('다른 일 하는 중'); return; }
     const h = HOST();
@@ -690,7 +698,7 @@
   if (Array.isArray(P.outputs) && !P.outputs.includes('mesh') && !P.outputs.includes('gs')) {     // 가우시안만 = 3D 화면 (아래 loadMesh)
     const NM = { ortho: '정사영상', dsm: 'DSM', dtm: 'DTM', las: '점구름 LAS', contour: '등고선' };
     document.body.classList.add('flat');
-    ['bPipes', 'hObst', 'tgEdit', 'tgQty', 'bXray', 'bCheck', 'bDtm', 'bTop', 'c', 'ov', 'load', 'vShot', 'bShpOut'].forEach((id) => { $(id).style.display = 'none'; });   // 그림 저장 · SHP 내보내기 = 결과물 칸으로 옮김 → 3D 없으면 숨김 (JACK 1214)
+    ['bPipes', 'hObst', 'tgEdit', 'tgQty', 'bXray', 'bCheck', 'bDtm', 'bTop', 'vView', 'vWalk', 'c', 'ov', 'load', 'vShot', 'bShpOut'].forEach((id) => { $(id).style.display = 'none'; });   // 그림 저장 · SHP 내보내기 = 결과물 칸으로 옮김 → 3D 없으면 숨김 (JACK 1214)
     tabAvail();                                                          // 탭 = 내보내기만 (JACK 1214)
     const f = document.createElement('div'); f.id = 'flat';
     f.innerHTML = '<img src="data/미리보기.png" alt=""><div class="fl">3D 모델 없음 · 만든 것: ' + P.outputs.map((k) => NM[k] || k).join(' · ') + '</div>';
@@ -698,6 +706,7 @@
     document.body.appendChild(f);
     $('info').textContent = '사진 ' + (P.registered || '?') + '/' + (P.photos || '?') + '장 · RTK 어긋남 ' + (P.rtk_rms != null ? P.rtk_rms.toFixed(2) + ' m' : '-') + ' · ' + (P.crs || 'EPSG:5186') + ' + ' + (P.height || 'EGM2008');
     tbRefresh();
+    window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dlgBack.hidden) dlgClose(); });   // 3D 없는 화면 = 아래 단축키 묶음이 없어 여기서
     window.__map3d = { flat: true, reveal: reveal, catSet: catSet, catIs: catIs, tabOf: tabOf, tab: () => TAB.cur };
     return;
   }
@@ -1828,14 +1837,15 @@
             const qn = Q.pts.length / 3;
             for (const qk of [0, qn - 1]) if (Math.hypot(Q.pts[qk * 3] - e, Q.pts[qk * 3 + 1] - n) < 0.03 && (!big || Q.dia > big.dia)) { big = Q; bz = zf(Q, qk); }
           }
-          if (!big || !Number.isFinite(bz) || Math.abs(bz - z) > Math.max(1.5, big.dia * 2)) continue;   // 높이가 크게 다르면 (입체 교차) 이음 아님
+          if (!big || !Number.isFinite(bz) || Math.abs(bz - z) > Math.max(0.8, (big.dia + L.dia) * 0.75 + 0.3)) continue;   // 높이가 크게 다르면 (입체 교차) 이음 아님
           const dx = Pp[k2 * 3] - e, dy = Pp[k2 * 3 + 1] - n, dz = zf(L, k2) - z, sl = Math.hypot(dx, dy, dz);
           if (!(sl > 0.05)) continue;
           const Lr = Math.min(clamp(2.5 * (big.dia - L.dia) + 0.15, 0.2, 1.2), 0.45 * sl);
           const P0 = [e - o[0], n - o[1], bz - o[2]], P1 = [e + dx / sl * Lr - o[0], n + dy / sl * Lr - o[1], z + dz / sl * Lr - o[2]];
           const ax = [P1[0] - P0[0], P1[1] - P0[1], P1[2] - P0[2]], al = Math.hypot(ax[0], ax[1], ax[2]);
           const col = MAT_RGB[mat].map((v) => clamp(v * 0.82, 0, 1));
-          frustum(P0, [ax[0] / al, ax[1] / al, ax[2] / al], 0, al, big.dia / 2 * 1.03, r * 1.05, hi ? L.rgbHi || col : col, VB, IB, true, false);
+          if (!(al > 1e-4)) continue;
+          frustum(P0, [ax[0] / al, ax[1] / al, ax[2] / al], 0, al, big.dia / 2 * 1.03, r * 1.05, hi ? L.rgbHi || col : col, VB, IB, true, false, 0);   // 끝 인자 = 뒷마구리 안쪽 반지름 (빠뜨리면 NaN 꼭짓점 · 1215 검토)
           (fit.reducers = fit.reducers || []).push([e, n, z, big.dia, L.dia]);
         }
       }
@@ -1910,7 +1920,7 @@
     for (const R of [R0, R1]) R.forEach((q) => vert(q, unit3([q[3][0] + t[0] * k, q[3][1] + t[1] * k, q[3][2] + t[2] * k])));
     for (let s = 0; s < N; s++) { const s1 = (s + 1) % N; IB.push(b + s, b + s1, b + N + s1, b + s, b + N + s1, b + N + s); }
     const annulus = (R, u, rIn, sg) => {
-      const I = ring(u, rIn), n = [t[0] * sg, t[1] * sg, t[2] * sg], c = VB.length / VF;
+      const I = ring(u, Number.isFinite(rIn) ? rIn : 0), n = [t[0] * sg, t[1] * sg, t[2] * sg], c = VB.length / VF;
       R.forEach((q) => vert(q, n)); I.forEach((q) => vert(q, n));
       for (let s = 0; s < N; s++) { const s1 = (s + 1) % N; if (sg > 0) IB.push(c + s, c + s1, c + N + s1, c + s, c + N + s1, c + N + s); else IB.push(c + s, c + N + s1, c + s1, c + s, c + N + s, c + N + s1); }
     };
@@ -4197,11 +4207,7 @@
   ugUI();
 
   // ---------------------------------------------------------------- 창: [관로 넣기] · [지장물 넣기] (360 과 같음)
-  const dlgBack = $('dlgBack');
-  function dlgShow(id) { dlgBack.hidden = false; ['pipeDlg', 'obstDlg', 'npDlg', 'webDlg'].forEach((k) => { $(k).hidden = k !== id; }); }
-  function dlgClose() { dlgBack.hidden = true; if (MS.kind === 'pipe') msClear(); }   // 새 관 창을 넣지 않고 닫으면 그리던 것도 버림
-  dlgBack.addEventListener('click', (e) => { if (e.target === dlgBack) dlgClose(); });
-  dlgBack.querySelectorAll('.dlgX').forEach((b) => b.addEventListener('click', dlgClose));
+  dlgOnClose = () => { if (MS.kind === 'pipe') msClear(); };             // 새 관 창을 넣지 않고 닫으면 그리던 것도 버림 (팝업 함수는 앞쪽 «웹 공유» 위에)
   const PM = { pick: null, busy: false };
   function pmMsg(t) { $('pmMsg').textContent = t || ''; }
   function pmBusy(on, text) {
@@ -5601,7 +5607,7 @@
     const gs = VC.list.map((v, i) => { const G = VC.geo[i]; return G ? [v.id, v.shape, G.src, G.e.toFixed(3), G.n.toFixed(3), G.g.toFixed(3), G.H.toFixed(3), G.W, G.Lo, G.nn, G.rot.toFixed(4), G.shore, G.a0.toFixed(3), G.zx.toFixed(3), G.zt.toFixed(3), G.tbs, G.toe, G.tz.map((z) => z.toFixed(2)).join(',')].join(':') : v.id + ':-'; }).join('|');
     if (gs !== VC.gsig) { VC.gsig = gs; VC.ver++; }
     let mv = false;                                                      // 자리 좌표 (x · y) 를 지금 관 위 자리로 (관을 고쳐 움직이면 따라감 → 저장)
-    VC.geo.forEach((G, i) => { const v = VC.list[i]; if (G && !(Math.abs(G.pe - (v.x || 0)) < 1e-3 && Math.abs(G.pn - (v.y || 0)) < 1e-3 && isNum(v.x))) { v.x = round(G.pe, 3); v.y = round(G.pn, 3); mv = true; } });
+    VC.geo.forEach((G, i) => { const v = VC.list[i]; if (G && !(Math.abs(G.pe - (v.x || 0)) < 1e-3 && Math.abs(G.pn - (v.y || 0)) < 1e-3 && isNum(v.x))) { if (isNum(v.x)) mv = true; v.x = round(G.pe, 3); v.y = round(G.pn, 3); } });   // 옛 자료 (x · y 없음) 를 채우는 것만으로는 저장 예약 안 함 (열기만 했는데 «고침» 이 되지 않게 · 1215 검토)
     if (mv) vcSaveSoon();
   }
   const vcVer = () => { vcSync(); return VC.ver; };
@@ -9632,7 +9638,7 @@
   });
   window.addEventListener('resize', redraw);
   $('bXray').addEventListener('click', () => { xray = !xray; setOn($('bXray'), xray); redraw(); });
-  $('bTop').addEventListener('click', () => { V.el = V.el > 80 ? 38 : 89.5; setOn($('bTop'), V.el > 80); redraw(); });
+  $('bTop').addEventListener('click', () => { if (WLK.on || WLK.arm) wkStop(); V.el = V.el > 80 ? 38 : 89.5; setOn($('bTop'), V.el > 80); redraw(); });
   // 시점뷰 = 누르면 아래로 펼침 (위에서 · 처음 시점 · 북쪽) · JACK 1215
   $('vView').addEventListener('click', () => { const on = $('vSub').hidden; $('vSub').hidden = !on; setOn($('vView'), on); $('vView').setAttribute('aria-expanded', on ? 'true' : 'false'); });
 
@@ -9683,6 +9689,7 @@
     if (document.pointerLockElement === cv && document.exitPointerLock) document.exitPointerLock();
     WLK.lock = false;
     if (was && WLK.save) { V.az = WLK.save.az; V.el = WLK.save.el; V.d = WLK.save.d; V.tgt = WLK.save.tgt; }   // 들어오기 전 시점으로
+    setOn($('bTop'), V.el > 80);
     WLK.save = null;
     redraw();
   }
@@ -9718,6 +9725,7 @@
   const wkEat = (e) => { e.stopImmediatePropagation(); e.preventDefault(); };
   window.addEventListener('mousemove', (e) => { if (WLK.on && WLK.lock) wkLook(e.movementX || 0, e.movementY || 0); }, true);
   ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'dblclick', 'contextmenu', 'click'].forEach((t) => window.addEventListener(t, (e) => {
+    if (WLK.on && (t === 'pointerup' || t === 'pointercancel')) WLK.drag = null;   // 캔버스 밖에서 떼도 끌기 끝 (안 그러면 단추를 안 눌러도 시점이 돎 · 1215 검토)
     if (!WLK.on || e.target !== cv) return;
     if (t === 'pointerdown') { if (!WLK.lock) { WLK.drag = [e.clientX, e.clientY]; try { const q = cv.requestPointerLock && cv.requestPointerLock(); if (q && q.catch) q.catch(() => {}); } catch (e2) { /* 끌어서 */ } } }
     else if (t === 'pointermove') { if (!WLK.lock && WLK.drag) { wkLook(e.clientX - WLK.drag[0], e.clientY - WLK.drag[1]); WLK.drag = [e.clientX, e.clientY]; } }
@@ -9748,8 +9756,8 @@
   if (GS.ok && !HOST() && /^https?:$/.test(location.protocol)) {
     fetch('data/gs/gs.json', { method: 'HEAD' }).then((r) => { if (r.status === 404) { GS.ok = false; $('bGs').hidden = true; } }, () => {});
   }
-  $('vHome').addEventListener('click', viewHome);
-  $('vNorth').addEventListener('click', () => { V.az = 0; redraw(); });
+  $('vHome').addEventListener('click', () => { if (WLK.on || WLK.arm) wkStop(); viewHome(); });          // 시점 단추 = 걷기를 끝내고 (걷는 동안은 매 장 눈 자리로 되돌려 단추만 켜짐 · 1215 검토)
+  $('vNorth').addEventListener('click', () => { if (WLK.on || WLK.arm) wkStop(); V.az = 0; redraw(); });
   $('vShot').addEventListener('click', shotSave);
   // 재기 (거리 · 면적 · 높이 차 · 지형 단면) · 관로 직접 그리기 = 오른쪽 메뉴와 같은 일 (첫 점부터 찍기) · 하는 중에 다시 누르면 취소
   document.querySelectorAll('[data-ms]').forEach((b) => b.addEventListener('click', () => {

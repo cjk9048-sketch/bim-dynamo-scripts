@@ -200,6 +200,8 @@ pre#log { background:#141414; border-radius:6px; padding:8px 10px; color:#9a9a9a
 .nasFoot .sp { flex:1; }
 .nasFoot .mini { background:#30363d; padding:8px 14px; }
 #nasSrc { flex:1; color:#9aa4b2; font-size:12px; }
+.keysForm { grid-template-columns:110px 1fr auto; }
+.keysForm .mini { background:#30363d; padding:7px 12px; }
 
 /* 가운데 도화 로고 (아주 희미하게) · 맨 아래 저작권 (JACK 1127) */
 .wm { position:fixed; left:210px; right:0; top:50%; width:280px; margin:0 auto; transform:translateY(-50%); pointer-events:none; user-select:none; opacity:.06; }
@@ -231,7 +233,7 @@ pre#log { background:#141414; border-radius:6px; padding:8px 10px; color:#9a9a9a
 .stx { width:32px; height:32px; flex:none; border:0; border-radius:8px; background:transparent; color:#aeb8c4; display:flex; align-items:center; justify-content:center; padding:0; }
 .stx:hover { background:#30363d; color:#fff; }
 .stx svg { width:18px; height:18px; }
-.stmap { flex:1; height:auto; border-radius:0; }
+#stMap { flex:1; height:auto; border-radius:0; }                       /* id 로 (edit.css 의 .map 이 뒤에 읽혀 덮지 않게) */
 .stmap.drag { cursor:grabbing; }
 .stmap .ov .sdot, .stmap .ov .sgrp { cursor:pointer; }
 .stmap .ov .sdot circle { fill:#2f81f7; stroke:#fff; stroke-width:2; }

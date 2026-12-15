@@ -467,7 +467,8 @@
     const el = stEl(), w = el.clientWidth, h = el.clientHeight;
     const ext = (z) => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const q of pts) { const p = stWpx(q[0], q[1], z); a = Math.min(a, p[0]); b = Math.min(b, p[1]); c = Math.max(c, p[0]); d = Math.max(d, p[1]); } return [a, b, c, d]; };
     let e = ext(ST.z);
-    const big = Math.max(e[2] - e[0], e[3] - e[1]), fits = e[2] - e[0] < w * 0.7 && e[3] - e[1] < h * 0.7;
+    const x0 = ST.cx - w / 2, y0 = ST.cy - h / 2;
+    const big = Math.max(e[2] - e[0], e[3] - e[1]), fits = e[2] - e[0] < w * 0.7 && e[3] - e[1] < h * 0.7 && e[0] >= x0 + 8 && e[2] <= x0 + w - 8 && e[1] >= y0 + 8 && e[3] <= y0 + h - 8;   // 크기뿐 아니라 화면 안에 다 들어와 있는지도 (1215 검토)
     if (big >= 90 && fits) return;                              // 이미 잘 보임
     let z = ST_ZMAX;
     for (; z > ST_ZMIN; z--) { e = ext(z); if (e[2] - e[0] < w * 0.5 && e[3] - e[1] < h * 0.5) break; }
@@ -542,9 +543,11 @@
   function nasInit() {
     const msg = (t, k) => { const m = $('nasMsg'); m.textContent = t || ''; m.className = 'nasMsg' + (k ? ' ' + k : ''); };
     const vals = () => ({ Dsm: $('nasDsm').value, Web: $('nasWeb').value, Folder: $('nasFolder').value, User: $('nasUser').value, Pass: $('nasPass').value });
-    const busy = (on) => ['nasTest', 'nasSave', 'nasReset'].forEach((id) => { $(id).disabled = on; });
+    let nasOwn = false;
+    const busy = (on) => ['nasTest', 'nasSave', 'nasReset'].forEach((id) => { $(id).disabled = on || (id === 'nasReset' && !nasOwn); });   // [기본값] = 넣은 설정이 있을 때만
     const fill = async () => {
       const r = (await call('nas_get')) || {};
+      nasOwn = !!r.own;
       $('nasDsm').value = r.Dsm || ''; $('nasWeb').value = r.Web || ''; $('nasFolder').value = r.Folder || ''; $('nasUser').value = r.User || ''; $('nasPass').value = '';
       $('nasPass').placeholder = r.own ? '바꿀 때만 입력' : '';
       $('nasSrc').textContent = r.src ? '지금 = ' + r.src : '설정 없음';
@@ -563,6 +566,30 @@
     $('nasSave').addEventListener('click', async () => { if (await run('nas_set', '연결 확인 뒤 저장 중')) { const m = $('nasMsg').textContent; await fill(); msg(m, 'ok'); } });
     $('nasReset').addEventListener('click', async () => { busy(true); const r = (await call('nas_reset')) || {}; await fill(); busy(false); $('nasReset').disabled = true; msg(r.msg || '기본 설정', 'ok'); });
   }
+  // ------------------------------------------------------------ API 키 (JACK 1215 «설정 안에서 관리 · 기본은 안 나타나게 · 추가하면 그걸로 업데이트»)
+  // 칸은 늘 비어 있음 (기본 키 · 넣은 키 모두 화면에 안 보냄) · 칸 안 글 = «기본 키 사용 중» / «넣은 키 사용 중» · 넣고 [저장] = 그 키로 · [기본값] = 넣은 키 지움
+  function keysInit() {
+    const msg = (t, k) => { const m = $('keysMsg'); m.textContent = t || ''; m.className = 'nasMsg' + (k ? ' ' + k : ''); };
+    const rows = [['vworld', 'keyVworld', 'keyVworldX'], ['kakao', 'keyKakao', 'keyKakaoX']];
+    const fill = async () => {
+      const r = (await call('keys_get')) || {};
+      rows.forEach(([n, i, x]) => { const s = r[n] || {}; $(i).value = ''; $(i).placeholder = s.own ? '넣은 키 사용 중 · 바꿀 때만 입력' : s.have ? '기본 키 사용 중' : '키 없음'; $(x).disabled = !s.own; });
+    };
+    const busy = (on) => ['keysSave', 'keyVworldX', 'keyKakaoX'].forEach((id) => { if (on) $(id).disabled = true; else if (id === 'keysSave') $(id).disabled = false; });
+    $('bKeys').addEventListener('click', async () => { msg(''); await fill(); $('keys').classList.remove('hide'); });
+    $('keysClose').addEventListener('click', () => $('keys').classList.add('hide'));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('keys').classList.contains('hide')) $('keys').classList.add('hide'); });
+    $('keysSave').addEventListener('click', async () => {
+      busy(true); msg('확인 중');
+      let r;
+      try { r = (await call('keys_set', { vworld: $('keyVworld').value, kakao: $('keyKakao').value })) || { ok: false, msg: '응답 없음' }; } catch (e) { r = { ok: false, msg: String((e && e.message) || e) }; }
+      if (r.ok) await fill();
+      busy(false); if (!r.ok) await fill().catch(() => {});
+      msg(r.msg || (r.ok ? '저장' : '실패'), r.ok ? 'ok' : 'bad');
+    });
+    rows.forEach(([n, i, x]) => $(x).addEventListener('click', async () => { busy(true); const r = (await call('keys_reset', n)) || {}; await fill(); busy(false); msg(r.msg || '기본 키로', r.ok === false ? 'bad' : 'ok'); }));
+  }
+  ready(keysInit);
   ready(nasInit);
   ready(checkInit);
   ready(async () => {

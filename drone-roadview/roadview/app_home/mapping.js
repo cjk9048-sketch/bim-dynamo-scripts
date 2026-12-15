@@ -130,7 +130,7 @@
       outs: { done: outs > 0, sub: outs ? outs + '개' : '카드 켜기' },
       go: { done: false, sub: run ? '만드는 중' : '' },
     };
-    if (!run && has && n >= 3 && outs) { const sec = n * perPhoto() + (S.outs.has('gs') ? GS_SEC[S.v.gsQ] || 0 : 0); st.go.sub = '약 ' + fmtDur(sec); }
+    if (!run && has && n >= 3 && outs) { const sec = (n * perPhoto() + (S.outs.has('gs') ? GS_SEC[S.v.gsQ] || 0 : 0)) * speedF().f; st.go.sub = '약 ' + fmtDur(sec); }   // 아래 예상 시간과 같은 값 (이 PC 배수 · 1215 검토)
     let cur = run ? 'go' : (['photo', 'area', 'outs', 'go'].find((k) => !st[k].done) || 'go');
     $$('#mSteps .mstep').forEach((b) => {
       const k = b.dataset.step;
