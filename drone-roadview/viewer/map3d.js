@@ -5993,16 +5993,26 @@
         }
         const wd = G.shore === 'hpile' ? 0.05 + 0.3 + 0.15 : 0.05 + 0.15 + (G.shore === 'panel' ? 0.12 : 0.05), WL = B.map((q) => inset(q, wd));   // 띠장 중심선
         const side = Math.min(Math.hypot(WL[1][0] - WL[0][0], WL[1][1] - WL[0][1]), Math.hypot(WL[2][0] - WL[1][0], WL[2][1] - WL[1][1])), cc = Math.min(1.2, side * 0.3);
+        // 1216 JACK «토류벽 보강대가 안 맞어»: ① 띠장 모서리가 중심선에서 끊겨 귀가 비었음 → 양 끝을 반폭만큼 늘려 맞물림
+        //   ② 모서리 버팀대가 띠장 중심선에 걸쳐 띠장을 뚫고 나옴 → 띠장 안쪽 면 (중심선 + 반폭) 끼리 이음
+        //   ③ 모서리마다 길이가 달랐음 (구조물에 가까운 모서리만 짧음) → 네 모서리 중 가장 짧은 값으로 통일
+        const WH = 0.15, WI = B.map((q) => inset(q, wd + WH));           // 띠장 안쪽 면 모서리
+        let cb = cc;
+        for (let i = 0; i < m; i++) {
+          const j = (i + 1) % m, h = (i + m - 1) % m, a = WI[i], b = WI[j], pv = WI[h];
+          const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, l0 = Math.hypot(pv[0] - a[0], pv[1] - a[1]) || 1;
+          // 구조물과 안 부딪히게 (JACK 1215 «사보강이 밸브실과 간섭»): 구조물 테두리 꼭짓점 중 모서리에 가장 가까운 것 (두 변 방향 거리 합) 보다 0.25 m 안쪽까지만 · 0.4 m 가 안 되면 안 넣음
+          for (const q of G.out) cb = Math.min(cb, ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / l1 + ((q[0] - a[0]) * (pv[0] - a[0]) + (q[1] - a[1]) * (pv[1] - a[1])) / l0 - 0.25);
+        }
         for (let z = ztop - 0.5; z > zb + 0.8; z -= 2.0) {              // 띠장 단
           for (let i = 0; i < m; i++) {
-            const j = (i + 1) % m, a = WL[i], b = WL[j], h = (i + m - 1) % m, pv = WL[h];
-            beam([a[0], a[1], z], [b[0], b[1], z], 0.15, SH_YEL, 8 + 16);
-            // 모서리 버팀대: 모서리 a 에서 두 변으로 cc 만큼 간 두 점을 이음
-            const l1 = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, l0 = Math.hypot(pv[0] - a[0], pv[1] - a[1]) || 1;
-            // 구조물과 안 부딪히게 (JACK 1215 «사보강이 밸브실과 간섭»): 구조물 테두리 꼭짓점 중 모서리에 가장 가까운 것 (두 변 방향 거리 합) 보다 0.25 m 안쪽까지만 · 0.4 m 가 안 되면 안 넣음
-            let c2 = cc;
-            for (const q of G.out) c2 = Math.min(c2, ((q[0] - a[0]) * (b[0] - a[0]) + (q[1] - a[1]) * (b[1] - a[1])) / l1 + ((q[0] - a[0]) * (pv[0] - a[0]) + (q[1] - a[1]) * (pv[1] - a[1])) / l0 - 0.25);
-            if (c2 > 0.4) beam([a[0] + (b[0] - a[0]) / l1 * c2, a[1] + (b[1] - a[1]) / l1 * c2, z], [a[0] + (pv[0] - a[0]) / l0 * c2, a[1] + (pv[1] - a[1]) / l0 * c2, z], 0.1, SH_YEL, 8 + 16);
+            const j = (i + 1) % m, a = WL[i], b = WL[j], h = (i + m - 1) % m;
+            const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, ex = (b[0] - a[0]) / l * WH, ey = (b[1] - a[1]) / l * WH;
+            beam([a[0] - ex, a[1] - ey, z], [b[0] + ex, b[1] + ey, z], WH, SH_YEL, 8 + 16);
+            if (cb > 0.4) {                                              // 모서리 버팀대: 띠장 안쪽 면 모서리에서 두 변으로 cb 만큼 간 두 점을 이음
+              const ai = WI[i], bi = WI[j], pi = WI[h], l1 = Math.hypot(bi[0] - ai[0], bi[1] - ai[1]) || 1, l0 = Math.hypot(pi[0] - ai[0], pi[1] - ai[1]) || 1;
+              beam([ai[0] + (bi[0] - ai[0]) / l1 * cb, ai[1] + (bi[1] - ai[1]) / l1 * cb, z], [ai[0] + (pi[0] - ai[0]) / l0 * cb, ai[1] + (pi[1] - ai[1]) / l0 * cb, z], 0.1, SH_YEL, 8 + 16);
+            }
           }
         }
       }
