@@ -1841,7 +1841,7 @@ class Eta:
     """단계 무게(실측 초)로 퍼센트 · 남은 초 → «@진행 퍼센트 남은초 글» (app.Job 이 읽음).
     무게 = 394장 보통 실측(1125) · 품질마다 무거운 단계는 배수 (80장 실측: 정밀 점구름 4.2배 · 면 4.3배 · 질감 3.7배 / 빠르게 0.2배 안팎).
     1126 JACK «정밀인데 남은 33분» — 예전 무게(보통 80장 비율)는 정밀 점구름을 4배 작게 봤음."""
-    W0 = {'특징점': 60, '맞추기': 90, '카메라 풀기': 900, '왜곡 펴기': 36, '점구름 준비': 1, '점구름': 2800, '측량 점구름': 2800,
+    W0 = {'특징점': 380, '맞추기': 730, '카메라 풀기': 900, '왜곡 펴기': 36, '점구름 준비': 1, '점구름': 2800, '측량 점구름': 2800,
           '3D 면': 1290, '질감': 1300, '결과물': 200,     # 질감 1126: 원본 크기 + OpenMVS 조각 (80장 ≈ 7분 · 394장 ≈ 20~25분)
           '가우시안': 1200}                                # 가우시안 학습 (높음 · 다른 품질은 gsplat.QUALITY_SEC 비율 · 1126 80장 RTX 5070 Ti 실측 ≈ 19분)
     QF = {'fast': {'점구름': 0.22, '측량 점구름': 0.22, '3D 면': 0.11, '질감': 0.3, '결과물': 0.3},
@@ -2270,17 +2270,11 @@ def _main(argv=None):
                       + ['--FeatureExtraction.max_image_size', str(res_feat), '--FeatureExtraction.use_gpu', g])
     match = lambda g: [colmap, 'spatial_matcher', '--database_path', db, '--SpatialMatching.max_num_neighbors', '40',   # noqa: E731
                        '--SpatialMatching.max_distance', '300', '--FeatureMatching.use_gpu', g]
-    ok = step('특징점', feat('1'), '1_특징점.log', check=lambda: has('db.db'))
-    if not ok:                                   # NVIDIA 그래픽카드가 없거나 CUDA 가 안 되는 PC → CPU 로 다시
-        log('  그래픽카드로 안 됨 → CPU 로 다시', fp)
-        if os.path.exists(db):
-            os.remove(db)
-        ok = step('특징점', feat('0'), '1_특징점_cpu.log', check=lambda: has('db.db'))
-    ok2 = ok and step('맞추기', match('1'), '2_맞추기.log')
-    if ok and not ok2:
-        log('  그래픽카드로 안 됨 → CPU 로 다시', fp)
-        ok2 = step('맞추기', match('0'), '2_맞추기_cpu.log')
-    ok = ok2
+    # 특징점 · 맞추기 = CPU 로만 (JACK 1215): 그래픽카드 길은 COLMAP 안의 SiftGPU 를 쓰는데 그 허락이 «교육 · 연구 · 비영리» 뿐이라 설계 업무(영리)에 못 씀.
+    #   CPU 길 = VLFeat (BSD) · 잰 값 (80장 · RTX 5070 Ti · 논리 코어 20): 28.8초 → 212초 (특징점 76 + 맞추기 136) · 특징점 · 맞춘 점은 더 많음.
+    #   다시 그래픽카드로 바꾸지 말 것 — 빠르게 하려면 SiftGPU 를 안 쓰는 길 (ALIKED · LightGlue = CUDA 12 실행 파일 필요) 을 볼 것.
+    ok = step('특징점', feat('0'), '1_특징점.log', check=lambda: has('db.db'))
+    ok = ok and step('맞추기', match('0'), '2_맞추기.log')
     # 카메라 풀기: 사진이 많으면 전역(global_mapper · 394장 26분 → 10분 · RTK 어긋남 같음) → RTK 위치로 동 · 북 · 위(m) 맞춤
     #   (전역 결과는 배율 · 방향이 제멋대로라 뒤 단계가 미터 틀에서 돌게) · 실패하거나 90 % 못 붙이면 한 장씩(pose_prior_mapper)
     use_global = a.mapper == 'global' or (a.mapper == 'auto' and len(photos) >= GLOBAL_MIN)

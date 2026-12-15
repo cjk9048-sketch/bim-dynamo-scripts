@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = 'DH 에어로사이트'   # JACK 1127 (드론 로드뷰 → 360 · 3D 매핑 · 노선검토 · 실행 파일 · 설정 폴더 이름은 그대로)
-APP_VERSION = '1.0.30'
+APP_VERSION = '1.0.31'
 FROZEN = getattr(sys, 'frozen', False)
 BASE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent      # noqa: SLF001
 HOME_HTML = (BASE / 'roadview' / 'app_home' / 'index.html') if not FROZEN else (BASE / 'app_home' / 'index.html')
@@ -734,8 +734,52 @@ class Api:
             m = json.loads(p.read_text(encoding='utf-8'))
         except Exception:
             return []
-        return [{'path': k, 'title': Path(k).name, 'url': v.get('url', ''), 'files': len(v.get('files', {}))}
+        return [{'path': k, 'title': Path(k).name, 'url': v.get('url', ''), 'files': len(v.get('files') or {})}
                 for k, v in m.items() if v.get('url')]
+
+    # ------------------------------------------------------------ NAS 설정 (JACK 1215 «회사 NAS 로 전환할 수 있게 사용자가 설정»)
+    def nas_get(self):
+        """지금 쓰는 NAS 설정 (비밀번호는 안 돌려줌 · 설치본 공유 계정은 계정 이름도 가림)."""
+        from . import share
+        c = share.load_config()
+        if c is None:
+            return {'ok': True, 'src': '', 'Dsm': '', 'Web': '', 'Folder': '', 'User': '', 'own': False}
+        own = c.get('_src') == '에어로사이트 설정'
+        shared = c.get('_src') == '설치본 공유 계정'
+        return {'ok': True, 'src': c.get('_src', ''), 'own': own, 'Dsm': c.get('Dsm', ''), 'Web': c.get('Web', ''), 'Folder': c.get('Folder', ''),
+                'User': '' if shared else share.account(c)}
+
+    def _nas_from(self, p):
+        from . import share
+        cur = share.load_config()
+        keep = cur.get('Pass', '') if cur and cur.get('_src') == '에어로사이트 설정' and not str((p or {}).get('Pass') or '') else ''
+        return share.clean_nas(p, keep)
+
+    def nas_test(self, p):
+        """넣은 값으로 로그인 · 올리기 · 지우기 (저장 안 함)."""
+        from . import share
+        try:
+            share.test_config(self._nas_from(p))
+            return {'ok': True, 'msg': '연결 확인 · 올리기 · 지우기 정상'}
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:200]}
+
+    def nas_set(self, p):
+        """연결을 확인한 뒤에만 저장 (틀린 설정으로 웹 공유가 막히지 않게)."""
+        from . import share
+        try:
+            c = self._nas_from(p)
+            share.test_config(c)
+            share.save_own_config(c)
+            return {'ok': True, 'msg': '저장 · 이후 웹 공유 = 이 NAS'}
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:200]}
+
+    def nas_reset(self):
+        from . import share
+        share.drop_own_config()
+        c = share.load_config()
+        return {'ok': True, 'msg': '기본 설정으로 · ' + (c.get('_src', '') if c else 'NAS 설정 없음')}
 
     def share_pending(self, path):
         """웹 공유를 올린 뒤 바뀐 파일 수 {ok, shared, n, names} — 3D 보기 화면의 [공유 업데이트] 단추 (JACK 1215) · 올린 기록과만 견줌 (NAS 안 씀)."""

@@ -40,6 +40,7 @@
         <div id="cEmpty" class="cnote hide">참여 PC 없음</div>
       </div>
       <button id="bCheck" class="nav" title="위성지도 · 지형 DB · 엔진 · 웹 공유가 이 PC 에서 되는지 시험"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5zm-1.2 14.2-3.5-3.5 1.400-1.400 2.100 2.100 4.5-4.5 1.400 1.400z"/></svg><span>연결 점검</span></button>
+        <button id="bNas" class="nav" title="웹 공유 · 촬영 이력에 쓰는 NAS 바꾸기"><svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v5H3V5a1 1 0 0 1 1-1zm-1 8h18v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zm3-5.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm0 8a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg><span>NAS 설정</span></button>
       </div>
     </div>
   <div class="appcard">
@@ -83,6 +84,19 @@
 <div id="chk" class="chk hide"><div class="chkBox">
   <div class="chkHead"><b>연결 점검</b><span id="chkSum"></span><button id="chkFile" class="mini" disabled>기록 파일</button><button id="chkClose" class="mini">닫기</button></div>
   <div id="chkList" class="chkList"></div>
+</div></div>
+<!-- NAS 설정 (JACK 1215 «회사 NAS 로 전환 · 사용자가 설정») -->
+<div id="nas" class="chk hide" role="dialog" aria-label="NAS 설정"><div class="chkBox nasBox">
+  <div class="chkHead"><b>NAS 설정</b><span id="nasSrc"></span><button id="nasClose" class="mini">닫기</button></div>
+  <div class="nasForm">
+    <label>NAS 주소</label><input id="nasDsm" type="text" spellcheck="false" placeholder="https://이름:5001" title="DSM 접속 주소 (https)">
+    <label>웹 주소</label><input id="nasWeb" type="text" spellcheck="false" placeholder="https://이름/3d" title="올린 것을 브라우저로 여는 주소 (Web Station)">
+    <label>올릴 폴더</label><input id="nasFolder" type="text" spellcheck="false" placeholder="/web/3d" title="NAS 안 경로 = 웹 주소가 가리키는 폴더">
+    <label>계정</label><input id="nasUser" type="text" spellcheck="false" autocomplete="off">
+    <label>비밀번호</label><input id="nasPass" type="password" autocomplete="new-password" placeholder="">
+  </div>
+  <div id="nasMsg" class="nasMsg"></div>
+  <div class="nasFoot"><button id="nasReset" class="mini" title="이 설정을 지우고 기본 설정으로">기본값</button><span class="sp"></span><button id="nasTest" class="mini">연결 시험</button><button id="nasSave" class="pri">저장</button></div>
 </div></div>
 <!-- 전국 촬영 지도 (JACK 1214 · 웹 공유를 한 번이라도 올린 3D 매핑 현장 · NAS 등록부 · home.js «전국 촬영 지도») -->
 <div id="st" class="st hide" role="dialog" aria-label="촬영 이력"><div class="stBox">

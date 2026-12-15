@@ -147,12 +147,104 @@ def account(cfg):
     return reveal(u) if u.startswith("o1:") else u
 
 
+def protect(text):
+    """비밀번호 → 이 윈도우 계정으로만 풀리는 꼴 (DPAPI · unprotect 와 짝 · Civil 3D 공유 설정과 같은 방식)."""
+    raw = str(text).encode("utf-8")
+    crypt32, kernel32 = ctypes.windll.crypt32, ctypes.windll.kernel32
+    crypt32.CryptProtectData.argtypes = [
+        ctypes.POINTER(_Blob), ctypes.c_wchar_p, ctypes.POINTER(_Blob), ctypes.c_void_p,
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(_Blob)]
+    crypt32.CryptProtectData.restype = wintypes.BOOL
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    inb = _Blob(len(raw), ctypes.cast(ctypes.create_string_buffer(raw, len(raw)), ctypes.POINTER(ctypes.c_char)))
+    ent = _Blob(len(ENTROPY), ctypes.cast(ctypes.create_string_buffer(ENTROPY, len(ENTROPY)), ctypes.POINTER(ctypes.c_char)))
+    out = _Blob()
+    if not crypt32.CryptProtectData(ctypes.byref(inb), None, ctypes.byref(ent), None, None, 0, ctypes.byref(out)):
+        raise NasError("비밀번호를 보관하지 못했습니다")
+    try:
+        return base64.b64encode(ctypes.string_at(out.pbData, out.cbData)).decode("ascii")
+    finally:
+        kernel32.LocalFree(ctypes.cast(out.pbData, ctypes.c_void_p))
+
+
+# ---------- 에어로사이트 NAS 설정 (JACK 1215 «나중에 회사 NAS 로 전환 · 사용자가 설정할 수 있게») ----------
+# %APPDATA%\DH.Roadview\nas.json = {Dsm, Web, Folder, User, Pass(DPAPI)} · 있으면 이것이 먼저 (그다음 Civil 3D 공유 설정 → 설치본 공유 계정)
+def own_cfg_path():
+    return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "DH.Roadview", "nas.json")
+
+
+def clean_nas(d, keep_pass=""):
+    """화면에서 넣은 값 → 설정 dict (틀리면 NasError · 비밀번호 빈칸 = keep_pass 그대로)."""
+    dsm = str((d or {}).get("Dsm") or "").strip().rstrip("/")
+    web = str((d or {}).get("Web") or "").strip().rstrip("/")
+    folder = "/" + str((d or {}).get("Folder") or "").strip().strip("/")
+    user = str((d or {}).get("User") or "").strip()
+    pw = str((d or {}).get("Pass") or "")
+    def host_ok(u):
+        try:
+            q = urllib.parse.urlsplit(u)
+            return q.scheme == "https" and bool(q.hostname) and not any(ch.isspace() for ch in u)
+        except ValueError:
+            return False
+    if not host_ok(dsm):
+        raise NasError("NAS 주소 = https://이름:포트 꼴 (빈칸 없이 · 예: https://이름:5001)")
+    if not host_ok(web):
+        raise NasError("웹 주소 = https://이름/경로 꼴 (빈칸 없이)")
+    if folder == "/" or any(c in folder for c in '\\:*?"<>|'):
+        raise NasError("올릴 폴더 = /공유폴더/하위폴더 꼴")
+    if not user:
+        raise NasError("계정 빈칸")
+    if not pw and not keep_pass:
+        raise NasError("비밀번호 빈칸")
+    return {"Dsm": dsm, "Web": web, "Folder": folder, "User": user, "Pass": protect(pw) if pw else keep_pass}
+
+
+def save_own_config(c):
+    p = own_cfg_path()
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    tmp = p + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({k: c[k] for k in ("Dsm", "Web", "Folder", "User", "Pass")}, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, p)
+
+
+def drop_own_config():
+    try:
+        os.remove(own_cfg_path())
+    except OSError:
+        pass
+
+
+def test_config(c):
+    """로그인 → 올릴 폴더에 작은 파일 올리고 지움 → 웹 주소로 읽힘 확인은 안 함 (웹 서버 설정은 NAS 쪽 일). 실패 = NasError."""
+    s = Session(c)
+    try:
+        name = "_aerosite_test_%s.txt" % secrets.token_hex(4)
+        s.upload(c["Folder"].rstrip("/"), name, b"DH AeroSite NAS test")
+        try:
+            s.delete(c["Folder"].rstrip("/") + "/" + name)
+        except NasError as ex:                           # 올리기는 됐는데 지우기 권한이 없음 = 공유 지우기 · 최신화가 안 됨
+            raise NasError("올리기는 되지만 지우기 실패 (지우기 권한 확인 · 시험 파일 %s 가 남음) — %s" % (name, ex))
+    finally:
+        s.logout()
+
+
 def load_config():
-    """내 설정 (%APPDATA%\\DH.Grading\\share3d.json · Civil 3D 공유 설정) → 없으면 설치본 공유 계정. cfg['_src'] = 어느 것인지."""
+    """에어로사이트 NAS 설정 (%APPDATA%\\DH.Roadview\\nas.json) → Civil 3D 공유 설정 (%APPDATA%\\DH.Grading\\share3d.json) → 설치본 공유 계정. cfg['_src'] = 어느 것인지."""
+    try:
+        with open(own_cfg_path(), "r", encoding="utf-8-sig") as f:
+            c = json.load(f)
+        if isinstance(c, dict) and _valid(c):
+            unprotect(c["Pass"])                         # 다른 PC 에서 옮겨 온 파일 = 못 풂 → 이 설정은 건너뜀
+            c["_src"] = "에어로사이트 설정"
+            return c
+    except Exception:                                    # noqa: BLE001 — 깨진 파일 · 못 푸는 비밀번호 = 다음 설정으로
+        pass
     try:
         with open(CFG_PATH, "r", encoding="utf-8-sig") as f:
             c = json.load(f)
-        if _valid(c):
+        if isinstance(c, dict) and _valid(c):
             c["_src"] = "내 설정"
             return c
     except (OSError, ValueError):
@@ -524,7 +616,7 @@ def _site_range(M, bb):
         c = [[float(p[0]), float(p[1])] for p in (M.get("crop") or [])]
         if len(c) >= 3:
             poly = c[::max(1, -(-len(c) // RANGE_MAX))]
-    except (TypeError, ValueError, IndexError):
+    except Exception:                                # noqa: BLE001 — 깨진 crop (사전 꼴 등) = 네모로
         poly = None
     if poly is None and bb:
         poly = [[bb[0], bb[1]], [bb[2], bb[1]], [bb[2], bb[3]], [bb[0], bb[3]]]
@@ -687,6 +779,9 @@ def do_remove(cfg, folder):
     if not ent:
         print("올린 기록이 없습니다")
         return 0
+    if not same_nas(ent, cfg):                           # 다른 NAS 에 올린 것 = 지금 NAS 에서 지워 봐야 옛 사본은 남음 → 기록을 없애지 않음
+        print("다른 NAS 에 올린 공유 — NAS 설정을 그때 것으로 되돌린 뒤 지우기 (지금 NAS 에는 없음)")
+        return 2
     # 이름이 비었거나 이상하면 공유 폴더 전체(/web/3d/)를 지울 수 있다 → rv_ 로 시작하는 한 단어만 허용
     if not _safe_name(ent.get("name", "")):
         print("기록된 이름이 이상해서 지우지 않습니다: %r" % ent.get("name"))
@@ -718,6 +813,17 @@ def _lock_js():
 PENDING_SKIP = ("index.html", "data/basemap.js", "viewer/lock.js")   # 프로그램이 열 때 · 올릴 때마다 다시 쓰는 파일 (고친 것이 아님)
 
 
+def nas_tag(cfg):
+    """올린 기록이 어느 NAS · 어느 폴더 것인지 (1215 검토: NAS 를 바꾼 뒤 옛 기록으로 «바뀐 파일만» 올리면 새 NAS 에 일부만 올라감)."""
+    return (str(cfg.get("Dsm") or "").rstrip("/").lower() + "|" + str(cfg.get("Folder") or "").rstrip("/")) if cfg else ""
+
+
+def same_nas(ent, cfg):
+    """기록의 NAS 가 지금 설정과 같은지 · 표시가 없는 옛 기록 = 같다고 봄 (그때는 NAS 를 못 바꿨음)."""
+    t = (ent or {}).get("nas")
+    return not t or t == nas_tag(cfg)
+
+
 def pending(folder):
     """올린 뒤 PC 에서 바뀐 파일 (JACK 1215 «올린 이후로 수정사항이 발생했으면 공유 업데이트») → {shared, n, names}.
     올린 기록 (크기 · 수정 시각) 과 견줌 · NAS 에 안 물음 (빠름). 안 올린 폴더 = shared False.
@@ -728,6 +834,8 @@ def pending(folder):
         return {"shared": False, "n": 0, "names": []}
     done = ent.get("files") or {}
     items = scan(key)
+    if not same_nas(ent, load_config()):                 # 다른 NAS 에 올린 기록 = 지금 NAS 에는 아무것도 없음 → 전부 다시
+        return {"shared": True, "n": len(items), "names": ["다른 NAS 에 올린 기록 · 전체 다시 올림"], "other_nas": True}
     if any(r == "data/mapping.js" for r, *_ in items):
         from . import webpack
         items = webpack.web_items(key, items, True, log=lambda *a, **k: None)
@@ -778,6 +886,10 @@ def do_upload(cfg, folder, name, new, dept="", owner="", password="", with_gs=Tr
         return 2
     if not ent or ent["name"] != rn:
         ent = {"name": rn, "url": web_url(cfg, rn), "files": {}}
+    if not same_nas(ent, cfg):                           # NAS 를 바꿈 → 옛 기록은 새 NAS 와 무관 · 전부 다시 올림 (옛 NAS 사본은 그대로 남음)
+        print("NAS 설정이 바뀜 → 전체를 새 NAS 에 올림 (옛 NAS 에 올린 것은 그대로 남음)", flush=True)
+        ent["files"] = {}
+    ent["nas"] = nas_tag(cfg)
     ent["url"] = web_url(cfg, rn)
     m[key] = ent
     done_files = ent["files"]

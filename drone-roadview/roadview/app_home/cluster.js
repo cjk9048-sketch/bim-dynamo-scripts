@@ -76,24 +76,31 @@
   }
   async function refresh() { paint(await call('cluster_get')); }
   async function tick() {
-    if (isOpen() || shown('mp')) await refresh();
+    if ((isOpen() && !$('setBox').classList.contains('hide')) || shown('mp')) await refresh();   // 설정을 접어 두면 게시판을 안 읽음
     else if (shown('pageHome')) paintMe(await call('helper_status'));
   }
   // 역할 = 둘 중 하나 (JACK 1215 «참여인지 메인인지 선택») · 켜진 것을 다시 누르면 꺼짐
+  let roleBusy = false;                                                  // 전환 중 다시 누르기 막음 (느린 게시판에서 둘 다 켜지지 않게 · 1215 검토)
   async function setRole(role) {
+    if (roleBusy) return;
     if (!(C.cfg && C.cfg.board)) { toast('공유 폴더 선택 필요'); setOpen(true); return; }
-    const help = C.me.state !== 'off', main = !!C.cfg.use;
-    if (role === 'main') {
-      if (!main && help) await call('helper_toggle', false);
-      paint(await call('cluster_set', { use: !main }));
-      toast(main ? '병렬 처리 끔' : '메인 · 이 PC 의 3D 매핑을 참여 PC 와 분산 처리');
-    } else {
-      if (!help && main) await call('cluster_set', { use: false });
-      const r = await call('helper_toggle', !help);
-      if (r && !r.ok) { toast(r.msg); await refresh(); return; }
-      await refresh();
-      toast(help ? '병렬 처리 끔' : '참여 · 이 PC 가 다른 PC 의 작업 수신');
-    }
+    roleBusy = true; ['cUse', 'cHelp'].forEach((id) => { $(id).disabled = true; });
+    try {
+      const help = C.me.state !== 'off', main = !!C.cfg.use;
+      if (role === 'main') {
+        if (!main && help) { const r0 = await call('helper_toggle', false); if (r0 && r0.ok === false) { toast(r0.msg || '참여 끄기 실패'); await refresh(); return; } }
+        const c = await call('cluster_set', { use: !main });
+        if (!c) { toast('설정 실패'); await refresh(); return; }
+        paint(c);
+        toast(main ? '병렬 처리 끔' : '메인 · 이 PC 의 3D 매핑을 참여 PC 와 분산 처리');
+      } else {
+        if (!help && main) await call('cluster_set', { use: false });
+        const r = await call('helper_toggle', !help);
+        await refresh();
+        if (!r || r.ok === false) { toast((r && r.msg) || '참여 전환 실패'); return; }
+        toast(help ? '병렬 처리 끔' : '참여 · 이 PC 가 다른 PC 의 작업 수신');
+      }
+    } finally { roleBusy = false; ['cUse', 'cHelp'].forEach((id) => { $(id).disabled = false; }); }
   }
   function init() {
     $('bSet').addEventListener('click', () => setBox($('setBox').classList.contains('hide')));

@@ -47,7 +47,9 @@
   const perPhoto = () => {
     const k = SEC[S.q], pts = ['dsm', 'dtm', 'las', 'contour'].some((o) => S.outs.has(o))   /* 정사는 원본 사진 색 → 가벼운 점구름 (1126) */, mesh = S.outs.has('mesh');
     const w = workers(), share = w > 1 ? 0.1 + 0.9 / w : 1;
-    return k.base + (pts ? k.pts : k.mesh) * share + (mesh ? (pts ? k.mP : k.mM) * (S.v.meshRatio || 100) / 100 + k.tex : 0) + (pts ? k.out : 0.05);
+    // + 특징점 · 맞추기를 CPU 로 (1215 · SiftGPU 안 씀): 80장 실측 +183초 = 장당 2.3초 (표준 3200 px) · 빠른 · 정밀은 사진 넓이 비율로 어림
+    const cpu = { fast: 0.9, normal: 2.3, fine: 3.6 }[S.q] || 2.3;
+    return k.base + cpu + (pts ? k.pts : k.mesh) * share + (mesh ? (pts ? k.mP : k.mM) * (S.v.meshRatio || 100) / 100 + k.tex : 0) + (pts ? k.out : 0.05);
   };
   // 예상 시간 배수 (JACK 1214): 이 PC 에서 돌린 기록이 있으면 그 값 (처리 수준마다 · 없으면 다른 수준 평균) · 없으면 사양 어림 · 장치 확인 전 = 1
   const speedF = () => {

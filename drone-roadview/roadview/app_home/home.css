@@ -189,6 +189,18 @@ pre#log { background:#141414; border-radius:6px; padding:8px 10px; color:#9a9a9a
 .chkRow b { color:#e6edf3; font-weight:600; } .chkRow b small { display:block; color:#7d8590; font-weight:400; margin-top:2px; }
 .chkRow p { margin:0; color:#aeb8c4; word-break:break-all; line-height:1.5; }
 
+.nasBox { width:min(520px, 92vw); }
+.nasForm { display:grid; grid-template-columns:86px 1fr; gap:9px 12px; align-items:center; padding:16px 16px 6px; }
+.nasForm label { color:#9aa4b2; font-size:12px; }
+.nasForm input { width:100%; background:#0d1117; color:var(--ink); border:1px solid #30363d; border-radius:6px; padding:7px 10px; font:inherit; }
+.nasForm input:focus { outline:none; border-color:var(--pri); }
+.nasMsg { min-height:20px; padding:4px 16px 0; font-size:12px; color:#9aa4b2; overflow-wrap:anywhere; }
+.nasMsg.ok { color:#3fb950; } .nasMsg.bad { color:#ff6b6b; }
+.nasFoot { display:flex; align-items:center; gap:8px; padding:10px 16px 14px; }
+.nasFoot .sp { flex:1; }
+.nasFoot .mini { background:#30363d; padding:8px 14px; }
+#nasSrc { flex:1; color:#9aa4b2; font-size:12px; }
+
 /* 가운데 도화 로고 (아주 희미하게) · 맨 아래 저작권 (JACK 1127) */
 .wm { position:fixed; left:210px; right:0; top:50%; width:280px; margin:0 auto; transform:translateY(-50%); pointer-events:none; user-select:none; opacity:.06; }
 .copy { position:fixed; left:210px; right:0; bottom:10px; text-align:center; font-size:11px; color:#666; pointer-events:none; user-select:none; }

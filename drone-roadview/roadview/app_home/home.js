@@ -537,6 +537,33 @@
     window.RVSites = { open: stOpen, close: stClose, draw: stDraw, _S: ST };
   }
 
+  // ------------------------------------------------------------ NAS 설정 (JACK 1215 «회사 NAS 로 전환할 수 있게 사용자가 설정»)
+  // 왼쪽 설정 → [NAS 설정] : 주소 · 웹 주소 · 올릴 폴더 · 계정 · 비밀번호 → [연결 시험] · [저장] (연결이 될 때만 저장) · [기본값] = 이 설정 지움
+  function nasInit() {
+    const msg = (t, k) => { const m = $('nasMsg'); m.textContent = t || ''; m.className = 'nasMsg' + (k ? ' ' + k : ''); };
+    const vals = () => ({ Dsm: $('nasDsm').value, Web: $('nasWeb').value, Folder: $('nasFolder').value, User: $('nasUser').value, Pass: $('nasPass').value });
+    const busy = (on) => ['nasTest', 'nasSave', 'nasReset'].forEach((id) => { $(id).disabled = on; });
+    const fill = async () => {
+      const r = (await call('nas_get')) || {};
+      $('nasDsm').value = r.Dsm || ''; $('nasWeb').value = r.Web || ''; $('nasFolder').value = r.Folder || ''; $('nasUser').value = r.User || ''; $('nasPass').value = '';
+      $('nasPass').placeholder = r.own ? '바꿀 때만 입력' : '';
+      $('nasSrc').textContent = r.src ? '지금 = ' + r.src : '설정 없음';
+      $('nasReset').disabled = !r.own;
+    };
+    $('bNas').addEventListener('click', async () => { msg(''); await fill(); $('nas').classList.remove('hide'); });
+    $('nasClose').addEventListener('click', () => $('nas').classList.add('hide'));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('nas').classList.contains('hide')) $('nas').classList.add('hide'); });
+    const run = async (name, wait) => {
+      busy(true); msg(wait);
+      try { const r = (await call(name, vals())) || { ok: false, msg: '응답 없음' }; msg(r.msg || (r.ok ? '완료' : '실패'), r.ok ? 'ok' : 'bad'); return !!r.ok; }
+      catch (e) { msg(String((e && e.message) || e), 'bad'); return false; }
+      finally { busy(false); }
+    };
+    $('nasTest').addEventListener('click', () => run('nas_test', '연결 시험 중'));
+    $('nasSave').addEventListener('click', async () => { if (await run('nas_set', '연결 확인 뒤 저장 중')) { const m = $('nasMsg').textContent; await fill(); msg(m, 'ok'); } });
+    $('nasReset').addEventListener('click', async () => { busy(true); const r = (await call('nas_reset')) || {}; await fill(); busy(false); $('nasReset').disabled = true; msg(r.msg || '기본 설정', 'ok'); });
+  }
+  ready(nasInit);
   ready(checkInit);
   ready(async () => {
     api = window.pywebview.api;
