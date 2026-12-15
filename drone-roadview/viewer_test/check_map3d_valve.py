@@ -150,7 +150,7 @@ def main():
             ok("터파기 합집합에 밸브실 구덩이 1 개", J("__map3d.vc.cutN()") == 1)
             # 설정 칸
             ok("설정 칸 = 모양 · 방향 · 굴착 · 가시설 · 숫자 줄 (가로 · 세로 · 벽 · 깊이 · 여유 · 기울기)",
-               J("['vcRound','vcRect','vcOriP','vcOriG','vcSlope','vcVert','vcShN','vcSh_panel','vcSh_hpile','vcSh_sheet','vc_off','vc_w','vc_l','vc_wall','vc_depth','vc_margin','vc_n','vcAuto'].every((id) => !!document.getElementById(id)) && !document.getElementById('vcSet').hidden"))
+               J("['vcRound','vcRect','vcSlope','vcVert','vcShN','vcSh_panel','vcSh_hpile','vcSh_sheet','vc_off','vc_w','vc_l','vc_wall','vc_depth','vc_margin','vc_n','vcAuto'].every((id) => !!document.getElementById(id)) && !document.getElementById('vcSet').hidden"))
             J("(() => { const i = document.getElementById('vc_margin'); i.value = '0.8'; i.dispatchEvent(new Event('input')); })()")
             ok("숫자 칸 바꾸면 바로 반영 (여유폭 0.8)", J("__map3d.vc.list()[0].margin") == 0.8)
             ok("마지막으로 쓴 값 기억 (새 밸브실 기본)", J("__map3d.vc.defs().margin") == 0.8)

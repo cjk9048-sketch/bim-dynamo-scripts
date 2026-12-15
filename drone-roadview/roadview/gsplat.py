@@ -532,7 +532,7 @@ def _drop_outputs(outs, web):
 
 
 def make(ws, out, s, R, t, origin, quality='high', crop=None, crs='', to_enh=None, crop_fn=None,
-         ensure_images=None, res_cap=0, do_train=True, dom=False, dom_cell=0.1, log=print, progress=None):
+         ensure_images=None, res_cap=0, do_train=True, dom=False, dom_cell=0.1, log=print, progress=None, fix=None):
     """매핑 결과물 «가우시안 스플래팅» (mapping.main 이 부름).
     do_train = False: 학습은 하지 않고 지난 학습이 그대로 쓸 만할 때만 변환 (잘라내기 · 좌표계만 바뀐 다시 돌리기 · 앱 다듬기는
     결과물 목록에 gs 를 안 넘김) · 지난 학습을 못 쓰면 옛 가우시안 결과물을 지우고 None (잘리지 않은 옛 것이 남지 않게).
@@ -578,7 +578,10 @@ def make(ws, out, s, R, t, origin, quality='high', crop=None, crs='', to_enh=Non
              'engine': '%s %s' % (ENGINE, ENGINE_VER), 'made': time.strftime('%Y-%m-%d %H:%M')}
         json.dump(T, open(tj, 'w', encoding='utf-8'), ensure_ascii=False)
         log('가우시안 학습 %d초 · %s개' % (tsec, format(nraw, ',')))
-    csig = hashlib.md5(json.dumps([GS_VERSION, tsig, crop, crs, list(origin), bool(dom), dom_cell if dom else 0]).encode()).hexdigest()
+    sg = [GS_VERSION, tsig, crop, crs, list(origin), bool(dom), dom_cell if dom else 0]
+    if fix:                                              # GCP 보정 (to_enh 안에서 걸림) 이 바뀌면 다시 변환 · 없으면 옛 서명 그대로
+        sg.append([fix['s'], fix['rot_deg'], list(fix['t'])])
+    csig = hashlib.md5(json.dumps(sg).encode()).hexdigest()
     gj = os.path.join(web, 'gs.json')
     try:
         G = json.load(open(gj, encoding='utf-8'))

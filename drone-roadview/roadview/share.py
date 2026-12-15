@@ -439,6 +439,7 @@ def scan(folder):
     for root, dirs, names in os.walk(folder):
         if mapping and os.path.normcase(os.path.abspath(root)) == os.path.normcase(os.path.abspath(folder)):
             dirs[:] = [d for d in dirs if d in ("viewer", "data")]
+        dirs[:] = [d for d in dirs if d != "_gcp_backup"]      # GCP 보정 되돌리기용 사본 = 웹에 안 올림 (1215)
         for n in names:
             if n in JUNK_NAMES or n.lower().endswith(JUNK_EXT):
                 continue

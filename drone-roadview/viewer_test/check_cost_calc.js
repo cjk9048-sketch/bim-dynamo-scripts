@@ -126,7 +126,14 @@ let cvv = C.calc({ vc_n: 2, vc_cut: 30, vc_fill: 20, vc_sh: 40 }, [], {});
 eq('밸브실 본체 = 공인 단가 없음 (직접 넣기)', cvv.rows.vc_n.st, 'none');
 eq('밸브실 터파기 = 흙깎기 단가 × 1.5', cvv.rows.vc_cut.amt, 1798 * 1.5 * 30, 1e-6);
 eq('밸브실 되메우기 = 흙쌓기 단가 × 1.5', cvv.rows.vc_fill.amt, 2400 * 1.5 * 20, 1e-6);
-eq('밸브실 가시설 = 흙막이판 설치 + 철거', cvv.rows.vc_sh.amt, (40212 + 32031) * 1.5 * 40, 1e-6);
+// 가시설 = 고른 종류대로 (JACK 1215): 토류벽 = H-파일 본 (항타 + 항발) + 흙막이판 m² (설치 + 철거) · 간이흙막이 = 단가 빈 칸 · 안 쓴 종류는 셈에서 뺌
+cvv = C.calc({ vc_n: 2, vc_cut: 30, vc_fill: 20, vc_sh: 40, vc_hpN: 8, vc_hpA: 40 }, [], {});
+eq('밸브실 가시설 (토류벽) = H-파일 8본 + 흙막이판 40 m²', cvv.rows.vc_sh.amt, (115883 + 58284) * 1.5 * 8 + (40212 + 32031) * 1.5 * 40, 1e-6);
+eq('밸브실 가시설 (시트파일 12장) = 항타 + 항발', C.calc({ vc_sh: 30, vc_spN: 12 }, [], {}).rows.vc_sh.amt, (100112 + 59996) * 1.5 * 12, 1e-6);
+eq('밸브실 가시설 (간이흙막이) = 단가 빈 칸', C.calc({ vc_sh: 30, vc_shP: 14 }, [], {}).rows.vc_sh.st, 'none');
+eq('밸브실 가시설 (간이흙막이) 단가 넣으면 금액', C.calc({ vc_sh: 30, vc_shP: 14 }, [], { price: { panel: 100000 } }).rows.vc_sh.amt, 100000 * 1.5 * 14, 1e-6);
+eq('버림 콘크리트 = 단가 빈 칸 → 넣으면 금액', [C.calc({ vc_lc: 2 }, [], {}).rows.vc_lc.st, C.calc({ vc_lc: 2 }, [], { price: { lean: 90000 } }).rows.vc_lc.amt].join(), ['none', 90000 * 1.5 * 2].join());
+eq('밸브실 콘크리트 = 단가 넣으면 금액', C.calc({ vc_conc: 5 }, [], { price: { vconc: 300000 } }).rows.vc_conc.amt, 300000 * 1.5 * 5, 1e-6);
 cvv = C.calc({ vc_n: 2 }, [], { price: { vchamber: 5000000 } });
 eq('밸브실 단가 넣으면 셈', cvv.rows.vc_n.amt, 5000000 * 1.5 * 2, 1e-6);
 eq('밸브실 글 = 공인 단가 없음', C.rowText('vc_n', C.calc({ vc_n: 1 }, [], {}), '개소').l, '공인 단가 없음 · 직접 넣기');

@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = 'DH 에어로사이트'   # JACK 1127 (드론 로드뷰 → 360 · 3D 매핑 · 노선검토 · 실행 파일 · 설정 폴더 이름은 그대로)
-APP_VERSION = '1.0.32'
+APP_VERSION = '1.0.33'
 FROZEN = getattr(sys, 'frozen', False)
 BASE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent      # noqa: SLF001
 HOME_HTML = (BASE / 'roadview' / 'app_home' / 'index.html') if not FROZEN else (BASE / 'app_home' / 'index.html')
@@ -751,6 +751,16 @@ class Api:
             return []
         return [{'path': k, 'title': Path(k).name, 'url': v.get('url', ''), 'files': len(v.get('files') or {})}
                 for k, v in m.items() if v.get('url')]
+
+    # ------------------------------------------------------------ 오픈소스 고지 (JACK 1215 «홈 구석에 작은 버튼 하나로 확인»)
+    def oss_text(self):
+        """THIRD_PARTY_LICENSES.txt 내용 (설치 폴더 · 개발 중에는 drone-roadview 폴더)."""
+        base = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent.parent
+        p = base / 'THIRD_PARTY_LICENSES.txt'
+        try:
+            return {'ok': True, 'text': p.read_text(encoding='utf-8', errors='replace'), 'path': str(p)}
+        except OSError:
+            return {'ok': False, 'msg': '고지 파일 없음 · 프로그램 다시 설치'}
 
     # ------------------------------------------------------------ API 키 (JACK 1215 «설정 안에서 관리 · 기본은 안 나타나게 · 추가하면 그걸로»)
     def keys_get(self):
@@ -1610,6 +1620,271 @@ class Api:
             f.unlink()
         return self._rerun(A=A)
 
+    # ---- GCP 보정 (JACK 1215) — data/gcp.json = 누적 보정 하나 (mapping.to_5186_h 끝에서 걸림) · data/gcp_pts.json = 입력표
+    #   중간 파일(work/stages.json) 있음 → 결과물 단계만 다시 (회전 · 배율까지) · 없음 → 이동만 (파일 원점 · tfw · 표고를 바로 고침)
+    def gcp_get(self):
+        """→ {ok, pts: 입력표, fix: 누적 보정 또는 None, rerun: 결과물 다시 만들기 가능}."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        from .mapping import read_gcp
+        pj = Path(self._project)
+        try:
+            pts = json.loads((pj / 'data' / 'gcp_pts.json').read_text(encoding='utf-8')).get('pts')
+        except (OSError, ValueError, AttributeError):
+            pts = None
+        try:                                             # 좌표계를 바꿔 다시 만든 프로젝트 = 옛 보정은 안 씀 (mapping.set_gcp 와 같게)
+            crs = json.loads((pj / 'data' / 'mapping.js').read_text(encoding='utf-8').split('=', 1)[1].strip().rstrip(';')).get('crs')
+        except (OSError, ValueError, IndexError, AttributeError):
+            crs = None
+        return {'ok': True, 'pts': pts if isinstance(pts, list) else [], 'fix': read_gcp(str(pj), crs),
+                'rerun': (pj / 'work' / 'stages.json').exists()}
+
+    def gcp_save(self, p):
+        """입력표 간직 (사용자가 친 좌표를 잃지 않게) → {ok}."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        pts = (p or {}).get('pts')
+        if not isinstance(pts, list):
+            return {'ok': False, 'msg': '점 목록 없음'}
+        (Path(self._project) / 'data' / 'gcp_pts.json').write_text(
+            json.dumps({'pts': pts, 'made': time.strftime('%Y-%m-%d %H:%M')}, ensure_ascii=False), encoding='utf-8')
+        return {'ok': True}
+
+    def gcp_apply(self, p):
+        """추가 보정 P' = pivot + s·Rz(rot)·(P − pivot) + d 를 누적 보정 뒤에 합성 (누적 = 추가 ∘ 기존).
+        → 다시 만들기 {ok, job} · 이동만 {ok, moved, d, fix, msg} · 안 됨 {ok: False, msg}."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        from .mapping import gcp_compose, gcp_fwd, read_gcp
+        p = p or {}
+        if isinstance(p.get('pts'), list):              # 입력표는 먼저 간직 (보정이 안 돼도)
+            self.gcp_save({'pts': p['pts']})
+        try:
+            s, rot = float(p.get('s', 1.0)), float(p.get('rot_deg', 0.0))
+            pv = [float(v) for v in (p.get('pivot') or [0.0, 0.0, 0.0])]
+            d = [float(v) for v in (p.get('d') or [0.0, 0.0, 0.0])]
+        except (TypeError, ValueError):
+            return {'ok': False, 'msg': '보정 값 오류'}
+        if len(pv) != 3 or len(d) != 3 or not all(math.isfinite(v) for v in [s, rot] + pv + d) or not (0.5 < s < 2.0):
+            return {'ok': False, 'msg': '보정 값 오류'}
+        a, b, c = gcp_fwd({'s': s, 'rot_deg': rot, 't': [0.0, 0.0, 0.0]}, pv[0], pv[1], pv[2])
+        add = {'s': s, 'rot_deg': rot, 't': [pv[0] - a + d[0], pv[1] - b + d[1], pv[2] - c + d[2]]}
+        pj = Path(self._project)
+        try:
+            M = json.loads((pj / 'data' / 'mapping.js').read_text(encoding='utf-8').split('=', 1)[1].strip().rstrip(';'))
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:160]}
+        num = lambda v: float(v) if isinstance(v, (int, float)) and math.isfinite(v) else None   # noqa: E731
+        fix = dict(gcp_compose(read_gcp(str(pj), M.get('crs') or 'EPSG:5186'), add), version=1, crs=M.get('crs') or 'EPSG:5186',
+                   made=time.strftime('%Y-%m-%d %H:%M'), n=int(num(p.get('n')) or 0), rms0=num(p.get('rms0')), rms1=num(p.get('rms1')))
+        fix = {k: fix[k] for k in ('version', 's', 'rot_deg', 't', 'crs', 'made', 'n', 'rms0', 'rms1')}
+        if (pj / 'work' / 'stages.json').exists():
+            try:                                         # 설정 · 사진 폴더를 먼저 확인 (안 되면 파일을 바꾸지 않음)
+                A = self._map_args()
+            except Exception as ex:                      # noqa: BLE001
+                return {'ok': False, 'msg': str(ex)[:160]}
+            if self._busy(self._project):
+                return {'ok': False, 'msg': '이 결과물을 만드는 작업이 이미 돌고 있음'}
+            got = self._gcp_backup(pj, ['data/gcp.json', 'data/crop.json', 'data/nonground.json'])
+            try:
+                (pj / 'data' / 'gcp.json').write_text(json.dumps(fix, ensure_ascii=False, indent=1), encoding='utf-8')
+                self._gcp_polys(pj, lambda E, N: gcp_fwd(add, E, N, 0.0)[:2])
+            except Exception as ex:                      # noqa: BLE001
+                self._gcp_restore(pj, got)
+                return {'ok': False, 'msg': 'GCP 보정 실패 · ' + str(ex)[:120]}
+            r = self._rerun(A=A)
+            if not r.get('ok'):
+                self._gcp_restore(pj, got)
+            return r
+        if abs(rot) > 1e-6 or abs(s - 1) > 1e-9:
+            return {'ok': False, 'msg': '중간 파일 없음 → 이동만 가능'}
+        if self._busy(self._project):
+            return {'ok': False, 'msg': '이 결과물을 만드는 작업이 이미 돌고 있음'}
+        return self._gcp_move(pj, d, fix)
+
+    def gcp_clear(self):
+        """보정 없앰 → 다시 만들기 {ok, job} · 이동만 {ok, moved, d, fix: None, msg} · 안 됨 {ok: False, msg}."""
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        from .mapping import gcp_inv, read_gcp
+        pj = Path(self._project)
+        gj = pj / 'data' / 'gcp.json'
+        fix = read_gcp(str(pj))
+        if not fix:
+            if gj.exists():                              # 깨진 파일
+                gj.unlink()
+            return {'ok': True, 'msg': '보정 없음'}
+        if (pj / 'work' / 'stages.json').exists():
+            try:
+                A = self._map_args()
+            except Exception as ex:                      # noqa: BLE001
+                return {'ok': False, 'msg': str(ex)[:160]}
+            if self._busy(self._project):
+                return {'ok': False, 'msg': '이 결과물을 만드는 작업이 이미 돌고 있음'}
+            got = self._gcp_backup(pj, ['data/gcp.json', 'data/crop.json', 'data/nonground.json'])
+            try:
+                gj.unlink()
+                self._gcp_polys(pj, lambda E, N: gcp_inv(fix, E, N, 0.0)[:2])
+            except Exception as ex:                      # noqa: BLE001
+                self._gcp_restore(pj, got)
+                return {'ok': False, 'msg': 'GCP 보정 없애기 실패 · ' + str(ex)[:120]}
+            r = self._rerun(A=A)
+            if not r.get('ok'):
+                self._gcp_restore(pj, got)
+            return r
+        if abs(fix['rot_deg']) > 1e-6 or abs(fix['s'] - 1) > 1e-9:
+            return {'ok': False, 'msg': '중간 파일 없음 → 회전 보정은 되돌릴 수 없음 · 다시 매핑'}
+        if self._busy(self._project):
+            return {'ok': False, 'msg': '이 결과물을 만드는 작업이 이미 돌고 있음'}
+        return self._gcp_move(pj, [-v for v in fix['t']], None)
+
+    @staticmethod
+    def _gcp_backup(pj, rels):
+        """바꿀 파일을 data/_gcp_backup 에 한 벌 (지난 것은 지움) → [(상대 경로, 있었는지)] (되돌리기용)."""
+        bd = pj / 'data' / '_gcp_backup'
+        shutil.rmtree(bd, ignore_errors=True)
+        bd.mkdir(parents=True, exist_ok=True)
+        got = []
+        for r in rels:
+            src = pj / r
+            if src.exists():
+                (bd / r).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src, bd / r)
+            got.append((r, src.exists()))
+        (bd / '_목록.json').write_text(json.dumps({'made': time.strftime('%Y-%m-%d %H:%M'), 'files': [r for r, e in got if e],
+                                                  'absent': [r for r, e in got if not e]}, ensure_ascii=False), encoding='utf-8')
+        return got
+
+    @staticmethod
+    def _gcp_restore(pj, got):
+        """_gcp_backup 한 벌로 되돌림 (없던 파일은 지움)."""
+        bd = pj / 'data' / '_gcp_backup'
+        for r, had in got:
+            try:
+                if had:
+                    shutil.copy2(bd / r, pj / r)
+                elif (pj / r).exists():
+                    (pj / r).unlink()
+            except OSError:
+                pass
+
+    @staticmethod
+    def _gcp_polys(pj, fn):
+        """잘라내기 · 땅 아님 다각형 (도면 좌표) 을 fn(E, N) → (E', N') 으로 옮김."""
+        mv = lambda q: [float(v) for v in fn(float(q[0]), float(q[1]))]     # noqa: E731
+        for nm, key in (('crop.json', 'polygon'), ('nonground.json', 'polygons')):
+            f = pj / 'data' / nm
+            if not f.exists():
+                continue
+            D = json.loads(f.read_text(encoding='utf-8'))
+            if key == 'polygon':
+                D[key] = [mv(q) for q in D.get(key) or []]
+            else:
+                D[key] = [[mv(q) for q in pg] for pg in D.get(key) or []]
+            f.write_text(json.dumps(D, ensure_ascii=False), encoding='utf-8')
+
+    def _gcp_move(self, pj, d, fix):
+        """이동만 (중간 파일 없음): 원점 · 범위 · tfw · 다각형 + 표고 (dem.js · DTM/DSM/지면.tif 칸 값) 를 d 만큼 · gcp.json = fix (None = 지움).
+        3D 조각 · 가우시안 = 원점 기준 상대 (원점만 옮기면 됨) · dem.js · tif = 표고 절대값 (dz 를 더함). 실패하면 한 벌로 되돌림."""
+        import base64
+        import numpy as np
+        from .mapping import gcp_text
+        dE, dN, dz = (float(v) for v in d)
+        tif_z = ['결과물/DTM.tif', '결과물/DSM.tif', 'data/지면.tif'] if dz else []
+        rels = ['data/mapping.js', 'data/mesh.json', 'data/gs/gs.json', 'data/crop.json', 'data/nonground.json', 'data/gcp.json',
+                '결과물/정보.txt'] + ['data/' + q.name for q in (pj / 'data').glob('*.tfw')] + ['결과물/' + q.name for q in (pj / '결과물').glob('*.tfw')]
+        rels += (['data/dem.js'] + [r for r in tif_z if (pj / r).exists()]) if dz else []
+        got = self._gcp_backup(pj, rels)
+        skip = []
+        try:
+            f = pj / 'data' / 'mapping.js'
+            M = json.loads(f.read_text(encoding='utf-8').split('=', 1)[1].strip().rstrip(';'))
+            M['origin'] = [float(M['origin'][i]) + float(d[i]) for i in range(3)]
+            bb = M.get('bbox')
+            if bb and len(bb) == 4:
+                M['bbox'] = [bb[0] + dE, bb[1] + dN, bb[2] + dE, bb[3] + dN]
+            if M.get('crop'):
+                M['crop'] = [[float(q[0]) + dE, float(q[1]) + dN] for q in M['crop']]
+            if fix:
+                M['gcp'] = {k: fix.get(k) for k in ('n', 'rms0', 'rms1', 'made')}
+            else:
+                M.pop('gcp', None)
+            f.write_text('window.RV_MAPPING = ' + json.dumps(M, ensure_ascii=False, indent=1) + ';\n', encoding='utf-8')
+            for r, kw in (('data/mesh.json', {'indent': 1}), ('data/gs/gs.json', {'ensure_ascii': False})):   # 조각 · 가우시안 = 원점 기준 (표고 − 원점 표고)
+                f = pj / r
+                if f.exists():
+                    G = json.loads(f.read_text(encoding='utf-8'))
+                    G['origin'] = [float(G['origin'][i]) + float(d[i]) for i in range(3)]
+                    f.write_text(json.dumps(G, **kw), encoding='utf-8')
+            self._gcp_polys(pj, lambda E, N: (E + dE, N + dN))
+            for r in rels:
+                if r.endswith('.tfw'):                   # 5 · 6번째 줄 = 왼쪽 위 칸 가운데 E · N
+                    f = pj / r
+                    v = f.read_text().split()
+                    if len(v) >= 6:
+                        v[4], v[5] = '%.6f' % (float(v[4]) + dE), '%.6f' % (float(v[5]) + dN)
+                        f.write_text('\n'.join(v[:6]) + '\n')
+            if dz:
+                f = pj / 'data' / 'dem.js'               # x0 · y0 = 원점 기준 (그대로) · 칸 값 = 표고 절대값
+                if f.exists():
+                    D = json.loads(f.read_text(encoding='utf-8').split('=', 1)[1].strip().rstrip(';'))
+                    for k, b64 in (D.get('tiles') or {}).items():
+                        z = np.frombuffer(base64.b64decode(b64), '<f4').astype(np.float64)
+                        D['tiles'][k] = base64.b64encode(np.where(np.isfinite(z), z + dz, z).astype('<f4').tobytes()).decode('ascii')
+                    f.write_text('window.RV_DEM = ' + json.dumps(D) + ';\n', encoding='utf-8')
+                for r in tif_z:                          # mapping.write_raster 와 같은 꼴 (PIL float32 · -9999 = 없음)
+                    f = pj / r
+                    if not f.exists():
+                        continue
+                    tmp = f.with_name(f.stem + '_gcp.tif')
+                    try:
+                        from PIL import Image
+                        Image.MAX_IMAGE_PIXELS = None
+                        with Image.open(f) as im:
+                            if im.mode != 'F':
+                                raise ValueError('float32 아님 (%s)' % im.mode)
+                            Z = np.asarray(im, np.float32).copy()
+                        ok = Z > -9998
+                        Z[ok] = (Z[ok].astype(np.float64) + dz).astype(np.float32)
+                        Image.fromarray(Z).save(tmp)
+                        os.replace(tmp, f)
+                    except Exception:                    # noqa: BLE001 — 그 파일만 그대로 (표고는 다시 매핑해야)
+                        if tmp.exists():
+                            tmp.unlink()
+                        skip.append(f.stem)
+            f = pj / '결과물' / '정보.txt'
+            if f.exists():
+                L = []
+                for x in f.read_text(encoding='utf-8').splitlines():
+                    if x.startswith('GCP 보정'):
+                        continue
+                    if x.startswith('원점(3D 보기 자료):'):
+                        x = '원점(3D 보기 자료): E %.1f · N %.1f · H %.1f' % tuple(M['origin'])
+                    elif x.startswith('범위:') and len(M.get('bbox') or []) == 4:
+                        x = '범위: E %.1f ~ %.1f · N %.1f ~ %.1f' % (M['bbox'][0], M['bbox'][2], M['bbox'][1], M['bbox'][3])
+                    elif x.startswith('카메라 위치 ↔ RTK'):
+                        a0, a1 = 'GCP 없이 RTK 로만 맞춤 · 검사점 검증은 따로 해야 함', 'RTK 로 맞춘 뒤 아래 GCP 보정'
+                        L.append(x.replace(a0, a1) if fix else x.replace(a1, a0))
+                        if fix:
+                            L.append(gcp_text(fix))
+                        continue
+                    L.append(x)
+                f.write_text('\n'.join(L) + '\n', encoding='utf-8')
+            gj = pj / 'data' / 'gcp.json'
+            if fix:
+                gj.write_text(json.dumps(fix, ensure_ascii=False, indent=1), encoding='utf-8')
+            elif gj.exists():
+                gj.unlink()
+        except Exception as ex:                          # noqa: BLE001
+            self._gcp_restore(pj, got)
+            return {'ok': False, 'msg': '이동 실패 → 되돌림 · ' + str(ex)[:120]}
+        outs = pj / '결과물'                              # 결과물 안 좌표를 바로 못 고치는 파일 (다시 매핑하면 맞음)
+        stale = [n for n in ('점구름.las', '지표면_DSM.xml', '지표면_DTM.xml', '등고선.dxf', '3D_model.ply', '3D_model.obj', '가우시안.ply')
+                 if (outs / n).exists()]
+        msg = ' · '.join(([' · '.join(skip) + ' 표고는 다시 매핑해야 반영'] if skip else [])
+                         + (['다시 매핑해야 반영: ' + ' · '.join(stale)] if stale else []))
+        return {'ok': True, 'moved': True, 'd': [dE, dN, dz], 'fix': fix, 'msg': msg}
+
     def nonground_get(self):
         """«땅 아님» 다각형 (DTM 필터가 놓친 큰 건물 등 · JACK 1126) → {polygons: [[[E, N], …], …]}."""
         if not self._project:
@@ -1796,8 +2071,8 @@ class Api:
         os.replace(tmp, p)
         return {'ok': True}
 
-    def export_pipes_shp(self):
-        """고친 관로 중심선(원래 꼭짓점 + 고친 점) → SHP 저장 창."""
+    def export_pipes_shp(self, extra=None):
+        """고친 관로 중심선(원래 꼭짓점 + 고친 점) → SHP 저장 창. extra = 보기 화면이 셈한 밸브실 · 임시점용 · 영구점용 다각형 (같은 이름 뒤에 붙여 함께 씀 · 1215)."""
         if not self._project:
             return {'ok': False, 'msg': '열린 프로젝트 없음'}
         import webview
@@ -1808,10 +2083,11 @@ class Api:
         path = r[0] if isinstance(r, (list, tuple)) else r
         if not path.lower().endswith('.shp'):
             path += '.shp'
-        from .pipes_update import export_pipes_shp
+        from .pipes_update import export_pipes_shp, export_extra_shp
         try:
             n = export_pipes_shp(self._project, path)
-            return {'ok': True, 'path': path, 'lines': n}
+            more = export_extra_shp(self._project, path, extra) if isinstance(extra, dict) else []
+            return {'ok': True, 'path': path, 'lines': n, 'more': more}
         except Exception as ex:
             return {'ok': False, 'msg': str(ex)[:200]}
 

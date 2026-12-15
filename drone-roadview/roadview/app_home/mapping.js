@@ -397,8 +397,23 @@
       return '<li class="ts ' + cls + '" data-k="' + s.k + '"><i class="tn"></i><b>' + s.name + '</b><em>' + em + '</em></li>';
     }).join('');
   }
+  function needName() {
+    const host = document.querySelector('#mp .mmap') || $('mMap');
+    let n = $('mNeedName');
+    if (!n) {
+      n = document.createElement('div'); n.id = 'mNeedName';
+      n.style.cssText = 'position:absolute;left:50%;bottom:22px;transform:translateX(-50%);z-index:30;padding:11px 20px;border-radius:10px;background:#0b0b0bf0;border:1px solid #22d3ee;color:#e8f9fc;font-size:15px;font-weight:600;pointer-events:none;opacity:0;transition:opacity .25s;white-space:nowrap';
+      n.textContent = '프로젝트 이름을 입력하세요.';
+      if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+      host.appendChild(n);
+    }
+    n.style.opacity = '1'; clearTimeout(n._t); n._t = setTimeout(() => { n.style.opacity = '0'; }, 3500);
+    const t = $('mTitle'); t.focus(); t.style.outline = '2px solid #22d3ee'; setTimeout(() => { t.style.outline = ''; }, 3500);
+  }
   async function build() {
     popClose();
+    // 프로젝트 이름 = 꼭 (JACK 1215 «매핑 시 꼭 프로젝트 이름을 넣게 · 없으면 뷰 창 가운데 아래에 알림»): 지도 칸 가운데 아래에 알림 + 이름 칸에 커서
+    if (!$('mTitle').value.trim()) { needName(); return; }
     if (S.sel.size < 3) { toast('사진 3장 이상 고르기'); stepGo(S.photos.length ? 'area' : 'photo'); return; }
     if (S.outs.has('gs') && !gsOk()) { toast('실사 3D 사용 불가 · ' + gsWhy()); return; }
     if (!S.outs.size) { toast('받을 결과 카드 켜기'); stepGo('outs'); return; }

@@ -53,6 +53,7 @@
 
 <img class="wm" src="dohwa_logo.png" alt="" draggable="false">
 <div class="copy">© 도화디지털디자인팀</div>
+<button id="bOss" class="ossBtn" title="이 프로그램이 쓰는 공개 소프트웨어와 라이선스">오픈소스 라이선스</button>
 <main>
   <!-- 홈 -->
   <section id="pageHome">
@@ -85,6 +86,11 @@
 <div id="chk" class="chk hide"><div class="chkBox">
   <div class="chkHead"><b>연결 점검</b><span id="chkSum"></span><button id="chkFile" class="mini" disabled>기록 파일</button><button id="chkClose" class="mini">닫기</button></div>
   <div id="chkList" class="chkList"></div>
+</div></div>
+<!-- 오픈소스 고지 (JACK 1215 «홈 구석에 작은 버튼 하나») -->
+<div id="oss" class="chk hide" role="dialog" aria-label="오픈소스 라이선스"><div class="chkBox ossBox">
+  <div class="chkHead"><b>오픈소스 라이선스</b><span></span><button id="ossFile" class="mini" title="고지 파일 위치 열기">파일 위치</button><button id="ossClose" class="mini">닫기</button></div>
+  <pre id="ossText" class="ossText"></pre>
 </div></div>
 <!-- API 키 (JACK 1215 «설정 안에서 관리 · 기본은 안 나타나게 · 추가하면 그걸로») -->
 <div id="keys" class="chk hide" role="dialog" aria-label="API 키"><div class="chkBox nasBox">

@@ -63,6 +63,8 @@ class _ToModel:
         self.t3 = pyproj.Transformer.from_crs('EPSG:4979', 'EPSG:4978', always_xy=True)
 
     def __call__(self, E, N, H):
+        from .mapping import gcp_inv
+        E, N, H = gcp_inv(self.m.get('gcp'), np.asarray(E, float), np.asarray(N, float), np.asarray(H, float))   # GCP 보정 뒤 → 보정 전 (JACK 1215)
         lon, lat = self.t1.transform(np.asarray(E, float), np.asarray(N, float))
         _, _, hel = self.t2.transform(lon, lat, np.asarray(H, float))
         if not np.isfinite(hel).all():

@@ -695,6 +695,38 @@ def export_pipes_shp(out, shp_path):
     return write_lines(shp_path, lines, fields, wkt, 'cp949')
 
 
+EXTRA_SHP = [('valves', '_밸브실'), ('temp', '_임시점용'), ('perm', '_영구점용')]
+
+
+def export_extra_shp(out, shp_path, extra):
+    """관로 SHP 와 함께 나가는 다각형 SHP 들 (JACK 1215): 밸브실 평면 영역 · 임시점용 (터파기 범위) · 영구점용 (관 넓이).
+    extra = {valves | temp | perm: [{'pts': [[E, N], …] (실제 좌표), 'rec': {속성: 값}}]} — 보기 화면이 셈한 것 그대로.
+    파일 = <관로 이름>_밸브실.shp · _임시점용.shp · _영구점용.shp (없는 것은 안 씀) → [(파일, 개수)]"""
+    from .shp import write_lines
+    from pyproj import CRS
+    M = _mapping(out)
+    crs = (M or {}).get('crs') or _read_js(os.path.join(out, 'data', 'project.js'), 'RV_PROJECT').get('crs', 'EPSG:5186')
+    wkt = CRS.from_user_input(crs).to_wkt('WKT1_ESRI')
+    base = os.path.splitext(shp_path)[0]
+    done = []
+    for key, tail in EXTRA_SHP:
+        rows = [q for q in ((extra or {}).get(key) or []) if isinstance(q, dict) and isinstance(q.get('pts'), list) and len(q['pts']) >= 3]
+        if not rows:
+            continue
+        names, fields = [], []
+        for q in rows:
+            for k in (q.get('rec') or {}):
+                if k not in names:
+                    names.append(k)
+        for k in names:                              # 숫자만 든 칸 = 숫자 (소수 3) · 그 밖 = 글자
+            vals = [q['rec'].get(k) for q in rows if q.get('rec')]
+            num = all(v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)) for v in vals)
+            fields.append((k, 'N', 14, 0 if num and all(v is None or float(v) == int(v) for v in vals) and k.endswith(('_MM', '_N')) else 3) if num else (k, 'C', 50, 0))
+        n = write_lines(base + tail + '.shp', rows, fields, wkt, 'cp949', poly=True)
+        done.append((os.path.basename(base + tail + '.shp'), n))
+    return done
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description='로드뷰 폴더에 관로만 새로 넣기')
     ap.add_argument('out')

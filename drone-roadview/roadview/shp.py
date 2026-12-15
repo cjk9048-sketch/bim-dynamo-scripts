@@ -188,8 +188,8 @@ def prj_crs(path):
         return None
 
 
-def write_lines(path, lines, fields, prj_wkt=None, encoding='cp949'):
-    """선 SHP 쓰기 (.shp .shx .dbf .prj .cpg).
+def write_lines(path, lines, fields, prj_wkt=None, encoding='cp949', poly=False):
+    """선 SHP 쓰기 (.shp .shx .dbf .prj .cpg). poly=True = 다각형 (고리 하나 · 닫고 시계 방향으로 · 1215).
 
     lines  = [{'pts': [[x, y], ...], 'rec': {필드: 값}}]   (2D PolyLine)
     fields = [(이름, 'N'|'C', 길이, 소수)]   이름은 인코딩해서 10바이트 안
@@ -198,10 +198,18 @@ def write_lines(path, lines, fields, prj_wkt=None, encoding='cp949'):
     recs = []
     for ln in lines:
         pts = [(float(p[0]), float(p[1])) for p in ln['pts']]
+        if poly:
+            if len(pts) >= 2 and pts[0] == pts[-1]:
+                pts = pts[:-1]
+            if len(pts) < 3:
+                continue
+            if sum(pts[i][0] * pts[(i + 1) % len(pts)][1] - pts[(i + 1) % len(pts)][0] * pts[i][1] for i in range(len(pts))) > 0:
+                pts = pts[::-1]                    # 바깥 고리 = 시계 방향
+            pts = pts + [pts[0]]
         if len(pts) < 2:
             continue
         xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
-        body = struct.pack('<i4d', 3, min(xs), min(ys), max(xs), max(ys)) + struct.pack('<ii', 1, len(pts))
+        body = struct.pack('<i4d', 5 if poly else 3, min(xs), min(ys), max(xs), max(ys)) + struct.pack('<ii', 1, len(pts))
         body += struct.pack('<i', 0) + b''.join(struct.pack('<2d', *p) for p in pts)
         recs.append((body, (min(xs), min(ys), max(xs), max(ys)), ln.get('rec', {})))
     if not recs:
@@ -209,7 +217,7 @@ def write_lines(path, lines, fields, prj_wkt=None, encoding='cp949'):
     bb = (min(r[1][0] for r in recs), min(r[1][1] for r in recs), max(r[1][2] for r in recs), max(r[1][3] for r in recs))
 
     def header(words):
-        return struct.pack('>7i', 9994, 0, 0, 0, 0, 0, words) + struct.pack('<2i4d4d', 1000, 3, *bb, 0, 0, 0, 0)
+        return struct.pack('>7i', 9994, 0, 0, 0, 0, 0, words) + struct.pack('<2i4d4d', 1000, 5 if poly else 3, *bb, 0, 0, 0, 0)
 
     shp = b''; shx = b''; off = 50
     for i, (body, _, _) in enumerate(recs):

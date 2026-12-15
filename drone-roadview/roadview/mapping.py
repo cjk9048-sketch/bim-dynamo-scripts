@@ -73,6 +73,70 @@ def set_crs(crs):
     if crs not in CRS_CHOICES:
         raise ValueError('좌표계 %s 는 고를 수 없음 (%s)' % (crs, ', '.join(CRS_CHOICES)))
     CRS = crs
+
+
+# GCP 보정 (JACK 1215 · data/gcp.json · 누적 하나) — to_5186_h 끝에서 모든 결과물에 같이 걸림 (3D · 정사 · DSM · DTM · LAS · 가우시안)
+#   E' = s·(cosθ·E − sinθ·N) + tx · N' = s·(sinθ·E + cosθ·N) + ty · H' = s·H + tz  (θ = rot_deg · 반시계 · 위에서 봄)
+GCP_FIX = None
+
+
+def read_gcp(out, crs=None):
+    """<out>/data/gcp.json → 누적 보정 {s, rot_deg, t, …} 또는 None (없음 · 깨짐 · 다른 좌표계로 만든 보정)."""
+    try:
+        d = json.load(open(os.path.join(out, 'data', 'gcp.json'), encoding='utf-8'))
+        s, r, t = float(d['s']), float(d['rot_deg']), [float(v) for v in d['t']]
+    except Exception:                                        # noqa: BLE001 — 손으로 고친 파일 하나에 작업 전체가 멈추지 않게
+        return None
+    if len(t) != 3 or not (s > 0) or not all(math.isfinite(v) for v in [s, r] + t):
+        return None
+    if crs and d.get('crs') and d['crs'] != crs:
+        return None
+    d.update(s=s, rot_deg=r, t=t)
+    return d
+
+
+def set_gcp(out):
+    """결과 폴더의 GCP 보정을 전역에 (지금 좌표계 CRS 와 다르게 만든 보정은 안 씀) → 보정 또는 None."""
+    global GCP_FIX
+    GCP_FIX = read_gcp(out, CRS) if out else None
+    return GCP_FIX
+
+
+def gcp_fwd(fix, E, N, H):
+    """보정 적용 (float64 · 배열 · 숫자 둘 다)."""
+    if not fix:
+        return E, N, H
+    th = math.radians(fix['rot_deg']); c, sn = math.cos(th), math.sin(th); s = fix['s']; t = fix['t']
+    return s * (c * E - sn * N) + t[0], s * (sn * E + c * N) + t[1], s * H + t[2]
+
+
+def gcp_inv(fix, E, N, H):
+    """보정 거꾸로 (원본 사진 보기 · 보정 없애기)."""
+    if not fix:
+        return E, N, H
+    th = math.radians(fix['rot_deg']); c, sn = math.cos(th), math.sin(th); s = fix['s']; t = fix['t']
+    x, y = E - t[0], N - t[1]
+    return (c * x + sn * y) / s, (-sn * x + c * y) / s, (H - t[2]) / s
+
+
+def gcp_compose(a, b):
+    """a 다음 b (누적 = b ∘ a) → {s, rot_deg, t}. None = 보정 없음."""
+    a = a or {'s': 1.0, 'rot_deg': 0.0, 't': [0.0, 0.0, 0.0]}
+    b = b or {'s': 1.0, 'rot_deg': 0.0, 't': [0.0, 0.0, 0.0]}
+    tx, ty, tz = gcp_fwd(dict(b, t=[0.0, 0.0, 0.0]), a['t'][0], a['t'][1], a['t'][2])
+    return {'s': a['s'] * b['s'], 'rot_deg': a['rot_deg'] + b['rot_deg'],
+            't': [tx + b['t'][0], ty + b['t'][1], tz + b['t'][2]]}
+
+
+def gcp_text(fix):
+    """정보.txt 한 줄 (보정 없으면 None)."""
+    if not fix:
+        return None
+    f = lambda v: '-' if v is None else '%.3f m' % float(v)    # noqa: E731
+    return 'GCP 보정: 점 %s개 · 어긋남 RMS %s → %s · 배율 %.6f · 돌림 %.4f° (%s · data/gcp.json — 모든 결과물이 이 보정 뒤 좌표)' % (
+        fix.get('n', '?'), f(fix.get('rms0')), f(fix.get('rms1')), fix['s'], fix['rot_deg'], fix.get('made') or '?')
+
+
 ENGINE_URLS = {
     'colmap': 'https://github.com/colmap/colmap/releases/download/4.2.1/colmap-x64-windows-cuda.zip',
     'openmvs': 'https://github.com/cdcseacave/openMVS/releases/download/v2.4.0/OpenMVS_Windows_x64.zip',
@@ -275,7 +339,10 @@ def to_5186_h(ecef):
     H = np.asarray(H)
     if not np.isfinite(H).any():
         raise RuntimeError('표고 변환 실패 (EGM2008 지오이드 파일 · 인터넷 확인)')
-    return np.asarray(E), np.asarray(N), H
+    E, N = np.asarray(E, np.float64), np.asarray(N, np.float64)
+    if GCP_FIX:                                        # GCP 보정 (set_gcp · data/gcp.json)
+        return gcp_fwd(GCP_FIX, E, N, H.astype(np.float64))
+    return E, N, H
 
 
 # ---------------------------------------------------------------- 결과물
@@ -2141,6 +2208,8 @@ def _main(argv=None):
     a.gs_quality = a.gs_quality or gsplat.last_quality(ws) or 'high'
     a.gs_dom = gsplat.last_dom(ws) if a.gs_dom is None else a.gs_dom
     fp = open(os.path.join(out, '매핑_기록.txt'), 'a', encoding='utf-8')
+    if set_gcp(out):                                 # GCP 보정 (data/gcp.json · 결과물 단계 to_5186_h 끝에서 걸림 · JACK 1215)
+        log('GCP 보정 씀 · 점 %s개 · 배율 %.6f · 돌림 %.4f°' % (GCP_FIX.get('n', '?'), GCP_FIX['s'], GCP_FIX['rot_deg']), fp)
     colmap, mvs = find_engines()
     if not colmap:
         log('엔진 없음 → 내려받기 (%s)' % ENGINE_DIRS[0], fp)
@@ -2633,7 +2702,7 @@ def _main(argv=None):
             gs_info = gsplat.make(ws, out, s, R, t, meta['origin'] if meta else origin, quality=a.gs_quality, crop=crop, crs=CRS,
                                   to_enh=to_5186_h, crop_fn=crop_points, ensure_images=ensure_images, res_cap=res_tex,
                                   do_train='gs' in outs_sel, dom=bool(a.gs_dom), dom_cell=max(cell, 0.05), log=lambda m: log(m, fp),
-                                  progress=lambda f, lb: eta.inside('가우시안', f, lb))
+                                  progress=lambda f, lb: eta.inside('가우시안', f, lb), fix=GCP_FIX)
         except Exception as ex:                      # noqa: BLE001 — 그래픽카드 · 엔진 내려받기 · 메모리
             log('  가우시안 스플래팅 실패 (%s) → 다른 결과물은 그대로' % str(ex)[:300], fp)
             try:                                     # 잘라내기 전 · 옛 가우시안이 지금 것처럼 남지 않게 (1126 검토)
@@ -2654,6 +2723,8 @@ def _main(argv=None):
             proj[k] = P_old[k]
     if crop:
         proj['crop'] = crop
+    if GCP_FIX:                                  # GCP 보정 요약 (보기 화면 · data/gcp.json)
+        proj['gcp'] = {k: GCP_FIX.get(k) for k in ('n', 'rms0', 'rms1', 'made')}
     if have['contour']:
         proj['contour'] = ({'minor': a.contour, 'major': a.contour * 5, 'base': a.contour_base, 'label': a.contour_label,
                             'clean': bool(a.contour_clean)} if 'contour' in outs_sel else P_old.get('contour'))
@@ -2726,7 +2797,9 @@ def write_info(outs, proj, photos, a, cam, rms, scale, npt, ntri, colmap, mvs, d
         '',
         '[정확도]',
         '사진 %d장 중 등록 %d장 · RTK 고정해 %d장' % (proj['photos'], proj['registered'], rtk),
-        '카메라 위치 ↔ RTK 위치 어긋남 RMS %.3f m · 배율 %.5f (GCP 없이 RTK 로만 맞춤 · 검사점 검증은 따로 해야 함)' % (rms, scale),
+        '카메라 위치 ↔ RTK 위치 어긋남 RMS %.3f m · 배율 %.5f (%s)' % (
+            rms, scale, 'RTK 로 맞춘 뒤 아래 GCP 보정' if GCP_FIX else 'GCP 없이 RTK 로만 맞춤 · 검사점 검증은 따로 해야 함'),
+    ] + ([gcp_text(GCP_FIX)] if GCP_FIX else []) + [
         '',
         '[결과물] (%s)' % ' · '.join(OUTPUT_NAME[k] for k in proj.get('outputs', [])),
     ]

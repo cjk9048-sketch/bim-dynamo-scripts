@@ -57,14 +57,15 @@ def photos_dir(out):
 
 def _model(out):
     """카메라 · 사진 · 모델 → ECEF (결과 폴더마다 한 번 · images.txt 가 바뀌면 다시)."""
-    from .mapping import model_to_ecef
+    from .mapping import model_to_ecef, read_gcp
     from .ortho import _r2max, _read_model
     ws = os.path.join(out, 'work')
     it = os.path.join(ws, 'sparse_txt', 'images.txt')
     if not os.path.exists(it) or not os.path.exists(os.path.join(ws, 'db.db')):
         raise FileNotFoundError('카메라 자료 없음 (work 폴더)')
     st = os.stat(it)
-    key = (os.path.normcase(os.path.abspath(out)), st.st_mtime_ns, st.st_size)
+    gj = os.path.join(out, 'data', 'gcp.json')              # GCP 보정이 바뀌면 다시 (JACK 1215)
+    key = (os.path.normcase(os.path.abspath(out)), st.st_mtime_ns, st.st_size, os.stat(gj).st_mtime_ns if os.path.exists(gj) else 0)
     with _LOCK:
         m = _CACHE.get(key[0])
         if m and m['key'] == key:
@@ -81,7 +82,7 @@ def _model(out):
             crs = 'EPSG:5186'
         m = {'key': key, 'cams': cams, 'names': [im[0] for im in ims], 'cid': np.array([im[3] for im in ims]),
              'Rq': Rq, 'Tq': Tq, 's': float(s), 'R': R, 't': t, 'Ce': s * (Cm @ R.T) + t, 'Ae': Am @ R.T,
-             'r2m': {c: _r2max(*cams[c]) for c in cams}, 'crs': crs}
+             'r2m': {c: _r2max(*cams[c]) for c in cams}, 'crs': crs, 'gcp': read_gcp(out, crs)}
         _CACHE[key[0]] = m
         return m
 
@@ -105,7 +106,8 @@ def photos_at(out, E, N, H, n=MAX_N):
     if not pdir:
         return {'ok': False, 'msg': '사진 폴더 없음'}
     m = _model(out)
-    Pe, lat, lon = enh_to_ecef(E, N, H, m['crs'])
+    from .mapping import gcp_inv
+    Pe, lat, lon = enh_to_ecef(*gcp_inv(m['gcp'], E, N, H), m['crs'])     # 보기 좌표 = GCP 보정 뒤 → 보정 전으로 돌려 사진에
     up = np.array([math.cos(lat) * math.cos(lon), math.cos(lat) * math.sin(lon), math.sin(lat)])
     X = (Pe - m['t']) @ m['R'] / m['s']                                # 모델 좌표 (Rᵀ(P − t) / s)
     xc = np.einsum('nij,j->ni', m['Rq'], X) + m['Tq']                  # 사진마다 카메라 좌표

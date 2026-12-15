@@ -73,7 +73,11 @@
     { id: 'panel', name: '조립식 간이흙막이', spec: '-', unit: 'm', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
     { id: 'jack', name: '강관 압입 (추진)', spec: '-', unit: 'm', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
     { id: 'shaft', name: '수직구', spec: '-', unit: '개소', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
-    { id: 'vchamber', name: '밸브실 (본체)', spec: '-', unit: '개소', price: null, src: '공인 단가 없음 · 직접 넣기' },   // 신설관 밸브실 (JACK 1214) · 크기 · 구조마다 달라 공인 단가 하나로 못 정함
+    // 신설관 밸브실 (JACK 1215 «단가가 없다면 쳐 넣을 수 있게라도»): 콘크리트 · 버림 콘크리트 · 띠장은 수량이 나오므로 단가만 넣으면 금액이 됨 · 부속 = 개소당
+    { id: 'vconc', name: '밸브실 철근콘크리트', spec: '타설 · 거푸집 · 철근 포함 (m³당)', unit: 'm³', price: null, src: '공인 단가 미확인 (구조물 단면마다 다름) · 직접 넣기' },
+    { id: 'lean', name: '버림 콘크리트', spec: '무근 · 두께 10 cm', unit: 'm³', price: null, src: '공인 단가 미확인 (표준시장단가 원문 확인 필요) · 직접 넣기' },
+    { id: 'wale', name: '띠장 · 버팀보', spec: 'H형강 설치 + 철거', unit: 'm', price: null, src: '공인 단가 미확인 (표준시장단가 원문 확인 필요) · 직접 넣기' },
+    { id: 'vchamber', name: '밸브실 부속 (뚜껑 · 사다리 · 방수 등)', spec: '-', unit: '개소', price: null, src: '공인 단가 없음 · 직접 넣기' },   // 신설관 밸브실 (JACK 1214) · 크기 · 구조마다 달라 공인 단가 하나로 못 정함
     { id: 'liner', name: '라이너 플레이트', spec: '-', unit: 'm', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
     { id: 'bag', name: '톤마대', spec: '-', unit: '개', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
     { id: 'wall', name: '석축', spec: '-', unit: 'm²', price: null, src: '공인 단가 없음 (표준시장단가에 없음)' },
@@ -98,10 +102,12 @@
     gd_rpave: [['rpave', 'gd_rpave']],                                // 도로 포장 면적 (차로 + 길어깨)
     gd_rwalk: [['walk', 'gd_rwalk']], gd_rcurb: [['curb', 'gd_rcurb']],   // 도로의 보도 (블록 포장) · 경계석 = 부대공과 같은 단가
     // 신설관 밸브실 (JACK 1214): 관로 m당 공사비에 안 든 일 → 터파기 = 흙깎기 · 되메우기 = 흙쌓기 (부지정지와 같은 토공 단가) · 가시설 = 흙막이판 설치 + 철거 · 본체 = 직접 넣기
-    vc_n: [['vchamber', 'vc_n']], vc_cut: [['gcut', 'vc_cut']], vc_fill: [['gfill', 'vc_fill']], vc_sh: [['lag_in', 'vc_sh'], ['lag_out', 'vc_sh']],
+    //   가시설 = 고른 종류대로 (1215): 간이흙막이 = 둘레 m · 토류벽 = H-파일 본 (항타 + 항발) + 흙막이판 m² (설치 + 철거) · 시트파일 = 장 (항타 + 항발) · 띠장 = m (수량 0 인 종류는 셈에서 뺌)
+    vc_n: [['vchamber', 'vc_n']], vc_conc: [['vconc', 'vc_conc']], vc_cut: [['gcut', 'vc_cut']], vc_fill: [['gfill', 'vc_fill']], vc_lc: [['lean', 'vc_lc']],
+    vc_sh: [['panel', 'vc_shP'], ['hp_in', 'vc_hpN'], ['hp_out', 'vc_hpN'], ['lag_in', 'vc_hpA'], ['lag_out', 'vc_hpA'], ['sp_in', 'vc_spN'], ['sp_out', 'vc_spN'], ['wale', 'vc_wale']],
   };
   const SUB_NOTE = { rv_exc: '수직구 줄에 포함', rv_dam: '톤마대 · 시트파일 줄로', bd_wall: '석축 면적 줄로' };
-  const EXTRA = ['tlen', 'sh_hpN', 'sh_hpA', 'sh_spN', 'rv_spN'];
+  const EXTRA = ['tlen', 'sh_hpN', 'sh_hpA', 'sh_spN', 'rv_spN', 'vc_shP', 'vc_hpN', 'vc_hpA', 'vc_spN', 'vc_wale'];
   const INFO = [
     '관로 = 환경부 «수도시설 운영비 및 공사비 개략산정기준»(2016.01) 관종 · 관경 · 포장별 m당 공사비 (토피 1.5 m · 개착)',
     '관로 금액 = 자재비 × 1.10 + 공사비 × 1.50 (2026 산정프로그램 방법) · 터파기 · 되메우기 · 포장은 이 값 안',
@@ -166,6 +172,7 @@
       let amt = 0, n = 0, miss = 0;
       const parts = d.map(([id, qk]) => {
         const p = price(o, id), q = Number(T[qk]) || 0;
+        if (k === 'vc_sh' && q === 0) return { id: id, q: 0, p: Number.isFinite(p) ? p * K_ITEM : NaN, amt: 0, skip: true };   // 밸브실 가시설: 안 쓴 종류 = 셈에서 뺌 (단가 없음 표시가 엉뚱하게 뜨지 않게)
         if (!Number.isFinite(p)) { miss++; return { id: id, q: q, p: NaN, amt: NaN }; }
         const a = p * K_ITEM * q;
         amt += a; n++;

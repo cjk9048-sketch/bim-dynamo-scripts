@@ -589,6 +589,22 @@
     });
     rows.forEach(([n, i, x]) => $(x).addEventListener('click', async () => { busy(true); const r = (await call('keys_reset', n)) || {}; await fill(); busy(false); msg(r.msg || '기본 키로', r.ok === false ? 'bad' : 'ok'); }));
   }
+  // ------------------------------------------------------------ 오픈소스 고지 (JACK 1215 «홈 구석에 작은 버튼 하나로 확인»)
+  function ossInit() {
+    let file = '';
+    $('bOss').addEventListener('click', async () => {
+      $('ossText').textContent = '읽는 중'; $('oss').classList.remove('hide');
+      const r = (await call('oss_text')) || { ok: false, msg: '응답 없음' };
+      file = r.path || '';
+      $('ossText').textContent = r.ok ? r.text : (r.msg || '고지 파일 없음');
+      $('ossText').scrollTop = 0; $('ossFile').disabled = !file;
+    });
+    $('ossClose').addEventListener('click', () => $('oss').classList.add('hide'));
+    $('ossFile').addEventListener('click', () => { if (file) call('show_file', file); });
+    $('oss').addEventListener('pointerdown', (e) => { if (e.target === $('oss')) $('oss').classList.add('hide'); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('oss').classList.contains('hide')) $('oss').classList.add('hide'); });
+  }
+  ready(ossInit);
   ready(keysInit);
   ready(nasInit);
   ready(checkInit);
