@@ -36,9 +36,12 @@
   const clock = (k, big, sub, cls) => { const e = $('mEst'); e.className = 'mest ' + (cls || ''); e.innerHTML = '<span class="tk">' + k + '</span><b class="tbig">' + big + '</b><span class="tsm">' + sub + '</span>'; };
   // 세부 설정 기본값 = 1.0.17 까지 만들던 그대로
   const DEF = { outs: ['mesh'], q: 'normal', crs: 'EPSG:5186', ct: 1, feat: 'normal', orthoRes: 'auto', orthoFill: true, meshRatio: 100,
-    meshFmt: [], gsQ: 'normal', gsDom: false, lasDensity: 100, lasClassify: true, demCell: 0.5, ctBase: 0, ctLabel: 100, ctClean: false, tinStep: 100, keepWork: true };
+    meshFmt: [], gsQ: 'normal', gsDom: false, lasDensity: 100, lasClassify: true, demCell: 0.5, ctBase: 0, ctLabel: 100, ctClean: false, tinStep: 100, keepWork: true,
+    gentle: true };       // 매핑 중 PC 함께 쓰기 (JACK 1215 · rv_cli --gentle · 기본 켬)
   const LIM = { meshRatio: [5, 100], ctBase: [-1000, 9000], ctLabel: [0, 1000], tinStep: [25, 5000], ct: [0.5, 50] };
-  const VKEYS = ['feat', 'orthoRes', 'orthoFill', 'meshRatio', 'meshFmt', 'gsQ', 'gsDom', 'lasDensity', 'lasClassify', 'demCell', 'ctBase', 'ctLabel', 'ctClean', 'tinStep', 'keepWork'];
+  const VKEYS = ['feat', 'orthoRes', 'orthoFill', 'meshRatio', 'meshFmt', 'gsQ', 'gsDom', 'lasDensity', 'lasClassify', 'demCell', 'ctBase', 'ctLabel', 'ctClean', 'tinStep', 'keepWork', 'gentle'];
+  // PC 함께 쓰기를 켜면 엔진이 코어 1~2개를 비우고 낮은 우선순위로 돎 → 예상 시간 × 1.12 (어림 · 잰 값 아님 · 10~15 % 가운데)
+  const gentleF = () => (S.v.gentle === false ? 1 : 1.12);
   const S = { info: {}, folder: '', photos: [], sel: new Set(), q: 'normal', area: false, job: null, outTouched: false,
     outs: new Set(DEF.outs), v: {}, fold: {}, sys: null, run: null, pop: null };
   const clamp = (k, x) => { const L = LIM[k], n = Number(x); if (x === '' || x == null || !isFinite(n)) return DEF[k]; /* 빈 칸 = 기본값 (0 → 하한 아님 · 1126 검토) */ const r = L ? Math.min(L[1], Math.max(L[0], n)) : n; return k === 'ctLabel' && r > 0 && r < 5 ? 5 : r; };   /* 주석 간격 0 = 없음 · 아니면 5 m 이상 */
@@ -60,7 +63,7 @@
     if (sp && sp.guess > 0) return { f: sp.guess, src: '사양 기준 어림 · 첫 실행 후 실측 반영' };
     return { f: 1, src: '' };
   };
-  const baseSec = () => S.sel.size * perPhoto() + (S.outs.has('gs') ? GS_SEC[S.v.gsQ] || 0 : 0);   // 기준 PC 예상 초
+  const baseSec = () => (S.sel.size * perPhoto() + (S.outs.has('gs') ? GS_SEC[S.v.gsQ] || 0 : 0)) * gentleF();   // 기준 PC 예상 초 (PC 함께 쓰기 몫 포함 → 배운 이 PC 배수가 이 옵션에 안 흔들림)
   const gsOk = () => !!(S.sys && S.sys.gs_ok);
   const gsWhy = () => (S.sys ? (S.sys.gs_why || '실사 3D(가우시안 스플래팅)를 쓸 수 없음') : '장치 확인 중');
   const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -130,7 +133,7 @@
       outs: { done: outs > 0, sub: outs ? outs + '개' : '카드 켜기' },
       go: { done: false, sub: run ? '만드는 중' : '' },
     };
-    if (!run && has && n >= 3 && outs) { const sec = (n * perPhoto() + (S.outs.has('gs') ? GS_SEC[S.v.gsQ] || 0 : 0)) * speedF().f; st.go.sub = '약 ' + fmtDur(sec); }   // 아래 예상 시간과 같은 값 (이 PC 배수 · 1215 검토)
+    if (!run && has && n >= 3 && outs) { const sec = baseSec() * speedF().f; st.go.sub = '약 ' + fmtDur(sec); }   // 아래 예상 시간과 같은 값 (이 PC 배수 · PC 함께 쓰기 · 1215)
     let cur = run ? 'go' : (['photo', 'area', 'outs', 'go'].find((k) => !st[k].done) || 'go');
     $$('#mSteps .mstep').forEach((b) => {
       const k = b.dataset.step;
@@ -423,7 +426,7 @@
       outputs: [...S.outs], contour: clamp('ct', $('mCt').value), range: S.range,
       feat: v.feat, ortho_res: v.orthoRes, ortho_fill: v.orthoFill, mesh_ratio: v.meshRatio, mesh_formats: v.meshFmt, gs_quality: v.gsQ, gs_dom: v.gsDom,
       las_density: v.lasDensity, las_classify: v.lasClassify, dem_cell: v.demCell, contour_base: 0 /* 기준 높이 칸 뺌 (JACK 1214) → 늘 0 · 옛 저장값 안 씀 */, contour_label: v.ctLabel,
-      contour_clean: v.ctClean, tin_step: v.tinStep / 100, keep_work: v.keepWork !== false,
+      contour_clean: v.ctClean, tin_step: v.tinStep / 100, keep_work: v.keepWork !== false, gentle: v.gentle !== false,
       est_sec: workers() > 1 ? 0 : Math.round(baseSec()) });               // 기준 PC 예상 초 → 끝나면 실제 시간과 견줘 이 PC 배수를 배움 (함께 처리 = 안 배움)
     if (!r || !r.ok) { $('mBuild').disabled = false; if (r) toast(r.msg); return; }
     S.job = r.job; $('mBuild').disabled = true; $('mStop').disabled = false; $('mBar').style.width = '0%'; $('mStatus').textContent = '';

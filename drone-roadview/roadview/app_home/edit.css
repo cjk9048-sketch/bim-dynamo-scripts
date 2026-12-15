@@ -415,7 +415,8 @@ pre#mLog { flex:1; margin:0; padding:10px 14px; color:#a8a8a8; font:11px/1.5 Con
 .mrbar { position:absolute; left:0; right:0; top:-1px; height:3px; background:#232323; overflow:hidden; }
 #mBar { height:100%; width:0; background:linear-gradient(90deg, rgba(34,211,238,.35), var(--acc)); transition:width .6s ease; }
 .mrmain { min-width:0; }
-.mtime { list-style:none; margin:4px 0 0; padding:0; display:flex; min-width:0; overflow-x:auto; scrollbar-width:thin; scrollbar-color:#3a3a3a transparent; }
+/* 원이 퍼지는 움직임 (mpulse 12px) 이 칸 가장자리에서 잘리지 않게 안쪽 여백을 두고, 그만큼 바깥으로 당김 (JACK 1215) */
+.mtime { list-style:none; margin:-10px 0 -8px -16px; padding:14px 0 14px 16px; display:flex; min-width:0; overflow-x:auto; scrollbar-width:thin; scrollbar-color:#3a3a3a transparent; }
 .ts { position:relative; flex:1 1 0; min-width:118px; padding:0 8px 0 0; }
 .ts::before { content:''; position:absolute; left:30px; right:4px; top:12px; height:2px; background:repeating-linear-gradient(90deg, #444 0 5px, transparent 5px 10px); }
 .ts:last-child::before { display:none; }

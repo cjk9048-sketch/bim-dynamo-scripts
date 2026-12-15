@@ -297,6 +297,13 @@ def unwatch():
     _T['watch'] = None
 
 
+def pause(on):
+    """엔진을 우리가 잠시 세움 (mapping 메모리 · 디스크 지킴) — 1분 기록의 «멈춘 듯» 경고에서 뺌."""
+    w = _T['watch']
+    if w:
+        w['paused'] = bool(on)
+
+
 def _log_size(w):
     n = 0
     for f in w['logs']:
@@ -335,7 +342,9 @@ def _beat():
                     s += ' · 엔진 %s %d분째 · CPU 누적 %.0f초%s · 메모리 %.1f GB · 엔진 기록 %d KB%s' % (
                         w['name'], run_s // 60, st[0], '' if d is None else ' (+%.0f)' % d, st[1], size // 1024,
                         '' if w['size'] < 0 else ' (+%d)' % ((size - w['size']) // 1024))
-                    busy = d is None or d > 1.0 or size != w['size']
+                    if w.get('paused'):
+                        s += ' · 잠시 세움 (메모리 · 디스크 지킴)'
+                    busy = d is None or d > 1.0 or size != w['size'] or w.get('paused')
                     w['idle'] = 0.0 if busy else w['idle'] + BEAT_SEC
                     w['cpu'] = st[0]
                 else:

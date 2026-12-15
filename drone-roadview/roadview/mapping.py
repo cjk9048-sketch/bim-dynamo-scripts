@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import glob
 import json
 import math
@@ -1946,6 +1947,7 @@ class Eta:
         pct = max(getattr(self, 'last', 0.0), min(99.0, 100.0 * frac))     # 다시 계획해도 뒤로 안 감
         self.last = pct
         del el, frac
+        _NOW.update(pct=pct, label=STAGE_LABEL.get(name, name))
         print('@진행 %.1f %d %s' % (pct, self._left(self.done), STAGE_LABEL.get(name, name)), flush=True)
         w = self.W.get(name, 0)                          # 이 단계 끝 퍼센트 · 어림 초 → 앱이 엔진 진행 글 없는 동안 막대를 시간으로 밀어 줌
         end = max(pct, min(99.0, 100.0 * min(1.0, (self.done + w) / max(1e-6, self.total))))
@@ -1967,6 +1969,7 @@ class Eta:
         worked = self.work + part
         rate = el / worked if worked > 1e-6 and el > 5 else self._rate()
         left = max(0, int((self.total - self.done - part) * rate))
+        _NOW.update(pct=pct, label=label)
         print('@진행 %.1f %d %s' % (pct, left, label), flush=True)
 
 
@@ -2054,42 +2057,698 @@ def engine_frac(logpath, cwd, t0, n_img=0):
     return best
 
 
-def run(cmd, logpath, cwd=None, prog=None, n_img=0):
-    """엔진 돌리기 · prog(0~1) = 엔진 기록에서 읽은 단계 안 진행 (2초마다 · 바뀔 때만)."""
-    t0 = time.time()
-    ename = ' '.join(os.path.basename(str(x)) for x in cmd[:2] if not str(x).startswith('-'))
-    trace.engine_start(ename, cmd, cwd)
-    with open(logpath, 'w', encoding='utf-8', errors='replace') as fp:
+# ---------------------------------------------------------------- 엔진 지킴 (JACK 1215 «아무리 오래 걸리고 버벅이더라도 꼭 끝까지 · 매핑 중에도 PC 쓰게»)
+# 엔진(자식 프로세스)을 띄우는 곳 = run() 하나. 가우시안(gsplat.py · Brush) · 함께 처리(cluster.py) 는 따로 띄워 이 지킴 밖.
+# 한도 숫자는 모두 GUARD 한곳 (시험 viewer_test/check_guard.py 가 줄여 씀).
+#
+# 멈춤 = 아래가 «모두» 참인 채 30분 → 이 단계를 다시 (25분째 화면 기록에 미리 한 줄 · 그 사이 신호가 하나라도 오면 취소)
+#   ① 엔진 나무(엔진 + 자식) CPU 누적 증가 < 3초   ② 디스크 읽기 · 쓰기 양 증가 없음 (GetProcessIoCounters · 느린 NAS · USB 읽기도 일로 봄)
+#   ③ 엔진 기록 파일 그대로   ④ 작업 폴더 · 실행 폴더 결과 파일 그대로   ⑤ 메모리 · 디스크 지킴으로 우리가 세워 둔 상태가 아님
+#   하나라도 움직이면 시계를 처음부터. CPU · 디스크가 조금이라도 움직이면 아무리 오래 걸려도 안 죽임
+#   → 기록 · 결과 파일이 3시간 그대로면 3시간마다 «오래 걸리는 중 · 계속 진행» 한 줄만.
+#   두 번 살핌 사이가 1분 넘게 비면 (PC 가 잠들었다 깸 · 이 프로그램이 멈춰 있었음) 멈춤 시계를 처음부터.
+# 메모리 = 여유 < max(1.5 GB, 전체 4 %) 가 10초 이어지면
+#   엔진 나무 < 전체 60 % (다른 프로그램 탓) → 엔진을 잠시 세움 · 여유 > max(3 GB, 8 %) 면 저절로 이어 감 (시간 제한 없이 기다림 · 안 죽임)
+#   엔진 나무 ≥ 60 % (엔진 탓 · 기다려도 안 풀림) → 엔진을 끝내고 스레드를 한 단계 줄여 다시
+# 디스크 = 작업 · 실행 폴더 디스크 여유 < 2 GB 가 10초 이어지면 잠시 세움 · 4 GB 넘으면 이어 감 (시간 제한 없음 · 안 죽임)
+#
+# 다시 시도 판정 표 — 스레드 단계 = 100 → 75 → 50 → 25 % → 1개 (올림 · 같은 값은 한 번) · 줄인 것은 이 run() 한 번에만 (다음 단계는 다시 100 %)
+#   실패                                                         다시?   어떻게
+#   엔진 0 종료                                                   -       끝 (성공)
+#   메모리 — 지킴이 «엔진 탓» 으로 끝냄 · 종료 코드 0xC0000017 ·     예      바로 한 단계 줄여 다시 · 1개에서도 넘치면 실패 (RC_MEM)
+#            0xC000012D · 기록에 bad_alloc 류 · 죽기 직전 여유 메모리 모자람
+#   멈춤 (30분 신호 없음 · 지킴이 끝냄)                              예      같은 스레드로 한 번 더 → 또 실패면 한 단계 줄임 · 1개에서도 멈추면 실패 (RC_STALL)
+#   그 밖의 비정상 종료 (0 아닌 코드 · 접근 위반 등)                   예      같은 스레드로 한 번 더 → 또 실패면 한 단계 줄임 · 1개에서도 실패면 그 코드로 실패
+#     └ 엔진이 스스로 낸 오류 (코드 1~255) 가 스레드 수를 바꿔도 같은 글  아니오  사진 · 설정 문제로 보고 그만 (내 판단 · 몇 시간 헛돌지 않게)
+#   못 띄움 (실행 파일 없음 · 보안 프로그램이 막음)                   아니오  OSError 그대로 (예전과 같음)
+#   DLL 없음 · DLL 초기화 실패 · 짝 안 맞음 · CPU 가 못 읽는 명령      아니오  (0xC0000135 · 0xC0000142 · 0xC0000139 · 0xC000001D)
+#   입력 없음 (사진 폴더 · 입력 파일이 없음 · USB · NAS 끊김)          아니오
+#   디스크 가득 (여유 < 2 GB · 기록에 No space 류)                    아니오
+#   옵션 잘못 (unrecognised option) — 처음 명령                       아니오  — 우리가 넣은 스레드 옵션 탓이면 그 옵션만 빼고 다시 (횟수 안 셈)
+#   사용자가 [정지] (앱이 rv_cli 나무를 끝냄) · Ctrl+C                아니오  엔진 나무도 끝냄 · 다시 띄우기 전 5초 기다림 = [정지] 중 새 엔진이 남지 않게
+GB = 2 ** 30
+GUARD = {
+    'gentle': True,          # PC 함께 쓰기 (--gentle): 엔진 = 보통보다 낮음 우선순위 + 논리 코어 비움 (9개 이상 2개 · 8개 이하 1개 · 64개 넘으면 우선순위만)
+    'threads': 0,            # 스레드 100 % 값 (0 = 엔진이 쓸 수 있는 논리 코어 수)
+    'poll': 2.0,             # 살피는 간격 초
+    'stall': 30 * 60,        # 멈춤: 신호가 모두 없는 채 이만큼 → 이 단계를 다시
+    'stall_warn': 25 * 60,   # 멈춤 판정 전 미리 알림
+    'stall_cpu': 3.0,        # «CPU 거의 0» = 멈춤 시계가 도는 동안 나무 전체 CPU 누적 증가가 이 초 미만
+    'files_every': 30.0,     # 결과 파일 훑는 간격 초 (폴더 맨 위 칸 + 하위 폴더 수정 시각만 · 가볍게)
+    'slow_warn': 3 * 3600,   # CPU · 디스크는 움직이는데 기록 · 결과가 이만큼 그대로 → 경고 한 줄만 (이 간격마다)
+    'jump': 60.0,            # 두 번 살핌 사이가 이보다 길면 = PC 가 잠들었다 깸 → 멈춤 시계 처음부터
+    'mem_low_gb': 1.5, 'mem_low_frac': 0.04,     # 여유 메모리 < max(1.5 GB, 전체 4 %) = 모자람
+    'mem_ok_gb': 3.0, 'mem_ok_frac': 0.08,       # 잠시 세운 뒤 여유 > max(3 GB, 8 %) = 이어 감
+    'mem_engine_frac': 0.60,                     # 모자랄 때 엔진 나무가 전체의 이 비율 이상 = 엔진 탓
+    'disk_low_gb': 2.0, 'disk_ok_gb': 4.0,       # 작업 · 실행 폴더 디스크 여유
+    'low_sec': 10.0,         # 메모리 · 디스크 모자람이 이만큼 이어지면 손씀
+    'retry_wait': 5.0,       # 다시 띄우기 전 기다림 초
+}
+RC_STALL, RC_MEM = 9001, 9002          # 지킴이 끝낸 실패 (COLMAP · OpenMVS 종료 코드 1 · 0xC… 와 안 겹치게)
+BELOW_NORMAL = 0x00004000              # BELOW_NORMAL_PRIORITY_CLASS (엔진이 띄우는 자식도 물려받음)
+_NO_RETRY_RC = {0xC0000135: 'DLL 없음', 0xC0000142: 'DLL 초기화 실패', 0xC0000139: '엔진 파일 짝 안 맞음', 0xC000001D: 'CPU 가 못 읽는 명령'}
+_MEM_RC = (0xC0000017, 0xC000012D)     # STATUS_NO_MEMORY · STATUS_COMMITMENT_LIMIT
+_RX_MEM = re.compile(r'bad_alloc|bad allocation|out of memory|not enough memory|insufficient memory|cannot allocate|failed to allocate|allocation fail', re.I)
+_RX_DISKFULL = re.compile(r'no space left|not enough space|disk (is )?full|디스크 공간이 부족', re.I)
+_RX_BADOPT = re.compile(r'unrecogni[sz]ed option|unknown option', re.I)
+# 스레드 옵션: COLMAP 4.2.1 feature_extractor 는 공식 도움말(doc/cli.rst «--FeatureExtraction.num_threads arg (=-1)»)에서 확인.
+#   matcher · mapper 는 같은 판 옵션 이름 규칙(FeatureMatching.use_gpu 를 이미 씀 · Mapper.*)으로 앎 — 실제 엔진으로는 못 돌려 봄.
+#   엔진이 모른다고 하면 (unrecognised option) 옵션을 빼고 코어 수 · OMP_NUM_THREADS 로만 줄임 (run 이 스스로 고침).
+#   global_mapper · image_undistorter · model_aligner · mesh_texturer · image_deleter = 옵션을 확인 못 함 → 코어 수 · OMP_NUM_THREADS 로만.
+_COLMAP_THREADS = {'feature_extractor': '--FeatureExtraction.num_threads',
+                   'spatial_matcher': '--FeatureMatching.num_threads', 'exhaustive_matcher': '--FeatureMatching.num_threads',
+                   'sequential_matcher': '--FeatureMatching.num_threads', 'vocab_tree_matcher': '--FeatureMatching.num_threads',
+                   'mapper': '--Mapper.num_threads', 'pose_prior_mapper': '--Mapper.num_threads'}
+_MVS_THREADS = ('densifypointcloud', 'reconstructmesh', 'refinemesh', 'texturemesh')    # OpenMVS 공통 옵션 --max-threads (0 = 모두)
+_MVS_EXE = _MVS_THREADS + ('interfacecolmap',)
+_FP = None                             # 매핑_기록.txt (_main 이 엶) — 지킴 알림 줄도 여기에
+_NOW = {'pct': 0.0, 'label': ''}       # 화면 «지금 하는 일» (Eta 가 마지막에 보낸 값) — 잠시 멈춤 · 다시 시도 글을 그 뒤에 붙임
+_W = None
+
+
+def _say(msg, show=None):
+    """화면 기록 한 줄 (매핑_기록 · 전 과정 기록에도) · show = «지금 하는 일» 칸 뒤에 붙일 짧은 글 ('' = 원래대로 · None = 안 건드림)."""
+    log(msg, _FP)
+    if show is not None and _NOW['label']:
+        print('@진행 %.1f -1 %s' % (_NOW['pct'], _NOW['label'] + (' · ' + show if show else '')), flush=True)
+
+
+def _dur(sec):
+    return '%d분' % (sec // 60) if sec >= 60 else '%d초' % sec
+
+
+class _PE32(ctypes.Structure):
+    _fields_ = [('dwSize', ctypes.c_ulong), ('cntUsage', ctypes.c_ulong), ('th32ProcessID', ctypes.c_ulong),
+                ('th32DefaultHeapID', ctypes.c_size_t), ('th32ModuleID', ctypes.c_ulong), ('cntThreads', ctypes.c_ulong),
+                ('th32ParentProcessID', ctypes.c_ulong), ('pcPriClassBase', ctypes.c_long), ('dwFlags', ctypes.c_ulong),
+                ('szExeFile', ctypes.c_wchar * 260)]
+
+
+class _IOC(ctypes.Structure):                # IO_COUNTERS (읽기 · 쓰기 · 그 밖 횟수 · 바이트)
+    _fields_ = [(n, ctypes.c_ulonglong) for n in ('ro', 'wo', 'oo', 'rb', 'wb', 'ob')]
+
+
+def _w():
+    """윈도우 API (psutil 없이 ctypes) — kernel32 를 따로 불러 씀 (trace.py 의 windll.kernel32 인자 꼴과 안 섞이게)."""
+    global _W
+    if _W is None:
+        k, nt, ps = ctypes.WinDLL('kernel32', use_last_error=True), ctypes.WinDLL('ntdll'), ctypes.WinDLL('psapi')
+        VP, UL, ULL = ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulonglong
+        k.OpenProcess.restype = VP
+        k.OpenProcess.argtypes = [UL, ctypes.c_int, UL]
+        k.CloseHandle.argtypes = [VP]
+        k.GetProcessTimes.argtypes = [VP] + [ctypes.POINTER(ULL)] * 4
+        k.GetProcessIoCounters.argtypes = [VP, ctypes.POINTER(_IOC)]
+        k.CreateToolhelp32Snapshot.restype = VP
+        k.CreateToolhelp32Snapshot.argtypes = [UL, UL]
+        k.Process32FirstW.argtypes = [VP, ctypes.POINTER(_PE32)]
+        k.Process32NextW.argtypes = [VP, ctypes.POINTER(_PE32)]
+        k.TerminateProcess.argtypes = [VP, ctypes.c_uint]
+        k.GetCurrentProcess.restype = VP
+        k.GetProcessAffinityMask.argtypes = [VP, ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(ctypes.c_size_t)]
+        k.SetProcessAffinityMask.argtypes = [VP, ctypes.c_size_t]
+        k.SetPriorityClass.argtypes = [VP, UL]
+        k.SetThreadExecutionState.restype = UL
+        k.SetThreadExecutionState.argtypes = [UL]
+        nt.NtSuspendProcess.argtypes = [VP]
+        nt.NtResumeProcess.argtypes = [VP]
+        ps.GetProcessMemoryInfo.argtypes = [VP, VP, UL]
+        _W = (k, nt, ps)
+    return _W
+
+
+_PA = 0x1000 | 0x0800 | 0x0001           # PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SUSPEND_RESUME | PROCESS_TERMINATE
+
+
+def _ctime(h):
+    ft = [ctypes.c_ulonglong() for _ in range(4)]
+    return ft[0].value if _w()[0].GetProcessTimes(h, *[ctypes.byref(x) for x in ft]) else None
+
+
+def _mem_status():
+    """(전체, 여유) 물리 메모리 바이트 · 모르면 (0, 0). 시험에서 가짜로 바꿔 씀."""
+    try:
+        m = trace._MS(); m.dwLength = ctypes.sizeof(m)                      # noqa: SLF001 — 같은 꾸러미 구조체
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)):
+            return m.ullTotalPhys, m.ullAvailPhys
+    except Exception:                                                        # noqa: BLE001
+        pass
+    return 0, 0
+
+
+def _disk_free(p):
+    """폴더가 놓인 디스크 여유 바이트 · 모르면 -1. 시험에서 가짜로 바꿔 씀."""
+    g = trace.disk_free_gb(p or '')
+    return g * GB if g >= 0 else -1
+
+
+def _awake(on):
+    """매핑이 도는 동안 윈도우 절전 · 최대 절전 막기 (ES_CONTINUOUS | ES_SYSTEM_REQUIRED · 화면 끄기는 그대로) · 끝나면 되돌림."""
+    try:
+        _w()[0].SetThreadExecutionState(0x80000000 | (0x00000001 if on else 0))
+    except Exception:                                                        # noqa: BLE001
+        pass
+
+
+def _gentle_mask():
+    """PC 함께 쓰기 코어 마스크 — 낮은 번호 논리 코어 2개 비움 (8개 이하 = 1개) · 못 하면 None (64개 넘는 PC = 우선순위만).
+    낮은 번호를 비운 까닭 (내가 정한 것 · 잰 것 아님): 0번 코어에 윈도우 · 화면 일이 몰린다고 흔히 알려져 있어 사용자 쪽에 남김."""
+    try:
+        if (os.cpu_count() or 1) > 64:
+            return None
+        k = _w()[0]
+        pm, sm = ctypes.c_size_t(), ctypes.c_size_t()
+        if not k.GetProcessAffinityMask(k.GetCurrentProcess(), ctypes.byref(pm), ctypes.byref(sm)):
+            return None
+        bits = [i for i in range(64) if pm.value >> i & 1]
+        keep = 2 if len(bits) > 8 else 1
+        return sum(1 << i for i in bits[keep:]) if len(bits) > keep else None
+    except Exception:                                                        # noqa: BLE001
+        return None
+
+
+def _cores(mask, n):
+    """마스크(없으면 이 프로세스 마스크) 안 낮은 번호 코어 n 개 → 새 마스크 · 못 하면 None."""
+    try:
+        if mask is None:
+            if (os.cpu_count() or 1) > 64:
+                return None
+            k = _w()[0]
+            pm, sm = ctypes.c_size_t(), ctypes.c_size_t()
+            if not k.GetProcessAffinityMask(k.GetCurrentProcess(), ctypes.byref(pm), ctypes.byref(sm)):
+                return None
+            mask = pm.value
+        bits = [i for i in range(64) if mask >> i & 1]
+        return sum(1 << i for i in bits[:max(1, int(n))]) if bits else None
+    except Exception:                                                        # noqa: BLE001
+        return None
+
+
+def thread_levels(n0):
+    """다시 시도 스레드 단계: 100 → 75 → 50 → 25 % → 1개 (올림 · 최소 1 · 같은 값은 한 번). 20 → [20, 15, 10, 5, 1]."""
+    out = []
+    for f in (1.0, 0.75, 0.5, 0.25):
+        v = max(1, int(math.ceil(max(1, int(n0)) * f)))
+        if not out or v < out[-1]:
+            out.append(v)
+    if out[-1] != 1:
+        out.append(1)
+    return out
+
+
+def threads_cmd(cmd, n):
+    """엔진 명령에 스레드 수 n 을 넣은 새 명령 → (명령, 넣었는지). 이미 있는 같은 옵션은 값만 바꿈.
+    모르는 명령 = 그대로 · False (run 이 쓸 코어 수 · OMP_NUM_THREADS 로 대신 줄임)."""
+    c = [str(x) for x in cmd]
+    exe = os.path.splitext(os.path.basename(c[0]))[0].lower() if c else ''
+    opt = _COLMAP_THREADS.get(c[1]) if (exe == 'colmap' and len(c) > 1) else ('--max-threads' if exe in _MVS_THREADS else None)
+    if not opt:
+        return c, False
+    for i, x in enumerate(c):
+        if x == opt and i + 1 < len(c):
+            c[i + 1] = str(int(n))
+            return c, True
+        if x.startswith(opt + '='):
+            c[i] = '%s=%d' % (opt, int(n))
+            return c, True
+    return c + [opt, str(int(n))], True
+
+
+def _missing_input(cmd, cwd):
+    """명령의 입력 경로 가운데 없는 것 (사진 폴더 · 입력 파일 · 끊긴 USB · NAS) → 그 경로 · 다 있으면 None."""
+    c = [str(x) for x in cmd]
+    exe = os.path.splitext(os.path.basename(c[0]))[0].lower() if c else ''
+    opts = ('--image_path', '--image_list_path', '--input_path', '--workspace_path') + (('-i', '-m', '--image-folder') if exe in _MVS_EXE else ())
+    cand = [c[i + 1] for i in range(1, len(c) - 1) if c[i] in opts]
+    if exe in _MVS_EXE and len(c) > 1 and c[1].lower().endswith('.mvs'):     # OpenMVS 첫 인자 = 입력 장면
+        cand.append(c[1])
+    for p in cand:
+        q = p if os.path.isabs(p) else os.path.join(cwd or os.getcwd(), p)
+        if not os.path.exists(q):
+            return p
+    return None
+
+
+def _no_retry(cmd, rc, text, cwd, paths):
+    """다시 해도 뜻이 없는 실패 → 까닭 글 · 아니면 None (판정 표)."""
+    u = rc & 0xffffffff
+    if u in _NO_RETRY_RC:
+        return '%s (0x%08X)' % (_NO_RETRY_RC[u], u)
+    miss = _missing_input(cmd, cwd)
+    if miss:
+        return '입력 없음 (%s)' % miss
+    fr = [f for f in (_disk_free(p) for p in paths if p) if f >= 0]
+    if (fr and min(fr) < GUARD['disk_low_gb'] * GB) or _RX_DISKFULL.search(text):
+        return '디스크 가득' + (' (여유 %.1f GB)' % (min(fr) / GB) if fr else '')
+    if _RX_BADOPT.search(text):
+        return '엔진 옵션 잘못'
+    return None
+
+
+def _rc_text(rc):
+    return ('코드 %d' % rc) if 0 <= rc < 0x10000 else '0x%08X' % (rc & 0xffffffff)
+
+
+def _err_sig(text):
+    """마지막 오류 글 (숫자는 # 로 · 끝의 메모리 표는 뺌) — 스레드 수를 바꿔도 같은 오류인지 견줌."""
+    lines = [l.strip() for l in text.splitlines() if l.strip() and not l.startswith('====')]
+    cut = next((i for i, l in enumerate(lines) if 'MEMORYINFO' in l), len(lines))
+    return re.sub(r'\d+', '#', ' | '.join(lines[:cut][-2:]))[:300]
+
+
+def _attempt_text(logpath, off, cwd, t0):
+    """이번 시도에서 엔진이 남긴 글 (기록 파일의 이번 몫 + 실행 폴더에 새로 생긴 OpenMVS *.log 끝)."""
+    txt = ''
+    try:
+        with open(logpath, 'rb') as f:
+            f.seek(0, 2); n = f.tell(); f.seek(max(off, n - 262144))
+            txt = f.read().decode('utf-8', errors='replace')
+    except OSError:
+        pass
+    if cwd:
         try:
-            pr = subprocess.Popen(cmd, stdout=fp, stderr=subprocess.STDOUT, cwd=cwd, creationflags=NO_WINDOW)
-        except OSError as ex:                              # 실행 파일 없음 · 보안 프로그램이 막음 등
+            own = [f for f in glob.glob(os.path.join(cwd, '*.log')) if os.path.getmtime(f) >= t0 - 2]
+            if own:
+                txt += '\n' + _tail(max(own, key=os.path.getmtime), 65536)
+        except OSError:
+            pass
+    return txt
+
+
+class _Tree:
+    """엔진 + 그 자식들 (toolhelp 스냅샷 · 만든 시각이 부모보다 늦은 것만 — 끝난 부모의 번호를 물려받은 남의 프로그램을 건드리지 않게)."""
+
+    def __init__(self, pr):
+        self.pr = pr
+        self.h = ctypes.c_void_p(int(pr._handle))                           # noqa: SLF001 — Popen 이 쥔 핸들 (모든 권한)
+        self.ct = _ctime(self.h)
+        self.cpu, self.io = {}, {}                                           # 번호마다 가장 큰 값 (끝난 자식 몫도 남김)
+        self.sus = {}                                                        # 우리가 세운 프로세스 {번호: 만든 시각}
+
+    def members(self):
+        """[(번호, 핸들, 닫을지)] — 엔진이 첫째."""
+        k = _w()[0]
+        out, kids = [(self.pr.pid, self.h, False)], {}
+        snap = k.CreateToolhelp32Snapshot(2, 0)                             # TH32CS_SNAPPROCESS
+        if snap and snap != ctypes.c_void_p(-1).value:
+            try:
+                e = _PE32(); e.dwSize = ctypes.sizeof(_PE32)
+                ok = k.Process32FirstW(snap, ctypes.byref(e))
+                while ok:
+                    kids.setdefault(e.th32ParentProcessID, []).append(e.th32ProcessID)
+                    ok = k.Process32NextW(snap, ctypes.byref(e))
+            finally:
+                k.CloseHandle(snap)
+        todo, seen = [(self.pr.pid, self.ct)], {self.pr.pid}
+        while todo:
+            ppid, pct = todo.pop()
+            for pid in kids.get(ppid, ()):
+                if pid in seen:
+                    continue
+                seen.add(pid)
+                h = k.OpenProcess(_PA, False, pid)
+                if not h:
+                    continue
+                h = ctypes.c_void_p(h)
+                ct = _ctime(h)
+                if ct is None or pct is None or ct < pct:
+                    k.CloseHandle(h)
+                    continue
+                out.append((pid, h, True))
+                todo.append((pid, ct))
+        return out
+
+    def _each(self, fn, rev=False):
+        ms = self.members()
+        try:
+            for pid, h, _ in (reversed(ms) if rev else ms):
+                fn(pid, h)
+        finally:
+            for _, h, own in ms:
+                if own:
+                    _w()[0].CloseHandle(h)
+
+    def usage(self):
+        """(CPU 초, 디스크 읽기 + 쓰기 바이트) 나무 합."""
+        k = _w()[0]
+
+        def f(pid, h):
+            ft = [ctypes.c_ulonglong() for _ in range(4)]
+            if k.GetProcessTimes(h, *[ctypes.byref(x) for x in ft]):
+                self.cpu[pid] = max(self.cpu.get(pid, 0), ft[2].value + ft[3].value)
+            io = _IOC()
+            if k.GetProcessIoCounters(h, ctypes.byref(io)):
+                self.io[pid] = max(self.io.get(pid, 0), io.rb + io.wb)
+        self._each(f)
+        return sum(self.cpu.values()) / 1e7, sum(self.io.values())
+
+    def mem(self):
+        """나무가 잡은 메모리 바이트 (프로세스마다 전용 할당 PagefileUsage 합)."""
+        tot = [0]
+
+        def f(pid, h):
+            pm = trace._PMC(); pm.cb = ctypes.sizeof(pm)                     # noqa: SLF001
+            if _w()[2].GetProcessMemoryInfo(h, ctypes.byref(pm), pm.cb):
+                tot[0] += pm.PagefileUsage
+        self._each(f)
+        return tot[0]
+
+    def suspend(self):
+        """나무를 세움 (그 사이 새로 생긴 자식도 · 이미 세운 것은 한 번만)."""
+        def f(pid, h):
+            if pid not in self.sus and _w()[1].NtSuspendProcess(h) == 0:
+                self.sus[pid] = _ctime(h)
+        self._each(f)
+
+    def resume(self):
+        k, nt, _ = _w()
+        for pid, ct in list(self.sus.items()):
+            if pid == self.pr.pid:
+                nt.NtResumeProcess(self.h)
+                continue
+            h = k.OpenProcess(_PA, False, pid)
+            if h:
+                h = ctypes.c_void_p(h)
+                if _ctime(h) == ct:
+                    nt.NtResumeProcess(h)
+                k.CloseHandle(h)
+        self.sus.clear()
+
+    def kill(self, code=1):
+        """나무를 끝냄 (자식부터)."""
+        self._each(lambda pid, h: _w()[0].TerminateProcess(h, code), rev=True)
+
+
+class _Guard:
+    """엔진 한 번 도는 동안 GUARD['poll'] 초마다: 메모리 · 디스크 지킴 · 멈춤 감시 → None | 'stall' | 'mem'."""
+
+    def __init__(self, pr, logpath, cwd):
+        self.tree = _Tree(pr)
+        self.paths = [p for p in dict.fromkeys([os.path.dirname(os.path.abspath(logpath)), cwd]) if p]
+        now = time.time()
+        self.t_poll = self.idle0 = self.t_fchange = self.t_slow = now
+        self.cpu0 = self.io = self.fsig = None
+        self.t_files = 0.0
+        self.warned = False
+        self.paused = set()                          # 'mem' · 'disk'
+        self.low = {'mem': None, 'disk': None}       # 모자람이 시작된 시각
+        self.last_low = 0.0                          # 여유 메모리가 모자랐던 마지막 시각 (엔진이 죽은 까닭 짐작)
+        self.eng_gb = self.tot_gb = 0.0
+        self.broken = False
+
+    def _files(self):
+        """작업 · 실행 폴더 맨 위 칸 (파일 크기 · 수정 시각 + 하위 폴더 수정 시각) 서명."""
+        items = []
+        for d in self.paths:
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        try:
+                            st = e.stat()
+                            items.append((e.name, d, st.st_size, st.st_mtime_ns))
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+        return hash(tuple(sorted(items)))
+
+    def _pause(self, why, msg):
+        first = not self.paused
+        self.paused.add(why)
+        if first:
+            self.tree.suspend()
+            trace.pause(True)
+        _say(msg, show=msg.split(' (')[0])
+
+    def _resume(self, why, msg):
+        self.paused.discard(why)
+        if not self.paused:
+            self.tree.resume()
+            trace.pause(False)
+            _say(msg, show='')
+        else:
+            _say(msg)
+
+    def step(self):
+        g, now = GUARD, time.time()
+        if now - self.t_poll > g['jump']:            # PC 가 잠들었다 깸 · 이 프로그램이 멈춰 있었음 → 멈춤 시계 처음부터
+            trace.write('살핌 사이 %d초 빔 (PC 절전 · 멈춤이었던 듯) → 멈춤 시계 처음부터' % (now - self.t_poll), '♥ ')
+            self.idle0, self.cpu0, self.warned, self.t_fchange, self.t_slow = now, None, False, now, now
+        self.t_poll = now
+        tot, avail = _mem_status()                   # ---- 메모리
+        if tot > 0:
+            if avail < max(g['mem_low_gb'] * GB, g['mem_low_frac'] * tot):
+                self.last_low = now
+                self.low['mem'] = self.low['mem'] or now
+            else:
+                self.low['mem'] = None
+            if 'mem' in self.paused:
+                if avail > max(g['mem_ok_gb'] * GB, g['mem_ok_frac'] * tot):
+                    self._resume('mem', '메모리 여유 생김 → 이어 감 (여유 %.1f GB)' % (avail / GB))
+            elif self.low['mem'] and now - self.low['mem'] >= g['low_sec']:
+                eng = self.tree.mem()
+                self.eng_gb, self.tot_gb = eng / GB, tot / GB
+                if eng >= g['mem_engine_frac'] * tot:
+                    return 'mem'
+                self._pause('mem', '메모리 부족 → 잠시 멈춤 · 다른 프로그램을 닫으면 계속 (여유 %.1f GB · 엔진 %.1f GB · PC %.0f GB)' % (
+                    avail / GB, eng / GB, tot / GB))
+        fr = [f for f in (_disk_free(p) for p in self.paths) if f >= 0]    # ---- 디스크
+        if fr:
+            free = min(fr)
+            self.low['disk'] = (self.low['disk'] or now) if free < g['disk_low_gb'] * GB else None
+            if 'disk' in self.paused:
+                if free > g['disk_ok_gb'] * GB:
+                    self._resume('disk', '디스크 여유 생김 → 이어 감 (여유 %.1f GB)' % (free / GB))
+            elif self.low['disk'] and now - self.low['disk'] >= g['low_sec']:
+                self._pause('disk', '디스크 여유 부족 → 잠시 멈춤 · 자리를 비우면 계속 (여유 %.1f GB)' % (free / GB))
+        if self.paused:                              # 우리가 세워 둔 동안은 멈춤으로 안 셈
+            self.tree.suspend()                      # 그 사이 새로 생긴 자식도 세움
+            self.idle0, self.cpu0, self.warned, self.t_fchange, self.t_slow = now, None, False, now, now
+            return None
+        cpu, io = self.tree.usage()                  # ---- 멈춤 감시
+        if self.cpu0 is None:
+            self.cpu0 = cpu
+        moved = cpu - self.cpu0 >= g['stall_cpu'] or (self.io is not None and io > self.io)
+        self.io = io
+        if now - self.t_files >= g['files_every']:
+            self.t_files = now
+            s = self._files()
+            if self.fsig is not None and s != self.fsig:
+                moved = True
+                self.t_fchange = now
+            self.fsig = s
+        if moved:
+            if self.warned:
+                _say('진행 신호 다시 옴 → 다시 시작 취소', show='')
+            self.idle0, self.cpu0, self.warned = now, cpu, False
+        idle = now - self.idle0
+        if idle >= g['stall']:
+            return 'stall'
+        if idle >= g['stall_warn'] and not self.warned:
+            self.warned = True
+            _say('진행 신호 없음 %s · %s 뒤 이 단계를 다시 시작' % (_dur(idle), _dur(max(1, g['stall'] - g['stall_warn']))), show='진행 신호 없음')
+        if now - self.t_fchange >= g['slow_warn'] and now - self.t_slow >= g['slow_warn']:
+            self.t_slow = now
+            _say('오래 걸리는 중 · 계속 진행 (기록 · 결과 %s째 그대로 · CPU · 디스크는 움직임)' % _dur(now - self.t_fchange))
+        return None
+
+
+def _run_once(cmd, logpath, cwd, prog, n_img, ename, again, env, amask, thr):
+    """엔진 한 번 (지킴 포함) → {'kind': ok | crash | stall | mem, 'rc', 'sec', 'text', 'err', 'mem_sign', 'eng_gb', 'tot_gb'}."""
+    t0 = time.time()
+    g, kind, rc = None, None, None
+    with open(logpath, 'a' if again else 'w', encoding='utf-8', errors='replace') as fp:
+        if again:                                    # 다시 시도 = 같은 기록 파일에 이어 붙임
+            fp.write('\n==== 다시 시도 %d · 스레드 %s · %s ====\n' % (again, thr, time.strftime('%H:%M:%S'))); fp.flush()
+        off = fp.tell()
+        flags = NO_WINDOW | (BELOW_NORMAL if GUARD['gentle'] else 0)
+        if amask:
+            try:
+                _w()
+                flags |= 0x00000004                  # CREATE_SUSPENDED — 코어 마스크를 건 뒤 출발 (곧바로 띄운 자식도 마스크를 물려받게)
+            except Exception:                        # noqa: BLE001
+                amask = None
+        try:
+            pr = subprocess.Popen(cmd, stdout=fp, stderr=subprocess.STDOUT, cwd=cwd, creationflags=flags, env=env)
+        except OSError as ex:                        # 실행 파일 없음 · 보안 프로그램이 막음 등
             trace.write('엔진을 못 띄움 · %s · %s: %s' % (ename, type(ex).__name__, ex), '✖ ')
             raise
-        trace.watch(pr, ename, [logpath], cwd)
-        last = -1.0
-        while True:
+        if amask:
+            h = ctypes.c_void_p(int(pr._handle))                             # noqa: SLF001
             try:
-                rc = pr.wait(timeout=2)
-                trace.unwatch()
-                fp.flush()
-                trace.engine_end(ename, rc, time.time() - t0, [logpath], cwd, t0)
-                return rc
-            except subprocess.TimeoutExpired:
-                pass
-            if prog:
+                _w()[0].SetProcessAffinityMask(h, amask)
+            finally:
+                _w()[1].NtResumeProcess(h)
+        trace.watch(pr, ename, [logpath], cwd)
+        if again:
+            trace.write('엔진 다시 시작 · %s · 스레드 %s%s' % (ename, thr, ' · 코어 마스크 0x%X' % amask if amask else ''), '▶ ')
+        try:
+            g = _Guard(pr, logpath, cwd)
+        except Exception as ex:                      # noqa: BLE001 — 지킴을 못 켜도 엔진은 예전처럼
+            trace.write('엔진 지킴 못 켬 · %s: %s → 엔진만 돌림' % (type(ex).__name__, ex), '⚠ ')
+        last = -1.0
+        try:
+            while True:
                 try:
-                    fp.flush()
-                    f = engine_frac(logpath, cwd, t0, n_img)
-                    if f is not None and f > last + 0.004:
-                        last = f
-                        prog(f)
-                except Exception:                    # noqa: BLE001 — 진행 읽기가 실패해도 엔진은 그대로
+                    rc = pr.wait(timeout=GUARD['poll'])
+                    break
+                except subprocess.TimeoutExpired:
                     pass
+                if g and not g.broken:
+                    try:
+                        kind = g.step()
+                    except Exception as ex:          # noqa: BLE001 — 지킴이 고장 나도 엔진은 그대로 (지킴만 끔)
+                        g.broken = True
+                        trace.write('엔진 지킴 오류 · %s: %s → 지킴 끄고 엔진은 계속' % (type(ex).__name__, ex), '⚠ ')
+                        try:
+                            g.tree.resume()
+                        except Exception:            # noqa: BLE001
+                            pass
+                    if kind:
+                        break
+                if prog and not (g and g.paused):
+                    try:
+                        fp.flush()
+                        f = engine_frac(logpath, cwd, t0, n_img)
+                        if f is not None and f > last + 0.004:
+                            last = f
+                            prog(f)
+                    except Exception:                # noqa: BLE001 — 진행 읽기가 실패해도 엔진은 그대로
+                        pass
+        except BaseException:                        # Ctrl+C · 프로그램 끝 → 엔진이 홀로 남지 않게
+            try:
+                (g.tree.kill if g else (lambda c: pr.kill()))(1)
+            except Exception:                        # noqa: BLE001
+                pr.kill()
+            trace.unwatch()
+            raise
+        if kind:                                     # 지킴이 끝냄 (멈춤 · 엔진 탓 메모리)
+            trace.write('엔진 %s 감지 → 엔진 나무 끝냄 · %s' % ('멈춤' if kind == 'stall' else '메모리 넘침', ename), '⚠ ')
+            try:
+                g.tree.kill(1)
+            except Exception:                        # noqa: BLE001
+                pr.kill()
+            try:
+                rc = pr.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                rc = -1
+        if g and g.tree.sus:                         # 엔진이 세워진 채 밖에서 끝남 → 남은 자식을 세운 채 두지 않음
+            try:
+                g.tree.resume()
+            except Exception:                        # noqa: BLE001
+                pass
+        fp.flush()
+    trace.unwatch()
+    sec = time.time() - t0
+    trace.engine_end(ename, rc, sec, [logpath], cwd, t0, ok=(rc == 0 and not kind))
+    r = {'kind': kind or ('ok' if rc == 0 else 'crash'), 'rc': rc, 'sec': sec, 'text': '', 'err': '', 'mem_sign': False,
+         'eng_gb': g.eng_gb if g else 0.0, 'tot_gb': g.tot_gb if g else 0.0}
+    if r['kind'] != 'ok':
+        r['text'] = _attempt_text(logpath, off, cwd, t0)
+        r['err'] = _err_sig(r['text'])
+        recent = g is not None and time.time() - g.last_low <= max(20.0, 5 * GUARD['poll'])
+        r['mem_sign'] = (rc & 0xffffffff) in _MEM_RC or bool(_RX_MEM.search(r['text'])) or recent
+        if r['mem_sign'] and g and not r['tot_gb']:
+            r['tot_gb'] = _mem_status()[0] / GB
+    return r
+
+
+def run(cmd, logpath, cwd=None, prog=None, n_img=0):
+    """엔진 돌리기 · prog(0~1) = 엔진 기록에서 읽은 단계 안 진행 (2초마다 · 바뀔 때만).
+    엔진 지킴 (JACK 1215 · 위 판정 표): PC 함께 쓰기 · 멈춤 · 메모리 · 디스크 · 실패하면 다시 (스레드는 메모리 탓일 때만 줄임)."""
+    ename = ' '.join(os.path.basename(str(x)) for x in cmd[:2] if not str(x).startswith('-'))
+    trace.engine_start(ename, cmd, cwd)
+    mask = _gentle_mask() if GUARD['gentle'] else None
+    n0 = int(GUARD.get('threads') or 0) or (bin(mask).count('1') if mask else (os.cpu_count() or 1))
+    lv_n = thread_levels(n0)
+    total = len(lv_n)
+    lv, again, thr_bad, hist, seen = 0, 0, False, [], {}
+    paths = [os.path.dirname(os.path.abspath(logpath)), cwd]
+
+    def done(rc, msg=None):
+        if msg:
+            _say(msg)
+        if len(hist) > 1:                            # 무엇을 몇 번 어떤 설정으로 다시 했는지 (화면 «지금 하는 일» 은 원래대로)
+            _say('  다시 시도 기록 · %s' % ' · '.join(hist), show='')
+        return rc
+    while True:
+        n = lv_n[lv]
+        c, put, env, amask = [str(x) for x in cmd], False, None, mask
+        if lv > 0:
+            if not thr_bad:
+                c, put = threads_cmd(cmd, n)
+            env = dict(os.environ, OMP_NUM_THREADS=str(n))
+            if not put:                              # 스레드 옵션을 모르는 명령 = 쓸 코어 수 · OpenMP 스레드로 대신 줄임
+                amask = _cores(mask, n)
+        thr = ('%d개' % n) if lv else ('기본 (%d개)' % n)
+        r = _run_once(c, logpath, cwd, prog, n_img, ename, len(hist), env, amask, thr)
+        kind, rc = r['kind'], r['rc']
+        hist.append('%d차 스레드 %s → %s (%s)' % (len(hist) + 1, thr, {'ok': '성공', 'stall': '멈춤', 'mem': '메모리 넘침'}.get(kind, _rc_text(rc)), _dur(r['sec'])))
+        if kind == 'ok':
+            return done(rc)
+        if kind == 'crash' and put and _RX_BADOPT.search(r['text']):
+            thr_bad = True                           # 우리가 넣은 스레드 옵션을 이 엔진 판이 모름 → 옵션만 빼고 다시 (횟수 안 셈)
+            trace.write('스레드 옵션을 엔진이 모름 → 옵션 빼고 코어 수 · OMP_NUM_THREADS 로만 줄여 다시', '⚠ ')
+            continue
+        if kind == 'crash':
+            why = _no_retry(c, rc, r['text'], cwd, paths)
+            if why:
+                return done(rc, '엔진 실패 · %s → 다시 해도 같아 다시 시도 안 함' % why)
+            if r['mem_sign']:
+                kind = 'mem'
+        if kind == 'mem':
+            if lv + 1 >= total:
+                return done(RC_MEM, '메모리 부족 (%sPC %.0f GB) → 처리 수준을 낮추거나 사진 수 줄이기' % (
+                    ('엔진 %.1f GB · ' % r['eng_gb']) if r['eng_gb'] > 0 else '', r['tot_gb']))
+            lv, again = lv + 1, 0
+            _say('메모리 부족 → 스레드 %d → %d개로 다시 시도 (%d/%d)' % (n, lv_n[lv], lv + 1, total), show='메모리 부족 → 다시 시도')
+        else:
+            what = '엔진 멈춤' if kind == 'stall' else '엔진 비정상 종료 (%s)' % _rc_text(rc)
+            if kind == 'crash' and 0 < rc < 256 and r['err']:
+                s = seen.setdefault((rc, r['err']), set())
+                s.add(n)
+                if len(s) >= 2:
+                    return done(rc, '엔진 실패 · 스레드를 줄여도 같은 오류 → 사진 · 설정 문제로 보임 · 다시 시도 그만')
+            again += 1
+            if again == 1:
+                _say('%s → 같은 스레드 %d개로 다시 시도 (%d/%d)' % (what, n, lv + 1, total), show=what + ' → 다시 시도')
+            elif lv + 1 < total:
+                lv, again = lv + 1, 0
+                _say('%s → 스레드 %d → %d개로 다시 시도 (%d/%d)' % (what, n, lv_n[lv], lv + 1, total), show=what + ' → 다시 시도')
+            elif kind == 'stall':
+                return done(RC_STALL, '엔진 멈춤 (%s간 진행 없음) → 스레드 1개까지 다시 시도해도 멈춤' % _dur(GUARD['stall']))
+            else:
+                return done(rc, '%s → 스레드 1개까지 다시 시도해도 실패' % what)
+        time.sleep(GUARD['retry_wait'])
+
+
+def _precheck(n, quality, out, fp):
+    """시작 전 한 번: 사진 수 · 처리 수준 · PC 메모리 · 결과 디스크 여유를 기록 · 뻔히 모자라 보이면 경고 한 줄 (막지는 않음)."""
+    tot, avail = _mem_status()
+    free = _disk_free(out)
+    log('  PC 확인 · 사진 %d장 · 처리 수준 %s · 메모리 %.0f GB (여유 %.1f GB) · 결과 디스크 여유 %s · PC 함께 쓰기 %s' % (
+        n, QUALITY_NAME.get(quality, quality), tot / GB, avail / GB, ('%.0f GB' % (free / GB)) if free >= 0 else '모름',
+        '켬' if GUARD['gentle'] else '끔'), fp)
+    # 디스크 어림: 원본 크기 질감 사진 실측 394장 ≈ 5 GB (질감 단계 동안만 · 위 ensure_tex_images 주석) + 5 GB 여유 (localize_photos 와 같은 값).
+    #   깊이 지도 · 면 · 결과물 몫은 잰 적이 없어 넣지 않음 → 이보다 적으면 «뻔히 모자람» 만 알림
+    need = 5.0 * n / 394.0 + 5.0
+    if 0 <= free < need * GB:
+        log('  ⚠ 결과 디스크 여유 %.0f GB · 어림 필요 %.0f GB 이상 → 자리 비우기 권장 (모자라면 잠시 멈추고 기다림)' % (free / GB, need), fp)
+    # 메모리 어림 (잰 값 아님 · 보수적으로 아주 적을 때만): 전체 8 GB 미만 · 또는 정밀 / 사진 300장 넘는데 16 GB 미만
+    if 0 < tot and (tot < 8 * GB or (tot < 16 * GB and (quality == 'fine' or n > 300))):
+        log('  ⚠ PC 메모리 %.0f GB · 이 작업엔 모자랄 수 있음 (어림) → 처리 수준을 낮추거나 사진 수 줄이기 권장' % (tot / GB), fp)
+    if 0 < tot and avail < max(GUARD['mem_ok_gb'] * GB, GUARD['mem_ok_frac'] * tot):
+        log('  ⚠ 지금 여유 메모리 %.1f GB · 다른 프로그램을 닫으면 빨라짐' % (avail / GB), fp)
 
 
 def main(argv=None):
-    """전 과정 기록(trace)으로 감싸 돌림 — 잡히지 않은 오류 · 종료 코드까지 사진 폴더의 기록 파일에."""
-    return trace.guard(_main, argv)
+    """전 과정 기록(trace)으로 감싸 돌림 — 잡히지 않은 오류 · 종료 코드까지 사진 폴더의 기록 파일에.
+    도는 동안 윈도우 절전 막기 (JACK 1215 · 창을 닫아도 도는 rv_cli 쪽 · 끝나면 되돌림)."""
+    _awake(True)
+    try:
+        return trace.guard(_main, argv)
+    finally:
+        _awake(False)
 
 
 def localize_photos(src, names, ws, say):
@@ -2179,7 +2838,16 @@ def _main(argv=None):
                     help='가우시안 스플래팅 품질 (학습 걸음 · 사진 크기 · gsplat.QUALITY · 안 주면 지난 학습 품질 · 처음은 high)')
     ap.add_argument('--gs-dom', type=int, choices=[0, 1], default=None,
                     help='가우시안으로 위에서 본 정사영상 (결과물/가우시안_정사.tif · 안 주면 지난번 그대로 · 처음은 0)')
+    ap.add_argument('--gentle', type=int, choices=[0, 1], default=1,
+                    help='매핑 중 PC 함께 쓰기: 1 = 엔진 우선순위 보통보다 낮음 + 논리 코어 2개 비움 (8개 이하 1개) · 0 = PC 전부 (JACK 1215)')
     a = ap.parse_args(argv)
+    global _FP
+    GUARD['gentle'] = bool(a.gentle)
+    if a.gentle:                                     # 이 프로그램도 낮춤 (결과물 단계 계산 · 가우시안 · 함께 처리처럼 run() 밖에서 띄우는 엔진도 물려받음)
+        try:
+            _w()[0].SetPriorityClass(_w()[0].GetCurrentProcess(), BELOW_NORMAL)
+        except Exception:                            # noqa: BLE001
+            pass
     try:
         sys.stdout.reconfigure(encoding='utf-8')
     except Exception:
@@ -2208,6 +2876,7 @@ def _main(argv=None):
     a.gs_quality = a.gs_quality or gsplat.last_quality(ws) or 'high'
     a.gs_dom = gsplat.last_dom(ws) if a.gs_dom is None else a.gs_dom
     fp = open(os.path.join(out, '매핑_기록.txt'), 'a', encoding='utf-8')
+    _FP = fp                                         # 엔진 지킴 알림 (잠시 멈춤 · 다시 시도) 도 매핑_기록에
     if set_gcp(out):                                 # GCP 보정 (data/gcp.json · 결과물 단계 to_5186_h 끝에서 걸림 · JACK 1215)
         log('GCP 보정 씀 · 점 %s개 · 배율 %.6f · 돌림 %.4f°' % (GCP_FIX.get('n', '?'), GCP_FIX['s'], GCP_FIX['rot_deg']), fp)
     colmap, mvs = find_engines()
@@ -2244,7 +2913,7 @@ def _main(argv=None):
                    'feat': a.feat, 'ortho_res': a.ortho_res, 'ortho_fill': a.ortho_fill, 'mesh_ratio': a.mesh_ratio, 'mesh_formats': mesh_fmt,
                    'las_density': a.las_density, 'las_classify': a.las_classify, 'dem_cell': a.dem_cell, 'contour_base': a.contour_base,
                    'contour_label': a.contour_label, 'contour_clean': a.contour_clean, 'tin_step': a.tin_step,
-                   'gs_quality': getattr(a, 'gs_quality', None), 'gs_dom': getattr(a, 'gs_dom', None)}, f2, ensure_ascii=False, indent=1)
+                   'gs_quality': getattr(a, 'gs_quality', None), 'gs_dom': getattr(a, 'gs_dom', None), 'gentle': a.gentle}, f2, ensure_ascii=False, indent=1)
     with open(os.path.join(ws, 'names.txt'), 'w', encoding='utf-8') as f2:
         f2.write('\n'.join(names) + '\n')
     cam = camera_params(photos[0])
@@ -2255,6 +2924,7 @@ def _main(argv=None):
     log('시작 · 사진 %d장 · 품질 %s · RTK 고정 %d장 · 카메라 %s %s %d×%d' % (
         len(photos), QUALITY_NAME[a.quality], sum(p['rtk'] == 50 for p in photos),
         photos[0].get('model') or '?', photos[0].get('src') or '?', photos[0].get('w', 0), photos[0].get('h', 0)), fp)
+    _precheck(len(photos), a.quality, out, fp)
     eta = Eta(len(photos), a.quality)
     want_pts0 = bool({'dsm', 'dtm', 'las', 'contour'} & outs_sel)     # 정사는 원본 사진 색 → 측량용 점구름이 없어도 됨 (1126)
     gs_w = gsplat.QUALITY_SEC[a.gs_quality] / gsplat.QUALITY_SEC['high']     # 가우시안 무게 = 품질별 실측 초 (높음 = W0)
@@ -2291,9 +2961,12 @@ def _main(argv=None):
     for p in ('sparse', 'sparse_txt', 'dense', 'tex_colmap'):
         os.makedirs(os.path.join(ws, p), exist_ok=True)
 
-    def save_stages():
-        with open(stf, 'w', encoding='utf-8') as f4:
+    def save_stages():                           # 임시 파일에 쓰고 바꿔 끼움 — 쓰는 도중 정전 · 강제 종료로 깨지면 다음 실행이 «처음부터» 로 보고 중간 자료를 지움 (1215)
+        with open(stf + '.tmp', 'w', encoding='utf-8') as f4:
             json.dump(stages, f4, ensure_ascii=False)
+            f4.flush()
+            os.fsync(f4.fileno())
+        os.replace(stf + '.tmp', stf)
 
     def drop_from(name):                         # name 과 뒤 단계는 다시 (측량 점구름은 점구름 · 그 앞이 바뀔 때만)
         i = ORDER.index(name); keep_srv = name != '측량 점구름' and i > ORDER.index('점구름')

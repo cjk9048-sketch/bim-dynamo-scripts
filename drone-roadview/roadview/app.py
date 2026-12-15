@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = 'DH 에어로사이트'   # JACK 1127 (드론 로드뷰 → 360 · 3D 매핑 · 노선검토 · 실행 파일 · 설정 폴더 이름은 그대로)
-APP_VERSION = '1.0.33'
+APP_VERSION = '1.0.34'
 FROZEN = getattr(sys, 'frozen', False)
 BASE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent      # noqa: SLF001
 HOME_HTML = (BASE / 'roadview' / 'app_home' / 'index.html') if not FROZEN else (BASE / 'app_home' / 'index.html')
@@ -104,7 +104,7 @@ FILTER_PKG = ('DH 에어로사이트 패키지 (*.aerosite)',)
 FILTER_MAPPHOTO = ('매핑 사진 JPG (*.jpg;*.JPG;*.jpeg;*.JPEG)', '모든 파일 (*.*)')
 MAP_OUTS = ('mesh', 'gs', 'ortho', 'dsm', 'dtm', 'las', 'contour')    # 매핑 결과물 열쇠 (gs = 가우시안 스플래팅 · gsplat.py)
 MAP_OPT_KEYS = ('feat', 'ortho_res', 'ortho_fill', 'mesh_ratio', 'mesh_formats', 'las_density', 'las_classify', 'dem_cell',
-                'contour_base', 'contour_label', 'contour_clean', 'tin_step')   # 매핑 세부 설정 (화면 · args.json · _opt_args)
+                'contour_base', 'contour_label', 'contour_clean', 'tin_step', 'gentle')   # 매핑 세부 설정 (화면 · args.json · _opt_args) · gentle = 매핑 중 PC 함께 쓰기 (1215)
 
 
 # ---- 예상 시간을 이 PC 에 맞추기 (JACK 1214 «처음 = 사양으로 어림 · 그 뒤 = 실제 기록으로 배움»)
@@ -1505,6 +1505,8 @@ class Api:
             a += ['--contour-clean', on('contour_clean')]
         if num('tin_step', 0.1, 50) is not None:
             a += ['--tin-step', '%g' % num('tin_step', 0.1, 50)]
+        if on('gentle') is not None:                     # 매핑 중 PC 함께 쓰기 (없으면 rv_cli 기본 = 켬)
+            a += ['--gentle', on('gentle')]
         return a
 
     @staticmethod
