@@ -29,7 +29,7 @@ chk('국지도로 반지름 60 · 산지 경사 15', R.TYPES.local.radius === 60
 chk('집산도로 반지름 140 · 산지 경사 10', R.TYPES.collector.radius === 140 && R.defaults('collector').maxGrade === 10);
 chk('관리용 = 규칙 밖 표시', R.TYPES.mgmt.outside === true && R.TYPES.mgmt.lanes === 1);
 chk('근거 글', /2015 시행본/.test(R.BASIS) && /개략 검토용/.test(R.BASIS));
-chk('차로 4 → 2 (끝값)', R.clean({ lanes: 4 }).prm.lanes === 2);
+chk('차로 4 그대로 · 3 → 4 · 9 → 8', R.clean({ lanes: 4 }).prm.lanes === 4 && R.clean({ lanes: 3 }).prm.lanes === 4 && R.clean({ lanes: 9 }).prm.lanes === 8);
 chk('차로 폭 글자 → ok:false', R.clean({ laneW: 'abc' }).ok === false);
 chk('직접 입력 = 국지도로 숫자로 시작', R.defaults('custom').laneW === 3 && R.defaults('custom').type === 'custom');
 

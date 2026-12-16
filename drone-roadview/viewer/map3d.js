@@ -3465,7 +3465,7 @@
   function loop() {
     if (WLK.on) wkStep();                                                 // 관측뷰 (걷기) : 이동 · 중력
     if (ED.want) edApply();
-    if (dirty) { dirty = false; draw(); }
+    if (dirty) { dirty = false; draw(); pfSync(); }
     cfCheck();
     cfUI();
     if (QT.on) qtyUI();
@@ -3710,6 +3710,7 @@
         ov.lineWidth = 2.2; ov.strokeStyle = PIN; ov.stroke();
       }
     }
+    pfOv();
     gdOverlay(w, h);                              // 부지정지 테두리 · 고른 부지 이름표
     msOverlay();                                  // 재기 · 새 관 · 잘라내기 · 원본 사진 자리 (오른쪽 메뉴)
   }
@@ -7271,7 +7272,7 @@
   const GD_F = [['el', '계획고 EL', 0.1, 'm', '평탄면 높이 (표고)'], ['cs', '절토 사면 1:', 0.1, '', '절토 사면 구배 (수직 1 : 수평 n)'], ['fs', '성토 사면 1:', 0.1, '', '성토 사면 구배 (수직 1 : 수평 n)'],
     ['bh', '소단 높이마다', 0.5, 'm', '사면 높이 이만큼마다 소단 (0 = 없음)'], ['bw', '소단 폭', 0.1, 'm', '소단 평평한 폭 (0 = 없음)']];
   const GD = { sites: [], sel: -1, nid: 1, gen: 0, show: true, saveT: 0, memo: new Map(), mh: new Map(), mk: '', tex: null, rect: null, tn: [1, 1], dummy: null, sig: '', setK: '',
-    txTried: false, txc: null, txn: null, txd: null, rdrag: -1, rmoved: false, keep: [], rsolve: null };
+    txTried: false, txc: null, txn: null, txd: null, rdrag: -1, rsel: -1, rz: null, rmoved: false, keep: [], rsolve: null };
   const GD_IN = {};
   GD_READY = true;
   // 부지정지 면 높이 (관로 좌표 → 절대 표고) · 정지 범위 밖 · 숨김 · 부지 없음 = NaN (수량 격자 gdRes().G 를 그대로 읽음)
@@ -7569,7 +7570,8 @@
     const P = roads.map(gdW), prm = roads.map(gdRoadPrm), ok = (b) => !!(b && b.ok && b.mesh.idx.length);
     const bld = (i, opt) => { try { return RD.build(P[i], prm[i], (opt && opt.ground) || gdG, Object.assign({ org: [0, 0] }, opt || {})); } catch (e) { window.__rdErr = String(e && e.message || e); return null; } };
     let B = RD ? roads.map((q, i) => bld(i, null)) : roads.map(() => null);
-    const pins = roads.map(() => []), req = roads.map(() => []), meet = roads.map(() => false), below = roads.map(() => []), moved = roads.map(() => false), stat = { cross: 0, tee: 0, moved: 0, pts: [] };
+    let near = roads.map(() => null);
+    const pins = roads.map(() => []), req = roads.map(() => []), meet = roads.map(() => false), below = roads.map(() => []), moved = roads.map(() => false), corner = roads.map(() => []), stat = { cross: 0, tee: 0, moved: 0, pts: [] };
     if (RD && roads.length > 1 && RD.cross && RD.surfAt) {
       // 엇갈림 찾기: + (사거리) = 나중에 만든 도로가 먼저 도로 높이에 맞추고 그 아래로 · ㅗ (삼거리) = 끝이 닿은 도로 (가지) 가 상대 (본선) 에 맞추고 끝을 본선 중심선까지 늘림
       for (let i = 0; i < roads.length; i++) for (let j = i + 1; j < roads.length; j++) {
@@ -7600,23 +7602,32 @@
         if (pick < 0) break;
         done[pick] = true; order.push(pick);
       }
+      // 먼저 놓인 도로 가장자리까지 거리 · 높이 (그 교차점 둘레 60 m 안에서만) → 가지 도로의 폭 전체가 그 면에 이어짐 (JACK 1216 «크로스되면 깨짐»: 가운데 한 점만 맞춰 가장자리에 턱이 있었음)
+      near = roads.map((r0, i) => (req[i].length ? (x, y) => { let b = null;
+        for (const q of req[i]) { if (Math.hypot(q.e - x, q.n - y) > 60) continue; const r = RD.nearCar(B[q.mn], x, y); if (r && (!b || r.d < b.d)) b = r; } return b; } : null));
+      const R0 = RD.CORNER_R + 0.5, nomark = roads.map((r0, i) => (meet[i] ? (x, y) => stat.pts.some((q) => { if (q.i !== i && q.j !== i) return false; if (Math.hypot(q.e - x, q.n - y) > 60) return false;
+        const r = RD.nearCar(B[q.i === i ? q.j : q.i], x, y); return !!r && r.d < R0; }) : null));
       for (const i of order) {
         pins[i] = req[i].map((q) => ({ e: q.e, n: q.n, z: RD.heightAt(B[q.mn], q.e, q.n) })).filter((q) => Number.isFinite(q.z));
-        if (pins[i].length || moved[i]) { const b2 = bld(i, { pins: pins[i] }); if (ok(b2)) B[i] = b2; }
+        if (pins[i].length || moved[i]) { const b2 = bld(i, { pins: pins[i], near: near[i] }); if (ok(b2)) B[i] = b2; }
       }
+      // 둥근 모서리 (가각): 두 도로 길어깨 끝 선을 R 6 m 로 이음 · 가지 도로의 것으로 침
+      for (const i of order) for (const q of req[i]) { try { corner[i].push(...RD.corners(B[q.mn], B[i], q, gdG, RD.CORNER_R)); } catch (e) { window.__rdErr = String(e && e.message || e); } }
+      const cAll = [].concat(...corner);
       const car = (i, x, y) => {                                         // 다른 도로의 차도 (차로 · 길어깨) 안이면 그 면
         for (let j = 0; j < B.length; j++) { if (j === i || !ok(B[j])) continue; const q = RD.surfAt(B[j], x, y); if (q && (q.kind === 0 || q.kind === 1)) return q; }
+        for (const c of cAll) for (const [a, b] of [[0, 0], [0.04, 0], [-0.04, 0], [0, 0.04], [0, -0.04]]) { const q = RD.surfAt(c, x + a, y + b); if (q && q.kind === 0) return q; }   // 모서리 포장 (가장자리에 딱 걸린 점도)
         return null;
       };
       B = B.map((b0, i) => {
         if (!meet[i] || !ok(b0)) return b0;
-        const b2 = bld(i, { pins: pins[i], ground: (x, y) => { const q = car(i, x, y); return q ? q.z : gdG(x, y); }, over: (x, y) => !!car(i, x, y) });
+        const b2 = bld(i, { pins: pins[i], near: near[i], nomark: nomark[i], ground: (x, y) => { const q = car(i, x, y); return q ? q.z : gdG(x, y); }, over: (x, y) => !!car(i, x, y), paved: (x, y) => !!car(i, x, y) });
         return ok(b2) ? b2 : b0;
       });
     }
     const map = new Map();
-    roads.forEach((q, i) => map.set(q.id, { b: B[i], i: i, meet: meet[i], below: below[i] }));
-    GD.rsolve = { key: key, map: map, B: B, ids: roads.map((q) => q.id), ok: ok, stat: stat };
+    roads.forEach((q, i) => map.set(q.id, { b: B[i], i: i, meet: meet[i], below: below[i], corner: corner[i] }));
+    GD.rsolve = { key: key, map: map, B: B, all: B.filter(ok).concat(...corner), ids: roads.map((q) => q.id), ok: ok, stat: stat };
     return GD.rsolve;
   }
   const gdEmptyG = () => ({ c: 1, X0: 0, Y0: 0, nx: 0, ny: 0, z: new Float32Array(0), cls: new Uint8Array(0), g: new Float32Array(0) });
@@ -7630,14 +7641,21 @@
     const pos = b.mesh.pos, idx = b.mesh.idx, kd = b.mesh.kind, at = b.mesh.at || null, KK = [0, 0, 1, 2, 0, 0], two = s.lanes > 1;
     // 엇갈린 곳: 위에 놓일 도로 (사거리 = 먼저 만든 것 · 삼거리 = 본선) 의 차도 안에 든 꼭짓점은 그 면 3 cm 아래로 (같은 높이의 두 면이 겹쳐 깜박이지 않게)
     const under = me && me.meet && RD.surfAt ? me.below.map((j) => sol.B[j]).filter(sol.ok) : [];
-    const zOf = (i) => { let z = pos[i * 3 + 2]; for (const o of under) { const q = RD.surfAt(o, pos[i * 3], pos[i * 3 + 1]); if (q && (q.kind === 0 || q.kind === 1) && z > q.z - 0.03) z = q.z - 0.03; } return z; };
+    const zOf = (i) => { let z = pos[i * 3 + 2]; for (const o of under) { const q = RD.surfAt(o, pos[i * 3], pos[i * 3 + 1]); if (q && (q.kind === 0 || q.kind === 1) && z > q.z - 0.03) { const r = RD.nearCar(o, pos[i * 3], pos[i * 3 + 1]); z = Math.min(z, q.z - 0.03 * clamp(r ? -r.d / 0.4 : 1, 0, 1)); } } return z; };   // 가장자리 0.4 m 안 = 서서히 (턱 없이)
+    const inU = under.length ? new Uint8Array(pos.length / 3) : null;      // 먼저 놓인 도로 차도 안 0.4 m 넘게 들어간 꼭짓점 → 셋 다면 그 세모는 안 그림 (두 겹 · 수량 두 번 안 되게)
+    if (inU) for (let i = 0; i < inU.length; i++) for (const o of under) { const r = RD.nearCar(o, pos[i * 3], pos[i * 3 + 1]); if (r && r.d < -0.4) { inU[i] = 1; break; } }
     const V3 = (i) => [pos[i * 3], pos[i * 3 + 1], under.length ? zOf(i) : pos[i * 3 + 2], at ? at[i * 4] : 0, at ? at[i * 4 + 1] : 0];
     for (let t = 0; t < kd.length; t++) {
+      if (inU && inU[idx[t * 3]] && inU[idx[t * 3 + 1]] && inU[idx[t * 3 + 2]]) continue;
       const i0 = idx[t * 3], i1 = idx[t * 3 + 1], i2 = idx[t * 3 + 2], a = V3(i0), q = V3(i1), d = V3(i2), kk = kd[t];
       if (kk === 5 ? Math.hypot(q[0] - a[0], q[1] - a[1], q[2] - a[2]) < 1e-6 : Math.abs((q[0] - a[0]) * (d[1] - a[1]) - (q[1] - a[1]) * (d[0] - a[0])) <= 1e-10) continue;   // 연석 = 선 면 (위에서 본 넓이 ≈ 0)
       const mark = at ? Math.min(at[i0 * 4 + 3], at[i1 * 4 + 3], at[i2 * 4 + 3]) > 0.5 : false;
-      const rc = kk === 0 ? (at && mark ? (two ? 2 : 7) : 6) : kk === 1 ? 3 : kk === 4 ? 4 : kk === 5 ? 5 : 0;
+      const rc = kk === 0 ? (at && mark ? (s.lanes > 2 ? 8 + s.lanes / 2 : two ? 2 : 7) : 6) : kk === 1 ? (at && !mark && me.meet ? 6 : 3) : kk === 4 ? 4 : kk === 5 ? 5 : 0;
       T.push({ p: [a, q, d], k: KK[kk] || 0, rk: kk, rc: rc, hw: at ? at[i0 * 4 + 2] : 0 });
+    }
+    for (const c of (me.corner || [])) {                                 // 교차로 모서리 (포장 · 사면)
+      const p = c.mesh.pos, x = c.mesh.idx, v = (i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2], 0, 0];
+      for (let t = 0; t < c.mesh.kind.length; t++) { const kk = c.mesh.kind[t]; T.push({ p: [v(x[t * 3]), v(x[t * 3 + 1]), v(x[t * 3 + 2])], k: KK[kk] || 0, rk: kk, rc: kk === 0 ? 6 : 0, hw: 0 }); }
     }
     // 바깥 변 = 한 세모에만 든 변 (도로는 포장 끝도 바깥일 수 있음 · 사면 없는 곳) → 모델 버리는 범위 · 치마
     const ek = new Map(), pk = (p) => Math.round(p[0] * 1000) + ',' + Math.round(p[1] * 1000);
@@ -7647,7 +7665,9 @@
       const k = a < c2 ? a + '|' + c2 : c2 + '|' + a, v = ek.get(k);
       if (v) v[0]++; else ek.set(k, [1, p, q, t.k, [(p[0] + q[0]) / 2 - o[0], (p[1] + q[1]) / 2 - o[1], 0]]);
     }
-    for (const [n, p, q, k, h] of ek.values()) if (n === 1) BD.push([p, q, k, h]);
+    // 다른 도로 · 모서리가 바로 밖을 덮은 변 = 바깥이 아님 → 뺌 (전에는 교차로 안에 치마 벽이 서고 모델이 실선처럼 비쳤음 · JACK 1216)
+    const cov = (p, q, h) => { const l = Math.hypot(h[0], h[1]) || 1, x = (p[0] + q[0]) / 2, y = (p[1] + q[1]) / 2; return sol.all.some((o) => [0.04, 0.12].some((d) => RD.surfAt(o, x + h[0] / l * d, y + h[1] / l * d))); };
+    for (const [n, p, q, k, h] of ek.values()) if (n === 1 && !(me.meet && cov(p, q, h))) BD.push([p, q, k, h]);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, area = 0;
     for (const t of T) { const [a, q, d] = t.p; area += Math.abs((q[0] - a[0]) * (d[1] - a[1]) - (q[1] - a[1]) * (d[0] - a[0])) / 2;
       for (const p of t.p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); } }
@@ -7667,7 +7687,7 @@
     let zs = 0;
     for (const a of b.axis) zs += a.z;
     s.el = b.axis.length ? zs / b.axis.length : H0;                      // 그쪽 보기 · 이름표 높이 (계획고 평균)
-    return { key: key, P: P, T: T, R: [], BD: BD, G: G, cut: cut, fill: fill, pad: b.qty.pave, area: area, trunc: b.warns.some((w) => w.kind === 'slope'), c: c, road: b, len: b.qty.len, bad: '' };
+    return { key: key, P: P, T: T, R: [], BD: BD, G: G, cut: cut, fill: fill, pad: me.meet ? T.reduce((v, t) => (t.rk === 0 || t.rk === 1 ? v + Math.abs((t.p[1][0] - t.p[0][0]) * (t.p[2][1] - t.p[0][1]) - (t.p[1][1] - t.p[0][1]) * (t.p[2][0] - t.p[0][0])) / 2 : v), 0) : b.qty.pave, area: area, trunc: b.warns.some((w) => w.kind === 'slope'), c: c, road: b, len: b.qty.len, bad: '' };
   }
   // 도로 그릴 때 기존 도로 중심선에 붙기 (JACK 1214 «중심선에 스냅되면 ㅗ 분기 · 그냥 가로지르면 교차로»): 화면 12 px 안 가장 가까운 중심선 점 · Alt = 끔
   function gdRoadSnap(x, y, skip) {
@@ -7678,13 +7698,14 @@
       let b0; try { b0 = gdRes(q).road; } catch (e) { continue; }
       if (!b0 || !b0.ok) continue;
       const A = b0.axis;
+      for (const p of [A[0], A[A.length - 1]]) { const c = wScr([p.e, p.n, p.z - H0]), d = c ? Math.hypot(c[0] - x, c[1] - y) : 99; if (d < 14 && !(best && best.kind === 'end' && best.d <= d)) best = { kind: 'end', d: d, name: q.name, id: q.id, w: [p.e, p.n, p.z - H0] }; }   // 끝점 = 이어 붙이기
       let pv = null;
       for (let k = 0; k < A.length; k++) {
         const w = [A[k].e, A[k].n, A[k].z - H0], c = wScr(w);
         if (c && pv) {                                                   // 이웃 두 축 점 사이 화면 선분에 내린 발
           const dx = c[0] - pv.c[0], dy = c[1] - pv.c[1], L2 = dx * dx + dy * dy, t = L2 > 0 ? clamp(((x - pv.c[0]) * dx + (y - pv.c[1]) * dy) / L2, 0, 1) : 0;
           const d = Math.hypot(pv.c[0] + dx * t - x, pv.c[1] + dy * t - y);
-          if (d < bd) { bd = d; best = { kind: 'mid', name: q.name, w: [pv.w[0] + (w[0] - pv.w[0]) * t, pv.w[1] + (w[1] - pv.w[1]) * t, pv.w[2] + (w[2] - pv.w[2]) * t] }; }
+          if (d < bd && !(best && best.kind === 'end')) { bd = d; best = { kind: 'mid', name: q.name, w: [pv.w[0] + (w[0] - pv.w[0]) * t, pv.w[1] + (w[1] - pv.w[1]) * t, pv.w[2] + (w[2] - pv.w[2]) * t] }; }
         }
         pv = c ? { c: c, w: w } : null;
       }
@@ -7707,8 +7728,92 @@
     const s = gdRoadAdd({ pts: MS.pts.map((p) => [p[0] + ORG[0], p[1] + ORG[1]]) });
     if (!s) { toast('너무 짧음 · 5 m 이상'); return; }
     msClear();
+    const jn = gdRoadJoin(s);
+    if (jn) { toast('«' + jn.name + '» 에 이어 붙임 · ' + qFmt0(gdRes(jn).len) + ' m'); return; }
     const r = gdRes(s);
     toast(r.bad ? s.name + ' · ' + r.bad : s.name + ' · ' + RD.TYPES[s.rt].short + ' · ' + qFmt0(r.len) + ' m');
+  }
+  // 끝과 끝이 닿은 두 도로 = 한 도로로 (JACK 1216 «90도로 이어 붙이니 깨짐» · 관로 이어 그리기와 같게): 먼저 만든 도로의 설정 · 이름을 씀 · 굽은 곳은 저절로 둥글게
+  //   그 끝에 다른 도로 끝이 둘 이상 모이면 (여러 갈래) 그대로 교차로 · 거의 되돌아가는 꺾임 (150° 넘게) 도 그대로
+  function gdRoadJoin(s) {
+    let res = null;
+    for (let guard = 0; guard < 2; guard++) {
+      const ends = (q) => [q.pts[0], q.pts[q.pts.length - 1]], near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.5;
+      let hit = null;
+      ends(s).forEach((p, es) => { const L = []; GD.sites.forEach((q) => { if (q !== s && q.kind === 'road') ends(q).forEach((r, eq) => { if (near(p, r)) L.push([q, eq]); }); }); if (L.length === 1 && !hit) hit = [L[0][0], L[0][1], es]; });
+      if (!hit) break;
+      const [q, eq, es] = hit, rev = (L, on) => (on ? L.slice().reverse() : L.slice()), z = (u) => u.pts.map((p, i) => (Array.isArray(u.zs) && isNum(u.zs[i]) ? u.zs[i] : null));
+      const a = rev(q.pts, eq === 0), az = rev(z(q), eq === 0), b = rev(s.pts, es === 1), bz = rev(z(s), es === 1);   // a 끝 → b 처음
+      const u = [a[a.length - 1][0] - a[a.length - 2][0], a[a.length - 1][1] - a[a.length - 2][1]], v = [b[1][0] - b[0][0], b[1][1] - b[0][1]];
+      if ((u[0] * v[0] + u[1] * v[1]) / (Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1]) || 1) < -0.866) break;
+      const pts = a.concat(b.slice(1)), zs = az.concat(bz.slice(1)), old = GD.sites.indexOf(q) < GD.sites.indexOf(s) ? q : s, gone = old === q ? s : q, flip = old === q ? eq === 0 : es === 0;
+      old.pts = flip ? pts.reverse() : pts; old.zs = flip ? zs.reverse() : zs; old.v++;   // 먼저 만든 도로의 방향 (시점 → 종점) 은 그대로
+      if (old === s) { old.pts.reverse(); old.zs.reverse(); }
+      GD.sites.splice(GD.sites.indexOf(gone), 1); GD.memo.delete(gone.id); GD.mh.delete(gone.id);
+      GD.sel = GD.sites.indexOf(old); GD.rsel = -1; s = res = old;
+    }
+    if (res) gdChanged();
+    return res;
+  }
+  // 중심선 자리 (화면 10 px 안 · 고른 도로 먼저) → {s, e, n, k (그 앞 점 번호)}
+  function gdRoadLineAt(x, y) {
+    let best = null, bd = 10;
+    const L = GD.sites.filter((q) => q.kind === 'road'), cur = GD.sites[GD.sel];
+    for (const s of L) {
+      let b; try { b = gdRes(s).road; } catch (e) { continue; }
+      if (!b || !b.ok) continue;
+      for (let k = 0; k + 1 < b.axis.length; k++) {
+        const p = b.axis[k], q = b.axis[k + 1], a = wScr([p.e, p.n, p.z - H0]), c = wScr([q.e, q.n, q.z - H0]);
+        if (!a || !c) continue;
+        const dx = c[0] - a[0], dy = c[1] - a[1], l2 = dx * dx + dy * dy, t = l2 > 0 ? clamp(((x - a[0]) * dx + (y - a[1]) * dy) / l2, 0, 1) : 0, d = Math.hypot(a[0] + dx * t - x, a[1] + dy * t - y) - (s === cur ? 3 : 0);
+        if (d < bd) { bd = d; best = { s: s, e: p.e + (q.e - p.e) * t, n: p.n + (q.n - p.n) * t, z: p.z + (q.z - p.z) * t }; }
+      }
+    }
+    if (!best) return null;
+    const P = gdW(best.s); let m = Infinity;
+    for (let k = 0; k + 1 < P.length; k++) { const d = distPtSeg(best.e, best.n, P[k][0], P[k][1], P[k + 1][0], P[k + 1][1]); if (d < m) { m = d; best.k = k; } }
+    return best;
+  }
+  function gdRoadInsert(x, y) {                                          // 중심선 두 번 누르기 = 점 추가 (JACK 1216 · 관로와 같게)
+    if (!GD.show || !gdCan()) return false;
+    const h = gdRoadLineAt(x, y);
+    return h ? gdRoadInsertAt(h) : false;
+  }
+  function gdRoadInsertAt(h) {                                           // 종단 창도 씀
+    if (!gdCan()) return false;
+    const s = h.s, P = gdW(s), i0 = GD.sites.indexOf(s);
+    if (h.k == null) { let m = Infinity; for (let k = 0; k + 1 < P.length; k++) { const d = distPtSeg(h.e, h.n, P[k][0], P[k][1], P[k + 1][0], P[k + 1][1]); if (d < m) { m = d; h.k = k; } } }
+    if (i0 !== GD.sel) gdPick(i0, false);
+    const on = P.findIndex((p) => Math.hypot(p[0] - h.e, p[1] - h.n) < 0.5);
+    if (on >= 0) { GD.rsel = on; redraw(); return true; }                // 이미 점이 있는 자리 = 그 점 고름
+    const zs = s.pts.map((p, i) => (isNum(s.zs[i]) ? s.zs[i] : null));
+    s.pts.splice(h.k + 1, 0, [round(h.e + ORG[0], 3), round(h.n + ORG[1], 3)]);
+    zs.splice(h.k + 1, 0, s.pf === 'points' ? round(h.z, 2) : null); s.zs = zs; s.v++;
+    GD.rsel = h.k + 1; GD.sig = '';
+    gdChanged(); toast('점 추가 · 끌기 = 옮기기 · ↕ 끌기 = 높이');
+    return true;
+  }
+  // 점 높이 (JACK 1216 «노드를 누르면 위아래 조정»): 고른 점 위 ↕ 손잡이 끌기 · ↑ ↓ 키 (0.1 m · Shift 1 m) → 높이 방식이 «점마다 높이» 로 바뀜 (다른 점 = 지금 계획고 그대로)
+  function gdRoadNodeZ(s, i, z) {
+    if (s.pf !== 'points') { const p = gdRoadPrm(s), a = gdRes(s).road; p.profile = 'points'; p.zs = []; gdRoadSeed(s, p, a); const c = RD.clean(p); if (!c || !c.ok) return false; gdRoadPut(s, c.prm); }
+    const zs = s.pts.map((p, k) => (isNum(s.zs[k]) ? s.zs[k] : null));
+    zs[i] = round(clamp(z, GD_LIM.el[0], GD_LIM.el[1]), 2); s.zs = zs; s.v++; GD.sig = '';
+    return true;
+  }
+  const gdRoadNode = () => { const s = GD.sites[GD.sel]; return s && s.kind === 'road' && GD.rsel >= 0 && GD.rsel < s.pts.length && gdCan() && catIs('grade') ? s : null; };
+  function gdRoadHandle(s) { const p = gdRoadVz(s)[GD.rsel], q = p ? wScr(p) : null; return q ? { x: q[0], y: q[1] - 34, p: p, q: q } : null; }
+  function gdKeyDn(e) {                                                  // Delete = 고른 점 (셋 이상일 때) · 아니면 고른 도로 · 부지 지우기 / ↑ ↓ = 점 높이
+    if (!GD.show || !gdCan() || !catIs('grade') || TAB.cur !== TAB_OF.grade || $('side').hidden) return false;
+    const s = GD.sites[GD.sel], nd = gdRoadNode();
+    if (e.key === 'Escape' && nd) { GD.rsel = -1; redraw(); return true; }
+    if (nd && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+      const z = s.pf === 'points' && isNum(s.zs[GD.rsel]) ? s.zs[GD.rsel] : gdRoadVz(s)[GD.rsel][2] - 0.05 + H0;
+      if (gdRoadNodeZ(s, GD.rsel, z + (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 1 : 0.1))) gdChanged();
+      return true;
+    }
+    if (e.key !== 'Delete' || !s) return false;
+    if (nd && s.pts.length > 2) { const i = GD.rsel; s.pts.splice(i, 1); s.zs = (Array.isArray(s.zs) ? s.zs : []).filter((q, k) => k !== i); s.v++; GD.rsel = -1; GD.sig = ''; gdChanged(); toast('점 지움'); return true; }
+    gdDel(s); return true;
   }
   function gdRoadSet(k, v) {                                             // 값 하나 바꿈 → 한도 안으로 다듬어 다시 셈 (실시간)
     const s = GD.sites[GD.sel];
@@ -7721,7 +7826,7 @@
     else if (k === 'wk') { if (!Number.isFinite(v)) return; p.walk = Math.max(0.5, v); }
     else if (k === 'z0' || k === 'z1') { if (!Number.isFinite(v)) return; p[k] = round(clamp(v, GD_LIM.el[0], GD_LIM.el[1]), 3); }
     else if (k === 'zs') { if (!Array.isArray(v)) return; p.zs = v; }
-    else { const f = RD_F.find((q) => q[0] === k); if (!f || !Number.isFinite(v)) return; p[f[1]] = v; }
+    else { const f = RD_F.find((q) => q[0] === k); if (!f || !Number.isFinite(v)) return; p[f[1]] = k === 'lanes' && v > 2 && v % 2 && v < s.lanes ? v - 1 : v; }   // 차로: 2 ↔ 4 ↔ 6 ↔ 8
     const c = RD.clean(p);
     if (!c || !c.ok) return;
     gdRoadPut(s, c.prm); s.v++;
@@ -7750,13 +7855,17 @@
     if (!s || s.kind !== 'road' || !GD.show || !gdCan() || !catIs('grade') || TAB.cur !== TAB_OF.grade || $('side').hidden) return false;   // 부지정지 칸이 보일 때만
     let best = -1, bd = 12;
     gdRoadVz(s).forEach((p, i) => { const q = wScr(p); if (q) { const d = Math.hypot(q[0] - x, q[1] - y); if (d < bd) { bd = d; best = i; } } });
+    const hd = gdRoadNode() ? gdRoadHandle(s) : null;                    // ↕ 손잡이 = 높이
+    if (hd && Math.hypot(hd.x - x, hd.y - y) < 13) { const u = wScr([hd.p[0], hd.p[1], hd.p[2] + 1]), k = u ? hd.q[1] - u[1] : 0;
+      GD.rz = { i: GD.rsel, y: y, z: s.pf === 'points' && isNum(s.zs[GD.rsel]) ? s.zs[GD.rsel] : hd.p[2] - 0.05 + H0, k: k > 4 ? k : 25 }; GD.rdrag = GD.rsel; return true; }
     if (best < 0) return false;
-    GD.rdrag = best;
+    GD.rdrag = best; GD.rz = null;
     return true;
   }
   function gdRoadDrag(x, y) {
     const s = GD.sites[GD.sel], i = GD.rdrag;
     if (!s || s.kind !== 'road' || !(i >= 0)) return;
+    if (GD.rz) { if (gdRoadNodeZ(s, i, GD.rz.z + (GD.rz.y - y) / GD.rz.k)) { GD.rmoved = true; redraw(); } return; }
     const sn = gdRoadSnap(x, y, s), h = sn ? null : pickAt(x, y), w = sn ? sn.w : h ? h.p : rayZ(x, y, s.el - H0);   // 다른 도로 중심선에 붙음 (끝 점 = 삼거리)
     if (!w) return;
     const e = round(w[0] + ORG[0], 3), n = round(w[1] + ORG[1], 3), pv = s.pts[i - 1], nx = s.pts[i + 1];
@@ -7766,8 +7875,11 @@
     redraw();                                                            // 끄는 동안 = 도로 셈 + 그물만 (gdSync) · 무거운 것은 gdRoadUp 에서 한 번
   }
   function gdRoadUp() {
-    const moved = GD.rmoved;
+    const moved = GD.rmoved, s = GD.sites[GD.sel], i = GD.rdrag, rz = GD.rz;
+    GD.rz = null; if (i >= 0) GD.rsel = i;                              // 누른 점 = 고름 (↕ 손잡이가 나옴)
     GD.rdrag = -1; GD.rmoved = false; GD.sig = '';
+    if (moved && s && rz) { const q = gdRoadVz(s)[i]; if (q && Math.abs(q[2] - 0.05 + H0 - s.zs[i]) > 0.1) toast('교차로 안 = 먼저 만든 도로 높이에 맞춤'); }
+    if (moved && s && !rz && (i === 0 || i === s.pts.length - 1)) { const j = gdRoadJoin(s); if (j) { GD.mk = ''; toast('«' + j.name + '» 에 이어 붙임'); return; } }
     if (moved) { GD.mk = ''; gdChanged(); } else redraw();               // 손 뗌 = 모델 버리는 범위 · 관로 땅 높이 · 수량 · 저장 한 번
   }
   function gdRoadOv(s, on) {
@@ -7791,8 +7903,15 @@
       const q = wScr(p);
       if (!q) return;
       ov.beginPath(); ov.arc(q[0], q[1], i === GD.rdrag ? 7 : 5.5, 0, 6.2832);
-      ov.fillStyle = '#f5a524'; ov.fill(); ov.strokeStyle = PIN_DARK; ov.lineWidth = 2; ov.stroke();
+      ov.fillStyle = i === GD.rsel ? '#ffffff' : '#f5a524'; ov.fill(); ov.strokeStyle = i === GD.rsel ? '#f5a524' : PIN_DARK; ov.lineWidth = i === GD.rsel ? 3 : 2; ov.stroke();
     });
+    const hd = gdRoadNode() ? gdRoadHandle(s) : null;                    // 고른 점: ↕ 높이 손잡이 + 계획고
+    if (hd) {
+      ov.beginPath(); ov.moveTo(hd.q[0], hd.q[1] - 7); ov.lineTo(hd.x, hd.y + 10); ov.strokeStyle = '#f5a524'; ov.lineWidth = 2; ov.stroke();
+      ov.beginPath(); ov.arc(hd.x, hd.y, 11, 0, 6.2832); ov.fillStyle = GD.rz ? '#ffd166' : '#f5a524'; ov.fill(); ov.strokeStyle = PIN_DARK; ov.lineWidth = 2; ov.stroke();
+      ov.beginPath(); ov.moveTo(hd.x, hd.y - 7); ov.lineTo(hd.x - 4, hd.y - 2); ov.lineTo(hd.x + 4, hd.y - 2); ov.closePath(); ov.moveTo(hd.x, hd.y + 7); ov.lineTo(hd.x - 4, hd.y + 2); ov.lineTo(hd.x + 4, hd.y + 2); ov.closePath(); ov.fillStyle = PIN_DARK; ov.fill();
+      msTag('EL ' + (hd.p[2] - 0.05 + H0).toFixed(2), hd.x, hd.y - 24, '#f5a524');
+    }
     if (b && b.ok) b.warns.slice(0, 30).forEach((w) => {                 // 기준 미달 자리 ⚠
       const a = b.axis.reduce((m, q) => (Math.abs(q.s - w.s) < Math.abs(m.s - w.s) ? q : m), b.axis[0]), q = wScr([w.e, w.n, a.z - H0 + 0.2]);
       if (!q) return;
@@ -7829,7 +7948,11 @@
       GD_IN.z0 = num('rd_z0', '시점 EL', 0.1, 'm', '시점 계획고 (표고)', s.z0, (v) => gdRoadSet('z0', v), GD_LIM.el, () => { const c = GD.sites[GD.sel]; return c ? c.z0 : null; });
       GD_IN.z1 = num('rd_z1', '종점 EL', 0.1, 'm', '종점 계획고 (표고)', s.z1, (v) => gdRoadSet('z1', v), GD_LIM.el, () => { const c = GD.sites[GD.sel]; return c ? c.z1 : null; });
     } else if (s.pf === 'points') {
-      s.pts.forEach((p, i) => num('rd_zs' + i, '점 ' + (i + 1) + ' EL', 0.1, 'm', '중심선 점 ' + (i + 1) + ' 계획고 (표고)', s.zs[i], (v) => {
+      // 점 높이 = 한 줄로 묶음 · 처음엔 접음 (JACK 1216 «계속 많아질 수 있으니 접었다 펼쳤다 · 기본은 접은 상태»)
+      const tg = mk('button', 'gdWide rdZs', (GD.zOpen ? '▾ ' : '▸ ') + '점 높이 · ' + s.pts.length + '개'); tg.type = 'button'; tg.id = 'rd_zsT'; tg.setAttribute('aria-expanded', GD.zOpen ? 'true' : 'false');
+      tg.addEventListener('click', () => { GD.zOpen = !GD.zOpen; GD.setK = ''; GD.sig = ''; redraw(); });
+      box.appendChild(tg);
+      if (GD.zOpen) s.pts.forEach((p, i) => num('rd_zs' + i, '점 ' + (i + 1) + ' EL', 0.1, 'm', '중심선 점 ' + (i + 1) + ' 계획고 (표고)', s.zs[i], (v) => {
         const c = GD.sites[GD.sel]; if (!c) return; const zs = s.pts.map((q, k) => (isNum(c.zs[k]) ? c.zs[k] : null)); zs[i] = round(clamp(v, GD_LIM.el[0], GD_LIM.el[1]), 3); gdRoadSet('zs', zs); }, GD_LIM.el, () => { const c = GD.sites[GD.sel]; return c && isNum(c.zs[i]) ? c.zs[i] : null; }));
     }
     const w = mk('div', 'dimTxt gdWide'); w.id = 'rdWarn'; box.appendChild(w);
@@ -7921,6 +8044,11 @@
     '        float fade = clamp(1.4 - aa / 0.15, 0.0, 1.0);\n' +                    // 선이 화소보다 가늘어지면 옅게
     '        float e = (1.0 - smoothstep(0.075 - aa, 0.075 + aa, abs(abs(d) - (hw - 0.15)))) * fade;\n' +
     '        c = mix(c, vec3(0.90, 0.90, 0.88), e);\n' +
+    '        if (rc > 7.5) {\n' +                                                 // 4차로 이상 (JACK 1216): 중앙선 = 황색 두 줄 · 차로 사이 = 흰 점선 (3 m 긋고 5 m 띔)
+    '          float nl = floor(rc - 7.5), lw = hw / nl, k = abs(d) / lw, kr = floor(k + 0.5);\n' +
+    '          float m2 = (1.0 - smoothstep(0.06 - aa, 0.06 + aa, abs(abs(d) - 0.14))) * fade; c = mix(c, vec3(0.93, 0.72, 0.10), m2);\n' +
+    '          if (kr > 0.5 && kr < nl - 0.5) { float st = fract(v_col.x / 8.0) * 8.0, ds = smoothstep(0.0, 0.05, st) * (1.0 - smoothstep(3.0, 3.05, st));\n' +
+    '            c = mix(c, vec3(0.90, 0.90, 0.88), (1.0 - smoothstep(0.075 - aa, 0.075 + aa, abs(abs(d) - kr * lw))) * fade * ds); } }\n' +
     '        if (rc < 2.5) { float m = (1.0 - smoothstep(0.075 - aa, 0.075 + aa, abs(d))) * fade; c = mix(c, vec3(0.93, 0.72, 0.10), m); }\n' +
     '      }\n' +
     '    }\n' +
@@ -8420,7 +8548,7 @@
   }
   function gdPick(i, go) {
     if (!GD.sites[i]) return;
-    GD.sel = i; GD.sig = '';
+    GD.sel = i; GD.sig = ''; GD.rsel = -1;
     catOpen('grade');
     if (go) gdGo(GD.sites[i]); else redraw();
   }
@@ -8428,12 +8556,12 @@
     // × = 바로 지움 (JACK 1215 «x 누르면 바로 지워지게 · 뷰 창에서 또 지우기 누르지 않게» · 예전 = 알림의 [지우기] 를 한 번 더 눌러야 했음)
     const i = GD.sites.indexOf(s);
     if (i < 0) return;
-    GD.sites.splice(i, 1);
+    GD.sites.splice(i, 1); GD.rsel = -1;
     GD.memo.delete(s.id); GD.mh.delete(s.id);
     if (GD.sel >= GD.sites.length || GD.sel === i) GD.sel = GD.sites.length ? Math.min(i, GD.sites.length - 1) : -1;
     else if (GD.sel > i) GD.sel--;
     gdChanged();
-    toast('«' + s.name + '» 지움');
+    toast('«' + s.name + '» 지움', () => { GD.sites.splice(Math.min(i, GD.sites.length), 0, s); s.v++; GD.sel = GD.sites.indexOf(s); gdChanged(); }, '되돌리기');
   }
   // 누르기 (관 · 땅 아님이 아닐 때): 부지 안 → 그 부지 고름
   function gdTap(x, y) {
@@ -9350,7 +9478,7 @@
     }
     if (MS.kind === 'road' && !MS.alt) {                                 // 도로: 기존 중심선에 붙음 (끝이 붙으면 삼거리 · 가로지르면 사거리)
       const sn = gdRoadSnap(x, y);
-      if (sn) { p = sn.w.slice(); toast('분기 · «' + sn.name + '» 중심선에 붙임'); }
+      if (sn) { p = sn.w.slice(); toast(sn.kind === 'end' ? '이어 붙임 · «' + sn.name + '» 끝' : '분기 · «' + sn.name + '» 중심선에 붙임'); }
     }
     if (!p) { toast('모델 위 누르기'); return true; }
     const last = MS.pts[MS.pts.length - 1];
@@ -10076,12 +10204,17 @@
     it(1, 'mProf', 'prof', '지형 단면 (두 점)', () => msStart('prof', w));
     if (L && pk) {
       it(2, 'pInfo', 'info', '관 정보 · 그 자리 단면', () => { cardShow(L, pk, [x, y]); secShow(true, { src: L.src, k: pk.k, t: pk.t }); });
+      it(2, 'pProf', 'prof', '종단 보기', () => pfOpen('pipe', L.src));
       it(2, 'pEdit', 'edit', '이 관 고치기', () => { cardHide(); edMode(true); ED.sel = L.src; ED.hi = -1; ED.hov = -1; redraw(); });
       it(2, 'pShore', 'shore', '이 관에 가시설 넣기', null, { sub: SHORE_T.map((t) => [t, { panel: '간이흙막이', hpile: '토류벽', sheet: '시트파일' }[t], () => shoreFrom(L, pk, t)]) });
       if (RV) it(2, 'pRiver', 'river', '여기서 하천 추진 · 횡단', null, { sub: [['jack', '추진', () => rvFrom(L, pk, 'jack')], ['open', '횡단', () => rvFrom(L, pk, 'open')]] });
       it(2, 'pCut', 'cut', '여기서 관 자르기', () => { const r = pipeCut(L.src, pk); if (r) toast('관 자름 · «' + r.na + '» · «' + r.nb + '»'); });
       it(2, 'pDel', 'del', '이 관 지우기', () => pipeDel(L.src), { warn: true });
-    } else if (w) it(2, 'pNew', 'pipe', '여기서 새 관 그리기', () => msStart('pipe', w));
+    }
+    const rdS = L ? null : (w && GD.show ? GD.sites.slice().reverse().find((s) => s.kind === 'road' && gdRoadHit(s, w[0], w[1])) : null) || (catIs('grade') && GD.sites[GD.sel] && GD.sites[GD.sel].kind === 'road' ? GD.sites[GD.sel] : null);
+    if (rdS) it(2, 'rProf', 'prof', '종단 보기 · ' + rdS.name, () => pfOpen('road', rdS.id));
+    else if (!L && ED.on && ED.sel >= 0) it(2, 'pProf', 'prof', '종단 보기 (고른 관)', () => pfOpen('pipe', ED.sel));
+    if (!(L && pk) && w) it(2, 'pNew', 'pipe', '여기서 새 관 그리기', () => msStart('pipe', w));
     // 로드뷰 보기 (JACK 1214 «원본 사진 보기 자리에 · 팝업으로») — 누른 자리에서 가장 가까운 카카오 로드뷰를 작은 창으로 (프로그램 안에서만)
     if (w && host) it(3, 'rview', 'rview', '로드뷰 보기', () => { call('roadview_at', E, N).then((r) => { if (r && r.ok === false) toast(String(r.msg || '로드뷰 열기 실패')); }, (e) => toast(errText(e))); });
     it(3, 'xray', 'xray', xray ? '투시 끄기' : '투시 켜기', () => $('bXray').click());
@@ -10131,6 +10264,258 @@
   window.addEventListener('pointerdown', (e) => { if (CTX.open && !ctxEl.contains(e.target)) ctxClose(); }, true);
   window.addEventListener('blur', ctxClose);
   window.addEventListener('resize', ctxClose);
+
+  // ---------------------------------------------------------------- 종단 보기 (JACK 1216 «관로 · 도로를 고르고 오른쪽 메뉴 → 아래에 길게 종단 · 두 번 누르면 절점 · 절점을 움직이면 객체도»)
+  //   관로 = 땅 (매끈한 땅 · 토피 기준) + 관 (굵기 그대로) + 절점 · 도로 = 계획고 선 + 점 + 경사 % · 휠 = 가로 확대 · 빈 곳 끌기 = 좌우 옮기기
+  //   절점 위아래 끌기 = 3D 의 높이 조정과 같은 셈 (관 = zPrep/zPut 한계 · 되돌리기 Ctrl+Z / 도로 = gdRoadNodeZ «점마다 높이»)
+  const PF = { on: false, kind: '', src: -1, id: 0, a: 0, b: 1, sel: -1, hs: null, d: null, sig: '', map: null };
+  const pfCv = $('pfCv');
+  function pfObj() {                                                     // → {len, at(s) → {e, n, z, g}, nd: [{s, z}], r, name} · 없으면 null
+    if (PF.kind === 'pipe') {
+      const L = lines.find((q) => q.src === PF.src);
+      if (!L) return null;
+      // 땅 = 원지반 · 만든 도로 · 부지 위는 그 계획면 (JACK 1216 «도로로 구축한 구간에 관로를 그리면 도로 표면이 원지반») · 가장자리가 뭉개지지 않게 0.5 m (긴 관 = 길이/800) 마다 읽음
+      const n = L.cum.length, P = [], st = Math.max(0.5, L.len / 800), hA = (e, m) => (GD_READY ? gdHAt(e, m) : NaN), raw = (k) => (Number.isFinite(L.g[k]) ? L.g[k] : gAt(L, k));
+      for (let k = 0; k < n; k++) {
+        const a = k * 3, c = { s: L.cum[k], z: zcAt(L, k), g: gAt(L, k), e: L.pts[a], n: L.pts[a + 1] }; c.rd = Number.isFinite(hA(c.e, c.n)); P.push(c);
+        if (k + 1 === n) break;
+        const ds = L.cum[k + 1] - L.cum[k], m = Math.ceil(ds / st - 1e-9), z1 = zcAt(L, k + 1), g0 = raw(k), g1 = raw(k + 1);
+        for (let j = 1; j < m; j++) { const t = j / m, e = L.pts[a] + (L.pts[a + 3] - L.pts[a]) * t, q = L.pts[a + 1] + (L.pts[a + 4] - L.pts[a + 1]) * t, h = hA(e, q), on = Number.isFinite(h); P.push({ s: L.cum[k] + ds * t, z: c.z + (z1 - c.z) * t, g: on ? h : g0 + (g1 - g0) * t, e: e, n: q, rd: on }); }
+      }
+      return { L: L, P: P, len: L.len, r: L.dia / 2, nd: L.ctrl.map((k) => ({ s: L.cum[k], z: zcAt(L, k), g: gAt(L, k) })), name: (L.base || L.label || '관') + ' · ' + dTxt(L.dia) };
+    }
+    const s = GD.sites.find((q) => q.id === PF.id);
+    if (!s) return null;
+    const b = gdRes(s).road;
+    if (!b || !b.ok) return null;
+    const P = b.axis.map((q) => ({ s: q.s, z: q.z, e: q.e, n: q.n })), W = gdW(s);
+    const nd = W.map((p, i) => { let m = P[0], d = Infinity; for (const q of P) { const t = (q.e - p[0]) * (q.e - p[0]) + (q.n - p[1]) * (q.n - p[1]); if (t < d) { d = t; m = q; } }
+      if (i === 0) m = P[0]; else if (i === W.length - 1) m = P[P.length - 1];
+      return { s: m.s, z: m.z }; });
+    return { S: s, P: P, len: P[P.length - 1].s, r: 0, nd: nd, name: s.name + ' · ' + RD.TYPES[s.rt].short };
+  }
+  function pfAt(O, s) {
+    const P = O.P; s = clamp(s, 0, O.len);
+    let k = 0; while (k + 2 < P.length && P[k + 1].s < s) k++;
+    const a = P[k], b = P[k + 1], t = b.s > a.s ? (s - a.s) / (b.s - a.s) : 0, f = (c) => a[c] + (b[c] - a[c]) * t;
+    return { s: s, z: f('z'), g: a.g == null ? NaN : f('g'), e: f('e'), n: f('n') };
+  }
+  // 곡관 (JACK 1216 «곡관 목록 · 표현은 DH 관로 애드인 참고» · BendLabel.cs 와 같은 규격 · 조합 · 글 꼴): 가장 가까운 규격 11¼ · 22½ · 45 (하나 또는 둘 · 90° 는 안 씀)
+  //   11¼° 아래 꺾임: 주철 · 비금속 = 앞뒤 직선 반씩의 6 m 이음들이 허용 굴곡각 (KP 형) 의 반씩 나눠 받으면 곡관 없음 (애드인 JointLayout 을 줄인 셈) · 강관 = 5⅝° 아래 없음
+  const PF_BEND = [[11.25], [22.5], [45], [22.5, 11.25], [45, 11.25], [45, 22.5], [45, 45]], PF_BNM = { 45: '45', 22.5: '22+1/2', 11.25: '11+1/4' };
+  function pfBends(O) {
+    const L = O.L, out = [], N = O.nd, dn = Math.round(L.dia * 1000), al = dn <= 150 ? 5 : dn <= 300 ? 4 : dn <= 500 ? 3 : dn <= 700 ? 2 : 1.5;
+    for (let i = 1; i + 1 < N.length; i++) {
+      const p = [i - 1, i, i + 1].map((k) => { const c = L.ctrl[k] * 3; return [L.pts[c], L.pts[c + 1]]; }), u = [p[1][0] - p[0][0], p[1][1] - p[0][1]], v = [p[2][0] - p[1][0], p[2][1] - p[1][1]], a = N[i].s - N[i - 1].s, b = N[i + 1].s - N[i].s;
+      if (!(a > 0.01 && b > 0.01)) continue;
+      const H = Math.abs(Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1])) * 180 / Math.PI;
+      const Vd = L.hasZ ? Math.abs(Math.atan((N[i + 1].z - N[i].z) / b) - Math.atan((N[i].z - N[i - 1].z) / a)) * 180 / Math.PI : 0;   // 높이를 안 정한 관 (땅 따라감) = 수직곡관 안 셈
+      for (const [deg, vert] of [[H, false], [Vd, true]]) {
+        const none = L.mat === 'steel' ? 5.625 : Math.min(11.24, (Math.floor(a / 12) + Math.floor(b / 12) + 1) * al * 0.5);
+        if (deg <= Math.max(none, 0.05)) continue;
+        let best = PF_BEND[0], bd = Infinity;
+        for (const c of PF_BEND) { const d = Math.abs(deg - c.reduce((x, y) => x + y, 0)); if (d < bd - 1e-9) { bd = d; best = c; } }
+        out.push({ i: i, s: N[i].s, vert: vert, deg: deg, t1: vert ? '수직곡관' : '수평곡관', t2: 'D=' + dn + 'x' + (best.length === 2 && best[0] === best[1] ? PF_BNM[best[0]] + '°X2EA' : best.map((q) => PF_BNM[q]).join('°+') + '°') });
+      }
+    }
+    return out;
+  }
+  function pfValves(L) { if (!VC.list.length) return []; vcSync(); return VC.list.map((v, i) => ({ name: v.name, dim: vcDim(v), G: VC.geo[i] && VC.geo[i].src === L.src ? Object.assign({ wall: v.wall }, VC.geo[i]) : null })).filter((q) => q.G); }
+  function pfOpen(kind, id) {
+    if (kind === 'road') { PF.id = id; const i = GD.sites.findIndex((q) => q.id === id); if (i >= 0 && GD.sel !== i) { GD.sel = i; GD.rsel = -1; GD.sig = ''; } } else PF.src = id;
+    Object.assign(PF, { on: true, kind: kind, a: 0, b: 1, sel: -1, hs: null, d: null, sig: '' });
+    if (!pfObj()) { PF.on = false; toast('종단을 못 만듦'); return; }
+    $('pfDlg').hidden = false; document.body.classList.add('pfOn'); redraw();
+  }
+  function pfClose() { if (!PF.on) return; if (PF.d) pfUp(); PF.on = false; $('pfDlg').hidden = true; document.body.classList.remove('pfOn'); redraw(); }
+  function pfSync() {                                                    // 그리기마다: 바뀐 것이 있을 때만 다시 그림
+    if (!PF.on) return;
+    const O = pfObj();
+    if (!O) { pfClose(); return; }
+    const w = pfCv.clientWidth, h = pfCv.clientHeight, dp = window.devicePixelRatio || 1;
+    const VS = O.L ? pfValves(O.L) : [];                                 // 이 관의 밸브실
+    const sig = [VS.length ? vcVer() + VS.map((q) => q.name).join() : '', O.L ? O.L.mat + O.L.dia + JSON.stringify(O.L.shore) : '', w, h, dp, PF.a, PF.b, PF.sel, PF.hs, PF.d ? 1 : 0, O.name, O.len, O.nd.map((q) => q.s.toFixed(2) + ',' + q.z.toFixed(3)).join(';'), O.P.length, O.L ? O.P.reduce((v, q) => v + q.g, 0).toFixed(2) : O.P.reduce((v, q) => v + q.z, 0).toFixed(2)].join('|');
+    if (sig === PF.sig || w < 50) return;
+    PF.sig = sig;
+    pfCv.width = Math.round(w * dp); pfCv.height = Math.round(h * dp);
+    const c = pfCv.getContext('2d'); c.setTransform(dp, 0, 0, dp, 0, 0); c.clearRect(0, 0, w, h);
+    // 아래 표 (도면 종단처럼 · JACK 1216 «기본적인 라벨»): 절점마다 측점 · 지반고 · 관 중심고 · 관저고 · 토피 / 도로 = 측점 · 계획고
+    const BD = O.L ? [['측점 (m)', (q) => q.s.toFixed(1)], ['지반고', (q) => q.g.toFixed(2)], ['관저고', (q) => (q.z - O.r).toFixed(2)], ['토피 (m)', (q) => (q.g - q.z - O.r).toFixed(2)]]
+      : [['측점 (m)', (q) => q.s.toFixed(1)], ['계획고', (q) => q.z.toFixed(2)]], RH = 17;
+    const x0 = 72, x1 = w - 26, BN = O.L ? pfBends(O) : [], SHR = O.L ? O.L.shore : [], y0 = BN.length ? 90 : VS.length ? 28 : 16, y1 = h - 8 - BD.length * RH, yb = y1 - (SHR.length ? 24 : 4), s0 = PF.a * O.len, s1 = PF.b * O.len, X = (s) => x0 + (s - s0) / (s1 - s0) * (x1 - x0);
+    let lo = Infinity, hi = -Infinity;
+    const see = [pfAt(O, s0), pfAt(O, s1)].concat(O.P.filter((q) => q.s >= s0 && q.s <= s1));
+    see.forEach((q) => { lo = Math.min(lo, q.z - O.r); hi = Math.max(hi, q.z + O.r); if (Number.isFinite(q.g)) { lo = Math.min(lo, q.g); hi = Math.max(hi, q.g); } });
+    VS.forEach(({ G }) => { if (G.s + G.b1 >= s0 && G.s - G.b1 <= s1) { lo = Math.min(lo, G.zx); hi = Math.max(hi, G.g); } });
+    const mid = (lo + hi) / 2, sp = Math.max(hi - lo, 2) * 1.25; lo = mid - sp / 2; hi = mid + sp / 2;
+    if (PF.d && PF.d.rng) [lo, hi] = PF.d.rng;                           // 끄는 동안 눈금은 그대로 (손 따라 정확히)
+    const Z = (z) => yb - (z - lo) / (hi - lo) * (yb - y0);
+    PF.map = { x0: x0, x1: x1, y0: y0, y1: yb, s0: s0, s1: s1, lo: lo, hi: hi, X: X, Z: Z };
+    c.font = '11px "맑은 고딕", sans-serif';
+    const nice = (v) => { const e = Math.pow(10, Math.floor(Math.log10(v))), m = v / e; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * e; };
+    const zs = nice((hi - lo) / 4), ss = nice((s1 - s0) / Math.max(3, (x1 - x0) / 110));
+    c.lineWidth = 1; c.strokeStyle = 'rgba(255,255,255,0.09)'; c.fillStyle = '#8f99a8';
+    c.textAlign = 'right'; c.textBaseline = 'middle';
+    for (let z = Math.ceil(lo / zs) * zs; z <= hi; z += zs) { const y = Z(z); c.beginPath(); c.moveTo(x0, y); c.lineTo(x1, y); c.stroke(); c.fillText(z.toFixed(zs < 1 ? 1 : 0), x0 - 7, y); }
+    c.textAlign = 'center'; c.textBaseline = 'top';
+    for (let s = Math.ceil(s0 / ss - 1e-9) * ss; s <= s1 + 1e-6; s += ss) { const x = X(s); c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); }
+    c.save(); c.beginPath(); c.rect(x0 - 8, 0, x1 - x0 + 16, y1); c.clip();
+    const path = (f) => { c.beginPath(); O.P.forEach((q, i) => (i ? c.lineTo(X(q.s), Z(f(q))) : c.moveTo(X(q.s), Z(f(q))))); };
+    if (O.L) {                                                           // 관로: 땅 + 관
+      path((q) => q.g); c.lineTo(X(O.len), y1); c.lineTo(X(0), y1); c.closePath(); c.fillStyle = 'rgba(150,116,74,0.20)'; c.fill();
+      path((q) => q.g); c.strokeStyle = '#c9a26b'; c.lineWidth = 1.8; c.stroke();
+      for (let i = 0; i < O.P.length; i++) {                             // 도로 · 부지 계획면 구간 = 굵은 주황 + 이름
+        if (!O.P[i].rd) continue;
+        let j = i; while (j + 1 < O.P.length && O.P[j + 1].rd) j++;
+        c.beginPath(); for (let k = i; k <= j; k++) (k > i ? c.lineTo(X(O.P[k].s), Z(O.P[k].g)) : c.moveTo(X(O.P[k].s), Z(O.P[k].g))); c.strokeStyle = '#f5a524'; c.lineWidth = 3.4; c.stroke();
+        const a = clamp(X(O.P[i].s), x0, x1), b = clamp(X(O.P[j].s), x0, x1), t = '계획면'; if (b - a > 44) { c.fillStyle = '#f5a524'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, (a + b) / 2, Z(O.P[(i + j) >> 1].g) + 13); }
+        i = j;
+      }
+      VS.forEach(({ G }) => {                                            // 밸브실 (JACK 1216): 굴착 (점선 · 가시설 = 그 색) → 버림 · 바닥판 · 몸통 (속 빈 곳) · 맨홀 목 — 관 방향으로 자른 모양
+        const bx = (h, z0, z1, f, st) => { const a = X(G.s - h), b = X(G.s + h); c.fillStyle = f; c.fillRect(a, Z(z1), b - a, Z(z0) - Z(z1)); if (st) { c.strokeStyle = st; c.lineWidth = 1.2; c.strokeRect(a, Z(z1), b - a, Z(z0) - Z(z1)); } };
+        const gl = pfAt(O, G.s - G.b1).g, gr = pfAt(O, G.s + G.b1).g;
+        c.beginPath(); c.moveTo(X(G.s - G.b1), Z(gl)); c.lineTo(X(G.s - G.b0), Z(G.zx)); c.lineTo(X(G.s + G.b0), Z(G.zx)); c.lineTo(X(G.s + G.b1), Z(gr));
+        c.fillStyle = 'rgba(17,22,29,0.55)'; c.fill(); c.strokeStyle = G.shore ? SHORE_COL[G.shore] : '#c9a26b'; c.lineWidth = G.shore ? 2.6 : 1.2; c.setLineDash(G.shore ? [] : [4, 3]); c.stroke(); c.setLineDash([]);
+        bx(G.fb + VC_BASE.off, G.zx, G.zb, '#8d8677');
+        if (G.hin != null) { bx(G.fb, G.zb, G.zb + G.tbs, '#9db4d6', '#5f7fae'); bx(G.Lo / 2, G.zb + G.tbs, G.zt, '#9db4d6', '#5f7fae'); const w0 = Math.max(0.1, G.Lo / 2 - G.wall); bx(w0, G.zb + G.tbs, Math.max(G.zb + G.tbs, G.zt - G.ts), '#1d2735', '#5f7fae'); }
+        else bx(G.Lo / 2, G.zb, G.zt, 'rgba(157,180,214,0.55)', '#5f7fae');
+        if (G.neck) bx(VC_NECK, G.zt, G.g, '#9db4d6', '#5f7fae');
+      });
+      const up = O.P.map((q) => [X(q.s), Z(q.z + O.r)]), dnL = O.P.map((q) => [X(q.s), Z(q.z - O.r)]), thin = up[0] && Math.abs(up[0][1] - dnL[0][1]) < 4;
+      if (thin) { path((q) => q.z); c.strokeStyle = O.L.color; c.lineWidth = 4; c.stroke(); } else {
+        c.beginPath(); up.concat(dnL.reverse()).forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]))); c.closePath();
+        c.globalAlpha = 0.45; c.fillStyle = O.L.color; c.fill(); c.globalAlpha = 1; c.strokeStyle = O.L.color; c.lineWidth = 1.4; c.stroke(); }
+    } else { path((q) => q.z); c.strokeStyle = '#f5a524'; c.lineWidth = 3; c.lineJoin = 'round'; c.stroke(); }
+    c.textBaseline = 'middle';
+    O.nd.forEach((q) => { const x = X(q.s); c.strokeStyle = 'rgba(255,255,255,0.22)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x, O.L ? Z(q.g) : Z(q.z)); c.lineTo(x, y1); c.stroke(); });   // 절점 세로선 → 표
+    if (O.L) { const m = pfAt(O, PF.map.s0 + (PF.map.s1 - PF.map.s0) * 0.03); c.textAlign = 'left'; c.fillStyle = '#c9a26b'; c.fillText('원지반', X(m.s), Math.max(Z(m.g) - 9, y0)); }
+    O.nd.forEach((q, i) => {
+      const x = X(q.s), y = Z(q.z), on = i === PF.sel, nx = O.nd[i + 1];
+      if (nx) {                                                          // 구간: 관경 · 거리 · 경사 (자리가 좁으면 짧게)
+        const ds = nx.s - q.s, gr = ((nx.z - q.z) / Math.max(ds, 0.01) * 100).toFixed(1) + ' %', a = clamp(x, x0, x1), b = clamp(X(nx.s), x0, x1), T = [(O.L ? MAT_NAME[O.L.mat] + ' ' + dTxt(O.L.dia) + ' · ' : '') + 'L ' + ds.toFixed(1) + ' m · ' + gr, O.L ? MAT_SHORT[O.L.mat] + ' ' + dTxt(O.L.dia) + ' · ' + gr : 'L ' + ds.toFixed(1) + ' · ' + gr, gr].find((t) => c.measureText(t).width + 18 < b - a);
+        if (T) { const mx = (a + b) / 2, hw = c.measureText(T).width / 2 + 3, ys = [mx - hw, mx, mx + hw].map((v) => Z(pfAt(O, PF.map.s0 + (v - x0) / (x1 - x0) * (PF.map.s1 - PF.map.s0)).z - O.r)), ty = O.L ? Math.min(Math.max(...ys) + 13, yb - 7) : Math.max(Math.min(...ys) - 13, y0 + 4);   // 글 폭 안에서 관이 가장 낮은 곳 아래 (비탈에서 안 겹치게)
+        c.textAlign = 'center'; c.fillStyle = '#aeb8c6'; c.fillText(T, mx, ty); }
+      }
+      c.beginPath(); c.arc(x, y, on ? 7 : 5.5, 0, 6.2832); c.fillStyle = on ? '#ffffff' : O.L ? O.L.color : '#f5a524'; c.fill(); c.strokeStyle = on ? '#f5a524' : '#10151d'; c.lineWidth = on ? 3 : 2; c.stroke();
+    });
+    if (PF.hs != null && !PF.d) { const x = X(PF.hs); c.strokeStyle = 'rgba(255,255,255,0.35)'; c.lineWidth = 1; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(x, y0); c.lineTo(x, y1); c.stroke(); c.setLineDash([]); }
+    c.restore();
+    // 가시설 구간 (치수선 · 색 = 3D · 목록과 같음)
+    SHR.forEach((q) => {
+      const a = clamp(X(q.a), x0, x1), b = clamp(X(q.b), x0, x1), y = y1 - 11, nm = { panel: '간이흙막이', hpile: '토류벽', sheet: '시트파일' }[q.t];
+      if (b - a < 2) return;
+      c.save(); c.beginPath(); c.rect(a, y0, b - a, yb - y0); c.clip();
+      c.beginPath(); O.P.forEach((p, i) => (i ? c.lineTo(X(p.s), Z(p.g)) : c.moveTo(X(p.s), Z(p.g)))); O.P.slice().reverse().forEach((p) => c.lineTo(X(p.s), Z(p.z - O.r) + 3)); c.closePath();
+      c.globalAlpha = 0.22; c.fillStyle = SHORE_COL[q.t]; c.fill(); c.restore(); c.globalAlpha = 1;
+      c.strokeStyle = SHORE_COL[q.t]; c.lineWidth = 1.6; c.beginPath(); c.moveTo(a, y); c.lineTo(b, y); c.moveTo(a, y - 5); c.lineTo(a, y + 5); c.moveTo(b, y - 5); c.lineTo(b, y + 5); c.stroke();
+      const t = [nm + '  L=' + (q.b - q.a).toFixed(1) + ' m', nm].find((v) => c.measureText(v).width + 14 < b - a);
+      if (t) { const tw = c.measureText(t).width + 8; c.fillStyle = '#11161d'; c.fillRect((a + b) / 2 - tw / 2, y - 7, tw, 14); c.fillStyle = SHORE_COL[q.t]; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, (a + b) / 2, y); }
+    });
+    // 밸브실 이름 · 안 치수 (땅 바로 위)
+    VS.forEach(({ name, dim, G }) => { const x = X(G.s); if (x < x0 || x > x1) return; const y = Z(G.g) - 10, t = name + ' · ' + dim, tw = c.measureText(t).width / 2 + 5, tx = clamp(x, x0 + tw, x1 - tw);
+      c.fillStyle = 'rgba(17,22,29,0.85)'; c.fillRect(tx - tw, y - 8, tw * 2, 15); c.fillStyle = '#8db8ff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, tx, y); });
+    // 곡관 지시선: 땅에서 위로 세운 빨간 선 + 30° 선반 · 위 = 이름 · 아래 = 규격 (수평 = 흰 글 · 수직 = 초록 글) · 같은 점 둘 = 선반 둘 · 가까우면 (글이 겹치면) 고른 점 먼저 · 나머지는 확대하면 나옴
+    const BX = [];
+    BN.slice().sort((a, b) => (b.i === PF.sel) - (a.i === PF.sel) || a.s - b.s).forEach((m) => {
+      const x = X(m.s); if (x < x0 - 1 || x > x1 + 1) return;
+      const lv = BN.find((q) => q.i === m.i) === m ? 0 : 1, y = y0 - 12 + lv * 34, left = x + 92 > w - 6;
+      if (BX.some((q) => q.i !== m.i && Math.abs(q.x - x) < (lv || q.lv ? 120 : 60))) return;
+      BX.push({ i: m.i, x: x, lv: lv });
+      const g = Z(O.nd[m.i].g);
+      c.strokeStyle = '#ff5a5a'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(x, Math.max(g, y)); c.lineTo(x, y); c.stroke();
+      c.save(); c.translate(x, y); c.rotate((left ? 30 : -30) * Math.PI / 180); c.beginPath(); c.moveTo(0, 0); c.lineTo(left ? -100 : 100, 0); c.stroke();
+      c.font = '11px "맑은 고딕", sans-serif'; c.textAlign = left ? 'right' : 'left'; c.fillStyle = m.vert ? '#5fe08a' : '#ffffff'; c.textBaseline = 'bottom'; c.fillText(m.t1, left ? -6 : 6, -1); c.textBaseline = 'top'; c.fillText(m.t2, left ? -6 : 6, 2); c.restore();
+    });
+    // 표
+    c.font = '11px "맑은 고딕", sans-serif'; c.textBaseline = 'middle';
+    BD.forEach(([nm], r) => { const y = y1 + r * RH; c.fillStyle = r % 2 ? 'rgba(255,255,255,0.025)' : 'rgba(255,255,255,0.06)'; c.fillRect(4, y, w - 8, RH); c.textAlign = 'left'; c.fillStyle = '#8f99a8'; c.fillText(nm, 9, y + RH / 2 + 0.5); });
+    c.strokeStyle = 'rgba(255,255,255,0.25)'; c.beginPath(); c.moveTo(4, y1); c.lineTo(w - 4, y1); c.stroke();
+    c.textAlign = 'center';
+    const put = [];
+    const order = O.nd.map((q, i) => i).sort((a, b) => (b === PF.sel) - (a === PF.sel) || (b === 0 || b === O.nd.length - 1) - (a === 0 || a === O.nd.length - 1) || a - b);   // 겹치면 고른 점 · 양 끝 먼저
+    for (const i of order) { const q = O.nd[i], x = X(q.s); if (x < x0 - 1 || x > x1 + 1 || put.some((p) => Math.abs(p - x) < 46)) continue; put.push(x); BD.forEach(([, f], r) => { c.fillStyle = i === PF.sel ? '#ffd166' : '#d5dbe4'; c.fillText(f(q), x, y1 + r * RH + RH / 2 + 0.5); }); }
+    VS.forEach(({ G }) => { const x = X(G.s); if (x < x0 || x > x1 || put.some((p) => Math.abs(p - x) < 46)) return; put.push(x); const q = pfAt(O, G.s); c.fillStyle = '#8db8ff'; BD.forEach(([, f], r) => c.fillText(f(q), x, y1 + r * RH + RH / 2 + 0.5)); });   // 밸브실 자리 (파랑)
+    const q = PF.sel >= 0 && O.nd[PF.sel] ? O.nd[PF.sel] : PF.hs != null ? pfAt(O, PF.hs) : null;
+    $('pfName').textContent = O.name + ' · ' + O.len.toFixed(1) + ' m';
+    $('pfTx').textContent = q ? '측점 ' + q.s.toFixed(1) + ' m · ' + (O.L ? '땅 EL ' + q.g.toFixed(2) + ' · 관 중심 EL ' + q.z.toFixed(2) + ' · 토피 ' + (q.g - q.z - O.r).toFixed(2) + ' m' : '계획고 EL ' + q.z.toFixed(2)) : '두 번 누르기 = 절점 추가 · 절점 위아래 끌기 = 높이 · 휠 = 확대';
+  }
+  const pfXY = (e) => { const r = pfCv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const pfS = (x) => { const m = PF.map; return clamp(m.s0 + (x - m.x0) / (m.x1 - m.x0) * (m.s1 - m.s0), m.s0, m.s1); };
+  const pfZ = (y) => { const m = PF.map; return m.lo + (m.y1 - y) / (m.y1 - m.y0) * (m.hi - m.lo); };
+  function pfHit(O, x, y) { let b = -1, bd = 12; O.nd.forEach((q, i) => { const d = Math.hypot(PF.map.X(q.s) - x, PF.map.Z(q.z) - y); if (d < bd) { bd = d; b = i; } }); return b; }
+  function pfUp() {
+    const d = PF.d; PF.d = null; PF.sig = '';
+    if (!d) return;
+    if (d.k === 'pipe' && d.moved) { const raw = window.RV_PIPES.lines[PF.src], after = JSON.stringify(raw); if (after !== d.z.before) edCommit(PF.src, d.z.before, after); }
+    if (d.k === 'road') gdRoadUp();
+    redraw();
+  }
+  pfCv.addEventListener('pointerdown', (e) => {
+    const O = PF.on && PF.map && e.button === 0 ? pfObj() : null;
+    if (!O) return;
+    e.preventDefault(); pfCv.setPointerCapture(e.pointerId);
+    const [x, y] = pfXY(e), i = pfHit(O, x, y), rng = [PF.map.lo, PF.map.hi];
+    if (i < 0) { PF.sel = -1; if (O.S) GD.rsel = -1; PF.d = { k: 'pan', x: x, a: PF.a, b: PF.b }; redraw(); return; }
+    PF.sel = i;
+    const off = O.nd[i].z - pfZ(y);
+    if (O.L) {
+      const z = { i: i }; if (ED.on) { ED.sel = PF.src; ED.hi = i; }
+      PF.d = zPrep(z, O.L, window.RV_PIPES.lines[PF.src]) ? { k: 'pipe', z: z, off: off, y: y, rng: rng, moved: false } : null;
+    } else {
+      const j = GD.sites.indexOf(O.S); if (GD.sel !== j) { GD.sel = j; GD.sig = ''; }
+      GD.rsel = i;
+      PF.d = gdCan() ? { k: 'road', i: i, off: off, y: y, rng: rng, moved: false } : null;
+    }
+    redraw();
+  });
+  pfCv.addEventListener('pointermove', (e) => {
+    if (!PF.on || !PF.map) return;
+    const [x, y] = pfXY(e), d = PF.d;
+    if (!d) { const O = pfObj(); if (!O) return; pfCv.style.cursor = pfHit(O, x, y) >= 0 ? 'ns-resize' : 'crosshair'; PF.hs = x >= PF.map.x0 && x <= PF.map.x1 ? pfS(x) : null; redraw(); return; }
+    if (d.k === 'pan') { const w = d.b - d.a, t = clamp(d.a - (x - d.x) / (PF.map.x1 - PF.map.x0) * w, 0, 1 - w); PF.a = t; PF.b = t + w; redraw(); return; }
+    if (!d.moved && Math.abs(y - d.y) < 3) return;
+    d.moved = true;
+    const z = Math.round((pfZ(y) + d.off) / 0.05) * 0.05;                // 5 cm 단위
+    if (d.k === 'pipe') zPut(d.z, window.RV_PIPES.lines[PF.src], z - d.z.z0, true);
+    else { const s = GD.sites.find((q) => q.id === PF.id); if (s) { GD.rdrag = d.i; GD.rz = { i: d.i }; if (gdRoadNodeZ(s, d.i, z)) GD.rmoved = true; redraw(); } }
+  });
+  pfCv.addEventListener('pointerup', pfUp);
+  pfCv.addEventListener('pointercancel', pfUp);
+  pfCv.addEventListener('pointerleave', () => { if (PF.hs != null && !PF.d) { PF.hs = null; redraw(); } });
+  pfCv.addEventListener('wheel', (e) => {
+    if (!PF.on || !PF.map) return;
+    e.preventDefault();
+    const O = pfObj(); if (!O) return;
+    const t = pfS(pfXY(e)[0]) / O.len, w = clamp((PF.b - PF.a) * (e.deltaY > 0 ? 1.25 : 0.8), Math.min(1, 5 / O.len), 1), a = clamp(t - (t - PF.a) * w / (PF.b - PF.a), 0, 1 - w);
+    PF.a = a; PF.b = a + w; redraw();
+  }, { passive: false });
+  pfCv.addEventListener('dblclick', (e) => {                             // 두 번 누르기 = 그 측점에 절점 (객체에도)
+    const O = PF.on && PF.map ? pfObj() : null;
+    if (!O) return;
+    const [x, y] = pfXY(e);
+    if (x < PF.map.x0 || x > PF.map.x1 || pfHit(O, x, y) >= 0) return;
+    const q = pfAt(O, pfS(x));
+    if (O.S) { if (gdRoadInsertAt({ s: O.S, e: q.e, n: q.n, z: q.z })) { PF.sel = GD.rsel; PF.sig = ''; } return; }
+    const raw = window.RV_PIPES.lines[PF.src], cp = ctrlPts(raw), L = O.L;
+    if (cp.length !== L.ctrl.length) return;
+    let j = 0; while (j + 2 < O.nd.length && O.nd[j + 1].s <= q.s) j++;
+    if (q.s - O.nd[j].s < 0.1 || O.nd[j + 1].s - q.s < 0.1) return;
+    const before = JSON.stringify(raw);
+    cp.splice(j + 1, 0, [q.e, q.n, L.hasZ ? q.z : null]);
+    edRebuild(raw, cp); edPut(PF.src); edCommit(PF.src, before, JSON.stringify(raw));
+    PF.sel = j + 1; if (ED.on) { ED.sel = PF.src; ED.hi = j + 1; } PF.sig = '';
+    toast('절점 추가 · 위아래로 끌어 높이 조정');
+  });
+  $('pfX').addEventListener('click', pfClose);
+  function pfOv() {                                                      // 3D 화면: 종단에서 가리킨 자리 = 흰 고리
+    if (!PF.on) return;
+    const O = pfObj(); if (!O) return;
+    const q = PF.sel >= 0 && O.nd[PF.sel] ? pfAt(O, O.nd[PF.sel].s) : PF.hs != null ? pfAt(O, PF.hs) : null;
+    if (!q) return;
+    const a = O.L ? toScr(q.e, q.n, q.g) : wScr([q.e, q.n, q.z - H0]);
+    if (!a) return;
+    ov.beginPath(); ov.arc(a[0], a[1], 9, 0, 6.2832); ov.strokeStyle = PIN_DARK; ov.lineWidth = 5; ov.stroke(); ov.strokeStyle = '#ffffff'; ov.lineWidth = 2.4; ov.stroke();
+  }
 
   // ---------------------------------------------------------------- 조작 (왼쪽 끌기 = 돌기 · 오른쪽 / Shift = 옮기기 · 위에서 보기면 왼쪽 = 옮기기 · 휠 = 마우스 쪽으로)
   let dn = null;
@@ -10301,6 +10686,7 @@
     if (!ED.on && !OP.arm && obShow() && DEV !== 'mob') { const oi = obPtAt(x, y); if (oi >= 0) { obPopOpen(oi, x, y); return; } }   // 점 지장물 = 작은 창
     if (!ED.on && !VC.arm && S.pipes && vcCan()) { const vi = vcAt(x, y); if (vi >= 0) { vcPopOpen(vi, x, y); return; } }   // 신설관 밸브실 = 작은 창
     if (ED.on) { edInsert('v', x, y); return; }
+    if (DEV !== 'mob' && catIs('grade') && TAB.cur === TAB_OF.grade && gdRoadInsert(x, y)) return;   // 도로 중심선 = 점 추가 (JACK 1216)
     if (S.pipes && !SH.arm && lines.length && DEV !== 'mob') {         // 관 두 번 누르기 → 관로 고치기 · 그 관 고름 (360 과 같음 · 스마트폰 보기 전용은 뺌 JACK 1214)
       const src = lineAt('v', x, y);
       if (src >= 0) { cardHide(); edMode(true); ED.sel = src; redraw(); return; }
@@ -10327,12 +10713,14 @@
       if ((e.key === ' ' || e.code === 'Space') && dlgBack.hidden && !MS.done && !(MS.kind === 'ng' && !MS.pts.length)) { e.preventDefault(); msFinish(); return; }   // Space = 그리기 끝 (JACK 1215 «enter 로 끝인 거 space 도») · 적용 (다시 만들기) 은 Enter 만
       if (e.key === 'Backspace' && !MS.done) { e.preventDefault(); msBack(); return; }
     }
+    if (e.key === 'Escape' && PF.on) { pfClose(); return; }
     if (e.key === 'Escape' && (SH.arm || SH.a)) { shCancel(); return; }
     const umod = e.ctrlKey || e.metaKey, ulk = (e.key || '').toLowerCase();   // Ctrl+Z = 되돌리기 · Ctrl+Y (Ctrl+Shift+Z) = 다시 · 관로 고치기 밖에서도 (JACK 1127 «Ctrl+Z 로 상시»)
     if (umod && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY' || ulk === 'z' || ulk === 'y') && !(e.target && e.target.isContentEditable)) {
       e.preventDefault(); edUndo(e.code === 'KeyY' || ulk === 'y' || e.shiftKey); return;
     }
     if (ED.on && edKey(e)) { e.preventDefault(); return; }
+    if (!ED.on && !WLK.on && !umod && gdKeyDn(e)) { e.preventDefault(); return; }
     if (e.key === 'Escape') { if (!secDlg.hidden) secShow(false); else if (!$('rvDlg').hidden) rvShow(false); else if (!ugEsc() && AI.sel != null) { AI.sel = null; redraw(); } }
   });
   window.addEventListener('resize', redraw);
@@ -10572,7 +10960,12 @@
       tris: () => aiM.n / 3, set: aiSet, flush: aiFlush, zone: () => [...aiZone()], zonePolys: aiZonePolys, cells: aiCells, drawPts: (P) => { MS.pts = P; msFinish(); } },
     ds: () => ({ on: DS.on, el: DS.el }), dsSet: dsSet,
     dt: () => ({ on: DT.on, parts: DT.parts ? DT.parts.length : 0, tris: DT.tris, mt: DT.mt, el: DT.el, ci: CT.minor, every: CT.every, keys: DT.parts ? DT.parts.map((p) => p.key) : [] }),
-    gd: { addRoad: (q) => { const s = gdRoadAdd(q); return s ? s.id : null; }, roadSet: gdRoadSet, hAt: gdHAt,
+    rebuildPipes: () => { lines = buildLines(window.RV_PIPES); pipeGen++; redraw(); },
+    pf: { open: pfOpen, gr: () => pfObj().P.map((q) => [q.s, q.g, q.rd, q.e, q.n]), valves: () => { const O = pfObj(); return O && O.L ? pfValves(O.L).map((q) => [q.name, q.dim, q.G.s, q.G.zx, q.G.g]) : []; }, lineScr: (k) => { vwNow(); const L = lines[0], q = toScr(L.pts[k * 3], L.pts[k * 3 + 1], gAt(L, k)), r = cv.getBoundingClientRect(); return [q[0] + r.left, q[1] + r.top]; }, close: pfClose, st: () => ({ on: PF.on, kind: PF.kind, sel: PF.sel, a: PF.a, b: PF.b }), bends: () => pfBends(pfObj()), nd: () => { const O = pfObj(), r = pfCv.getBoundingClientRect(); return O.nd.map((q) => [r.left + PF.map.X(q.s), r.top + PF.map.Z(q.z), q.s, q.z, q.g == null ? null : q.g]); },
+      px: (s) => { const O = pfObj(), r = pfCv.getBoundingClientRect(); return [r.left + PF.map.X(s), r.top + PF.map.Z(pfAt(O, s).z)]; } },
+    gd: { solve: gdRoadsSolve, ground: gdG, join: (i) => { const j = gdRoadJoin(GD.sites[i]); return j ? j.id : null; }, rsel: () => GD.rsel, handle: () => { const s = gdRoadNode(), h = s ? gdRoadHandle(s) : null; return h ? [h.x, h.y] : null; },
+      nodes: () => { const s = GD.sites[GD.sel]; return gdRoadVz(s).map((p) => { const q = wScr(p) || [NaN, NaN]; return [q[0], q[1], p[2] - 0.05 + H0]; }); }, axisScr: (m) => { const A = gdRes(GD.sites[GD.sel]).road.axis, p = A.find((q) => q.s >= m), c = wScr([p.e, p.n, p.z - H0]); return [c[0], c[1]]; },
+      addRoad: (q) => { const s = gdRoadAdd(q); return s ? s.id : null; }, roadSet: gdRoadSet, hAt: gdHAt,
       junc: () => { const st = gdRoadsSolve().stat; return { cross: st.cross, tee: st.tee, moved: st.moved }; },      // 엇갈림 (시험)
       juncZ: () => { const so = gdRoadsSolve(); return so.stat.pts.map((q) => RD.heightAt(so.B[q.i], q.e, q.n) - RD.heightAt(so.B[q.j], q.e, q.n)); },
       del: (i) => { const s = GD.sites[i]; if (!s) return false; GD.sites.splice(i, 1); GD.memo.delete(s.id); GD.mh.delete(s.id); GD.sel = Math.min(GD.sel, GD.sites.length - 1); gdChanged(); return true; },

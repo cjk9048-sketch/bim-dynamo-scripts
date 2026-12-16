@@ -180,8 +180,6 @@ def main():
         time.sleep(0.5)
         # 지우기 → 원래 땅
         J("(() => { const S = __map3d.gd.sites(); document.querySelectorAll('#gdList .gdRow')[%d].querySelector('.shDel').click(); })()" % i)
-        time.sleep(0.3)
-        J("(() => { const b = document.querySelector('#toast button, .toast button'); if (b) b.click(); })()")
         time.sleep(0.8)
         if len(J("__map3d.gd.sites()")) == n0:
             b = J("(() => { const m = __map3d, L = m.lines()[0]; return m.gAt(L, %d); })()" % info['k'])

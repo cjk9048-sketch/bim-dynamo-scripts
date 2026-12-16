@@ -580,6 +580,16 @@ html.mob #vcAdd, html.mob #vcSet { display: none !important; }
 #secDlg .dlgFoot { justify-content: space-between; }
 #secDlg.off #secSvg, #secDlg.off #secRows { opacity: .45; }
 #phBox { position: fixed; right: 12px; top: calc(var(--topH) + 10px); z-index: 8; width: min(760px, calc(100% - 24px)); max-height: calc(100% - var(--topH) - 20px); display: flex; flex-direction: column; }
+#pfDlg { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 9; width: auto; max-width: none; height: clamp(280px, 40vh, 400px); display: flex; flex-direction: column; }
+#pfDlg[hidden] { display: none; }
+body.pfOn #toast, body.pfOn #dtLeg { bottom: calc(clamp(280px, 40vh, 400px) + 24px); }
+.rdZs { height: 26px; padding: 0 8px; text-align: left; border: 0; border-radius: 6px; background: var(--wall); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; cursor: pointer; }
+body.sideOn #pfDlg { right: calc(var(--sideW, 300px) + 12px); }
+#pfDlg .dlgHead { flex: none; gap: 12px; }
+#pfDlg .dlgHead b { flex: none; }
+#pfName { flex: none; color: var(--ink); font-size: 12.5px; }
+#pfTx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#pfCv { flex: 1; min-height: 0; width: 100%; touch-action: none; background: #11161d; border-radius: 0 0 var(--r) var(--r); }
 body.sideOn #secDlg, body.sideOn #phBox { right: calc(var(--sideW, 300px) + 12px); }
 body.sideOn #phBox { width: min(760px, calc(100% - var(--sideW, 300px) - 24px)); }
 #phBox .dlgHead { gap: 6px; }
@@ -1188,6 +1198,11 @@ html.pcForced #mBack { display: inline-block; }
     <div id="secRows"></div>
   </div>
   <div class="dlgFoot"><button id="secDef" type="button" title="가시화 기본값 (SAC)">기본값</button><button id="secClose" class="primary" type="button">닫기</button></div>
+</section>
+<!-- 종단 보기 (JACK 1216 · 오른쪽 메뉴 «종단 보기» · 화면 아래 길게 · map3d.js PF) -->
+<section id="pfDlg" class="dlg" role="dialog" aria-label="종단 보기" hidden>
+  <div class="dlgHead"><b>종단</b><span id="pfName"></span><span id="pfTx" class="dimTxt"></span><button id="pfX" class="dlgX" type="button" title="닫기 (Esc)">×</button></div>
+  <canvas id="pfCv"></canvas>
 </section>
 <section id="rvDlg" class="dlg" role="dialog" aria-label="하천 종단" hidden>
   <div class="dlgHead"><b>하천 종단</b><span id="rvDTag" class="tag user"></span><button id="rvX" class="dlgX" type="button" title="닫기 (Esc)">×</button></div>
