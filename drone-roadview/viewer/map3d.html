@@ -255,7 +255,7 @@ body.sideOn #rvDlg { right: calc(var(--sideW, 300px) + 12px); }
 /* 직접 입력 줄 · 직접 추가 칸 (JACK 1214) */
 .aiRow.man .aiGo { cursor: default; }
 .aiRow.man .aiGo:hover { color: inherit; }
-.aiL1 button.aiDel { flex: none; height: 20px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--wall); box-shadow: inset 0 0 0 1px var(--line); color: var(--sub); font-size: 11px; font-weight: 600; }
+.aiL1 button.aiDel, .aiL2 button.aiDel { flex: none; height: 20px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--wall); box-shadow: inset 0 0 0 1px var(--line); color: var(--sub); font-size: 11px; font-weight: 600; }
 .aiL1 button.aiDel:hover { color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
 .aiL2 select.aiUnk { max-width: 120px; }
 .aiL2 .aiPc { margin-left: auto; }
@@ -274,7 +274,16 @@ body.sideOn #rvDlg { right: calc(var(--sideW, 300px) + 12px); }
 #aiManNote { flex: 1; min-width: 0; height: 26px; padding: 0 6px; font-size: 11.5px; }
 #aiManHw { flex: none; display: inline-flex; align-items: center; gap: 4px; }
 #aiManHw[hidden] { display: none; }
-#aiManH { width: 56px; }
+#aiManH, #aiDwH { width: 56px; }
+#aiDwCls { flex: 1; min-width: 0; height: 26px; font-size: 11.5px; }
+#aiDwName { flex: 1; min-width: 0; height: 26px; padding: 0 6px; font-size: 11.5px; }
+#aiDwName[hidden], #aiDwHw[hidden] { display: none; }
+#aiDwHw { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+#aiDwGo { flex: 1; }
+#aiManBox summary { cursor: pointer; font-size: 11px; color: var(--sub); }
+#aiManBox .row { margin-top: 5px; }
+.aiL2 input.aiName { flex: 1; min-width: 0; height: 22px; padding: 0 6px; font-size: 11.5px; }
+.aiL2 button[hidden] { display: none; }
 .cl { color: var(--sub); font-weight: 600; white-space: nowrap; }
 .cb { width: 28px; height: 26px; padding: 0; border: 0; border-radius: 5px; background: var(--wall); box-shadow: inset 0 0 0 1px var(--line); font-size: 15px; font-weight: 700; line-height: 1; user-select: none; }
 .cb:hover { background: var(--dhDim); }
@@ -791,7 +800,7 @@ html.pcForced #mBack { display: inline-block; }
   <nav id="sideTabs" role="tablist" aria-label="메뉴 갈래">
     <button type="button" role="tab" id="tab_see" data-tab="see" class="on" aria-selected="true">보기</button>
     <button type="button" role="tab" id="tab_design" data-tab="design" aria-selected="false">설계</button>
-    <button type="button" role="tab" id="tab_review" data-tab="review" aria-selected="false">검토<i class="n" id="tabN_review" title="AI 미확인"></i></button>
+    <button type="button" role="tab" id="tab_review" data-tab="review" aria-selected="false">검토<i class="n" id="tabN_review" title="AI 확인 전"></i></button>
     <button type="button" role="tab" id="tab_export" data-tab="export" aria-selected="false">내보내기</button>
   </nav>
   <!-- 보기 -->
@@ -802,6 +811,7 @@ html.pcForced #mBack { display: inline-block; }
         <button class="fb" id="vView" type="button" title="시점뷰 (위에서 · 처음 시점 · 북쪽)" aria-expanded="false" aria-controls="vSub"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><circle cx="12" cy="12" r="2.5"/></svg><span>시점뷰</span></button>
         <button class="fb" id="vWalk" type="button" title="관측뷰 (걷기) · 누른 뒤 서 있을 자리 누르기" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2"/><path d="M12 7v6M12 9l-4 3M12 9l4 2M12 13l-3 7M12 13l3 7"/></svg><span>관측뷰</span></button>
         <button class="fb on" id="bXray" type="button" title="투시 (땅 너머 관로)"><svg viewBox="0 0 24 24"><path d="M2 9h20"/><path d="M4 15h16" stroke-dasharray="2.5 2.5"/><path d="M2 9c3-4.5 17-4.5 20 0" opacity=".5"/></svg><span>투시</span></button>
+        <button class="fb" id="bDsm" type="button" title="수치표면모델 (DSM) 보기 · 건물 · 수목 포함 지표면" hidden><svg viewBox="0 0 24 24"><path d="M2 19h20"/><path d="M3 19v-4h3v-4h5v8M14 19v-3"/><circle cx="14" cy="13" r="3"/><path d="M18 19l1.5-3 2 3" opacity=".55"/></svg><span>DSM</span></button>
         <button class="fb" id="bDtm" type="button" title="수치지형모델 (DTM) 보기 · 수목 · 건물 제외 지반" hidden><svg viewBox="0 0 24 24"><path d="M2 19l6-9 4 5 3-4 7 8z"/><path d="M6.5 15h3.2M13.5 15.5h3.5" opacity=".55"/></svg><span>DTM</span></button>
         <button class="fb" id="bGs" type="button" title="가우시안 보기 (가우시안 스플래팅)" hidden><svg viewBox="0 0 24 24"><ellipse cx="9.5" cy="10" rx="6" ry="3.4" transform="rotate(-28 9.5 10)"/><ellipse cx="16" cy="15" rx="4.2" ry="2.4" transform="rotate(18 16 15)" opacity=".7"/><circle cx="7" cy="17.5" r="2" opacity=".5"/></svg><span>가우시안</span></button>
         <button class="fb" id="bCad" type="button" title="지적도 입히기 (필지 경계 · 지번 · 국공유지 색 · VWorld)" hidden><svg viewBox="0 0 24 24"><path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/></svg><span>지적도</span></button>
@@ -919,8 +929,13 @@ html.pcForced #mBack { display: inline-block; }
       <div id="aiMore"></div>
       <!-- 직접 추가 (JACK 1214 · 도형 없는 확인된 항목 · 연석 · 석축 = m · 포장 = m² · 지금 보는 관에 붙음) -->
       <div id="aiMan" hidden>
-        <div class="row"><b class="aiManH">직접 추가</b><select id="aiManCls" aria-label="종류" title="종류"></select><input id="aiManQty" type="number" min="0" step="0.1" inputmode="decimal" placeholder="수량" aria-label="수량" title="수량"><span id="aiManU" class="dimTxt">m</span></div>
+        <div class="row"><b class="aiManH">빠진 것 추가</b><select id="aiDwCls" aria-label="종류" title="종류"></select></div>
+        <div class="row"><span id="aiDwHw" hidden><input id="aiDwH" type="number" min="0" step="0.1" inputmode="decimal" placeholder="높이" aria-label="석축 높이" title="석축 높이 (m)"><span class="dimTxt">m</span></span><input id="aiDwName" type="text" maxlength="20" list="aiNames" placeholder="이름 (예: 화단)" aria-label="이름" hidden><button id="aiDwGo" class="pb2" type="button" title="임시점용 (주황 점선) 안에 점 찍어 그리기 · 길이 · 넓이는 저절로">화면에 그리기</button></div>
+        <datalist id="aiNames"></datalist>
+        <details id="aiManBox"><summary>숫자로만 넣기 · <span id="aiManTo"></span></summary>
+        <div class="row"><select id="aiManCls" aria-label="종류" title="종류"></select><input id="aiManQty" type="number" min="0" step="0.1" inputmode="decimal" placeholder="길이·넓이" aria-label="길이 · 넓이" title="더할 길이 (m) · 넓이 (m²)"><span id="aiManU" class="dimTxt">m</span></div>
         <div class="row"><span id="aiManHw" hidden><input id="aiManH" type="number" min="0" step="0.1" inputmode="decimal" placeholder="높이" aria-label="석축 높이" title="석축 높이 (m · 석축 넓이 = 길이 × 높이)"><span class="dimTxt">m</span></span><input id="aiManNote" type="text" maxlength="60" placeholder="메모 (선택)" aria-label="메모" title="메모"><button id="aiManAdd" class="pb2" type="button" title="직접 추가 (확인된 항목 · 수량에 들어감)">추가</button></div>
+        </details>
       </div>
     </div>
   </section>

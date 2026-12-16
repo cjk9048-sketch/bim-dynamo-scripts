@@ -4,7 +4,7 @@ make_synth --trench 폴더를 복사해 가짜 AI 결과 (data/ai_budae.js · 3D
     python -X utf8 check_ai360.py --src <make_synth --trench 폴더> --work <빈 시험 폴더> --shots <그림 폴더>
 
   z  원점 차이 맞춤 (pts + origin − 로드뷰 원점) · 임시점용 안 = c1 · as1 · w1t · w1b (짝) · no1 / 밖 = far1 숨김
-  k  카테고리: 머리줄 «미확인 4» · 종류 단추 개수 (아님 뺌) · 목록 5 줄 · 연석 끄기 → 4 줄 · 360 그림 바뀜
+  k  카테고리: 머리줄 «확인 전 4» · 종류 단추 개수 (아님 뺌) · 목록 5 줄 · 연석 끄기 → 4 줄 · 360 그림 바뀜
   q  수량 «부대공»: 연석 = 20 m (임시점용 안 길이 · 손셈) · 아스팔트 > 0 · 콘크리트 0 (밖) · 보도블록 0 (아님) · «확인 안 함 4개 포함»
   m  맞음 · 아님 → ai_save (0.8 초 모아 · 고친 것) · 수량 바로 (아스팔트 아님 → 0)
   g  줄 누르기 → 그 후보를 잘 보는 사진 (attrs.photo) 으로 옮김 · 고른 줄
@@ -94,7 +94,7 @@ def main():
         print('== k 카테고리 · 목록 · 그림')
         cat_open(ed, inp, 'hd_ai')
         ed.frames(3)
-        report('k 머리줄 «미확인 4»', J(ed, "document.getElementById('aiTag').textContent") == '미확인 4', J(ed, "document.getElementById('aiTag').textContent"))
+        report('k 머리줄 «확인 전 4»', J(ed, "document.getElementById('aiTag').textContent") == '확인 전 4', J(ed, "document.getElementById('aiTag').textContent"))
         kd = J(ed, "[...document.querySelectorAll('#aiKinds .tg')].map((b) => [b.dataset.k, Number(b.querySelector('.n').textContent), b.classList.contains('on')])")
         want = {'curb': 1, 'wall': 2, 'sidewalk': 0, 'asphalt': 1, 'concrete': 0, 'unpaved': 0}
         report('k 종류 단추 여섯 · 개수 (아님 뺌 · 영역 밖 뺌)', len(kd) == 6 and all(n == want[k] and on for k, n, on in kd), str(kd))
@@ -148,7 +148,7 @@ def main():
                '%d 번 · %s' % (len(sv), {k: fs[k]['status'] for k in fs} if fs else None))
         q2 = J(ed, '__rv360.ai.qty()')
         asp = sum(v.get('bd_asphalt', 0) for kk, v in q2.items() if kk != 'un')
-        report('m 아스팔트 아님 → 수량 0 · 머리줄 «미확인 2»', asp == 0 and J(ed, "document.getElementById('aiTag').textContent") == '미확인 2', '%.3f · %s' % (asp, J(ed, "document.getElementById('aiTag').textContent")))
+        report('m 아스팔트 아님 → 수량 0 · 머리줄 «확인 전 2»', asp == 0 and J(ed, "document.getElementById('aiTag').textContent") == '확인 전 2', '%.3f · %s' % (asp, J(ed, "document.getElementById('aiTag').textContent")))
         errs(ed, '확인')
 
         print('== g 줄 누르기 → 그 후보를 잘 보는 사진')

@@ -25,7 +25,7 @@ import check_edit as ce  # noqa: E402
 import check_map3d_ai as T  # noqa: E402
 from check_map3d_ug import J, R, cat_open, errs, report, serve, shot, ui_click  # noqa: E402
 
-KQ = ['bd_curb', 'bd_wall', 'bd_wallA', 'bd_sidewalk', 'bd_asphalt', 'bd_concrete', 'bd_unpaved']
+KQ = ['bd_curb', 'bd_wall', 'bd_wallA', 'bd_sidewalk', 'bd_asphalt', 'bd_concrete', 'bd_unpaved', 'bd_etc', 'bd_etcL']
 
 
 def merge_check():
@@ -136,12 +136,12 @@ def main():
         ed.frames(2)
         kd = J(ed, "[...document.querySelectorAll('#aiKinds .tg')].filter((b) => !b.hidden).map((b) => [b.dataset.k, Number(b.querySelector('.n').textContent)])")
         report('u 단추 일곱 (미확인 1 · 해당 없음 뺌)', len(kd) == 7 and dict(kd).get('unk') == 1, str(kd))
-        report('u 머리줄 «미확인 8» (가짜 결과 7 + 미확인 구간 1)', J(ed, "document.getElementById('aiTag').textContent") == '미확인 8', J(ed, "document.getElementById('aiTag').textContent"))
+        report('u 머리줄 «확인 전 8» (가짜 결과 7 + 미확인 구간 1)', J(ed, "document.getElementById('aiTag').textContent") == '확인 전 8', J(ed, "document.getElementById('aiTag').textContent"))
         t1 = J(ed, "__ai.row('uk1').querySelector('.aiGo').textContent")
         report('u 줄 글 «미확인 · 1.8 m² · 풀 · 나무 추정» (신뢰도 없음)', t1.startswith('미확인 · 1.8 m²') and '풀 · 나무 추정' in t1 and '%' not in t1, t1)
         report('u 고르기 전 = 상태 표 없음', J(ed, "__ai.row('uk1').querySelectorAll('.tag').length") == 0)
         opts = J(ed, "[...__ai.row('uk1').querySelectorAll('select option')].map((o) => o.value)")
-        report('u 종류 고르기 칸 = 포장 넷 + 해당 없음', opts == ['', 'sidewalk', 'asphalt', 'concrete', 'unpaved', 'none'] and J(ed, "__ai.row('uk1').querySelector('select').value") == '', str(opts))
+        report('u 종류 고르기 칸 = 포장 넷 + 해당 없음', opts == ['', 'sidewalk', 'asphalt', 'concrete', 'unpaved', '_name', 'none'] and J(ed, "__ai.row('uk1').querySelector('select').value") == '', str(opts))
         report('u 해당 없음 줄 = «해당 없음» 표 · 고르기 칸 값 none', J(ed, "__ai.row('uk2').querySelector('.tag').textContent") == '해당 없음' and
                J(ed, "__ai.row('uk2').querySelector('select').value") == 'none')
         report('u 맞음 · 아님 단추 없음 (미확인 줄)', J(ed, "!__ai.row('uk1').querySelector('.aiOk') && !__ai.row('uk1').querySelector('.aiNo')"))
@@ -155,10 +155,10 @@ def main():
         ed.js("__ai.setSel('uk1', 'none')")
         ed.frames(2)
         f = J(ed, "__map3d.ai.feat('uk1')")
-        report('u 해당 없음 → 아님 · 머리줄 «미확인 7»', f['st'] == 'no' and f['cls'] == 'unk' and J(ed, "document.getElementById('aiTag').textContent") == '미확인 7')
+        report('u 해당 없음 → 아님 · 머리줄 «확인 전 7»', f['st'] == 'no' and f['cls'] == 'unk' and J(ed, "document.getElementById('aiTag').textContent") == '확인 전 7')
         ed.js("__ai.setSel('uk1', '')")
         ed.frames(2)
-        report('u 다시 «종류 고르기» → 미확인 · «미확인 8»', J(ed, "__map3d.ai.feat('uk1').st") == 'ai' and J(ed, "document.getElementById('aiTag').textContent") == '미확인 8')
+        report('u 다시 «종류 고르기» → 미확인 · «미확인 8»', J(ed, "__map3d.ai.feat('uk1').st") == 'ai' and J(ed, "document.getElementById('aiTag').textContent") == '확인 전 8')
         ed.js("__ai.setSel('uk1', 'asphalt')")
         ed.frames(2)
         f = J(ed, "__map3d.ai.feat('uk1')")
@@ -205,6 +205,8 @@ def main():
         r1 = J(ed, "(() => { const r = __ai.row('m1'); return r && [r.querySelector('.aiGo').textContent, r.querySelector('.tag').textContent, !!r.querySelector('.aiDel')]; })()")
         report('d 직접 입력 줄 = 맨 위 · «보도블록 · 7.5 m² · 시험 보도» · «직접 입력» · 지우기', od[0] == 'm1' and r1 and r1[0].startswith('보도블록 · 7.5 m²') and '시험 보도' in r1[0] and
                r1[1] == '직접 입력' and r1[2], str(r1))
+        ed.js("document.getElementById('aiManBox').open = true")      # 숫자로만 넣기 = 접어 둠 (JACK 1216)
+        ed.frames(1)
         report('d 직접 추가 칸 보임 (프로그램 · 관로 있음) · 종류 여섯', J(ed, "!document.getElementById('aiMan').hidden") and
                J(ed, "[...document.getElementById('aiManCls').options].map((o) => o.value)") == ['curb', 'wall', 'sidewalk', 'asphalt', 'concrete', 'unpaved'])
         ed.js("(() => { const s = document.getElementById('aiManCls'); s.value = 'asphalt'; s.dispatchEvent(new Event('change')); })()")
@@ -265,6 +267,38 @@ def main():
         report('d 수량: 석축 + 8 m · 석축 넓이 + 20 m² (8 × 2.5)', same(q5, q4, ('bd_wall', 'bd_wallA')) and abs(q5['bd_wall'] - q4['bd_wall'] - 8) < 1e-3 and
                abs(q5['bd_wallA'] - q4['bd_wallA'] - 20) < 1e-3, '%.3f · %.3f' % (q5['bd_wall'] - q4['bd_wall'], q5['bd_wallA'] - q4['bd_wallA']))
         errs(ed, '직접 입력')
+
+        print('== n 이름 쳐 넣기 · 화면에 그려 추가 (JACK 1216)')
+        cat_open(ed, inp, 'hd_ai')
+        q6 = totals(ed, inp); cat_open(ed, inp, 'hd_ai')
+        ed.js("__ai.setSel('uk2', '')"); ed.frames(2)                     # 해당 없음 → 다시 미확인
+        ed.js("__ai.setSel('uk2', '_name')"); ed.frames(1)
+        report('n 직접 입력… → 글 칸 (커서 들어감)', J(ed, "document.activeElement.className") == 'aiName')
+        ed.js("(() => { const i = document.activeElement; i.value = '가드레일 밑 흙'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()"); ed.frames(2)
+        rw = J(ed, "[__ai.row('uk2').querySelector('.aiGo').textContent, __ai.row('uk2').querySelector('.tag').textContent]")
+        report('n 이름 · 넓이 · 맞음', rw[0].startswith('가드레일 밑 흙 · 1.2 m²') and rw[1] == '맞음', str(rw))
+        q7 = totals(ed, inp); cat_open(ed, inp, 'hd_ai')
+        report('n 수량 = 기타 + 1.2 m² · 나머지 그대로', same(q7, q6, ('bd_etc',)) and abs(q7['bd_etc'] - q6['bd_etc'] - 1.2) < 1e-3, '%.3f' % (q7['bd_etc'] - q6['bd_etc']))
+        # 아스팔트 위에 화단을 그림 → 화단 + · 아스팔트 − (같은 땅 두 번 안 셈) : 관 A 가운데 점을 따라 0.4 × 0.4 m
+        ed.js("(() => { const s = document.getElementById('aiDwCls'); s.value = 'etc'; s.dispatchEvent(new Event('change')); document.getElementById('aiDwName').value = ''; document.getElementById('aiDwGo').scrollIntoView({ block: 'nearest' }); })()")
+        ui_click(ed, inp, 'aiDwGo'); ed.frames(1)
+        report('n 이름 없으면 그리기 안 시작', J(ed, "document.getElementById('toast').textContent").startswith('이름 먼저'))
+        tri = J(ed, """(() => { const A = __map3d.ai.cells(), as = __map3d.ai.feat('uk1'), c = as.c;
+            return [[c[0] - .2, c[1] - .2], [c[0] + .2, c[1] - .2], [c[0] + .2, c[1] + .2], [c[0] - .2, c[1] + .2]].map((p) => [p[0], p[1], c[2]]); })()""")
+        ed.js("document.getElementById('aiDwName').value = '화단'; document.getElementById('aiDwGo').scrollIntoView({ block: 'nearest' })")
+        ui_click(ed, inp, 'aiDwGo'); ed.frames(1)
+        ed.js("__map3d.ai.drawPts(%s)" % json.dumps(tri)); ed.frames(2)
+        e0 = J(ed, "(() => { const r = [...document.querySelectorAll('#aiList .aiRow')].find((x) => x.querySelector('.aiGo').textContent.indexOf('화단') === 0); return r && [r.dataset.id, r.querySelector('.aiGo').textContent, !!r.querySelector('.aiDel')]; })()")
+        report('n 그린 것 = 줄 «화단 · 0.2 m²» · 지우기', bool(e0) and e0[1].startswith('화단 · 0.2 m²') and e0[2], str(e0))
+        q8 = totals(ed, inp); cat_open(ed, inp, 'hd_ai')
+        was = J(ed, "__map3d.ai.feat('uk1').cls")
+        report('n 수량 합 그대로 (화단 + 0.16 · %s − 0.16)' % was, abs(q8['bd_etc'] - q7['bd_etc'] - .16) < 2e-3 and abs(q8['bd_' + was] - q7['bd_' + was] + .16) < 2e-3,
+               '%.3f · %.3f' % (q8['bd_etc'] - q7['bd_etc'], q8['bd_' + was] - q7['bd_' + was]))
+        shot(ed, SD, 'n1_화단.png')
+        inp.click(*J(ed, "__ai.rect('%s', '.aiDel')" % e0[0])); ed.frames(2)
+        q9 = totals(ed, inp)
+        report('n 지우기 → 처음으로', all(abs(q9[k] - q7[k]) < 1e-6 for k in q7))
+        errs(ed, '이름 · 그리기')
 
         print('== b 브라우저 (보기만)')
         open(tp, 'w', encoding='utf-8').write('window.RV_AI = ' + json.dumps(e, ensure_ascii=False) + ';\n')

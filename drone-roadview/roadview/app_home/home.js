@@ -550,7 +550,7 @@
       nasOwn = !!r.own;
       $('nasDsm').value = r.Dsm || ''; $('nasWeb').value = r.Web || ''; $('nasFolder').value = r.Folder || ''; $('nasUser').value = r.User || ''; $('nasPass').value = '';
       $('nasPass').placeholder = r.own ? '바꿀 때만 입력' : '';
-      $('nasSrc').textContent = r.src ? '지금 = ' + r.src : '설정 없음';
+      $('nasSrc').textContent = r.src ? '' : '설정 없음';
       $('nasReset').disabled = !r.own;
     };
     $('bNas').addEventListener('click', async () => { msg(''); await fill(); $('nas').classList.remove('hide'); });

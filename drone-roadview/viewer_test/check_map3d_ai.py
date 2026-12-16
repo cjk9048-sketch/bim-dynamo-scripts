@@ -4,7 +4,7 @@ AI 엔진은 쓰지 않음 — 시험용 가짜 결과 data/ai_budae_test.js (�
 
     python -X utf8 -I check_map3d_ai.py --out <3D 매핑 결과 폴더 (check_map3d_ug 와 같은 것)> --shots <그림 폴더>
 
-  k  카테고리: 종류 단추 여섯 (개수 = 아님 뺀 수) · 머리줄 «미확인 n» · 연석 끄기 → 목록에서 빠짐 · 땅 위 그림 바뀜 · 다시 켜기
+  k  카테고리: 종류 단추 여섯 (개수 = 아님 뺀 수) · 머리줄 «확인 전 n» · 연석 끄기 → 목록에서 빠짐 · 땅 위 그림 바뀜 · 다시 켜기
   o  목록 차례 = 미확인 → 360 다름 → 신뢰도 낮은 것 (손으로 정한 차례와 같음) · 줄 누르기 → 그 자리로 + 고름 · 석축 높이 면 그물
   q  수량 «부대공» (이 관 / 전체) = 손셈: 임시점용 반폭 wv = D/2 + 여유 + 경사 × (매설깊이 + D + 기초 − 포장) · 끝 여유 · 겹친 넓이 · 안 길이 · 아님 뺌
   m  맞음 · 아님 · 종류 바꿈 → ai_save (0.8 초 모아) 로 넘긴 자료 · 수량 바로 바뀜 · 누르는 동안 차례 그대로 · 다시 펴면 새 차례
@@ -207,7 +207,7 @@ def main():
         kd = J(ed, "[...document.querySelectorAll('#aiKinds .tg')].filter((b) => !b.hidden).map((b) => [b.dataset.k, Number(b.querySelector('.n').textContent), b.classList.contains('on')])")
         wantn = {'curb': 3, 'wall': 1, 'sidewalk': 2, 'asphalt': 1, 'concrete': 0, 'unpaved': 1}   # 콘크리트 co1 = 영역 밖
         report('k 종류 단추 여섯 · 개수 (아님 뺌) · 모두 켜짐', len(kd) == 6 and all(n == wantn[k] and on for k, n, on in kd), str(kd))
-        report('k 머리줄 «미확인 7» (영역 밖 co1 뺌)', J(ed, "document.getElementById('aiTag').textContent") == '미확인 7')
+        report('k 머리줄 «확인 전 7» (영역 밖 co1 뺌)', J(ed, "document.getElementById('aiTag').textContent") == '확인 전 7')
         zs = J(ed, '__map3d.ai.zone()')
         report('z 임시점용 영역 안 = 9 · 밖 (co1) 숨김 · 목록에도 없음', sorted(zs) == sorted(f['id'] for f in ai['features'] if f['id'] not in OUTZ) and
                J(ed, "!__ai.row('co1')"), str(sorted(zs)))
@@ -238,8 +238,8 @@ def main():
         report('o 차례 = 미확인 → 360 다름 → 신뢰도 낮은 것 → 맞음 → 아님', od == wo, str(od))
         tags = J(ed, "[...document.querySelectorAll('#aiList .aiRow')].map((r) => [r.dataset.id, [...r.querySelectorAll('.tag')].map((t) => t.textContent).join('/')])")
         tg = dict(tags)
-        report('o 상태 표 (미확인 · 맞음 · 아님 · 360 다름)', tg.get('c2') == '360 다름/미확인' and tg.get('c1') == '미확인' and tg.get('ok1') == '맞음' and tg.get('as2') == '아님', str(tags[:4]))
-        report('o 줄 글 (종류 · 길이 · 신뢰도 · 상태)', '석축 · 10.0 m · 높이 2.0 · 55%' in J(ed, "__ai.row('w1').querySelector('.aiGo').textContent") and
+        report('o 상태 표 (미확인 · 맞음 · 아님 · 360 다름)', tg.get('c2') == '360 다름/확인 전' and tg.get('c1') == '확인 전' and tg.get('ok1') == '맞음' and tg.get('as2') == '아님', str(tags[:4]))
+        report('o 줄 글 (종류 · 길이 · 신뢰도 · 상태)', ('석축 · %.1f m · 높이 2.0 · 55%%' % J(ed, "__map3d.ai.feat('w1').inMeas")) in J(ed, "__ai.row('w1').querySelector('.aiGo').textContent") and
                '아스팔트' in J(ed, "__ai.row('as1').querySelector('.aiGo').textContent") and '균열' in J(ed, "__ai.row('as1').querySelector('.aiGo').textContent"))
         report('o http 로 연 쪽 = 360 사진 단추 없음 (못 엶)', J(ed, "document.querySelectorAll('#aiList .aiPh').length") == 0)
         xy = J(ed, "__ai.rect('w1', '.aiGo')")
@@ -269,7 +269,7 @@ def main():
         ui_click(ed, inp, 'qkBudae')
         ed.frames(3)
         rows = J(ed, '__ai.rows()')
-        report('q 부대공 갈래 = 그 줄만 (연석 · 석축 m · m² · 보도블록 · 아스팔트 · 콘크리트 · 비포장)', rows == list(hand_a.keys()), str(rows))
+        report('q 부대공 갈래 = 그 줄만 (연석 · 석축 m · m² · 보도블록 · 아스팔트 · 콘크리트 · 비포장)', rows == list(hand_a.keys()) + ['bd_etc', 'bd_etcL'], str(rows))
         got_a = {k: J(ed, "__ai.q('%s')" % k) for k in hand_a}
         got_t = {k: J(ed, "__ai.q('%s', true)" % k) for k in hand_a}
         report('q 이 관 (A) = 손셈', all(near(got_a[k], hand_a[k], 1e-3) for k in hand_a), str({k: round(v, 3) for k, v in got_a.items()}))
@@ -297,7 +297,7 @@ def main():
         inp.click(*J(ed, "__ai.rect('c1', '.aiOk')"))
         ed.frames(2)
         ed.js("__ai.rect('w1', 'select')")
-        report('m 종류 바꿈 = 같은 꼴만 (선: 연석 · 석축)', J(ed, "[...__ai.row('w1').querySelectorAll('select option')].map((o) => o.value)") == ['curb', 'wall'])
+        report('m 종류 바꿈 = 같은 꼴만 (선: 연석 · 석축)', J(ed, "[...__ai.row('w1').querySelectorAll('select option')].map((o) => o.value)") == ['curb', 'wall', '_name'])
         ed.js("__ai.setSel('w1', 'curb')")
         ed.frames(2)
         report('m 누르는 동안 차례 그대로', J(ed, '__ai.order()') == od0)
@@ -338,7 +338,7 @@ def main():
                 f['status'], f['cls'] = fs[f['id']]['status'], fs[f['id']]['cls']
                 f['src'] = fs[f['id']]['src']
         report('m 다시 펴면 새 차례 (맞음 · 아님 아래로)', J(ed, '__ai.order()') == want_order(ai2), str(J(ed, '__ai.order()')))
-        report('m 머리줄 «미확인 5»', J(ed, "document.getElementById('aiTag').textContent") == '미확인 5')
+        report('m 머리줄 «확인 전 5»', J(ed, "document.getElementById('aiTag').textContent") == '확인 전 5')
         inp.key('Escape', 'Escape', 27)
         ed.frames(2)
         report('m Esc → 고른 것 풀기', J(ed, '__map3d.ai.st().sel') is None)

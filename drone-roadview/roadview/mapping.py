@@ -302,8 +302,47 @@ def _qrot(w, x, y, z):
                      [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
 
 
-def model_to_ecef(ws):
-    """(배율 s, 회전 R, 이동 t, 카메라 어긋남 RMS m): ECEF = s·R·X + t (풀린 카메라 중심 ↔ RTK 위치 닮음 맞춤)."""
+def _sim_fit(X, P):
+    """닮음 맞춤 (Umeyama): P ≈ s·R·X + t."""
+    mx, mp = X.mean(0), P.mean(0)
+    U, S, Vt = np.linalg.svd((P - mp).T @ (X - mx))
+    D = np.eye(3); D[2, 2] = np.sign(np.linalg.det(U @ Vt))
+    R = U @ D @ Vt; s = (S * np.diag(D)).sum() / ((X - mx) ** 2).sum()
+    return s, R, mp - s * R @ mx
+
+
+def robust_sim(X, P, tol=1.0, rounds=400):
+    """엉뚱한 자리로 풀린 사진을 빼고 닮음 맞춤 → (s, R, t, 맞는 사진 bool, 사진마다 어긋남 m).
+    1216 실측 680장: 이어진 점이 0개인 사진 한 장이 2.8 km 밖으로 풀림 → 모두 넣은 최소제곱은 배율 0.768 (현장 전체가 77 % 크기) · 빼면 1.00001.
+    세 장씩 골라 맞춰 어긋남 가운데값이 가장 작은 것 (절반까지 틀려도 됨) → 4 × 가운데값 (최소 tol) 안의 사진만으로 다시."""
+    n = len(X)
+    err = lambda f: np.linalg.norm(P - (f[0] * (f[1] @ X.T).T + f[2]), axis=1)      # noqa: E731
+    best = _sim_fit(X, P); bm = float(np.median(err(best)))
+    if n < 4:
+        return best + (np.ones(n, bool), err(best))
+    rng = np.random.default_rng(0); size = float(np.median(np.linalg.norm(P - np.median(P, 0), axis=1)))
+    for _ in range(rounds):
+        i = rng.choice(n, 3, replace=False)
+        a, b = P[i[1]] - P[i[0]], P[i[2]] - P[i[0]]
+        if np.linalg.norm(np.cross(a, b)) < 0.05 * size * size:                       # 거의 한 줄 · 너무 가까운 세 장 = 못 씀
+            continue
+        f = _sim_fit(X[i], P[i]); m = float(np.median(err(f)))
+        if np.isfinite(m) and m < bm:
+            best, bm = f, m
+    ok = np.ones(n, bool)
+    for _ in range(10):
+        e = err(best); new = e <= max(tol, 4.0 * float(np.median(e)))
+        if new.sum() < max(3, n // 2):
+            break
+        same = (new == ok).all(); ok = new; best = _sim_fit(X[ok], P[ok])
+        if same:
+            break
+    return best + (ok, err(best))
+
+
+def model_to_ecef(ws, bad=None):
+    """(배율 s, 회전 R, 이동 t, 카메라 어긋남 RMS m, 쓴 사진 수): ECEF = s·R·X + t (풀린 카메라 중심 ↔ RTK 위치 닮음 맞춤).
+    엉뚱한 자리로 풀린 사진은 빼고 맞춤 (robust_sim) · bad = 목록을 주면 [(이름, 어긋남 m)] 을 담음."""
     import pyproj
     cams = {}
     L = [l for l in open(os.path.join(ws, 'sparse_txt', 'images.txt'), encoding='utf-8') if not l.startswith('#')]
@@ -321,12 +360,26 @@ def model_to_ecef(ws):
     db.close()
     ks = [k for k in cams if k in pri]
     X = np.array([cams[k] for k in ks]); P = np.array([pri[k] for k in ks])
-    mx, mp = X.mean(0), P.mean(0)
-    U, S, Vt = np.linalg.svd((P - mp).T @ (X - mx))
-    D = np.eye(3); D[2, 2] = np.sign(np.linalg.det(U @ Vt))
-    R = U @ D @ Vt; s = (S * np.diag(D)).sum() / ((X - mx) ** 2).sum(); t = mp - s * R @ mx
-    res = P - (s * (R @ X.T).T + t)
-    return s, R, t, float(math.sqrt((res ** 2).sum(1).mean())), len(ks)
+    s, R, t, ok, e = robust_sim(X, P)
+    if bad is not None:
+        bad += [(ks[i], float(e[i])) for i in np.argsort(-e) if not ok[i]]
+    return s, R, t, float(math.sqrt((e[ok] ** 2).mean())), int(ok.sum())
+
+
+def drop_images_txt(ws, names):
+    """sparse_txt/images.txt 에서 이 사진들을 뺌 (정사 재투영 · 땅 질감 · 사진 찾기가 엉뚱한 자리의 사진을 안 쓰게)."""
+    p = os.path.join(ws, 'sparse_txt', 'images.txt'); names = set(names); skip = False
+    with open(p, encoding='utf-8') as f, open(p + '.tmp', 'w', encoding='utf-8') as g:
+        odd = False
+        for l in f:
+            if l.startswith('#'):
+                g.write(l); continue
+            if not odd:                                                               # 카메라 줄 (다음 줄 = 그 사진의 점)
+                q = l.split(None, 9); skip = len(q) >= 10 and q[9].rstrip('\r\n') in names
+            if not skip:
+                g.write(l)
+            odd = not odd
+    os.replace(p + '.tmp', p)
 
 
 def to_5186_h(ecef):
@@ -3080,10 +3133,25 @@ def _main(argv=None):
     if not ok or not models:
         log('카메라 풀기 실패 → 사진 겹침 · 위치 확인', fp); return 3
     model = os.path.dirname(max(models, key=os.path.getsize))       # 가장 큰 덩어리
-    subprocess.run([colmap, 'model_converter', '--input_path', model, '--output_path', os.path.join(ws, 'sparse_txt'),
-                    '--output_type', 'TXT'], capture_output=True, creationflags=NO_WINDOW)
-    s, R, t, rms, nreg = model_to_ecef(ws)
+    to_txt = lambda m_: subprocess.run([colmap, 'model_converter', '--input_path', m_, '--output_path', os.path.join(ws, 'sparse_txt'),   # noqa: E731
+                                        '--output_type', 'TXT'], capture_output=True, creationflags=NO_WINDOW)
+    to_txt(model)
+    bad = []
+    s, R, t, rms, nreg = model_to_ecef(ws, bad)
+    if bad:                                          # 엉뚱한 자리로 풀린 사진 → 위치 맞춤 · 정사 · 질감에서 뺌 (1216)
+        log('  위치가 안 맞는 사진 %d장 뺌: %s' % (len(bad), ' · '.join('%s (%.1f m)' % b for b in bad[:6]) + (' …' if len(bad) > 6 else '')), fp)
+        if '왜곡 펴기' not in stages['done']:          # 아직 점구름 전 = 모델에서도 지움 (이미 만든 것을 다시 쓸 때는 그대로 둠)
+            lf, clean = os.path.join(ws, '뺀사진.txt'), os.path.join(ws, 'sparse_clean')
+            with open(lf, 'w', encoding='utf-8') as f5:
+                f5.write('\n'.join(b[0] for b in bad) + '\n')
+            shutil.rmtree(clean, ignore_errors=True); os.makedirs(clean, exist_ok=True)
+            if run([colmap, 'image_deleter', '--input_path', model, '--output_path', clean, '--image_names_path', lf],
+                   os.path.join(ws, '3c_사진빼기.log')) == 0 and os.path.exists(os.path.join(clean, 'images.bin')):
+                model = clean; to_txt(model)
+        drop_images_txt(ws, [b[0] for b in bad])
     log('  등록 %d / %d장 · RTK 와 어긋남 %.3f m · 배율 %.5f' % (nreg, len(photos), rms, s), fp)
+    if len(bad) > 0.1 * len(photos) or rms > 1.0:
+        log('  ※ 위치 맞춤이 좋지 않음 → 길이 · 넓이 · 수량을 쓰기 전에 검사점으로 확인 (사진 겹침 · RTK 상태 보기)', fp)
     ok = step('왜곡 펴기', [colmap, 'image_undistorter', '--image_path', a.photos, '--input_path', model, '--output_path', dense,
                             '--output_type', 'COLMAP', '--max_image_size', str(res_tex)], '4_왜곡펴기.log',
               check=lambda: has('dense', 'sparse'))

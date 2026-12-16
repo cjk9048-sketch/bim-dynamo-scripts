@@ -879,9 +879,100 @@ def photo_curbs(M, PS, cands, project, stamp, x0, y1, cell, every_m=1.0, max_n=1
 GUESS = {'veg': '풀 · 나무', 'field': '밭', 'roof': '건물', 'car': '차', 'water': '물', 'wall': '석축'}
 
 
-def unknown_areas(core, valid, feats, keep, lab0, dsm, x0, y1, cell, origin, min_m2=1.0, photo_no=None):
+SMALL_M2 = 0.5             # m², 이보다 작은 (또는 폭 20 cm 아래) 조각은 따로 안 띄우고 옆 항목에 붙임 (JACK 1216 «너무 작으면 어느 쪽에 편입») · 값은 내가 정함
+
+
+# ---- 넓이 항목끼리 빈틈 · 겹침 없애기 (JACK 1216 «터파기 영역에서 비는 곳이 있어»)
+def _parts(g):
+    """다각형 조각들 (구멍 난 것은 구멍 가운데를 지나는 세로선으로 나눔 — 결과 항목은 바깥 고리만 담음)."""
+    from shapely.geometry import Polygon, box
+    out, todo = [], [q for q in getattr(g, 'geoms', [g]) if isinstance(q, Polygon) and q.area > 1e-9]
+    while todo:
+        q = todo.pop()
+        if not q.interiors:
+            out.append(q); continue
+        ax, ay, bx, by = q.bounds; h = q.interiors[0].bounds; cx = (h[0] + h[2]) / 2
+        for b in (box(ax - 1, ay - 1, cx, by + 1), box(cx, ay - 1, bx + 1, by + 1)):
+            c = q.intersection(b)
+            todo += [v for v in getattr(c, 'geoms', [c]) if isinstance(v, Polygon) and v.area > 1e-9]
+    return out
+
+
+def _union(polys):
+    from shapely.geometry import Polygon
+    from shapely.ops import unary_union
+    return unary_union([Polygon(p).buffer(0) for p in polys if len(p) >= 3])
+
+
+def _poly(f):
+    from shapely.geometry import Polygon
+    return Polygon([(q[0], q[1]) for q in f['pts']]).buffer(0)
+
+
+def _as_feat(f, g, dsm, gx0, gy1, cell):
+    """항목 f 를 모양 g 로 바꾼 새 항목 (높이 · 넓이 다시)."""
+    import numpy as np
+    ap = np.array([((x - gx0) / cell - 0.5, (gy1 - y) / cell - 0.5) for x, y in list(g.exterior.coords)[:-1]], float)
+    return dict(f, pts=_px_to_xyz(ap, dsm, gx0, gy1, cell), _px=ap, attrs=dict(f['attrs'], area=round(g.area, 1)))
+
+
+def cut_keep(feats, K, Z, dsm, gx0, gy1, cell, min_in=SMALL_M2, min_all=2.0):
+    """새 넓이 항목에서 사람이 이미 고른 넓이 K 와 앞 항목을 뺌 → 남은 조각은 그대로 새 항목.
+    전에는 확인한 것과 같은 자리면 새 항목을 통째로 버려, 확인한 것보다 넓게 찾은 땅이 빈칸으로 남았음 (실측 1.0 m²)."""
+    out, done = [], K
+    for f in feats:
+        if f['kind'] != 'area':
+            out.append(f); continue
+        g0 = _poly(f); g = g0.difference(done)
+        if g.area > g0.area - 1e-6:
+            out.append(f); done = done.union(g0); continue
+        for q in _parts(g.buffer(-0.05).buffer(0.05, join_style=2).intersection(g)):      # 폭 10 cm 아래 실오라기는 뺌 (fill_gaps 가 이웃에 붙임)
+            if q.intersection(Z).area >= min_in or q.area >= min_all:
+                out.append(_as_feat(f, q, dsm, gx0, gy1, cell)); done = done.union(q)
+    return out
+
+
+def fill_gaps(feats, K, Z, dsm, gx0, gy1, cell, kp=(), grow=None):
+    """임시점용 Z 안에 아무 항목도 안 덮은 조각 → 큰 것은 따로 미확인 · 작은 것은 가장 길게 맞닿은 항목에 붙임.
+    새 항목과 안 맞닿은 작은 것은 사람이 확인한 항목에 붙임: kp = [(번호, 모양)] · grow[번호] = 넓힌 고리 (ai_budae.merge 가 씀)."""
+    idx = [i for i, f in enumerate(feats) if f['kind'] == 'area']
+    G, done, KP = {}, K, [g for _, g in kp]
+    for i in sorted(idx, key=lambda i: feats[i]['cls'] == 'unk'):                        # 미확인이 인식된 것 · 고른 것과 겹친 곳은 뺌
+        g = _poly(feats[i])
+        G[i] = g.difference(done) if g.intersects(done) else g
+        done = done.union(G[i])
+    before = {i: _poly(feats[i]) for i in idx}
+    gap0 = Z.difference(done); n_new, extra = 0, []
+    for q in sorted(_parts(gap0), key=lambda v: -v.area):
+        if q.area < 1e-4:
+            continue
+        b = q.buffer(0.03)
+        best = max(G, key=lambda i: G[i].intersection(b).area, default=None)
+        if q.area >= SMALL_M2 and q.buffer(-0.1).area > 0.05:
+            extra.append(_as_feat({'cls': 'unk', 'kind': 'area', 'height': None, 'conf': 0.0, 'src': ['zone'], 'status': 'ai', 'note': '인식 안 됨',
+                                   'attrs': {'state': '모름', 'material': '', 'photo': None, 'guess': ''}}, q, dsm, gx0, gy1, cell)); n_new += 1
+        elif best is not None and G[best].intersection(b).area > 1e-6:
+            G[best] = G[best].union(q.buffer(0.005, join_style=2).difference(done.difference(G[best])))
+        elif kp and grow is not None:
+            j = max(range(len(kp)), key=lambda j: KP[j].intersection(b).area)
+            u = KP[j].union(q.buffer(0.005, join_style=2))
+            if KP[j].intersection(b).area > 1e-6 and u.geom_type == 'Polygon' and not u.interiors:
+                KP[j] = u; grow[kp[j][0]] = _as_feat({'attrs': {}}, u, dsm, gx0, gy1, cell)['pts']
+    out = []
+    for i, f in enumerate(feats):
+        if i not in G or G[i].symmetric_difference(before[i]).area < 1e-4:
+            out.append(f); continue
+        ps = [p for p in _parts(G[i]) if p.area > 0.02]
+        out += [_as_feat(f, p.simplify(0.01), dsm, gx0, gy1, cell) for p in ps]
+    out += extra
+    left = Z.difference(_union([[(q[0], q[1]) for q in f['pts']] for f in out if f['kind'] == 'area']).union(K).union(_union([[(q[0], q[1]) for q in P] for P in (grow or {}).values()]))).area
+    log('임시점용 빈틈 %.2f m² → %.2f m² (따로 미확인 %d개)' % (gap0.area, left, n_new))
+    return out
+
+
+def unknown_areas(core, valid, feats, keep, lab0, dsm, x0, y1, cell, origin, min_m2=SMALL_M2, photo_no=None):
     """임시점용 영역 − 인식된 넓이 항목 (포장 다각형) − 사람이 이미 고른 넓이 → 남은 덩어리 = «미확인» 넓이 항목.
-    JACK 1214 «인식이 되든 안 되든 터파기에서 빠진 부분은 사용자가 쳐서 넣을 수 있게» — 1 m² 아래 조각은 뺌.
+    JACK 1214 «인식이 되든 안 되든 터파기에서 빠진 부분은 사용자가 쳐서 넣을 수 있게» — 0.5 m² 아래 조각은 뺌 (fill_gaps 가 이웃에 붙임).
     note = AI 가 그 자리를 무엇으로 봤는지 (포장 아닌 종류 · 정사 없음) — 사람이 고르는 데 도움."""
     import cv2
     import numpy as np
@@ -1630,15 +1721,24 @@ def run(a):
     n_all = len(feats)
     feats = [f for f in feats if f['conf'] >= MIN_CONF]
     log('신뢰도 %.2f 아래 %d개 버림 → 후보 %d' % (MIN_CONF, n_all - len(feats), len(feats)))
-    unk = []
+    unk, grow = [], {}
     if core is not None:                                  # 미확인 구간 = 영역 − 인식된 넓이 − 사람이 고른 넓이 (JACK 1214 · 신뢰도 문턱과 무관)
         keep = np.zeros(valid.shape, bool)
         if a.keep and os.path.exists(a.keep):
-            keep = poly_mask(json.load(open(a.keep, encoding='utf-8')).get('polys', []), x0, y1, a.cell, valid.shape)
+            kj = json.load(open(a.keep, encoding='utf-8')); kp = kj.get('polys', [])
+            keep = poly_mask(kp, x0, y1, a.cell, valid.shape)
+        else:
+            kj, kp = {}, []
+        here = lambda P: _union([[(q[0] - origin[0], q[1] - origin[1]) for q in p] for p in P])     # noqa: E731
+        KG, ZG = here(kp), here(json.load(open(a.zone, encoding='utf-8'))['polys'])
+        gx0, gy1 = x0 - origin[0], y1 - origin[1]
+        feats = cut_keep(feats, KG, ZG, dsm, gx0, gy1, a.cell)
         unk = unknown_areas(core, valid, feats, keep, lab_ai, dsm, x0, y1, a.cell, origin, photo_no=judged)
         log('미확인 구간 %d개 · %.1f m² (임시점용 %.1f m² · 사람이 고른 넓이 %.1f m² 뺌)' % (
             len(unk), sum(f['attrs']['area'] for f in unk), float(core.sum()) * a.cell ** 2, float((keep & core).sum()) * a.cell ** 2))
-        feats += unk
+        oks = [(i, here([p])) for p, i in zip(kp, kj.get('ids', [])) if i]                 # 맞음으로 고른 것 (해당 없음 · 아님은 안 넓힘)
+        feats = fill_gaps(feats + unk, KG, ZG, dsm, gx0, gy1, a.cell, kp=oks, grow=grow)
+        unk = [f for f in feats if f['cls'] == 'unk']
     if dbg:
         draw_check(os.path.join(dbg, '확인_정사.png'), rgb, lab, feats, a.cell)
         with open(os.path.join(dbg, 'dets.json'), 'w', encoding='utf-8') as fp:
@@ -1648,7 +1748,7 @@ def run(a):
     gpu = {}
     if M.dev == 'cuda':
         gpu = {'name': M.torch.cuda.get_device_name(0), 'peak_gb': round(M.torch.cuda.max_memory_allocated() / 1e9, 2)}
-    res = {'features': feats, 'run': {'sec': {k: round(v, 1) for k, v in tm.items()}, 'total_sec': round(time.time() - T0, 1),
+    res = {'features': feats, 'keep_cut': core is not None, 'keep_grow': grow, 'run': {'sec': {k: round(v, 1) for k, v in tm.items()}, 'total_sec': round(time.time() - T0, 1),
                                       'device': M.dev, 'gpu': gpu, 'cell': a.cell, 'dsm': dsm_src, 'masks': nmask, 'tiles': ntile,
                                       'cover_m2': cover, 'n360': n360, 'models': models,
                                       'fill': fill, 'unk_n': len(unk), 'unk_m2': round(sum(f['attrs']['area'] for f in unk), 1),   # JACK 1214

@@ -6198,7 +6198,7 @@
   const AI_T = ['curb', 'wall', 'sidewalk', 'asphalt', 'concrete', 'unpaved'];
   const AI_COL = { curb: '#f43f5e', wall: '#a855f7', sidewalk: '#22c55e', asphalt: '#3b82f6', concrete: '#eab308', unpaved: '#b45309' };
   const AI_LINE = new Set(['curb', 'wall']);
-  const AI_ST = { ai: '미확인', ok: '맞음', no: '아님' };
+  const AI_ST = { ai: '확인 전', ok: '맞음', no: '아님' };
   const AI_VIS_KEY = 'rv_ai:vis', AI_ROWS = 300;
   const BD_Q = [['bd_curb', '연석', 'm'], ['bd_wall', '석축', 'm'], ['bd_wallA', '석축', 'm²'], ['bd_sidewalk', '보도블록', 'm²'], ['bd_asphalt', '아스팔트', 'm²'],
     ['bd_concrete', '콘크리트', 'm²'], ['bd_unpaved', '비포장', 'm²']];
@@ -6465,7 +6465,7 @@
     let nAi = 0, nOk = 0, nNo = 0;
     for (const F of inZ) { const st = aiSt(F); if (st === 'no') { cntNo[F.f.cls]++; nNo++; } else cnt[F.f.cls]++; if (st === 'ai') nAi++; else if (st === 'ok') nOk++; }
     const tg = $('aiTag');
-    tg.textContent = !has || !nz ? '' : nAi ? '미확인 ' + nAi : '확인 끝';
+    tg.textContent = !has || !nz ? '' : nAi ? '확인 전 ' + nAi : '확인 끝';
     tg.classList.toggle('ok', has && nz > 0 && !nAi);
     tabBadge('review', has && nz ? nAi : 0);                             // 검토 탭 숫자 = 미확인 (JACK 1214)
     if (!open) return;

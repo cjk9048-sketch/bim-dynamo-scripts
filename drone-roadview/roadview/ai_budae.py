@@ -41,7 +41,7 @@ PKGS = ['torch', 'transformers>=4.51,<5', 'numpy', 'pillow', 'opencv-python-head
 # 모델 (모두 Hugging Face · 라이선스: Grounding DINO · SAM = Apache-2.0 · CLIP = MIT (openai/CLIP 저장소))
 # CLIP 은 large-patch14 (재질 · 균열 같은 잔 무늬 판정이 base-patch32 보다 나음 · safetensors 있음 — base 는 .bin 만)
 MODELS = {'det': 'IDEA-Research/grounding-dino-base', 'sam': 'facebook/sam-vit-base', 'clip': 'openai/clip-vit-large-patch14'}
-CLASSES = {'curb': '연석', 'wall': '석축', 'sidewalk': '보도블록', 'asphalt': '아스팔트', 'concrete': '콘크리트', 'unpaved': '비포장',
+CLASSES = {'curb': '연석', 'wall': '석축', 'sidewalk': '보도블록', 'asphalt': '아스팔트', 'concrete': '콘크리트', 'unpaved': '비포장', 'etc': '기타',   # etc = 사람이 이름을 쳐 넣은 것 (attrs.name · JACK 1216)
            'unk': '미확인'}      # unk = 임시점용 안 인식 안 된 넓이 (사람이 종류를 고름 · JACK 1214)
 WORKER = 'ai_worker.py'
 
@@ -341,8 +341,17 @@ def merge(old, new):
     used = {f.get('id') for f in keep}
     out = list(keep)
     n = 0
+    grow = new.pop('keep_grow', None) or {}     # 작은 빈틈을 붙여 넓힌 확인 항목 {번호: 고리} (엔진 좌표 = 새 원점)
+    o0, o1 = (old or {}).get('origin') or [0, 0, 0], new.get('origin') or (old or {}).get('origin') or [0, 0, 0]
+    for i, f in enumerate(keep):
+        P = grow.get(f.get('id'))
+        if P:
+            f = dict(f, pts=[[round(q[k] + o1[k] - o0[k], 3) for k in range(3)] for q in P], attrs=dict(f.get('attrs') or {}))
+            f['attrs']['area'] = round(abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(f['pts'], f['pts'][1:] + f['pts'][:1]))) / 2, 1)
+            keep[i] = out[i] = f
+    cut = bool(new.pop('keep_cut', False))      # 엔진이 사람이 고른 넓이를 이미 빼고 냄 → 남은 넓이 조각은 버리지 않음 (JACK 1216 «비는 곳이 있어»)
     for f in new.get('features', []):
-        if any(_near(f, k, 1.0) for k in keep):
+        if any(_near(f, k, 1.0) for k in keep if not (cut and f.get('kind') == 'area' and k.get('kind') == 'area')):
             continue
         n += 1
         while 'f%d' % n in used:
@@ -398,6 +407,11 @@ def find_360(p360, origin, reach=600.0):
     return best, '고른 폴더 안 360 프로젝트 «%s» 씀 (매핑 둘레 사진 %d장)' % (os.path.basename(best), bn)
 
 
+def keep_ids(old):
+    """keep_polys 와 같은 차례의 항목 번호 — 맞음 (ok) 이고 종류가 있는 것만 · 아님 · 미확인 해당 없음은 None (빈틈을 붙이지 않음 · JACK 1216)."""
+    return [f.get('id') if f.get('status') == 'ok' and f.get('cls') != 'unk' else None for f in (old or {}).get('features', []) if keep_polys(dict(old, features=[f]))]
+
+
 def run(project, p360=None, cell=0.05, dets=None, zone=None):
     """인식 실행 (환경이 없으면 먼저 준비) → 결과 경로. 진행은 «@진행» 줄.
     zone = 임시점용 영역 json 경로 (화면이 만든 다각형 · 그 영역 + 여유만 인식 · JACK 1127) · 없으면 정사 전체."""
@@ -433,7 +447,7 @@ def run(project, p360=None, cell=0.05, dets=None, zone=None):
         if kp:
             kf = os.path.join(work, 'keep.json')
             with open(kf, 'w', encoding='utf-8') as fp:
-                json.dump({'polys': kp}, fp)
+                json.dump({'polys': kp, 'ids': keep_ids(load(project))}, fp)
             args += ['--keep', kf]
     # 원본 드론 사진 조각 (JACK 1214 · 정사보다 선명 · 카메라 자료 = work 폴더 · 원본 사진 폴더) — 못 쓰면 정사영상만 (멈추지 않음)
     notes, basis = [], 'ortho'
