@@ -5355,7 +5355,7 @@
       del.type = 'button'; del.className = 'shDel'; del.title = '지우기'; del.setAttribute('aria-label', '가시설 지우기'); del.textContent = '×';
       del.addEventListener('click', () => shEdit(L.src, (list) => list.filter((r, j) => j !== q.i)));
       row.append(sel, go, del);
-      if (opened) { row.classList.add('sel'); Object.assign(row.style, { flexWrap: 'wrap', height: 'auto', minHeight: '28px', paddingBottom: '4px' }); row.appendChild(shDetail(L, q)); }
+      if (opened) { row.classList.add('sel'); Object.assign(row.style, { flexWrap: 'wrap', height: 'auto', minHeight: '28px', padding: '6px 4px 6px 10px', rowGap: '6px' }); row.appendChild(shDetail(L, q)); }
       box.appendChild(row);
     }
   }
@@ -6462,7 +6462,7 @@
       return { src: f.src, tris: tris, bb: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
     });
   }
-  const aiInZ = (F) => aiZone().has(F.id) && (F.f.cls === 'wall' || aiInMeas(F) >= 0.05);   // 살짝 스친 것 («0.0 m²») 은 뺌 (JACK 1216)
+  const aiInZ = (F) => aiZone().has(F.id) && (F.f.cls === 'wall' || aiInMeas(F) >= (F.f.cls === 'unk' ? 0.3 : F.f.attrs && F.f.attrs.cand && aiSt(F) === 'ai' ? 1 : 0.05));   // 살짝 스친 것 («0.0 m²») 은 뺌 (JACK 1216)
   // 임시점용 칸 (볼록 · 반시계 · 서로 안 겹침) — 값 · 그림 · 수량이 모두 이 칸 (JACK 1216 «임시점용만 · 지금은 더 넓게»)
   //   관로 띠 + 수직구 · 밸브실 굴착 자리는 서로 겹침 → 먼저 넣은 칸과 겹친 곳을 빼고 넣어 같은 땅을 두 번 안 셈
   const AIC = { of: null, vc: '', L: null };
@@ -7381,24 +7381,36 @@
     for (let k = 1; k + 1 < idx.length; k++) out.push([idx[0], idx[k], idx[k + 1]]);
     return out;
   }
-  // 테두리 광선 (반시계 다각형): 볼록 꼭짓점 = 부채 (앞 변 법선 → 뒤 변 법선) · 곧음 · 오목 = 하나 (오목 = 길이 0) · 변 안 = GD_RAY m 마다 그 변 법선
-  function gdRays(P) {
+  // 테두리 광선 (반시계 다각형): 볼록 꼭짓점 = 부채 (앞 변 법선 → 뒤 변 법선) · 곧음 = 하나 · 변 안 = GD_RAY m 마다 그 변 법선
+  //   오목 꼭짓점 = 골 광선 (두 변에서 같은 거리인 가운데 선 · sc = 1 / cos(반각) → t 는 늘 «변까지 거리» 라 높이 · 소단이 양쪽 사면과 같음) ·
+  //   골이 꺾이는 곳 (소단 · 땅 만나는 끝) 마다 두 변 위에 발을 하나씩 더 놓아 양쪽 사면이 골 선에서 딱 맞물림 (JACK 1216 «오목한 부분이 깨짐»: 전에는 길이 0 이라 V 틈이 났음)
+  function gdRays(P, s, E) {
     const n = P.length, out = [], nrm = (a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; return [dy / l, -dx / l]; };
+    const val = P.map((a, i) => {                                        // 오목 꼭짓점 → { ry 골 광선, ft 변 위 발 거리 } · 아니면 null
+      const pv = P[(i + n - 1) % n], b = P[(i + 1) % n], n0 = nrm(pv, a), n1 = nrm(a, b), cr = (a[0] - pv[0]) * (b[1] - a[1]) - (a[1] - pv[1]) * (b[0] - a[0]), bx = n0[0] + n1[0], by = n0[1] + n1[1], l = Math.hypot(bx, by);
+      if (!(cr < 0) || Math.abs(n0[0] * n1[1] - n0[1] * n1[0]) < 1e-9 || l < 0.1) return null;   // 곧음 · 볼록 · 거의 접힌 꺾임 (174° 넘게)
+      const c = l / 2, ry = { o: a, d: [bx / l, by / l], z0: false, sc: 1 / c }, th = Math.sqrt(Math.max(0, 1 - c * c)) / c;
+      return { ry: ry, ft: gdRay(s, E, ry).pts.slice(1).map((q) => q[3] * th) };
+    });
     for (let i = 0; i < n; i++) {
       const pv = P[(i + n - 1) % n], a = P[i], b = P[(i + 1) % n], n0 = nrm(pv, a), n1 = nrm(a, b);
       const cr = (a[0] - pv[0]) * (b[1] - a[1]) - (a[1] - pv[1]) * (b[0] - a[0]), sn = n0[0] * n1[1] - n0[1] * n1[0], cs = n0[0] * n1[0] + n0[1] * n1[1];
       if (cr > 0 && sn > 1e-9) {
         const t0 = Math.atan2(n0[1], n0[0]), da = Math.atan2(sn, cs), m = Math.max(1, Math.ceil(da / (GD_FAN * D2R)));
         for (let k = 0; k <= m; k++) { const t = t0 + da * k / m; out.push({ o: a, d: [Math.cos(t), Math.sin(t)], z0: false }); }
-      } else out.push({ o: a, d: n1, z0: cr < 0 && Math.abs(sn) > 1e-9 });
-      const L = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(L / GD_RAY));
-      for (let k = 1; k < m; k++) out.push({ o: [a[0] + (b[0] - a[0]) * k / m, a[1] + (b[1] - a[1]) * k / m], d: n1, z0: false });
+      } else if (val[i]) out.push(val[i].ry);
+      else out.push({ o: a, d: n1, z0: cr < 0 && Math.abs(sn) > 1e-9 });
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]), m = Math.max(1, Math.ceil(L / GD_RAY)), S = [];
+      for (let k = 1; k < m; k++) S.push(L * k / m);
+      for (const [v, g] of [[val[i], (q) => q], [val[(i + 1) % n], (q) => L - q]]) if (v) for (const q of v.ft) { const x = g(q); if (q < L - 1e-3 && x > 1e-3 && x < L - 1e-3) S.push(x); }
+      S.sort((x, y) => x - y);
+      S.forEach((x, k) => { if (!k || x - S[k - 1] > 1e-3) out.push({ o: [a[0] + (b[0] - a[0]) * x / L, a[1] + (b[1] - a[1]) * x / L], d: n1, z0: false }); });
     }
     return out;
   }
   // 광선 하나: 데이라이트 거리 (땅 = 사면) · 다른 변이 더 가까워지는 곳 (clamp) · GD_MCAP (trunc) 중 먼 것까지 → 꺾임점 [x, y, z, t, 갈래 (1 절토 · 2 성토 · 3 소단)]
   function gdRay(s, E, ry) {
-    const zp = s.el, at = (t) => [ry.o[0] + ry.d[0] * t, ry.o[1] + ry.d[1] * t];
+    const zp = s.el, sc = ry.sc || 1, at = (t) => [ry.o[0] + ry.d[0] * t * sc, ry.o[1] + ry.d[1] * t * sc];
     const g0 = ry.z0 ? NaN : gdG(...at(0.03)), side = g0 > zp + 0.005 ? 1 : g0 < zp - 0.005 ? -1 : 0;
     const p0 = [ry.o[0], ry.o[1], zp, 0, 0];
     if (!side) return { pts: [p0], side: 0, cl: false, tr: false, d: ry.d };
@@ -7427,7 +7439,13 @@
     for (const t of bk) if (t < te - 1e-6) add(t);
     if (te > 1e-6) add(te);
     for (let i = 0; i + 1 < pts.length; i++) pts[i][4] = gdProf((pts[i][3] + pts[i + 1][3]) / 2, n, s.bh, s.bw)[1] ? 3 : side > 0 ? 1 : 2;
-    return { pts: pts, side: side, cl: cl, tr: tr, d: ry.d };
+    return { pts: pts, side: side, cl: cl, tr: tr, d: ry.d, sc: ry.sc };
+  }
+  // 세모들이 그 점을 덮는가 (2 m 칸에 나눠 둠)
+  function gdCover(T) {
+    const M = new Map(), S = 2;
+    T.forEach((t) => { const [a, b, d] = t.p; for (let i = Math.floor(Math.min(a[0], b[0], d[0]) / S); i <= Math.floor(Math.max(a[0], b[0], d[0]) / S); i++) for (let j = Math.floor(Math.min(a[1], b[1], d[1]) / S); j <= Math.floor(Math.max(a[1], b[1], d[1]) / S); j++) { const k = i + ',' + j, L = M.get(k); if (L) L.push(t.p); else M.set(k, [t.p]); } });
+    return (x, y) => (M.get(Math.floor(x / S) + ',' + Math.floor(y / S)) || []).some(([a, b, d]) => { const f = (p, q) => (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]), u = f(a, b), v = f(b, d), w = f(d, a); return (u >= -1e-7 && v >= -1e-7 && w >= -1e-7) || (u <= 1e-7 && v <= 1e-7 && w <= 1e-7); });
   }
   // 닫힌 고리 꼭짓점 줄이기 (Douglas–Peucker · 테두리 거리 셈만 · GD_EMAX 넘을 때)
   function gdSimp(P, tol) {
@@ -7484,7 +7502,7 @@
     const E = gdEdges(P), zp = s.el, T = [], BD = [];                   // BD = 정지 범위 바깥 변 (부호 거리 질감)
     const tri = (a, b, d, k) => { if (Math.abs((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])) <= 1e-10) return false; T.push({ p: [a, b, d], k: k }); return true; };
     gdEar(P).forEach(([i, j, k]) => tri([P[i][0], P[i][1], zp], [P[j][0], P[j][1], zp], [P[k][0], P[k][1], zp], 0));
-    const np = T.length, R = gdRays(P).map((ry) => gdRay(s, E, ry));
+    const np = T.length, R = gdRays(P, s, E).map((ry) => gdRay(s, E, ry));
     for (let i = 0; i < R.length; i++) {                                 // 이웃 광선 사이 지퍼 (꺾임점 거리 차례)
       const A = R[i].pts, B = R[(i + 1) % R.length].pts;
       let ia = 0, ib = 0, any = false;
@@ -7501,7 +7519,8 @@
       const k = a < b ? a + '|' + b : b + '|' + a, v = ek.get(k);
       if (v) v[0]++; else ek.set(k, [1, p, q, T[n].k, [(p[0] + q[0]) / 2 - o[0], (p[1] + q[1]) / 2 - o[1], 0]]);
     }
-    for (const [n, p, q, k, h] of ek.values()) if (n === 1) BD.push([p, q, k, h]);
+    const hasV = R.some((q) => q.sc), cov = hasV ? gdCover(T) : null;     // 골 선 = 양쪽 사면이 맞닿음 (나눈 자리가 달라 한 번씩만 나옴) → 바로 밖이 덮였으면 바깥 변 아님
+    for (const [n, p, q, k, h] of ek.values()) if (n === 1) { if (cov) { const l = Math.hypot(h[0], h[1]) || 1, x = (p[0] + q[0]) / 2, y = (p[1] + q[1]) / 2; if (cov(x + h[0] / l * 0.03, y + h[1] / l * 0.03)) continue; } BD.push([p, q, k, h]); }
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, area = 0;
     for (const t of T) for (const p of t.p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
     for (const t of T) { const [a, b, d] = t.p; area += Math.abs((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0])) / 2; }
@@ -7571,7 +7590,7 @@
     const bld = (i, opt) => { try { return RD.build(P[i], prm[i], (opt && opt.ground) || gdG, Object.assign({ org: [0, 0] }, opt || {})); } catch (e) { window.__rdErr = String(e && e.message || e); return null; } };
     let B = RD ? roads.map((q, i) => bld(i, null)) : roads.map(() => null);
     let near = roads.map(() => null);
-    const pins = roads.map(() => []), req = roads.map(() => []), meet = roads.map(() => false), below = roads.map(() => []), moved = roads.map(() => false), corner = roads.map(() => []), stat = { cross: 0, tee: 0, moved: 0, pts: [] };
+    const pins = roads.map(() => []), req = roads.map(() => []), meet = roads.map(() => false), below = roads.map(() => []), moved = roads.map(() => false), corner = roads.map(() => []), cuts = roads.map(() => []), stat = { cross: 0, tee: 0, moved: 0, pts: [] };
     if (RD && roads.length > 1 && RD.cross && RD.surfAt) {
       // 엇갈림 찾기: + (사거리) = 나중에 만든 도로가 먼저 도로 높이에 맞추고 그 아래로 · ㅗ (삼거리) = 끝이 닿은 도로 (가지) 가 상대 (본선) 에 맞추고 끝을 본선 중심선까지 늘림
       for (let i = 0; i < roads.length; i++) for (let j = i + 1; j < roads.length; j++) {
@@ -7612,16 +7631,16 @@
         if (pins[i].length || moved[i]) { const b2 = bld(i, { pins: pins[i], near: near[i] }); if (ok(b2)) B[i] = b2; }
       }
       // 둥근 모서리 (가각): 두 도로 길어깨 끝 선을 R 6 m 로 이음 · 가지 도로의 것으로 침
-      for (const i of order) for (const q of req[i]) { try { corner[i].push(...RD.corners(B[q.mn], B[i], q, gdG, RD.CORNER_R)); } catch (e) { window.__rdErr = String(e && e.message || e); } }
+      for (const i of order) for (const q of req[i]) { try { RD.corners(B[q.mn], B[i], q, gdG, RD.CORNER_R).forEach((c) => { corner[i].push(c); cuts[q.mn].push(c.cutM); cuts[i].push(c.cutB); }); } catch (e) { window.__rdErr = String(e && e.message || e); } }
       const cAll = [].concat(...corner);
       const car = (i, x, y) => {                                         // 다른 도로의 차도 (차로 · 길어깨) 안이면 그 면
         for (let j = 0; j < B.length; j++) { if (j === i || !ok(B[j])) continue; const q = RD.surfAt(B[j], x, y); if (q && (q.kind === 0 || q.kind === 1)) return q; }
-        for (const c of cAll) for (const [a, b] of [[0, 0], [0.04, 0], [-0.04, 0], [0, 0.04], [0, -0.04]]) { const q = RD.surfAt(c, x + a, y + b); if (q && q.kind === 0) return q; }   // 모서리 포장 (가장자리에 딱 걸린 점도)
+        for (const c of cAll) for (const [a, b] of [[0, 0], [0.04, 0], [-0.04, 0], [0, 0.04], [0, -0.04]]) { const q = RD.surfAt(c, x + a, y + b); if (q && q.kind !== 2 && q.kind !== 3) return q; }   // 모서리 포장 (가장자리에 딱 걸린 점도)
         return null;
       };
       B = B.map((b0, i) => {
         if (!meet[i] || !ok(b0)) return b0;
-        const b2 = bld(i, { pins: pins[i], near: near[i], nomark: nomark[i], ground: (x, y) => { const q = car(i, x, y); return q ? q.z : gdG(x, y); }, over: (x, y) => !!car(i, x, y), paved: (x, y) => !!car(i, x, y) });
+        const b2 = bld(i, { pins: pins[i], near: near[i], nomark: nomark[i], cuts: cuts[i], ground: (x, y) => { const q = car(i, x, y); return q ? q.z : gdG(x, y); }, paved: (x, y) => !!car(i, x, y) });
         return ok(b2) ? b2 : b0;
       });
     }
@@ -7645,7 +7664,12 @@
     const inU = under.length ? new Uint8Array(pos.length / 3) : null;      // 먼저 놓인 도로 차도 안 0.4 m 넘게 들어간 꼭짓점 → 셋 다면 그 세모는 안 그림 (두 겹 · 수량 두 번 안 되게)
     if (inU) for (let i = 0; i < inU.length; i++) for (const o of under) { const r = RD.nearCar(o, pos[i * 3], pos[i * 3 + 1]); if (r && r.d < -0.4) { inU[i] = 1; break; } }
     const V3 = (i) => [pos[i * 3], pos[i * 3 + 1], under.length ? zOf(i) : pos[i * 3 + 2], at ? at[i * 4] : 0, at ? at[i * 4 + 1] : 0];
+    // 교차로: 다른 도로 차도 · 모서리 포장 (보도 포함) 안에 든 내 보도 · 연석 · 사면은 안 그림 (JACK 1216 «보도가 있으면 교차로가 깨짐»)
+    const oth = me && me.meet ? sol.B.filter((o, j) => j !== me.i && sol.ok(o)) : [], cor = me && me.meet ? sol.all.slice(sol.B.filter(sol.ok).length) : [];
+    const hid = (t) => { const a = idx[t * 3] * 3, q = idx[t * 3 + 1] * 3, d = idx[t * 3 + 2] * 3, x = (pos[a] + pos[q] + pos[d]) / 3, y = (pos[a + 1] + pos[q + 1] + pos[d + 1]) / 3;
+      return oth.some((o) => { const h = RD.surfAt(o, x, y); return h && h.kind < 2; }) || cor.some((c) => { const h = RD.surfAt(c, x, y); return h && h.kind !== 2 && h.kind !== 3; }); };
     for (let t = 0; t < kd.length; t++) {
+      if (oth.length && kd[t] > 1 && hid(t)) continue;
       if (inU && inU[idx[t * 3]] && inU[idx[t * 3 + 1]] && inU[idx[t * 3 + 2]]) continue;
       const i0 = idx[t * 3], i1 = idx[t * 3 + 1], i2 = idx[t * 3 + 2], a = V3(i0), q = V3(i1), d = V3(i2), kk = kd[t];
       if (kk === 5 ? Math.hypot(q[0] - a[0], q[1] - a[1], q[2] - a[2]) < 1e-6 : Math.abs((q[0] - a[0]) * (d[1] - a[1]) - (q[1] - a[1]) * (d[0] - a[0])) <= 1e-10) continue;   // 연석 = 선 면 (위에서 본 넓이 ≈ 0)
@@ -7654,8 +7678,8 @@
       T.push({ p: [a, q, d], k: KK[kk] || 0, rk: kk, rc: rc, hw: at ? at[i0 * 4 + 2] : 0 });
     }
     for (const c of (me.corner || [])) {                                 // 교차로 모서리 (포장 · 사면)
-      const p = c.mesh.pos, x = c.mesh.idx, v = (i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2], 0, 0];
-      for (let t = 0; t < c.mesh.kind.length; t++) { const kk = c.mesh.kind[t]; T.push({ p: [v(x[t * 3]), v(x[t * 3 + 1]), v(x[t * 3 + 2])], k: KK[kk] || 0, rk: kk, rc: kk === 0 ? 6 : 0, hw: 0 }); }
+      const p = c.mesh.pos, x = c.mesh.idx, ca = c.mesh.at, v = (i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2], ca[i * 4], ca[i * 4 + 1]];
+      for (let t = 0; t < c.mesh.kind.length; t++) { const kk = c.mesh.kind[t]; T.push({ p: [v(x[t * 3]), v(x[t * 3 + 1]), v(x[t * 3 + 2])], k: KK[kk] || 0, rk: kk, rc: kk === 0 ? 6 : kk === 4 ? 4 : kk === 5 ? 5 : 0, hw: 0 }); }
     }
     // 바깥 변 = 한 세모에만 든 변 (도로는 포장 끝도 바깥일 수 있음 · 사면 없는 곳) → 모델 버리는 범위 · 치마
     const ek = new Map(), pk = (p) => Math.round(p[0] * 1000) + ',' + Math.round(p[1] * 1000);
@@ -7687,7 +7711,10 @@
     let zs = 0;
     for (const a of b.axis) zs += a.z;
     s.el = b.axis.length ? zs / b.axis.length : H0;                      // 그쪽 보기 · 이름표 높이 (계획고 평균)
-    return { key: key, P: P, T: T, R: [], BD: BD, G: G, cut: cut, fill: fill, pad: me.meet ? T.reduce((v, t) => (t.rk === 0 || t.rk === 1 ? v + Math.abs((t.p[1][0] - t.p[0][0]) * (t.p[2][1] - t.p[0][1]) - (t.p[1][1] - t.p[0][1]) * (t.p[2][0] - t.p[0][0])) / 2 : v), 0) : b.qty.pave, area: area, trunc: b.warns.some((w) => w.kind === 'slope'), c: c, road: b, len: b.qty.len, bad: '' };
+    return { key: key, P: P, T: T, R: [], BD: BD, G: G, cut: cut, fill: fill, pad: me.meet ? T.reduce((v, t) => (t.rk === 0 || t.rk === 1 ? v + Math.abs((t.p[1][0] - t.p[0][0]) * (t.p[2][1] - t.p[0][1]) - (t.p[1][1] - t.p[0][1]) * (t.p[2][0] - t.p[0][0])) / 2 : v), 0) : b.qty.pave, area: area, trunc: b.warns.some((w) => w.kind === 'slope'), c: c, road: b, len: b.qty.len, bad: '',
+      // 보도 넓이 · 경계석 길이: 교차로가 있으면 실제로 그린 세모로 (모서리 포함 · 잘린 곳 뺌)
+      walkA: me.meet ? T.reduce((v, t) => (t.rk === 4 ? v + Math.abs((t.p[1][0] - t.p[0][0]) * (t.p[2][1] - t.p[0][1]) - (t.p[1][1] - t.p[0][1]) * (t.p[2][0] - t.p[0][0])) / 2 : v), 0) : b.qty.walk,
+      curbL: me.meet ? T.reduce((v, t) => { if (t.rk !== 5) return v; const [a, q, d] = t.p, u = [q[0] - a[0], q[1] - a[1], q[2] - a[2]], w = [d[0] - a[0], d[1] - a[1], d[2] - a[2]]; return v + Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2 / Math.hypot(RD.CURB_H, RD.CURB_W); }, 0) : b.qty.curb };
   }
   // 도로 그릴 때 기존 도로 중심선에 붙기 (JACK 1214 «중심선에 스냅되면 ㅗ 분기 · 그냥 가로지르면 교차로»): 화면 12 px 안 가장 가까운 중심선 점 · Alt = 끔
   function gdRoadSnap(x, y, skip) {
@@ -7977,7 +8004,7 @@
     let sel = null, trunc = false;
     GD.sites.forEach((s, i) => {
       const rd = s.kind === 'road', r = gdRes(s), q = gdBal({ gd_cut: r.cut, gd_fill: r.fill, gd_pad: rd ? 0 : r.pad, gd_area: r.area, gd_rlen: rd ? r.len : 0, gd_rpave: rd ? r.pad : 0,
-        gd_rwalk: rd && r.road && r.road.ok ? (r.road.qty.walk || 0) : 0, gd_rcurb: rd && r.road && r.road.ok ? (r.road.qty.curb || 0) : 0 });
+        gd_rwalk: rd && r.road && r.road.ok ? (r.walkA || 0) : 0, gd_rcurb: rd && r.road && r.road.ok ? (r.curbL || 0) : 0 });
       GD_Q.forEach(([k]) => { tot[k] += q[k]; });
       if (i === GD.sel) sel = q;
       trunc = trunc || r.trunc;
@@ -10963,7 +10990,7 @@
     rebuildPipes: () => { lines = buildLines(window.RV_PIPES); pipeGen++; redraw(); },
     pf: { open: pfOpen, gr: () => pfObj().P.map((q) => [q.s, q.g, q.rd, q.e, q.n]), valves: () => { const O = pfObj(); return O && O.L ? pfValves(O.L).map((q) => [q.name, q.dim, q.G.s, q.G.zx, q.G.g]) : []; }, lineScr: (k) => { vwNow(); const L = lines[0], q = toScr(L.pts[k * 3], L.pts[k * 3 + 1], gAt(L, k)), r = cv.getBoundingClientRect(); return [q[0] + r.left, q[1] + r.top]; }, close: pfClose, st: () => ({ on: PF.on, kind: PF.kind, sel: PF.sel, a: PF.a, b: PF.b }), bends: () => pfBends(pfObj()), nd: () => { const O = pfObj(), r = pfCv.getBoundingClientRect(); return O.nd.map((q) => [r.left + PF.map.X(q.s), r.top + PF.map.Z(q.z), q.s, q.z, q.g == null ? null : q.g]); },
       px: (s) => { const O = pfObj(), r = pfCv.getBoundingClientRect(); return [r.left + PF.map.X(s), r.top + PF.map.Z(pfAt(O, s).z)]; } },
-    gd: { solve: gdRoadsSolve, ground: gdG, join: (i) => { const j = gdRoadJoin(GD.sites[i]); return j ? j.id : null; }, rsel: () => GD.rsel, handle: () => { const s = gdRoadNode(), h = s ? gdRoadHandle(s) : null; return h ? [h.x, h.y] : null; },
+    gd: { solve: gdRoadsSolve, tri: (i) => gdRes(GD.sites[i]).T.map((t) => ({ rk: t.rk, p: t.p })), hit: (i, x, y) => { const s = GD.sites[i]; return !!s && gdRes(s).T.some(({ p }) => { const f = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]), u = f(p[0], p[1]), v = f(p[1], p[2]), w = f(p[2], p[0]); return (u >= -1e-6 && v >= -1e-6 && w >= -1e-6) || (u <= 1e-6 && v <= 1e-6 && w <= 1e-6); }); }, ground: gdG, join: (i) => { const j = gdRoadJoin(GD.sites[i]); return j ? j.id : null; }, rsel: () => GD.rsel, handle: () => { const s = gdRoadNode(), h = s ? gdRoadHandle(s) : null; return h ? [h.x, h.y] : null; },
       nodes: () => { const s = GD.sites[GD.sel]; return gdRoadVz(s).map((p) => { const q = wScr(p) || [NaN, NaN]; return [q[0], q[1], p[2] - 0.05 + H0]; }); }, axisScr: (m) => { const A = gdRes(GD.sites[GD.sel]).road.axis, p = A.find((q) => q.s >= m), c = wScr([p.e, p.n, p.z - H0]); return [c[0], c[1]]; },
       addRoad: (q) => { const s = gdRoadAdd(q); return s ? s.id : null; }, roadSet: gdRoadSet, hAt: gdHAt,
       junc: () => { const st = gdRoadsSolve().stat; return { cross: st.cross, tee: st.tee, moved: st.moved }; },      // 엇갈림 (시험)

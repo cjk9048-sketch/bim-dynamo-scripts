@@ -58,7 +58,7 @@ with Edge(os.path.join(os.environ['TEMP'], 'dh_junc_prof'), size=(1400, 880), ex
     ok('4차로', J('__map3d.gd.sites()[0].lanes') == 4)
     # 높은 성토 위 교차로: 도로 · 모서리 가장자리 바로 밖 (0.15 m) 이 어디서나 덮여 있어야 함 (사면 틈 없음) · 실 같은 사면 (폭 8 cm 아래) 없음
     COV = """(() => { const R = __map3d.gd.solve(), RD = window.RV_ROAD, hole = []; let n = 0, thin = 0;
-      const any = (x, y) => R.all.some((o) => RD.surfAt(o, x, y)), pav = (x, y) => R.all.some((o) => { const q = RD.surfAt(o, x, y); return q && q.kind < 2; });
+      const any = (x, y) => [[0, 0], [.015, 0], [-.015, 0], [0, .015], [0, -.015]].filter(([a, b]) => R.all.some((o) => RD.surfAt(o, x + a, y + b))).length >= 2, pav = (x, y) => R.all.some((o) => { const q = RD.surfAt(o, x, y); return q && q.kind < 2; });   // 1.5 cm 안 네 곳 중 둘 넘게 덮임 = 덮임 (세모 경계에 딱 걸린 점)
       // 가장자리에서 u m 밖: 1:1.5 성토면 (1:1 절토면) 이 원래 땅보다 15 cm 넘게 위 (아래) 면 사면이 덮고 있어야 함
       R.B.forEach((b) => { for (const k of ['left', 'right']) for (let i = 2; i + 2 < b.sections.length; i++) { const A = b.sections[i][k], B = b.sections[i + 1][k]; for (const t of [0, .25, .5, .75]) {
         const p = [0, 1, 2].map((d) => A[2][d] + (B[2][d] - A[2][d]) * t), c = [0, 1].map((d) => A[0][d] + (B[0][d] - A[0][d]) * t), l = Math.hypot(p[0] - c[0], p[1] - c[1]);
@@ -75,6 +75,16 @@ with Edge(os.path.join(os.environ['TEMP'], 'dh_junc_prof'), size=(1400, 880), ex
     # JACK 1216 스샷 꼴: 짧은 굽은 본선 (36 m) + 짧은 가로지름 · 성토
     clear(); road([(-22, 6), (0, 0), (14, 12)], ", pf: 'ends', z0: %f, z1: %f" % (zz + 3.5, zz + 3.2)); road([(-9, -16), (5, 20)], ", pf: 'ends', z0: %f, z1: %f" % (zz + 3.0, zz + 4.0)); ed.pump(.8)
     c = J(COV); ok('굽은 짧은 본선: 사면 틈 없음', c[0] > 50 and c[1] == 0, c); view(40, 89, 0); ed.screenshot(os.path.join(out, 'j_jack_top.png')); view(30, 35, 30); ed.screenshot(os.path.join(out, 'j_jack.png'))
+    # 보도 (JACK 1216 시연 스샷): 둘 다 · 한쪽만 · 짧은 도로 · 삼거리 — 보도가 차도 위에 안 남음 · 가장자리 덮임
+    WK = """(() => { const R = __map3d.gd.solve(), RD = window.RV_ROAD; let bad = 0, n = 0; __map3d.gd.sites().forEach((s, i) => { const T = __map3d.gd.tri(i); T.forEach((t) => { if (t.rk !== 4) return; n++; const x = (t.p[0][0] + t.p[1][0] + t.p[2][0]) / 3, y = (t.p[0][1] + t.p[1][1] + t.p[2][1]) / 3; if (R.B.some((o) => { const q = RD.nearCar(o, x, y); return q && q.d < -0.05; })) bad++; }); });
+      let hole = 0, m = 0; const all = (x, y) => [0, 1].some((i) => __map3d.gd.hit(i, x, y));
+      R.B.forEach((b) => b.sections.forEach((q, i) => { if (i < 3 || i + 3 >= b.sections.length) return; for (const k of ['left', 'right']) { const c = q[k][0], p = q[k][2], l = Math.hypot(p[0] - c[0], p[1] - c[1]); for (const u of [.05, .5, 1, 1.5, 1.95]) { m++; if (!all(p[0] + (p[0] - c[0]) / l * u, p[1] + (p[1] - c[1]) / l * u)) hole++; } } }));
+      return [n, bad, m, hole]; })()"""
+    for nm, rs, w2, (d, el, az) in (('walk', [[(-30, -3), (30, 4)], [(3, -30), (-4, 30)]], ', wk: 2', (45, 48, 25)), ('walk1', [[(-30, -3), (30, 4)], [(3, -30), (-4, 30)]], '', (45, 48, 25)),
+                                    ('walkS', [[(-13, 0), (13, 5)], [(-6, 18), (-2, 2), (5, -14)]], ', wk: 2', (34, 55, 15)), ('walkT', [[(-30, 0), (30, 0)], [(0, 2), (3, 30)]], ', wk: 2', (45, 48, 25))):
+        clear(); road(rs[0], ', wk: 2'); road(rs[1], w2); ed.pump(.8); c = J(WK)
+        ok('%s: 보도가 차도 위에 없음 · 보도 자리 빈틈 없음' % nm, c[0] > 20 and c[1] == 0 and (c[3] == 0 if nm != 'walk1' else True), c)
+        view(d, el, az); ed.screenshot(os.path.join(out, 'j_%s.png' % nm)); view(16, 40, az, 5, -6); ed.screenshot(os.path.join(out, 'j_%sn.png' % nm))
     # 끝과 끝 = 한 도로 · 90도
     clear(); road([(-40, 0), (0, 0)]); road([(0, 0), (0, 35)])
     J("__map3d.gd.join(1)"); ed.pump(.8)

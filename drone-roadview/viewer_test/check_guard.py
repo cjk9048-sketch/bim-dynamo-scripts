@@ -221,15 +221,28 @@ def cases(tmp):
        (rc, cs.tries(), len(ts)))
 
     # ---------------------------------------------------------------- 메모리: 엔진 탓 (60 % 이상) → 끝내고 스레드 줄여 다시 → 그래도 넘침 = RC_MEM
-    cs = Case(tmp, "메모리_엔진탓")
+    cs = Case(tmp, "메모리_엔진탓", thr_mem=None)
     M._mem_status = lambda: (400 * 2 ** 20, 10 * 2 ** 20)
-    rc = cs.run(fake("import os,time\nb=b'x'*(300<<20)\nprint('PID',os.getpid(),'OMP',os.environ.get('OMP_NUM_THREADS'),flush=True)\ntime.sleep(60)"))
+    rc = cs.run(fake("import os,time\nb=b'x'*(300<<20)\nprint('PID',os.getpid(),'OMP',os.environ.get('OMP_NUM_THREADS'),flush=True)\nfor i in range(40): print(i, flush=True); time.sleep(0.25)"))
     omp = re.findall(r"OMP (\S+)", cs.text)
     ok("엔진 탓 → «메모리 부족 → 스레드 2 → 1개로 다시 시도 (2/2)»", has("메모리 부족 → 스레드 2 → 1개로 다시 시도 (2/2)"))
     ok("두 번째는 스레드 1 (OMP_NUM_THREADS=1)", omp[-1:] == ["1"], omp)
-    ok("1개에서도 넘침 → RC_MEM · «메모리 부족 (엔진 … · PC …) → 처리 수준을 낮추거나 사진 수 줄이기»",
-       rc == M.RC_MEM and has("처리 수준을 낮추거나 사진 수 줄이기") and has("엔진 0.3 GB"), rc)
-    ok("메모리 잡은 자식도 끝남", cs.pids() and not any(alive(p) for p in cs.pids()), cs.pids())
+    ok("1개에서도 빠듯 → 안 죽이고 «느려도 이어 감» · 끝까지 (JACK 1216)", rc == 0 and cs.tries() == 2 and has("메모리 빠듯 → 느려도 이어 감"), (rc, cs.tries()))
+    # ---------------------------------------------------------------- 1216 노트북: 여유가 끝내 안 생김 → 스스로 이어 감 · 스레드를 줄여도 소용없는 엔진은 안 죽임
+    cs = Case(tmp, "메모리_안풀림", mem_wait=3.0)
+    M._mem_status = lambda: (16 * GB, int(1.3 * GB))
+    rc = cs.run(fake("import time\nfor i in range(40):\n print('T %.3f' % time.time(), flush=True); time.sleep(0.2)"))
+    ok("여유가 끝내 안 생겨도 스스로 이어 감 · 끝까지 · 한 번만 셈", rc == 0 and cs.tries() == 1 and has("메모리 여유가 안 생김 → 느려도 이어 감") and sum("잠시 멈춤" in x for x in LINES) <= 2, (rc, cs.tries()))
+    cs = Case(tmp, "메모리_점구름엔진", thr_mem=("feature_extractor",))
+    M._mem_status = lambda: (400 * 2 ** 20, 10 * 2 ** 20)
+    rc = cs.run(fake("import time\nb=b'x'*(300<<20)\nfor i in range(30): print(i, flush=True); time.sleep(0.2)"))
+    ok("스레드와 상관없는 엔진 = 처음부터 안 죽이고 이어 감 (다시 시도 0)", rc == 0 and cs.tries() == 1 and has("메모리 빠듯 → 느려도 이어 감"), (rc, cs.tries()))
+    sift = ["colmap.exe", "feature_extractor", "--FeatureExtraction.max_image_size", "3200"]
+    got = []
+    for av in (4, 8, 12, 55):
+        M._mem_status = lambda av=av: (64 * GB, av * GB); got.append(M.sift_threads(sift, 18))
+    ok("특징점 스레드 = 여유 4 · 8 · 12 · 55 GB → 1 · 2 · 4 · 18", got == [1, 2, 4, 18], got)
+    ok("다른 엔진은 그대로 18", M.sift_threads(["DensifyPointCloud.exe", "scene.mvs"], 18) == 18)
     M._mem_status = REAL['mem']
 
     # ---------------------------------------------------------------- 디스크 여유 부족 → 잠시 세움 → 이어 감

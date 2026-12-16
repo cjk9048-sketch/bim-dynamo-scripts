@@ -970,6 +970,88 @@ def fill_gaps(feats, K, Z, dsm, gx0, gy1, cell, kp=(), grow=None):
     return out
 
 
+def same_pave(feats, rgb, dsm, gx0, gy1, cell, max_m2=8.0, max_de=9.0):
+    """미확인 조각이 맞닿은 포장과 같아 보이면 그 포장으로 (JACK 1216 스샷: 아스팔트 한가운데 세모들이 «미확인» — 타일 경계 · 그림자 · 전선 때문에 덜 잘린 자리).
+    셋 다 맞아야 함: ① 8 m² 아래 ② 영역 경계를 뺀 둘레의 절반 넘게 한 종류 포장과 맞닿음 ③ 정사 색 가운데값이 그 포장의 이웃 1.5 m 띠와 비슷 (Lab 거리 9 아래) 이고 높이 거칠기도 포장만 함.
+    하나라도 아니면 미확인 그대로 (길가 풀 · 흰 선 밖 흙은 색이 달라 남음). 끝으로 맞닿은 같은 종류의 새 항목을 하나로 합침."""
+    import cv2
+    import numpy as np
+    from shapely.ops import unary_union
+    H, W = dsm.shape
+    lab = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32); lab[..., 0] *= 100 / 255.0
+    Z = np.nan_to_num(dsm, nan=float(np.nanmedian(dsm)) if np.isfinite(dsm).any() else 0.0).astype(np.float32); hp = np.abs(Z - cv2.GaussianBlur(Z, (0, 0), 0.4 / cell))
+
+    def mask(g):
+        m = np.zeros((H, W), np.uint8)
+        for q in _parts(g):
+            cv2.fillPoly(m, [np.round([((x - gx0) / cell - 0.5, (gy1 - y) / cell - 0.5) for x, y in q.exterior.coords]).astype(np.int32)], 1)
+        return m.astype(bool)
+    P = [(i, _poly(f)) for i, f in enumerate(feats) if f['kind'] == 'area' and f['cls'] in AREA]
+    n, m2 = 0, 0.0
+    for i, f in enumerate(feats):
+        if f['cls'] != 'unk' or f['kind'] != 'area' or f['attrs']['area'] > max_m2:
+            continue
+        g = _poly(f); b = g.buffer(0.05); tot = {}
+        for j, p in P:
+            if p.intersects(b):
+                tot.setdefault(feats[j]['cls'], []).append((p.intersection(b.difference(g)).area / 0.05, p))
+        L = {k: sum(v[0] for v in q) for k, q in tot.items()}
+        if not L:
+            continue
+        k = max(L, key=L.get); near = unary_union([v[1] for v in tot[k]]).intersection(g.buffer(1.5)).difference(g)
+        a, c = mask(g), mask(near)
+        if L[k] < 0.5 * sum(L.values()) or L[k] < 0.25 * g.length or a.sum() < 20 or c.sum() < 50:
+            continue
+        de = float(np.linalg.norm(np.median(lab[a], 0) - np.median(lab[c], 0))); ra, rc = float(np.median(hp[a])), float(np.median(hp[c]))
+        same = de < max_de and ra < max(0.025, 2.5 * rc)
+        log('    미확인 %.1f m² ↔ %s · 맞닿음 %.0f%% · 색 차 %.1f · 거칠기 %.1f / %.1f cm → %s' % (g.area, k, 100 * L[k] / max(g.length, 1e-6), de, 100 * ra, 100 * rc, '같은 포장' if same else '그대로'))
+        if same:
+            feats[i] = dict(f, cls=k, conf=0.5, src=['ortho', 'dsm'], note='둘레 포장과 같음 (색 · 높이)', attrs=dict({q: v for q, v in f['attrs'].items() if q != 'guess'}, material=MAT_NAME[k]))
+            n += 1; m2 += g.area
+    out, done = [], set()                                  # 맞닿은 같은 종류 새 항목 = 하나로 (조각 경계선이 안 보이게)
+    for i, f in enumerate(feats):
+        if i in done:
+            continue
+        if f['kind'] != 'area' or f['cls'] not in AREA:
+            out.append(f); continue
+        grp, g, go = [i], _poly(f).buffer(0.02, join_style=2), True
+        while go:
+            go = False
+            for j, p in [(j, _poly(feats[j])) for j in range(len(feats)) if j not in grp and j not in done and feats[j]['kind'] == 'area' and feats[j]['cls'] == f['cls']]:
+                if p.intersection(g).length > 0.5:
+                    grp.append(j); g = g.union(p.buffer(0.02, join_style=2)); go = True
+        done |= set(grp)
+        if len(grp) == 1:
+            out.append(f); continue
+        big = max(grp, key=lambda j: feats[j]['attrs']['area']); w = [feats[j]['attrs']['area'] for j in grp]
+        conf = round(sum(feats[j]['conf'] * a for j, a in zip(grp, w)) / max(sum(w), 1e-6), 2)
+        out += [_as_feat(dict(feats[big], conf=conf), q.simplify(0.01), dsm, gx0, gy1, cell) for q in _parts(g.buffer(-0.02, join_style=2)) if q.area > 0.02]
+    log('미확인 → 둘레 포장 %d개 · %.1f m² · 합친 뒤 항목 %d → %d' % (n, m2, len(feats), len(out)))
+    return out
+
+
+def trim_cands(feats, K, min_m=2.0):
+    """연석 후보 (포장 가장자리) 가운데 포장 «안» 을 지나는 구간을 뺌 (JACK 1216: 조각을 합치기 전 경계를 따라 지그재그 후보가 남았음).
+    합친 포장의 가장자리에서 0.3 m 넘게 안쪽 = 가장자리 아님 · 남은 것이 2 m 아래면 버림. 높이 턱이 실제로 보인 후보 (height) 는 그대로."""
+    from shapely.geometry import LineString
+    from shapely.ops import unary_union
+    U = unary_union([_poly(f).buffer(0.03) for f in feats if f['kind'] == 'area' and f['cls'] in AREA] + [K]).buffer(-0.3)
+    out, n = [], 0
+    for f in feats:
+        if f['kind'] != 'line' or not f['attrs'].get('cand') or f.get('height'):
+            out.append(f); continue
+        L = LineString([(q[0], q[1]) for q in f['pts']]); r = L.difference(U)
+        if r.length > L.length - 0.05:
+            out.append(f); continue
+        n += 1
+        for g in getattr(r, 'geoms', [r]):
+            if g.geom_type == 'LineString' and g.length >= min_m:
+                pts = [[round(x, 3), round(y, 3), min(f['pts'], key=lambda q: (q[0] - x) ** 2 + (q[1] - y) ** 2)[2]] for x, y in g.coords]
+                out.append(dict(f, pts=pts, attrs=dict(f['attrs'], length=round(_len(pts), 1))))
+    log('연석 후보 다듬음: 포장 안을 지나던 %d개 → 항목 %d → %d' % (n, len(feats), len(out)))
+    return out
+
+
 def unknown_areas(core, valid, feats, keep, lab0, dsm, x0, y1, cell, origin, min_m2=SMALL_M2, photo_no=None):
     """임시점용 영역 − 인식된 넓이 항목 (포장 다각형) − 사람이 이미 고른 넓이 → 남은 덩어리 = «미확인» 넓이 항목.
     JACK 1214 «인식이 되든 안 되든 터파기에서 빠진 부분은 사용자가 쳐서 넣을 수 있게» — 0.5 m² 아래 조각은 뺌 (fill_gaps 가 이웃에 붙임).
@@ -1738,6 +1820,7 @@ def run(a):
             len(unk), sum(f['attrs']['area'] for f in unk), float(core.sum()) * a.cell ** 2, float((keep & core).sum()) * a.cell ** 2))
         oks = [(i, here([p])) for p, i in zip(kp, kj.get('ids', [])) if i]                 # 맞음으로 고른 것 (해당 없음 · 아님은 안 넓힘)
         feats = fill_gaps(feats + unk, KG, ZG, dsm, gx0, gy1, a.cell, kp=oks, grow=grow)
+        feats = trim_cands(same_pave(feats, rgb, dsm, gx0, gy1, a.cell), KG)
         unk = [f for f in feats if f['cls'] == 'unk']
     if dbg:
         draw_check(os.path.join(dbg, '확인_정사.png'), rgb, lab, feats, a.cell)

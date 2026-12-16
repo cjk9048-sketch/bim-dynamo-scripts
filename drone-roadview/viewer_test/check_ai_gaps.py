@@ -55,4 +55,9 @@ m = B.merge(old, {'features': [], 'keep_cut': True, 'keep_grow': grow, 'origin':
 ok('새 항목 없으면 확인한 것에 편입 · 확인 상태 그대로', m['status'] == 'ok' and abs(w._poly(m).intersection(Z).area - 120) < .02 and B.keep_ids({'features': [dict(k2, status='no')]}) == [None])
 ring = w.cut_keep([f('asphalt', sq(0, 0, 10, 6))], box(3, 2, 5, 4), Z, *A)
 ok('가운데 확인한 것 = 구멍 안 채움', abs(sum(w._poly(x).area for x in ring) - 56) < .1, [x['attrs']['area'] for x in ring])
+# 둘레 포장과 같은 미확인 (색 · 높이) → 그 포장 · 색이 다르면 그대로 · 맞닿은 같은 종류 = 하나로
+rgb = np.full((600, 800, 3), 110, np.uint8); rgb[:, 500:620] = (70, 120, 50)      # x 15 ~ 21 m = 풀색
+Fs = [dict(f('asphalt', sq(0, 0, 8, 4)), conf=.8), f('unk', sq(8, 0, 9, 4)), dict(f('asphalt', sq(9, 0, 15, 4)), conf=.6), f('unk', sq(15, 0, 16, 4))]
+R = w.same_pave(Fs, rgb, dsm, *A[1:])
+ok('아스팔트 사이 같은 색 = 합쳐 하나 (60 m²) · 풀색 = 미확인 그대로', [(x['cls'], round(x['attrs']['area'])) for x in R] == [('asphalt', 60), ('unk', 4)], [(x['cls'], x['attrs']['area']) for x in R])
 print('== %d 실패' % len(bad), bad); sys.exit(1 if bad else 0)

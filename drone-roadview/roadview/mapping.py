@@ -2164,6 +2164,10 @@ GUARD = {
     'mem_low_gb': 1.5, 'mem_low_frac': 0.04,     # 여유 메모리 < max(1.5 GB, 전체 4 %) = 모자람
     'mem_ok_gb': 3.0, 'mem_ok_frac': 0.08,       # 잠시 세운 뒤 여유 > max(3 GB, 8 %) = 이어 감
     'mem_engine_frac': 0.60,                     # 모자랄 때 엔진 나무가 전체의 이 비율 이상 = 엔진 탓
+    # 1216 노트북(16 GB) 실측: 점구름 엔진 8.8 GB · 여유 1.3 GB 에서 «잠시 멈춤» 이 2시간 넘게 안 풀림 (여유를 쥔 것이 세워 둔 엔진 자신) ·
+    #   특징점은 스레드마다 약 2.3 GB (20스레드 42 GB 실측 · 긴 변 3200 px) 인데 18 → 14 → 9 → 5 → 1 로 줄여 1개로 85분 → ① 시작 전에 여유 메모리로 스레드 수를 정함
+    #   ② 세운 지 mem_wait 초가 지나도 여유가 안 생기면 이어 감 (윈도우 가상 메모리로 느려도 끝까지) ③ 스레드를 줄여도 메모리가 안 줄어드는 엔진은 끝내지 않음
+    'mem_wait': 180.0, 'sift_gb': 2.3, 'sift_keep_gb': 1.5, 'thr_mem': ('feature_extractor',),
     'disk_low_gb': 2.0, 'disk_ok_gb': 4.0,       # 작업 · 실행 폴더 디스크 여유
     'low_sec': 10.0,         # 메모리 · 디스크 모자람이 이만큼 이어지면 손씀
     'retry_wait': 5.0,       # 다시 띄우기 전 기다림 초
@@ -2318,6 +2322,37 @@ def thread_levels(n0):
     if out[-1] != 1:
         out.append(1)
     return out
+
+
+def recon_dist(n, px, tot=None):
+    """면 만들기 (ReconstructMesh) 의 점 사이 최소 거리 (화소) — 메모리에 맞춤 (JACK 1216 «이 노트북으로 Terra 는 1000장도»).
+    실측 (깊이 지도 1320 px): 80장 = 1.5 px 7.6 GB · 2.5 px 4.6 GB · 3.5 px 2.8 GB / 680장 = 1.5 px 51 GB → 장당 약 0.095 GB · 4.5 px 는 앞 값의 흐름으로 어림.
+    모양 차이 (80장 · 1.5 px 면과 견줌): 2.5 px 가운데값 0.3 cm (95 % 2.9) · 3.5 px 0.5 cm (95 % 4.3) → 엔진 기본 1.5 로 PC 메모리 7할 안에 들면 그대로.
+    → (거리, 어림 GB). DSM · 정사 · 점구름은 이 단계와 상관없음."""
+    tot = _mem_status()[0] if tot is None else tot
+    base = 0.095 * n * (px / 1320.0) ** 2
+    for d, k in ((1.5, 1.0), (2.5, 0.61), (3.5, 0.37), (4.5, 0.24)):
+        if tot <= 0 or base * k <= 0.7 * tot / GB:
+            return d, base * k
+    return 4.5, base * 0.24
+
+
+def sift_threads(cmd, n0):
+    """특징점 뽑기가 여유 메모리 안에서 쓸 스레드 수 (다른 명령 = 그대로). 스레드마다 GUARD['sift_gb'] (긴 변 3200 px 실측) × 넓이 비율 · 윈도우 몫은 남김."""
+    c = [str(x) for x in cmd]
+    if 'feature_extractor' not in c[:2] or not GUARD.get('sift_gb'):
+        return n0
+    px = 3200.0
+    for i, x in enumerate(c[:-1]):
+        if x == '--FeatureExtraction.max_image_size':
+            try:
+                px = float(c[i + 1])
+            except ValueError:
+                pass
+    avail = _mem_status()[1]
+    if avail <= 0:
+        return n0
+    return max(1, min(n0, int((avail / GB - GUARD['sift_keep_gb']) / (GUARD['sift_gb'] * (px / 3200.0) ** 2))))
 
 
 def threads_cmd(cmd, n):
@@ -2506,8 +2541,11 @@ class _Tree:
 class _Guard:
     """엔진 한 번 도는 동안 GUARD['poll'] 초마다: 메모리 · 디스크 지킴 · 멈춤 감시 → None | 'stall' | 'mem'."""
 
-    def __init__(self, pr, logpath, cwd):
+    def __init__(self, pr, logpath, cwd, kill_ok=True):
         self.tree = _Tree(pr)
+        self.kill_ok = kill_ok                       # 메모리가 넘치면 끝내고 스레드를 줄여 다시 할 엔진인가 (아니면 느려도 이어 감)
+        self.push = False                            # 메모리 지킴을 그만두고 밀고 나감
+        self.t_pause = 0.0
         self.paths = [p for p in dict.fromkeys([os.path.dirname(os.path.abspath(logpath)), cwd]) if p]
         now = time.time()
         self.t_poll = self.idle0 = self.t_fchange = self.t_slow = now
@@ -2569,11 +2607,21 @@ class _Guard:
             if 'mem' in self.paused:
                 if avail > max(g['mem_ok_gb'] * GB, g['mem_ok_frac'] * tot):
                     self._resume('mem', '메모리 여유 생김 → 이어 감 (여유 %.1f GB)' % (avail / GB))
+                elif now - self.t_pause >= g['mem_wait']:
+                    self.push = True
+                    self._resume('mem', '메모리 여유가 안 생김 → 느려도 이어 감 (여유 %.1f GB · 다른 프로그램을 닫으면 빨라짐)' % (avail / GB))
+            elif self.push:
+                pass                                 # 한 번 이어 가기로 했으면 다시 세우지 않음
             elif self.low['mem'] and now - self.low['mem'] >= g['low_sec']:
                 eng = self.tree.mem()
                 self.eng_gb, self.tot_gb = eng / GB, tot / GB
                 if eng >= g['mem_engine_frac'] * tot:
-                    return 'mem'
+                    if self.kill_ok:
+                        return 'mem'
+                    self.push = True                 # 세워도 · 다시 해도 같은 메모리를 씀 → 윈도우 가상 메모리로 끝까지
+                    _say('메모리 빠듯 → 느려도 이어 감 (엔진 %.1f GB · PC %.0f GB · 다른 프로그램을 닫으면 빨라짐)' % (eng / GB, tot / GB), show='메모리 빠듯 · 느려도 이어 감')
+                    return None
+                self.t_pause = now
                 self._pause('mem', '메모리 부족 → 잠시 멈춤 · 다른 프로그램을 닫으면 계속 (여유 %.1f GB · 엔진 %.1f GB · PC %.0f GB)' % (
                     avail / GB, eng / GB, tot / GB))
         fr = [f for f in (_disk_free(p) for p in self.paths) if f >= 0]    # ---- 디스크
@@ -2617,7 +2665,7 @@ class _Guard:
         return None
 
 
-def _run_once(cmd, logpath, cwd, prog, n_img, ename, again, env, amask, thr):
+def _run_once(cmd, logpath, cwd, prog, n_img, ename, again, env, amask, thr, kill_ok=True):
     """엔진 한 번 (지킴 포함) → {'kind': ok | crash | stall | mem, 'rc', 'sec', 'text', 'err', 'mem_sign', 'eng_gb', 'tot_gb'}."""
     t0 = time.time()
     g, kind, rc = None, None, None
@@ -2647,7 +2695,7 @@ def _run_once(cmd, logpath, cwd, prog, n_img, ename, again, env, amask, thr):
         if again:
             trace.write('엔진 다시 시작 · %s · 스레드 %s%s' % (ename, thr, ' · 코어 마스크 0x%X' % amask if amask else ''), '▶ ')
         try:
-            g = _Guard(pr, logpath, cwd)
+            g = _Guard(pr, logpath, cwd, kill_ok)
         except Exception as ex:                      # noqa: BLE001 — 지킴을 못 켜도 엔진은 예전처럼
             trace.write('엔진 지킴 못 켬 · %s: %s → 엔진만 돌림' % (type(ex).__name__, ex), '⚠ ')
         last = -1.0
@@ -2724,6 +2772,11 @@ def run(cmd, logpath, cwd=None, prog=None, n_img=0):
     trace.engine_start(ename, cmd, cwd)
     mask = _gentle_mask() if GUARD['gentle'] else None
     n0 = int(GUARD.get('threads') or 0) or (bin(mask).count('1') if mask else (os.cpu_count() or 1))
+    full = n0
+    n0 = min(n0, sift_threads(cmd, n0))              # 특징점 = 여유 메모리에 맞는 스레드부터 (16 GB 노트북 = 2~4개)
+    capped = n0 < full
+    if capped:
+        _say('메모리에 맞춰 스레드 %d개로 시작 (여유 %.1f GB)' % (n0, _mem_status()[1] / GB), show='')
     lv_n = thread_levels(n0)
     total = len(lv_n)
     lv, again, thr_bad, hist, seen = 0, 0, False, [], {}
@@ -2738,14 +2791,14 @@ def run(cmd, logpath, cwd=None, prog=None, n_img=0):
     while True:
         n = lv_n[lv]
         c, put, env, amask = [str(x) for x in cmd], False, None, mask
-        if lv > 0:
+        if lv > 0 or capped:
             if not thr_bad:
                 c, put = threads_cmd(cmd, n)
             env = dict(os.environ, OMP_NUM_THREADS=str(n))
             if not put:                              # 스레드 옵션을 모르는 명령 = 쓸 코어 수 · OpenMP 스레드로 대신 줄임
                 amask = _cores(mask, n)
         thr = ('%d개' % n) if lv else ('기본 (%d개)' % n)
-        r = _run_once(c, logpath, cwd, prog, n_img, ename, len(hist), env, amask, thr)
+        r = _run_once(c, logpath, cwd, prog, n_img, ename, len(hist), env, amask, thr, lv + 1 < total and (GUARD['thr_mem'] is None or any(k in ename for k in GUARD['thr_mem'])))
         kind, rc = r['kind'], r['rc']
         hist.append('%d차 스레드 %s → %s (%s)' % (len(hist) + 1, thr, {'ok': '성공', 'stall': '멈춤', 'mem': '메모리 넘침'}.get(kind, _rc_text(rc)), _dur(r['sec'])))
         if kind == 'ok':
@@ -3256,8 +3309,11 @@ def _main(argv=None):
         prm['faces'] = faces
         if not reuse('3D 면', lambda: has('dense', 'scene_cpu_mesh.ply')):   # 정사만 만든 뒤 3D 를 더할 때 (사진 머리말을 읽음)
             ok = ensure_images()
+        md, mg = recon_dist(len(photos), dense_px)
+        if md > 1.5 and not reuse('3D 면', lambda: has('dense', 'scene_cpu_mesh.ply')):
+            log('  면 만들기 · 메모리에 맞춰 점 간격 %.1f 화소 (어림 %.0f GB · PC %.0f GB)' % (md, mg, _mem_status()[0] / GB), fp)
         ok = ok and step('3D 면', [os.path.join(mvs, 'ReconstructMesh.exe'), 'scene_cpu.mvs', '-o', 'scene_cpu_mesh.mvs'] + mvs_cuda_opt(mvs) +
-                  ['--target-face-num', str(faces), '-w', '.'], '6_면.log', cwd=dense,
+                  (['--min-point-distance', '%.1f' % md] if md > 1.5 else []) + ['--target-face-num', str(faces), '-w', '.'], '6_면.log', cwd=dense,
                   check=lambda: has('dense', 'scene_cpu_mesh.ply'))
         # 질감 = 조각마다 (한 장이면 32768 폭까지 커져 그래픽 한도 16384 로 줄어 흐려짐 · 1125 394장)
         #   1126 Terra 견줌 (COLMAP 2640 px = 흐림 · 방지턱 끝 · 길 가장자리 깨짐): 원본 크기 사진 (TEX_PX) + OpenMVS TextureMesh

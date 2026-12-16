@@ -22,9 +22,9 @@
     normal: { base: 2.8, pts: 7.1, mesh: 1.7, mP: 3.4, mM: 1.0, tex: 3.3, out: 0.5 },
     fine: { base: 3.0, pts: 29.7, mesh: 7.1, mP: 15.6, mM: 3.6, tex: 6.6, out: 1.5 },
   };
-  const UIK = 'rv.map.ui', OUTK = 'rv.map.outputs';
+  const UIK = 'rv.map.ui', OUTV = 'rv.map.outs.v';
   // 화면 이름 (JACK 1127 · 상용 프로그램 낱말 피함) — 안쪽 열쇠는 그대로
-  const OUT_NAME = { mesh: '3D 매핑', gs: '가우시안', ortho: '정사 지도', dsm: '수치표면모델', dtm: '수치지형모델', las: '포인트 클라우드', contour: '등고선' };
+  const OUT_NAME = { mesh: '3D 매핑', ortho: '정사 지도', dtm: '수치지형모델', dsm: '수치표면모델', contour: '등고선', las: '포인트 클라우드', gs: '가우시안' };   // 차례 = 카드 차례 (JACK 1216)
   const QNAME = { fast: '빠른 작업', normal: '표준 작업', fine: '정밀 작업' };
   const QSUB = { fast: '사진 1/4 · 최단 시간', normal: '사진 1/2 · 일반 표준 작업', fine: '원본 크기 · 3~4배 시간소요' };
   const GS_SEC = { low: 75, normal: 280, high: 1130, ultra: 4000 };   // 가우시안 학습 초 (gsplat.QUALITY_SEC · 80장 RTX 5070 Ti 실측 · 사진 수와 거의 무관)
@@ -35,7 +35,7 @@
   // 상태 줄 예상 시간 (글 차례 = «예상 시간» → 큰 숫자 → «사진 …» · check_home_cluster.py 가 이 차례로 읽음)
   const clock = (k, big, sub, cls) => { const e = $('mEst'); e.className = 'mest ' + (cls || ''); e.innerHTML = '<span class="tk">' + k + '</span><b class="tbig">' + big + '</b><span class="tsm">' + sub + '</span>'; };
   // 세부 설정 기본값 = 1.0.17 까지 만들던 그대로
-  const DEF = { outs: ['mesh'], q: 'normal', crs: 'EPSG:5186', ct: 1, feat: 'normal', orthoRes: 'auto', orthoFill: true, meshRatio: 100,
+  const DEF = { outs: ['mesh', 'ortho', 'dtm', 'dsm'], q: 'normal', crs: 'EPSG:5186', ct: 1, feat: 'normal', orthoRes: 'auto', orthoFill: true, meshRatio: 100,
     meshFmt: [], gsQ: 'normal', gsDom: false, lasDensity: 100, lasClassify: true, demCell: 0.5, ctBase: 0, ctLabel: 100, ctClean: false, tinStep: 100, keepWork: true,
     gentle: true };       // 매핑 중 PC 함께 쓰기 (JACK 1215 · rv_cli --gentle · 기본 켬)
   const LIM = { meshRatio: [5, 100], ctBase: [-1000, 9000], ctLabel: [0, 1000], tinStep: [25, 5000], ct: [0.5, 50] };
@@ -109,7 +109,7 @@
     gc.classList.toggle('na', na);
     gc.querySelector('.sw[data-o=gs]').title = na ? gsWhy() : '실사 3D 받기';
     $('mGsWhy').textContent = na ? gsWhy() : ''; $('mGsWhy').classList.toggle('hide', !na);
-    const outs = [...S.outs];
+    const outs = Object.keys(OUT_NAME).filter((o) => S.outs.has(o));
     $('mOutsSum').textContent = outs.length ? outs.length + '개 켬 · ' + outs.map((x) => OUT_NAME[x]).join(' · ') + (S.fold.__cards ? ' · 처리 수준 ' + QNAME[S.q] : '') : '카드를 눌러 켜기 · 켠 것만 만듦';
     est();
   }
@@ -118,8 +118,10 @@
   function loadUi() {
     let u = null;
     try { u = JSON.parse(localStorage.getItem(UIK) || 'null'); } catch (e) { u = null; }
-    if (u && typeof u === 'object') { S.fold = u.fold || {}; apply(u.vals); }
-    else { let o = 'mesh'; try { o = localStorage.getItem(OUTK) || 'mesh'; } catch (e) { /* 없음 */ } apply({ outs: o.split(',').filter(Boolean) }); }     // 1.0.17 까지 고른 결과물
+    // 처음 선택 = 3D · 정사 · DTM · DSM (JACK 1216 «포인트 클라우드 · 가우시안 · 등고선은 체크 해제») · 전에 켜 둔 것이 남은 PC 도 이 판에서 한 번은 새 기본으로 · 그 뒤에는 고른 대로 기억
+    let v0 = ''; try { v0 = localStorage.getItem(OUTV) || ''; localStorage.setItem(OUTV, '2'); } catch (e) { /* 없음 */ }
+    if (u && typeof u === 'object') { S.fold = u.fold || {}; apply(v0 === '2' || !u.vals ? u.vals : Object.assign({}, u.vals, { outs: DEF.outs.slice() })); }
+    else apply({ outs: DEF.outs.slice() });
     $('mp').classList.toggle('cardsMin', !!S.fold.__cards);
     $('mHdrSet').classList.toggle('on', !!S.fold.__cards);
   }

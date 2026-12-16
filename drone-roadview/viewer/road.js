@@ -297,6 +297,7 @@
     };
     const PINS = [];
     if (Array.isArray(opt.pins)) for (const p of opt.pins) if (p && isNum(p.e) && isNum(p.n) && isNum(p.z)) PINS.push({ s: project(Number(p.e), Number(p.n)), z: Number(p.z) });
+    const CUTS = Array.isArray(opt.cuts) ? opt.cuts.filter((p) => p && isNum(p[0]) && isNum(p[1])).map((p) => project(Number(p[0]), Number(p[1]))) : [];
     // ---- 축 측점: 직선 = step · 원호 = min(step/2, 3°) · 핀 ±20 m = 0.5 m (핀 측점은 꼭 넣음) · 요소 시작점은 늘 넣음
     //      vs = 꼭짓점 측점 (원호 가운데 · 둥글림 없으면 그 점) · 요소 안 자리는 요소 시작에서 잰 길이로 (핀 없으면 예전과 같은 값)
     const AX = [], vs = new Float64Array(m + 1);
@@ -306,6 +307,7 @@
       if (el.len < 1e-3) continue;                           // 원호 사이 길이 0 직선 등
       const h = el.k === 1 ? Math.min(st / 2, Math.max(0.2, el.r * ARC_DA)) : st, cuts = [0, el.len];
       for (const p of PINS) for (const cs0 of [p.s - PIN_DENSE, p.s, p.s + PIN_DENSE]) { const lc = cs0 - el.s0; if (lc > 1e-3 && lc < el.len - 1e-3) cuts.push(lc); }
+      for (const cs of CUTS) { const lc = cs - el.s0; if (lc > 0.02 && lc < el.len - 0.02 && !cuts.some((q) => Math.abs(q - lc) < 0.02)) cuts.push(lc); }   // 모서리 (가각) 가 시작하는 측점에 단면 하나 → 보도 · 연석을 그 자리에서 딱 자름
       if (cuts.length > 2) cuts.sort((x, y) => x - y);
       for (let q = 0; q + 1 < cuts.length; q++) {
         const c0 = cuts[q], len = cuts[q + 1] - c0;
@@ -571,13 +573,15 @@
     return { d: b.o > 0 ? Math.max(b.o, Math.abs(u) - hw) : Math.abs(u) - hw, z: z };
   }
   // 교차로 모서리: 두 도로 길어깨 끝 선이 만나는 점 C 에서 두 선을 따라 T 만큼 간 곳을 둥글게 (두 선에 접하는 원뿔 곡선 · 곧은 선이면 정확히 반지름 R 의 원) 잇고 포장으로 채움
-  //   높이 = 두 가장자리 높이를 거리로 섞음 (가장자리에서는 그 도로 높이와 똑같음 → 턱 없음) · 둥근 선 밖 = 가지 도로 설정의 사면. 보도가 있는 도로 = 안 만듦 (보도가 모서리를 돌아야 해서)
+  //   높이 = 두 가장자리 높이를 거리로 섞음 (가장자리에서는 그 도로 높이와 똑같음 → 턱 없음) · 둥근 선 밖 = 가지 도로 설정의 사면.
+  //   보도 (JACK 1216): 둥근 선을 따라 연석 + 보도 띠가 돌아감 (폭 · 턱 = 두 도로 값 사이로 · 한쪽만 있으면 0 으로 줄어듦) · 도로 자신의 보도는 모서리 안에서 그리는 쪽 (map3d) 이 뺌 · cut = 두 도로를 자를 자리
   function corners(M, B, c, ground, R) {
     const out = [];
-    if (!M || !B || !M.ok || !B.ok || M.prm.walk > 0 || B.prm.walk > 0) return out;
-    R = R > 0 ? R : CORNER_R;
+    if (!M || !B || !M.ok || !B.ok) return out;
+    const wM = M.prm.walk > 1e-6 ? M.prm.walk + CURB_W : 0, wB = B.prm.walk > 1e-6 ? B.prm.walk + CURB_W : 0, wX = Math.max(wM, wB), hM = wM ? CURB_H : 0, hB = wB ? CURB_H : 0;
+    R = Math.max(R > 0 ? R : CORNER_R, wX ? wX + 3 : 0);
     const G = (e, n) => { const v = ground(e, n); return typeof v === 'number' && Number.isFinite(v) ? v : NaN; };
-    const edge = (r, k) => { const P = r.sections.map((s) => s[k][2]), L = [0]; for (let i = 1; i < P.length; i++) L.push(L[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])); return { P: P, L: L, len: L[L.length - 1] }; };
+    const edge = (r, k, j) => { const P = r.sections.map((s) => s[k][j || 2]), L = [0]; for (let i = 1; i < P.length; i++) L.push(L[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])); return { P: P, L: L, len: L[L.length - 1] }; };
     const at = (E, s) => { let lo = 0, hi = E.P.length - 1; s = clamp(s, 0, E.len); while (hi - lo > 1) { const m = (lo + hi) >> 1; if (E.L[m] <= s) lo = m; else hi = m; }
       const d = E.L[hi] - E.L[lo], t = d > 0 ? (s - E.L[lo]) / d : 0, a = E.P[lo], b = E.P[hi]; return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; };
     const lim = (M.width + B.width) * 2;
@@ -621,16 +625,34 @@
       }
       for (let k = 0; k < NV; k++) for (let u = 0; u < NU; u++) { tri(row[k][u], row[k + 1][u], row[k + 1][u + 1], 0); tri(row[k][u], row[k + 1][u + 1], row[k][u + 1], 0); }
       // 사면 (둥근 선 → 바깥) · 양 끝은 두 도로 가장자리를 따라 2.5 m 더 감 (도로 단면 간격 때문에 도로 사면이 모서리 앞에서 끊겨 세모 틈이 났음 · JACK 1216)
-      const ext = (K, s0, g, O) => { const o = []; for (let e = 0.5; e <= 2.5; e += 0.5) { const s = s0 + g * (T + e); if (s < 0 || s > K.len) break; const p = at(K, s), q = nearCar(O, p[0], p[1]); if (!q || q.d < 0.3) break; o.push([p[0], p[1], p[2], v(p)]); } return o; };
-      const E0 = ext(E, h.s, gm, B).reverse(), QX = E0.concat(Q, ext(F, h.f, gb, M)), mid = E0.length + (NV >> 1), NX = QX.map((p, k) => { const a = QX[Math.max(0, k - 1)], b = QX[Math.min(QX.length - 1, k + 1)], x = b[1] - a[1], y = a[0] - b[0], l = Math.hypot(x, y) || 1; return [x / l, y / l]; });
-      const sgn = NX[mid][0] * (C[0] - QX[mid][0]) + NX[mid][1] * (C[1] - QX[mid][1]) > 0 ? -1 : 1;   // 차례대로 돈 선이라 바깥 쪽은 모두 같은 손
-      const SR = QX.map((p, k) => { const nx = NX[k][0] * sgn, ny = NX[k][1] * sgn;
+      //   보도가 있으면 바깥 = 보도 끝 선. 둥근 선 점마다 연석 (턱) → 보도 → 바깥 끝 · 반지름이 보도 폭보다 작으면 (짧은 도로) 두 보도 바깥 선이 만나는 점으로 모음
+      const NQ = Q.map((p, k) => { const a = Q[Math.max(0, k - 1)], b = Q[Math.min(NV, k + 1)], x = b[1] - a[1], y = a[0] - b[0], l = Math.hypot(x, y) || 1; return [x / l, y / l]; }), m0 = NV >> 1;
+      const so = NQ[m0][0] * (C[0] - Q[m0][0]) + NQ[m0][1] * (C[1] - Q[m0][1]) > 0 ? -1 : 1, Re = T * Math.tan(ph / 2), tight = wX > 0 && Re < wX + 0.2, tOut = wX ? Math.max(T, wX / Math.tan(ph / 2)) : T;
+      let QO = Q;
+      if (wX > 0) {
+        const D = [C[0] + (um[0] + ub[0]) * wX / Math.sin(ph), C[1] + (um[1] + ub[1]) * wX / Math.sin(ph)]; let al = 0;
+        const vv = (p, s, d) => { POS.push(p[0] - M.mesh.org[0], p[1] - M.mesh.org[1], p[2]); AT.push(s, d, 1, 0); return POS.length / 3 - 1; };
+        const RW = Q.map((p, k) => { const f = k / NV, w = wM + (wB - wM) * f, hc = hM + (hB - hM) * f, n = [NQ[k][0] * so, NQ[k][1] * so], cw = Math.min(CURB_W, w); if (k) al += Math.hypot(p[0] - Q[k - 1][0], p[1] - Q[k - 1][1]);
+          const zo = p[2] + hc + Math.max(0, w - CURB_W) * WALK_CS / 100, o = tight ? [D[0], D[1], zo] : [p[0] + n[0] * w, p[1] + n[1] * w, zo];
+          return [vv(p, al, 0), vv([p[0] + n[0] * cw, p[1] + n[1] * cw, p[2] + hc], al, cw), vv(o, al, w), o]; });
+        for (let k = 0; k < NV; k++) { const a = RW[k], b = RW[k + 1]; tri(a[0], b[0], b[1], 5); tri(a[0], b[1], a[1], 5); tri(a[1], b[1], b[2], 4); tri(a[1], b[2], a[2], 4); }
+        QO = RW.map((r) => [r[3][0], r[3][1], r[3][2], r[2]]);
+        if (tight) QO = [QO[0], QO[m0], QO[NV]];
+      }
+      const EO = wM ? edge(M, km, 4) : E, FO = wB ? edge(B, kb, 4) : F;
+      const ext = (K, KO, s0, g, O) => { const o = []; for (let e = 0.5; e <= 2.5; e += 0.5) { const s = s0 + g * (tOut + e); if (s < 0 || s > K.len) break; const c0 = at(K, s), q = nearCar(O, c0[0], c0[1]); if (!q || q.d < 0.3) break;
+        let p = c0; if (KO !== K) { let bi = 0, bd = Infinity; for (let i = 0; i + 1 < KO.P.length; i++) { const a = KO.P[i], b = KO.P[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy, t = l2 > 0 ? clamp(((c0[0] - a[0]) * dx + (c0[1] - a[1]) * dy) / l2, 0, 1) : 0, d = Math.hypot(a[0] + dx * t - c0[0], a[1] + dy * t - c0[1]); if (d < bd) { bd = d; bi = KO.L[i] + Math.sqrt(l2) * t; } } p = at(KO, bi); }
+        o.push([p[0], p[1], p[2], v(p)]); } return o; };
+      const E0 = ext(E, EO, h.s, gm, B).reverse(), QX = E0.concat(QO, ext(F, FO, h.f, gb, M)), mid = E0.length + (QO.length >> 1), NX = QX.map((p, k) => { const a = QX[Math.max(0, k - 1)], b = QX[Math.min(QX.length - 1, k + 1)], x = b[1] - a[1], y = a[0] - b[0], l = Math.hypot(x, y) || 1; return [x / l, y / l]; });
+      if (tight) NX[mid] = unit((um[0] + ub[0]) * so * so, um[1] + ub[1], 1, 0);
+      const sgn = NX[Math.max(0, mid - (tight ? 1 : 0))][0] * (C[0] - QX[mid][0]) + NX[Math.max(0, mid - (tight ? 1 : 0))][1] * (C[1] - QX[mid][1]) > 0 ? -1 : 1;   // 차례대로 돈 선이라 바깥 쪽은 모두 같은 손
+      const SR = QX.map((p, k) => { const g1 = tight && k === mid ? 1 : sgn, nx = NX[k][0] * g1, ny = NX[k][1] * g1;
         const r = slopeRay(G, B.prm, p[0], p[1], p[2], nx, ny); return { side: r.side, t: [0].concat(r.t), v: [p[3]].concat(r.pts.map(v)) }; });
       for (let k = 0; k + 1 < SR.length; k++) { const a = SR[k], b = SR[k + 1]; let p = 0, q = 0;
         while (p < a.t.length - 1 || q < b.t.length - 1) {
           if (q >= b.t.length - 1 || (p < a.t.length - 1 && a.t[p + 1] <= b.t[q + 1])) { tri(a.v[p], a.v[p + 1], b.v[q], a.side > 0 ? 2 : 3); p++; }
           else { tri(a.v[p], b.v[q + 1], b.v[q], b.side > 0 ? 2 : 3); q++; } } }
-      if (IDX.length) out.push({ ok: true, r: T * Math.tan(ph / 2), mesh: { pos: Float32Array.from(POS), idx: Uint32Array.from(IDX), kind: Uint8Array.from(KIND), at: Float32Array.from(AT), org: M.mesh.org.slice() } });
+      if (IDX.length) out.push({ ok: true, cutM: [A0[0], A0[1]], cutB: [B0[0], B0[1]], r: T * Math.tan(ph / 2), mesh: { pos: Float32Array.from(POS), idx: Uint32Array.from(IDX), kind: Uint8Array.from(KIND), at: Float32Array.from(AT), org: M.mesh.org.slice() } });
     }
     return out;
   }
