@@ -581,6 +581,7 @@ def make(ws, out, s, R, t, origin, quality='high', crop=None, crs='', to_enh=Non
     sg = [GS_VERSION, tsig, crop, crs, list(origin), bool(dom), dom_cell if dom else 0]
     if fix:                                              # GCP 보정 (to_enh 안에서 걸림) 이 바뀌면 다시 변환 · 없으면 옛 서명 그대로
         sg.append([fix['s'], fix['rot_deg'], list(fix['t'])])
+    sg.append([round(float(s), 5)] + [round(float(v), 2) for v in t])   # 위치 맞춤이 바뀌면 다시 변환 (1216: 배율을 바로잡아도 옛 크기가 그대로 남았음)
     csig = hashlib.md5(json.dumps(sg).encode()).hexdigest()
     gj = os.path.join(web, 'gs.json')
     try:
