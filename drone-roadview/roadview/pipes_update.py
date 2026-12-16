@@ -64,7 +64,10 @@ def update(out, path, dia_field=None, label_field=None, depth=None, layers=None,
     lay, lines, note = pipeload.load(path, crs, dia_field, label_field, pats, default_dia)
     n_raw = len(lines)
     lines = pipeload.densify(lines, 5.0)
+    raw = [p for ln in lines for p in ln['pts']]
     lines = pipeload.clip_near(lines, sen, 200.0)
+    if n_raw and not lines and sen:
+        raise ValueError(pipeload.far_msg(raw, (min(s[0] for s in sen), min(s[1] for s in sen), max(s[0] for s in sen), max(s[1] for s in sen))))
     lines = pipeload.ground_for(lines, sen, sg)
     geo = Geo(crs)
     pl = []
@@ -445,6 +448,7 @@ def update_obstacles(out, path, type_field=None, dia_field=None, depth_field=Non
             lines.append({'label': lbl(r), 'dia': dia, 'depth': dd if dep is None else dep, 'hasZ': False, 'pts': pts})
         n_raw = len(lines)
         lines = pipeload.densify(lines, 5.0)
+        raw = [p for ln in lines for p in ln['pts']]
         if M:
             lines = _mapping_clip_ground(out, M, lines)
         else:
@@ -470,6 +474,7 @@ def update_obstacles(out, path, type_field=None, dia_field=None, depth_field=Non
             dep = _num(r.get(depth_field)) if (r and depth_field) else None
             pts.append({'pts': [[x, y, None]], 'label': lbl(r), 'depth': dep})
         n_raw = len(pts)
+        raw = [p['pts'][0] for p in pts]
         # 밸브실 · 맨홀은 관에 붙는 것 (JACK 1214): 이미 넣은 선 지장물 중심선 2 m 안이면 그 위로 옮기고 그 관과 이어 둠
         D0 = _obst_read(out) or {'lines': []}
         o0 = D0.get('origin') or {}
@@ -523,6 +528,10 @@ def update_obstacles(out, path, type_field=None, dia_field=None, depth_field=Non
             if p.get('on'):
                 q['on'] = p['on']
             opts.append(q)
+    if n_raw and not ol and not opts:                 # 모두 현장 밖 → 빈 묶음을 남기지 않고 알림
+        bb = M['bbox'] if M else ((min(s[0] for s in sen), min(s[1] for s in sen), max(s[0] for s in sen), max(s[1] for s in sen)) if sen else None)
+        if bb:
+            raise ValueError(pipeload.far_msg(raw, bb))
     D = _obst_read(out) or {'groups': [], 'lines': [], 'points': []}
     o = D.get('origin') or {}
     try:

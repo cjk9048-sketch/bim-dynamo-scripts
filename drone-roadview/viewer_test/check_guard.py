@@ -241,7 +241,7 @@ def cases(tmp):
     got = []
     for av in (4, 8, 12, 55):
         M._mem_status = lambda av=av: (64 * GB, av * GB); got.append(M.sift_threads(sift, 18))
-    ok("특징점 스레드 = 여유 4 · 8 · 12 · 55 GB → 1 · 2 · 4 · 18", got == [1, 2, 4, 18], got)
+    ok("특징점 스레드 = 여유 4 · 8 · 12 · 55 GB → 4 · 9 · 14 · 18", got == [4, 9, 14, 18], got)
     ok("다른 엔진은 그대로 18", M.sift_threads(["DensifyPointCloud.exe", "scene.mvs"], 18) == 18)
     M._mem_status = REAL['mem']
 

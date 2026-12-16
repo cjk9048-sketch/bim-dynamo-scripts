@@ -1008,21 +1008,31 @@ def same_pave(feats, rgb, dsm, gx0, gy1, cell, max_m2=8.0, max_de=9.0):
         if same:
             feats[i] = dict(f, cls=k, conf=0.5, src=['ortho', 'dsm'], note='둘레 포장과 같음 (색 · 높이)', attrs=dict({q: v for q, v in f['attrs'].items() if q != 'guess'}, material=MAT_NAME[k]))
             n += 1; m2 += g.area
-    out, done = [], set()                                  # 맞닿은 같은 종류 새 항목 = 하나로 (조각 경계선이 안 보이게)
+    out, done, polys = [], set(), {}                       # 맞닿은 같은 종류 새 항목 = 하나로 (조각 경계선이 안 보이게)
+    from shapely.geometry import Polygon
+
+    def pl(j):                                             # 다각형은 항목마다 한 번만 만듦
+        if j not in polys:
+            polys[j] = _poly(feats[j])
+        return polys[j]
     for i, f in enumerate(feats):
         if i in done:
             continue
         if f['kind'] != 'area' or f['cls'] not in AREA:
             out.append(f); continue
-        grp, g, go = [i], _poly(f).buffer(0.02, join_style=2), True
+        grp, g, go = [i], pl(i).buffer(0.02, join_style=2), True
+        same = [j for j in range(len(feats)) if j != i and j not in done and feats[j]['kind'] == 'area' and feats[j]['cls'] == f['cls']]
         while go:
             go = False
-            for j, p in [(j, _poly(feats[j])) for j in range(len(feats)) if j not in grp and j not in done and feats[j]['kind'] == 'area' and feats[j]['cls'] == f['cls']]:
-                if p.intersection(g).length > 0.5:
+            for j in [j for j in same if j not in grp]:
+                p = pl(j)
+                if p.intersects(g) and p.intersection(g).length > 0.5:
                     grp.append(j); g = g.union(p.buffer(0.02, join_style=2)); go = True
         done |= set(grp)
         if len(grp) == 1:
             out.append(f); continue
+        if any(Polygon(h).area > 0.05 for q in _parts(g.buffer(-0.02, join_style=2)) for h in q.interiors):
+            out += [feats[j] for j in grp]; continue     # 가운데 섬을 둘러싸면 합치지 않음 (바깥 테두리만 남아 섬 넓이를 두 번 셈)
         big = max(grp, key=lambda j: feats[j]['attrs']['area']); w = [feats[j]['attrs']['area'] for j in grp]
         conf = round(sum(feats[j]['conf'] * a for j, a in zip(grp, w)) / max(sum(w), 1e-6), 2)
         out += [_as_feat(dict(feats[big], conf=conf), q.simplify(0.01), dsm, gx0, gy1, cell) for q in _parts(g.buffer(-0.02, join_style=2)) if q.area > 0.02]

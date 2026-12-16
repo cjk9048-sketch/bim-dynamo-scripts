@@ -102,7 +102,7 @@ def run(w, api):
     ok('바뀐 이름 (모든 사진 · 작업 영역 지정 · 영역 지우기 · 사진 폴더 열기 · 저장 위치 · 처리 수준 · 결과 카드)',
        names['all'] == '모든 사진' and names['area'] == '작업 영역 지정' and names['none'] == '영역 지우기' and names['pick'] == '사진 폴더 열기' and names['files'] == '사진 파일 고르기'
        and names['labels'][:3] == ['처리 수준', '저장 위치', '병렬 처리 참여i'] and names['q'] == ['빠른 작업', '표준 작업', '정밀 작업']
-       and names['cards'] == ['3D 매핑', '정사 지도(GeoTIFF)', '수치지형모델(DTM)', '포인트 클라우드(LAS)', '등고선(DXF)', '수치표면모델(DSM) · LandXML', '실사 3D(가우시안 스플래팅)'], names)
+       and names['cards'] == ['3D 매핑', '정사 지도(GeoTIFF)', '수치지형모델(DTM)', '수치표면모델(DSM) · LandXML', '등고선(DXF)', '포인트 클라우드(LAS)', '실사 3D(가우시안 스플래팅)'], names)
     words = jv('''(() => { const m = document.getElementById("mp"), first = m.querySelector("#mTips li");
         let t = m.textContent.replace(first.textContent, "");
         m.querySelectorAll("[title]").forEach(e => { t += " " + e.title; }); m.querySelectorAll("[data-tip]").forEach(e => { t += " " + e.dataset.tip; });
@@ -272,9 +272,9 @@ def run(w, api):
     J('''(() => { RVMap._S.job = "시험"; RVMap._test.runStart(); RVMap._test.lockUi(true); })()''')
     tl = jv('''({ names: [...document.querySelectorAll("#mTime .ts b")].map(e => e.textContent), cards: __t.vis("#mCards"), time: __t.vis("#mTime"),
         locked: document.getElementById("mAll").disabled && document.getElementById("mQBtn").disabled && document.getElementById("mClu").disabled,
-        go: document.querySelector(".mstep[data-step=go]").classList.contains("run"), stage: ["특징점", "카메라 풀기", "모양 계산 (점구름)", "측량용 모양 계산", "점구름 · 함께 처리 (도우미 1대) · 조각 1/4",
+        go: document.querySelector(".mstep[data-step=go]").classList.contains("run"), stage: ["특징점", "카메라 풀기", "모양 계산 (3D 만들기용)", "측량용 모양 계산", "점구름 · 함께 처리 (도우미 1대) · 조각 1/4",
           "3D 면 만들기", "질감 입히기", "결과물 만들기", "가우시안 학습 1 / 9걸음", "끝"].map(l => RVMap._test.stageOf(l)) })''')
-    ok('단계 시간표 꼴 (사진 맞추기 → 점구름 → 면 만들기 → 질감 입히기 → 정사 · 지형 → 끝)', tl['names'] == ['사진 맞추기', '포인트 클라우드', '면 만들기', '질감 입히기', '정사 · 지형', '끝']
+    ok('단계 시간표 꼴 (사진 맞추기 → 점구름 → 면 만들기 → 질감 입히기 → 정사 · 지형 → 끝)', tl['names'] == ['사진 맞추기', '3D 모양 계산', '면 만들기', '질감 입히기', '정사 · 지형', '끝']
        and tl['time'] and not tl['cards'] and tl['locked'] and tl['go'], tl)
     ok('엔진 진행 글 → 단계', tl['stage'] == [0, 0, 1, 1, 1, 2, 3, 4, -1, 5], tl['stage'])
     J('RVMap._S.job = null; RVMap._test.lockUi(false); RVMap._S.run = null;')

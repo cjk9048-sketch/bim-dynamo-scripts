@@ -21,6 +21,25 @@ def dia_from_text(s):
     return float(m.group(1)) / 1000.0 if m else None
 
 
+def far_msg(pts, box):
+    """불러온 것이 모두 현장 밖일 때 글 — 얼마나 · 어느 쪽으로 떨어졌는지 (JACK 1216: 다른 현장의 같은 이름 SHP 를 골라 0개가 들어왔는데 «안 보인다» 로만 보였음).
+    pts = [(E, N), …] · box = (x0, y0, x1, y1) 현장 범위."""
+    import math
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    best = None
+    for p in pts:
+        dx = p[0] - min(max(p[0], box[0]), box[2])
+        dy = p[1] - min(max(p[1], box[1]), box[3])
+        d = math.hypot(dx, dy)
+        if math.isfinite(d) and (best is None or d < best[0]):
+            best = (d, p[0] - cx, p[1] - cy)
+    if best is None:
+        return '넣을 것 없음 (빈 파일)'
+    d, dx, dy = best
+    way = ('동', '북동', '북', '북서', '서', '남서', '남', '남동')[int(round(math.degrees(math.atan2(dy, dx)) / 45.0)) % 8]
+    return '현장 밖 · %s쪽 %s 떨어짐 → 다른 현장 파일인지 · 좌표계 확인 (넣지 않음)' % (way, ('%.1f km' % (d / 1000)) if d >= 1000 else '%d m' % round(d))
+
+
 def load(path, crs='EPSG:5186', dia_field=None, label_field=None, layer_patterns=None, default_dia_mm=200.0):
     """→ (layers[{name,color}], lines[{layer, label, dia, hasZ, pts}]), 알림 글."""
     ext = os.path.splitext(path)[1].lower()

@@ -436,6 +436,7 @@
       const it = g.items[0], on = sel.has(it.id);
       dots += '<g class="sdot' + (on ? ' on' : '') + '" data-k="' + i + '"><title>' + stEsc(it.name) + '</title><circle cx="' + x + '" cy="' + y + '" r="' + (on ? 7.5 : 6) + '"/></g>';
       const r = [g.x + 10, g.y - 9, g.x + 10 + tw(it.name), g.y + 6];          // 이름 글 자리 · 앞 글과 겹치면 생략 (점 · 확대로 확인)
+      if (!on && ST.noName) return;                              // [이름] 끔 = 고른 현장 이름만 (JACK 1216 «많아지면 글씨가 겹칠 것 같다»)
       if (!on && boxes.some((b) => r[0] < b[2] && r[2] > b[0] && r[1] < b[3] && r[3] > b[1])) return;
       boxes.push(r);
       labels += '<text x="' + r[0].toFixed(1) + '" y="' + (g.y + 4).toFixed(1) + '">' + stEsc(it.name) + '</text>';
@@ -500,11 +501,16 @@
   function sitesInit(info) {
     ST.key = (info && info.vworld) || '';
     const el = stEl(); let dn = null;
-    const baseSet = (b) => { ST.base = b === 'Base' ? 'Base' : 'Satellite'; document.querySelectorAll('#stBase button').forEach((e) => e.classList.toggle('on', e.dataset.base === ST.base)); };
+    const baseSet = (b) => { ST.base = b === 'Base' ? 'Base' : 'Satellite'; document.querySelectorAll('#stBase button[data-base]').forEach((e) => e.classList.toggle('on', e.dataset.base === ST.base)); };
     try { baseSet(localStorage.getItem('rv.map.base')); } catch (e) { baseSet('Satellite'); }
-    document.querySelectorAll('#stBase button').forEach((e) => e.addEventListener('click', () => {
+    document.querySelectorAll('#stBase button[data-base]').forEach((e) => e.addEventListener('click', () => {
       baseSet(e.dataset.base); try { localStorage.setItem('rv.map.base', ST.base); } catch (e2) { /* 저장소 없음 */ } stDraw();
     }));
+    const nameSet = (on) => { ST.noName = !on; $('stName').classList.toggle('on', on); $('stName').setAttribute('aria-pressed', String(on)); };
+    try { nameSet(localStorage.getItem('rv.map.name') !== '0'); } catch (e) { nameSet(true); }
+    $('stName').addEventListener('click', () => {
+      nameSet(!!ST.noName); try { localStorage.setItem('rv.map.name', ST.noName ? '0' : '1'); } catch (e2) { /* 저장소 없음 */ } stDraw();
+    });
     $('bSites').addEventListener('click', stOpen);
     $('stX').addEventListener('click', stClose);
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('st').classList.contains('hide')) stClose(); });

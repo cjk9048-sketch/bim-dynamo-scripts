@@ -104,8 +104,22 @@
   // 기기 (JACK 1214 · 판정 = map3d.html 머리 script): 'mob' 스마트폰 보기 전용 · 'tab' 태블릿 (PC 꼴 + 큰 단추 · 길게 누르기 = 메뉴) · '' PC (지금 그대로) · 프로그램 안 = 늘 PC
   const DEV = RAW() ? '' : (window.RV_DEV || '');
   if (!DEV) document.documentElement.classList.remove('mob', 'tab');
+  // 세로로 든 휴대폰 · 태블릿 = 화면 폭이 좁아 현장 좌우가 잘림 → 처음 시점을 그만큼 멀리 (JACK 1216 «모바일 최종 검토»)
+  const devFit = () => { const w = innerWidth - (DEV === 'tab' ? 300 : 0); return DEV && w < innerHeight ? Math.min(2, Math.max(1, innerHeight / Math.max(1, w) * 0.72)) : 1; };
   function devGo(v) { try { const u = new URL(location.href); u.searchParams.set('view', v); location.href = u.href; } catch (e) { location.search = '?view=' + v; } }
   window.addEventListener('pywebviewready', () => { document.documentElement.classList.remove('pcForced'); if (DEV) devGo('pc'); });
+  // 레이어 (관로 · 지장물 · 이름표) · 투시 = 자주 누름 → 보기 탭에서 빼서 3D 화면 오른쪽 위에 작게 (JACK 1216) · 스마트폰 = 아래 [레이어] 칸 그대로
+  if (DEV !== 'mob') {
+    const g = (id) => document.getElementById(id), bar = document.createElement('div'), row = g('lyRow'), x = g('bXray');
+    if (row && x) {
+      bar.id = 'lyBar'; bar.setAttribute('role', 'toolbar'); bar.setAttribute('aria-label', '레이어');
+      [...row.querySelectorAll('.tg')].forEach((b) => bar.appendChild(b));
+      const ln = document.createElement('i'); ln.className = 'ln'; bar.appendChild(ln);
+      x.className = x.className.replace(/\bfb\b/, 'tg'); bar.appendChild(x);
+      row.hidden = true; row.style.display = 'none';
+      document.body.appendChild(bar); document.body.classList.add('lyOn');
+    }
+  }
   const svTut = () => !!(SV.info && SV.info.tutorial);
   const svDirty = () => SV.q.size > 0 || (svTut() && SV.touched);
   const svSsKey = () => 'rv_sv:' + location.pathname;
@@ -871,7 +885,7 @@
     '    if ((f.y < 0.5 && t < e) || (f.z < 0.5 && t > 1.0 - e)) continue;\n' +
     '    float tc = clamp(t, 0.0, 1.0);\n' +
     '    vec4 z = texelFetch(u_cr, b + ivec2(1, 0), 0), w = texelFetch(u_cr, b + ivec2(2, 0), 0);\n' +
-    '    float zs = mix(z.x, z.y, tc), zm = mix(z.z, z.w, tc), wv = mix(w.z, w.w, tc);\n' +
+    '    float tz = clamp(t, -2.0, 3.0), zs = mix(z.x, z.y, tz), zm = mix(z.z, z.w, tz), wv = mix(w.z, w.w, tc);\n' +     // 마디 끝 둥근 곳 = 그 마디 경사를 이어서 (끝 높이로 보면 경사진 관에서 옆 마디 바닥이 지워져 구멍 · JACK 1216)
     '    if (W.z <= zs + (q < pid ? -0.003 : 0.003)) continue;\n' +
     '    float hw = W.z >= zm ? wv : mix(mix(w.x, w.y, tc), wv, (W.z - zs) / max(zm - zs, 1e-4));\n' +
     '    if (length(W.xy - s.xy - d * tc) < hw - 0.003) return true;\n' +
@@ -997,7 +1011,7 @@
       const g = GS.meta, mn = g.min, mxp = g.max;
       mesh = { meta: { min: mn, max: mxp, tris: 0 }, parts: [], done: true };
       V.tgt = [(mn[0] + mxp[0]) / 2, (mn[1] + mxp[1]) / 2, mn[2] + (mxp[2] - mn[2]) * 0.3];
-      V.d = Math.hypot(mxp[0] - mn[0], mxp[1] - mn[1]) * 0.85;
+      V.d = Math.hypot(mxp[0] - mn[0], mxp[1] - mn[1]) * 0.85 * devFit();
       $('bGs').hidden = true;                                           // 끌 수 없음 (맨땅 보기로만 바꿈)
       if (!DT.on) gsSet(true);                                           // 되살린 맨땅 보기를 풀지 않게 (1126 검토)
       window.__mesh = { tris: 0, tiles: 0, gsOnly: true };
@@ -1023,7 +1037,7 @@
       if (i === 0) {
         const mn = meta.min, mxp = meta.max;
         V.tgt = [(mn[0] + mxp[0]) / 2, (mn[1] + mxp[1]) / 2, mn[2] + (mxp[2] - mn[2]) * 0.3];
-        V.d = Math.hypot(mxp[0] - mn[0], mxp[1] - mn[1]) * 0.85;
+        V.d = Math.hypot(mxp[0] - mn[0], mxp[1] - mn[1]) * 0.85 * devFit();
         mesh = { meta, parts };
       }
     }
@@ -1656,7 +1670,7 @@
   let trOff = Q.get('trench') === '0';
   const trOn = () => TR.on && !trOff;
   const trDefault = () => Object.keys(TR_LIM).every((k) => TR[k] === TR_DEF[k]);
-  const SHOW_KEY = 'rv_ui:show';
+  const SHOW_KEY = 'rv_ui:show:' + KEY0;                                // 프로젝트마다 (전에는 이 PC 공통 → 한 현장에서 끄면 다른 현장도 처음부터 안 보였음 · JACK 1216)
   const SHOW = (function () { const v = lsGet(SHOW_KEY) || {}; return { lbl: v.lbl !== false, tmp: v.tmp !== false, perm: v.perm !== false }; })();
   const SH = { arm: null, a: null, sig: '', open: '' };   // open = 세부를 펼친 줄 (관 번호:기록 번호)
   let xray = true, dirty = true;
@@ -1724,7 +1738,87 @@
   // 부지정지 상태 열쇠 — 관로 땅 높이가 정지면을 따르므로, 땅 높이로 셈해 기억해 두는 것 (터파기 단면 · 수량 · 간섭 · 땅 위 그림) 은 이 열쇠가 바뀌면 다시 셈
   const gdKey = () => (GD_READY ? 'g' + GD.gen + (GD.show ? 's' : 'h') : '');
   function gAt(L, k) { if (GD_READY) { const gz = gdHAt(L.pts[k * 3], L.pts[k * 3 + 1]); if (Number.isFinite(gz)) return gz; } const g = L.g[k]; if (Number.isFinite(g)) return g; const q = groundAt(L.pts[k * 3], L.pts[k * 3 + 1]); return Number.isFinite(q) ? q : H0; }
-  function zcAt(L, k) { const z = L.pts[k * 3 + 2]; return L.hasZ && Number.isFinite(z) ? z : gAt(L, k) - S.cover - L.dia / 2; }
+  // 관 이음 = 관 중심 맞춤 (JACK 1216 «토피 때문에 상단 맞춤이어서 이상 → 관 중심 맞춤 · 토피는 그 깊이 기준으로 나타내면 됨»):
+  //   끝이 다른 관에 닿은 관은 그 자리 상대 관의 중심 깊이를 따름 — 관 중간에 닿음 = 분기 (mid) · 끝끼리 = 먼저 그린 관을 따름.
+  //   저장하지 않고 매번 셈 → 본관 깊이 · 평균매설깊이를 바꾸면 붙은 관도 같이 움직임. 깊이를 직접 정한 관 (hasZ) 은 그 값 그대로.
+  const PLK = { of: null, m: null };
+  function pipeLink(L) {                                                 // → [처음, 끝] = null | { Q, k, t (k ~ k+1 사이), mid }
+    if (PLK.of !== lines) { PLK.of = lines; PLK.m = new Map(); }
+    let R = PLK.m.get(L);
+    if (R) return R;
+    R = [null, null];
+    if (!L.box && L.pts.length >= 6) {
+      const c = L.pts.length / 3, TOL = 0.03;
+      [0, c - 1].forEach((k, i) => {
+        const e = L.pts[k * 3], n = L.pts[k * 3 + 1];
+        let mid = null, end = null;
+        for (const Q of lines) {
+          if (Q === L || Q.src === L.src || Q.box || e < Q.e0 - TOL || e > Q.e1 + TOL || n < Q.n0 - TOL || n > Q.n1 + TOL) continue;
+          const m = Q.pts.length / 3;
+          let bd = TOL, hit = null;
+          for (let j = 0; j + 1 < m; j++) {
+            const ax = Q.pts[j * 3], ay = Q.pts[j * 3 + 1], dx = Q.pts[j * 3 + 3] - ax, dy = Q.pts[j * 3 + 4] - ay, l2 = dx * dx + dy * dy;
+            if (!(l2 > 1e-12)) continue;
+            const t = clamp(((e - ax) * dx + (n - ay) * dy) / l2, 0, 1), d = Math.hypot(ax + dx * t - e, ay + dy * t - n);
+            if (d < bd) { bd = d; hit = { Q: Q, k: j, t: t, s: Q.cum[j] + Math.sqrt(l2) * t }; }
+          }
+          if (!hit) continue;
+          hit.mid = hit.s > 0.05 && hit.s < Q.len - 0.05;
+          if (hit.mid) { if (!mid || Q.dia > mid.Q.dia) mid = hit; } else if (Q.src < L.src && (!end || Q.src < end.Q.src)) end = hit;
+        }
+        R[i] = mid || end;
+      });
+    }
+    PLK.m.set(L, R);
+    return R;
+  }
+  const PLK_IN = new Set();                                              // 서로 물린 관 (고리) 에서 끝없이 돌지 않게
+  function linkDep(L, i) {                                               // 그 끝이 닿은 자리 → { z (상대 관 중심), k (여기까지 수평), d (그 점의 땅 − z) } · 안 닿았으면 null
+    const q = pipeLink(L)[i];
+    if (!q || PLK_IN.has(L)) return null;
+    PLK_IN.add(L);
+    try {
+      const z0 = zcAt(q.Q, q.k), z1 = zcAt(q.Q, q.k + 1), z = z0 + (z1 - z0) * q.t, c = L.pts.length / 3 - 1, n = L.ctrl.length;
+      if (!Number.isFinite(z)) return null;
+      let k = i ? c : 0;                                                 // 분기 = 직각으로 나온 짧은 마디는 수평 (분기관이 수평 · 땅을 따라 기울면 터파기 바닥이 본관과 어긋나 구멍이 남았음)
+      if (q.mid && n > 2) { const k1 = L.ctrl[i ? n - 2 : 1]; if (Math.abs(L.cum[k1] - L.cum[k]) < 3.3) k = k1; }
+      const d = gAt(L, k) - z;
+      return Number.isFinite(d) ? { z: z, k: k, d: d } : null;
+    } finally { PLK_IN.delete(L); }
+  }
+  function depAt(L, k) {                                                 // 깊이를 안 정한 관의 중심 깊이
+    const A = linkDep(L, 0), B = linkDep(L, 1), d0 = S.cover + L.dia / 2;
+    if (A && k <= A.k) return gAt(L, k) - A.z;
+    if (B && k >= B.k) return gAt(L, k) - B.z;
+    const a = A ? A.d : null, b = B ? B.d : null;
+    if (a == null && b == null) return d0;
+    if (a == null || b == null) return a == null ? b : a;
+    return a + (b - a) * (L.len > 0 ? L.cum[k] / L.len : 0);
+  }
+  function zcAt(L, k) { const z = L.pts[k * 3 + 2]; return L.hasZ && Number.isFinite(z) ? z : gAt(L, k) - depAt(L, k); }
+  // 분기 = 본관에서 직각으로 나온 뒤 꺾임 (JACK 1216 «사선으로 그렸어도 ㅗ ㅓ ㅜ ㅏ 로 들어가고 거기부터 사선»): J (본관 위) → P (다음 점) 사이에 넣을 점 [e, n] · 필요 없으면 null
+  function teeStub(Q, J, P, dia) {
+    let bd = 0.1, t = null;
+    for (let j = 0; j + 1 < Q.pts.length / 3; j++) {
+      const ax = Q.pts[j * 3], ay = Q.pts[j * 3 + 1], dx = Q.pts[j * 3 + 3] - ax, dy = Q.pts[j * 3 + 4] - ay, l = Math.hypot(dx, dy);
+      if (!(l > 1e-6)) continue;
+      const u = clamp(((J[0] - ax) * dx + (J[1] - ay) * dy) / (l * l), 0, 1), d = Math.hypot(ax + dx * u - J[0], ay + dy * u - J[1]);
+      if (d < bd - 1e-6) { bd = d; t = [dx / l, dy / l]; }
+    }
+    if (!t) return null;
+    const dx = P[0] - J[0], dy = P[1] - J[1], l = Math.hypot(dx, dy), sg = -t[1] * dx + t[0] * dy < 0 ? -1 : 1, n = [-t[1] * sg, t[0] * sg], dp = dx * n[0] + dy * n[1];
+    if (!(l > 0.5) || Math.abs(dx * t[0] + dy * t[1]) / l < Math.sin(3 / R2D) || dp < 0.3) return null;   // 이미 직각 · 너무 짧음 · 본관과 거의 나란함
+    const Ls = Math.min(clamp(Q.dia / 2 + 2 * dia + 0.4, 0.8, 3), dp * 0.6);
+    return [J[0] + n[0] * Ls, J[1] + n[1] * Ls];
+  }
+  // 그린 점들 (P = [e, n, z] · sn = 붙은 자리) 의 처음 · 끝 분기에 직각 점을 넣음 → 넣은 수
+  function teeStubs(P, sn, dia, src) {
+    let c = 0;
+    const of = (q) => (q && q.kind === 'mid' && q.src !== src ? lines.find((L) => L.src === q.src) : null), b = of(sn[sn.length - 1]), a = of(sn[0]);
+    if (b && P.length > 1) { const q = teeStub(b, P[P.length - 1], P[P.length - 2], dia); if (q) { P.splice(P.length - 1, 0, [q[0], q[1], P[P.length - 1][2]]); c++; } }
+    if (a && P.length > 1) { const q = teeStub(a, P[0], P[1], dia); if (q) { P.splice(1, 0, [q[0], q[1], P[0][2]]); c++; } }
+    return c;
+  }
   const edSel = () => (ED.on ? ED.sel : -1);
   function tubesPut(sel, base) {
     meshPut(tubeM[0], base + '|' + pipeGen + '|' + sel, () => buildTubes((L) => L.src !== sel, false));
@@ -1919,6 +2013,35 @@
           fitEnd(P1, tt, r, mat, tintOf(mat), VB, IB);
           (fit.reducers = fit.reducers || []).push([e, n, z, big.dia, L.dia]);
         }
+      }
+      // 분기관 (JACK 1216 «관이 분기되면 분기관 넣어»): 본관 몸통 (본관 축) + 가지 몸통 (가지 축) + 세 끝 접합 (곡관 · 편락관과 같은 이음) — 가지 관이 한 번만 그림
+      if (!list && mat && cnt >= 2 && !L.box) {
+        pipeLink(L).forEach((q, i) => {
+          if (!q || !q.mid) return;
+          const Q = q.Q, k = i ? cnt - 1 : 0, k2 = i ? cnt - 2 : 1, za = zf(Q, q.k), zb = zf(Q, q.k + 1), zj = za + (zb - za) * q.t;
+          if (!(Math.abs(zf(L, k) - zj) < 0.1)) return;                  // 높이가 다름 (깊이를 따로 정함) = 닿은 것 아님
+          const qm = Q.mat && MAT_RGB[Q.mat] ? Q.mat : mat, J = [Pp[k * 3] - o[0], Pp[k * 3 + 1] - o[1], zj - o[2]], rq = Q.dia / 2;
+          const ta = unit3([Q.pts[q.k * 3 + 3] - Q.pts[q.k * 3], Q.pts[q.k * 3 + 4] - Q.pts[q.k * 3 + 1], zb - za]);
+          const bv = [Pp[k2 * 3] - Pp[k * 3], Pp[k2 * 3 + 1] - Pp[k * 3 + 1], zf(L, k2) - zj], bl = Math.hypot(bv[0], bv[1], bv[2]), tb = unit3(bv);
+          if (!(bl > 0.05)) return;
+          const tintOf = (m) => (u) => MAT_RGB[m].map((v, c) => { const w = clamp(v * u, 0, 1); return hi ? w + (HI_TINT[c] - w) * 0.35 : w; }), shade = (m) => tintOf(m)(m === 'ci' ? 1.08 : m === 'steel' ? 0.9 : 0.95);
+          let half = r * 1.15 + 0.12;                                    // 본관 몸통 반 길이 · 본관 끝 · 꺾인 점을 넘지 않게
+          for (const c of Q.ctrl) {
+            const m = Q.pts.length / 3 - 1, u = (a, b) => unit3([Q.pts[b * 3] - Q.pts[a * 3], Q.pts[b * 3 + 1] - Q.pts[a * 3 + 1], 0]);
+            if (c > 0 && c < m && dot3(u(c - 1, c), u(c, c + 1)) > 0.9986) continue;
+            half = Math.min(half, Math.abs(Q.cum[c] - q.s) * 0.9);
+          }
+          const at = (t, d) => [J[0] + t[0] * d, J[1] + t[1] * d, J[2] + t[2] * d];
+          if (half > 0.08) {
+            frustum(J, ta, -half, half, rq * 1.07, rq * 1.07, shade(qm), VB, IB, false, false);
+            fitEnd(at(ta, -half), [-ta[0], -ta[1], -ta[2]], rq, qm, tintOf(qm), VB, IB);
+            fitEnd(at(ta, half), ta, rq, qm, tintOf(qm), VB, IB);
+          }
+          const Lb = Math.min(rq + 0.1 + L.dia * 0.35, bl * 0.8);
+          frustum(J, tb, 0, Lb, r * 1.07, r * 1.07, shade(mat), VB, IB, false, false);
+          fitEnd(at(tb, Lb), tb, r, mat, tintOf(mat), VB, IB);
+          (fit.tees = fit.tees || []).push([Pp[k * 3], Pp[k * 3 + 1], zj, Q.dia, L.dia]);
+        });
       }
     }
     return { o: o, v: Float32Array.from(VB), i: Uint32Array.from(IB), fit: fit };
@@ -2735,8 +2858,8 @@
   // ---------------------------------------------------------------- 지장물 (data/obstacles.js · 고치지 않음 · 터파기 없음 · 360 과 같음)
   // 새 꼴 (JACK 1214): groups = 넣은 묶음 [{id, code, name(표시 글), file, geom, color, n}] · lines[].group · tag · box {w, h, n, t} ·
   // points [{group, tag, x, y, g, shape round|rect|pole, dia | w, l, depth | height}] · 색 · 표시 글 = 프로그램 표 (pipes_update.OBST_KINDS) 가 써 넣은 값
-  let obst = [], obPts = [], obGroups = [], obGen = 0, obOn = lsGet('rv_ui:obst') !== false;
-  const OB_HIDE = 'rv_ui:obhide';                                        // 끈 묶음 (이 PC 기억 · 그리기 · 이름표 · 간섭에서 빠짐)
+  let obst = [], obPts = [], obGroups = [], obGen = 0, obOn = lsGet('rv_ui:obst:' + KEY0) !== false;
+  const OB_HIDE = 'rv_ui:obhide:' + KEY0;                                        // 끈 묶음 (이 PC 기억 · 그리기 · 이름표 · 간섭에서 빠짐)
   const obHide = new Set((Array.isArray(lsGet(OB_HIDE)) ? lsGet(OB_HIDE) : []).map(String));
   const obShow = () => obOn && (obst.length > 0 || obPts.length > 0);
   const obZ = (L, k) => L.pts[k * 3 + 2];
@@ -2797,7 +2920,7 @@
       const color = G && okHex(G.color) ? G.color : '#c084fc';
       out.push({ e, n, g: Number.isFinite(gk) ? gk : H0, shape: q.shape === 'rect' || q.shape === 'pole' ? q.shape : 'round', color, rgb: hexRgb(color),
         dia: obPos(q.dia, 1), w: obPos(q.w, 1.5), l: obPos(q.l, 1.5), depth: obPos(q.depth, 1.5), height: obPos(q.height, 1), tag: String(q.tag || (G && G.name) || ''),
-        src: i, code: String(q.code || ''), on: !!q.on });
+        src: i, code: String(q.code || ''), on: !!q.on, group: G ? String(G.id) : '' });
     });
     return out;
   }
@@ -2948,6 +3071,7 @@
     const L = best.L, P = L.pts, k = best.k, t = best.t, [ox, oy] = obOff(O);
     const e = P[k * 3] + (P[k * 3 + 3] - P[k * 3]) * t, n = P[k * 3 + 1] + (P[k * 3 + 4] - P[k * 3 + 1]) * t, g = L.g[k] + (L.g[k + 1] - L.g[k]) * t;
     const gid = 'pick_' + K.code, tag = String(K.tag || K.name);
+    if (obHide.delete(gid)) lsSet(OB_HIDE, [...obHide]);                // 끈 묶음에 새로 찍음 = 보이게
     O.groups = Array.isArray(O.groups) ? O.groups : [];
     O.points = Array.isArray(O.points) ? O.points : [];
     if (!O.groups.some((q) => q && String(q.id) === gid)) O.groups.push({ id: gid, code: K.code, name: tag, kind: K.name, file: '', geom: 'point', color: K.color, n: 0, pt: K.pt });
@@ -2997,7 +3121,7 @@
   function decalSync() {
     if (!DC.g) { DC.g = dcMake(); DC.l = dcMake(); }
     const bb = dcBox();
-    if (!bb) { DC.g.on = DC.l.on = false; return; }
+    if (!bb) { DC.g.on = DC.l.on = false; DC.gk = DC.lk = ''; return; }   // 열쇠도 비움 — 안 비우면 끈 뒤 다시 켜도 «이미 그림» 으로 보고 안 그려 확대해야 나왔음 (JACK 1216 «껐다 켜도 안 나타나»)
     // 관측뷰 (걷기 · V.d = 1) = 화면 축척이 뜻이 없음 → 선 굵기 5 cm 기준 · 가까운 그림 범위 80 m (예전 12 m — 그 밖은 굵고 흐린 전체 그림이라 경계가 깨져 보였음)
     const key = dcKey(), mpp = WLK.on ? 0.05 : 2 * V.d * Math.tan(V.fov * D2R / 2) / Math.max(1, cv.clientHeight);
     const gq = Math.round(Math.log2(Math.max(mpp, 1e-3)) * 2), px = Math.pow(2, gq / 2);
@@ -3465,6 +3589,7 @@
   function loop() {
     if (WLK.on) wkStep();                                                 // 관측뷰 (걷기) : 이동 · 중력
     if (ED.want) edApply();
+    if (FLASH.L.length) dirty = true;
     if (dirty) { dirty = false; draw(); pfSync(); }
     cfCheck();
     cfUI();
@@ -3602,6 +3727,43 @@
     }
     return null;
   }
+  // 불러온 것 (관로 좌표 상자 [e0, n0, e1, n1]) 이 화면에 꽉 차게 (JACK 1216 «SHP 로 관로든 지장물이든 불렀으면 부른 위치로 줌인 · 어디로 왔는지 모르겠어»)
+  //   짧으면 전체 · 길면 (100 m 넘음) 현장 가운데에 가장 가까운 자리를 가까이 · 들어온 것을 5초 굵게 깜박 (L = 관 · 지장물 줄 {pts, g, e0 …} 또는 점 {e, n, g})
+  const FLASH = { L: [], t: 0 };
+  function goFit(b, L) {
+    if (!b || !b.every(Number.isFinite)) return;
+    if (WLK.on || WLK.arm) wkStop();
+    const sz = Math.max(b[2] - b[0], b[3] - b[1]);
+    let e = (b[0] + b[2]) / 2, n = (b[1] + b[3]) / 2;
+    if (sz > 100 && L && L.length && mesh) {
+      const cx = (mesh.meta.min[0] + mesh.meta.max[0]) / 2 - TX, cy = (mesh.meta.min[1] + mesh.meta.max[1]) / 2 - TY;
+      let bd = Infinity;
+      for (const q of L) { const P = q.pts || [q.e, q.n, 0]; for (let k = 0; k < P.length; k += 3) { const d = Math.hypot(P[k] - cx, P[k + 1] - cy); if (d < bd) { bd = d; e = P[k]; n = P[k + 1]; } } }
+    }
+    const g = groundAt(e, n);
+    V.tgt = [e + TX, n + TY, (Number.isFinite(g) ? g : H0) + TZ];
+    V.d = clamp(sz * 1.4, 25, 110) * Math.min(1.4, devFit());
+    if (V.el < 35) V.el = 45;
+    FLASH.L = L || []; FLASH.t = performance.now() + 5000;
+    redraw();
+  }
+  function flashOv() {
+    const left = FLASH.t - performance.now();
+    if (!FLASH.L.length || left <= 0) { FLASH.L = []; return; }
+    const a = 0.35 + 0.6 * Math.abs(Math.cos(left / 260));
+    ov.save(); ov.lineCap = 'round'; ov.lineJoin = 'round'; ov.globalAlpha = a;
+    for (const q of FLASH.L) {
+      if (!q.pts) { const c = toScr(q.e, q.n, q.g); if (c) { ov.beginPath(); ov.arc(c[0], c[1], 12, 0, 6.2832); ov.strokeStyle = '#22d3ee'; ov.lineWidth = 4; ov.stroke(); } continue; }
+      ov.beginPath();
+      for (let k = 0; k + 1 < q.pts.length / 3; k++) {
+        const u = toScr(q.pts[k * 3], q.pts[k * 3 + 1], q.g[k]), w = toScr(q.pts[k * 3 + 3], q.pts[k * 3 + 4], q.g[k + 1]);
+        if (u && w) { ov.moveTo(u[0], u[1]); ov.lineTo(w[0], w[1]); }
+      }
+      ov.strokeStyle = PIN_DARK; ov.lineWidth = 9; ov.stroke(); ov.strokeStyle = '#22d3ee'; ov.lineWidth = 5; ov.stroke();
+    }
+    ov.restore();
+  }
+  const boxOf = (L) => L.reduce((m, q) => [Math.min(m[0], q.e0), Math.min(m[1], q.n0), Math.max(m[2], q.e1), Math.max(m[3], q.n1)], [Infinity, Infinity, -Infinity, -Infinity]);
   function goTo(e, n, g) {
     V.tgt = [e + TX, n + TY, (Number.isFinite(g) ? g : H0) + TZ];
     V.d = Math.min(V.d, 30);
@@ -3645,7 +3807,9 @@
         });
         if (r) labels.push(r);
       }
-      if (obShow()) for (const L of obst) { const r = near(L, S.depth || xray ? obZ : (Lq, k) => Lq.g[k], (o) => ({ x: o.x, y: o.y, text: L.text, color: L.color, ob: true })); if (r) labels.push(r); }
+    }
+    if (SHOW.lbl && obShow()) {                                          // 지장물 이름표 = 지장물 레이어를 따름 ([관로] 를 꺼도 남음 · JACK 1216)
+      for (const L of obst) { const r = near(L, S.depth || xray ? obZ : (Lq, k) => Lq.g[k], (o) => ({ x: o.x, y: o.y, text: L.text, color: L.color, ob: true })); if (r) labels.push(r); }
     }
     if (labels.length) {
       ov.font = '600 12px Malgun Gothic, Segoe UI, sans-serif'; ov.textAlign = 'left'; ov.textBaseline = 'middle';
@@ -3711,6 +3875,7 @@
       }
     }
     pfOv();
+    flashOv();                                    // 방금 불러온 것 깜박
     gdOverlay(w, h);                              // 부지정지 테두리 · 고른 부지 이름표
     msOverlay();                                  // 재기 · 새 관 · 잘라내기 · 원본 사진 자리 (오른쪽 메뉴)
   }
@@ -3733,7 +3898,7 @@
     if (MODES.indexOf(m) < 0) m = 'area';
     S.mode = m;
     S.depth = m === 'trench';
-    if (m === 'area' && !S.pipes) setPipes(true);
+    if (!S.pipes) setPipes(true);                                        // 터파기 영역 · 터파기 = 관로도 켬
     cardHide();
     modeUI();
     redraw();
@@ -4261,7 +4426,7 @@
 
   // ---------------------------------------------------------------- 관 누르기: 관 정보 · 그 자리 단면 (360 과 같은 글)
   function gQ(L, k) { return gAt(L, k); }
-  function zcQ(L, k) { const z = L.pts[k * 3 + 2]; return L.hasZ && Number.isFinite(z) ? z : gQ(L, k) - S.cover - L.dia / 2; }
+  function zcQ(L, k) { const z = L.pts[k * 3 + 2]; return L.hasZ && Number.isFinite(z) ? z : gQ(L, k) - depAt(L, k); }
   function secAt(L, k, t) {
     const Pp = L.pts, ga = gQ(L, k), gb = gQ(L, k + 1), za = zcQ(L, k), zb = zcQ(L, k + 1);
     const g = ga + (gb - ga) * t, zc = za + (zb - za) * t, D = L.dia;
@@ -4408,7 +4573,7 @@
     pipesFlush().then(() => hostCall('import_pipes', arg)).then((r) => {
       if (!r || !r.ok) { pmBusy(false); pmMsg((r && r.msg) || '못 넣음'); return null; }
       return reloadPipes().then((n) => {
-        pmBusy(false); setCover(depth); setPipes(true); dlgClose();
+        pmBusy(false); setCover(depth); setPipes(true); if (!SHOW.tmp) showSet('tmp', true); if (!SHOW.perm) showSet('perm', true); dlgClose(); goFit(boxOf(lines), lines);
         toast('관로 ' + (isNum(r.lines) ? Number(r.lines) : n) + '개');
       });
     }).catch((e) => { pmBusy(false); pmMsg(errText(e)); });
@@ -4538,13 +4703,16 @@
     hostCall('import_obstacles', arg).then((r) => {
       if (!r || !r.ok) { omBusy(false); omMsg((r && r.msg) || '못 넣음'); return null; }
       return loadScript('data/obstacles.js', 'RV_OBST').then(() => {
+        const gi = new Set(((window.RV_OBST && window.RV_OBST.groups) || []).filter((g) => g && g.file === p.name && g.code === k.code).map((g) => String(g.id)));
+        gi.forEach((id) => obHide.delete(id)); lsSet(OB_HIDE, [...obHide]);                          // 전에 끈 묶음을 다시 불러옴 = 보이게
         obSet(window.RV_OBST);
-        omBusy(false); obOn = true; lsSet('rv_ui:obst', true); setOn($('tgObst'), true); dlgClose();
+        { const A = obst.filter((q) => gi.has(q.group)), B = obPts.filter((q) => gi.has(q.group)); goFit(boxOf(A.concat(B.map((q) => ({ e0: q.e, e1: q.e, n0: q.n, n1: q.n })))), A.concat(B)); }
+        omBusy(false); obOn = true; lsSet('rv_ui:obst:' + KEY0, true); setOn($('tgObst'), true); dlgClose();
         toast('지장물 ' + (isNum(r.lines) ? Number(r.lines) : obst.length) + '개');
       });
     }).catch((e) => { omBusy(false); omMsg(errText(e)); });
   });
-  $('tgObst').addEventListener('click', () => { obOn = !obOn; lsSet('rv_ui:obst', obOn); setOn($('tgObst'), obOn); redraw(); });
+  $('tgObst').addEventListener('click', () => { obOn = !obOn; lsSet('rv_ui:obst:' + KEY0, obOn); setOn($('tgObst'), obOn); redraw(); });
 
   // ---------------------------------------------------------------- 관로 고치기 (360 과 같음 · 꼭짓점 손잡이를 3D 모델 위로 끌기)
   const ED_STEP = 5;
@@ -4595,7 +4763,10 @@
       while (j < nl.length && nl[j].src < src) j++;
       nl.splice(j, 0, L);
     }
-    lines = nl;
+    const was = lines, far = new Set([src]);                              // 이 관에 붙어 깊이를 따르는 관들 (앞 · 뒤 모두) = 새로 만듦 → 그물 · 터파기가 같이 바뀜
+    const spread = () => { for (let go = true; go;) { go = false; for (const q of lines) if (!far.has(q.src) && pipeLink(q).some((u) => u && far.has(u.Q.src))) { far.add(q.src); go = true; } } };
+    spread(); lines = nl; spread(); far.delete(src);
+    if (far.size) { lines = nl.map((q) => (far.has(q.src) && !q.hasZ ? buildLine(window.RV_PIPES.lines[q.src], q.src) || q : q)); pipeGen++; selGen++; }
     if (src === edSel()) selGen++; else pipeGen++;
     if (secCtx && !secDlg.hidden) secDraw();
     redraw();
@@ -4967,6 +5138,13 @@
     }
     redraw();
   }
+  // 관이 아닌 누를 수 있는 것 (밸브실 · 도로 · 부지) 이 그 자리에 있는가
+  function otherAt(x, y) {
+    if (S.pipes && vcCan() && vcAt(x, y) >= 0) return true;
+    if (!GD.show || !GD.sites.length) return false;
+    const h = pickAt(x, y), w = h ? h.p : rayZ(x, y, V.tgt[2]);
+    return !!w && GD.sites.some((s) => (s.kind === 'road' ? gdRoadHit(s, w[0], w[1]) : gdIn(s.pts, w[0] + ORG[0], w[1] + ORG[1])));
+  }
   function edTap(view, x, y) {
     if (ED.cut) { cutTap(view, x, y); return; }
     if (zgAt(x, y)) return;                                              // 높이 화살표 누르기 (끌지 않음) = 그대로
@@ -4975,6 +5153,7 @@
     const v = vtxAt(view, x, y);
     if (v) { ED.sel = v.src; ED.hi = v.i; ED.hov = -1; redraw(); return; }
     const src = lineAt(view, x, y);
+    if (src < 0 && view === 'v' && otherAt(x, y)) { edMode(false); tap(x, y); return; }   // 고치는 중에도 도로 · 부지 · 밸브실을 누르면 그것을 고름 (JACK 1216 «도로가 선택이 안 돼»)
     if (src >= 0) {
       if (src !== ED.sel) { ED.sel = src; ED.hi = -1; ED.hov = -1; }
     } else if (ED.hi >= 0) ED.hi = -1; else ED.sel = -1;
@@ -4985,7 +5164,7 @@
     const zh = zgAt(x, y), hi = zh ? -1 : handleAt(view, x, y), v = !zh && hi < 0 && vtxAt(view, x, y);
     cv.classList.toggle('zmove', !!zh);
     cv.classList.toggle('move', hi >= 0 || !!v);
-    cv.classList.toggle('point', !zh && hi < 0 && !v && lineAt(view, x, y) >= 0);
+    cv.classList.toggle('point', !zh && hi < 0 && !v && (lineAt(view, x, y) >= 0 || (view === 'v' && otherAt(x, y))));
     if (hi !== ED.hov || zh !== ZG.hov) { ED.hov = hi; ZG.hov = zh; redraw(); }
   }
   function edInsert(view, x, y) {
@@ -5281,7 +5460,8 @@
       return lab;
     };
     box.append(num('a', '시점', q.a, 0.1, 0, L.len, '관 처음부터 측점'), num('b', '종점', q.b, 0.1, 0, L.len, '관 처음부터 측점'),
-      num('w', '폭', q.w != null ? q.w : null, 0.05, SHORE_LIM.w[0], SHORE_LIM.w[1], '흙막이 안쪽 폭 · 비우면 관경 + 여유 × 2 (' + wd.toFixed(2) + ' m)', wd.toFixed(2)));
+      num('w', '폭', q.w != null ? q.w : wd, 0.05, SHORE_LIM.w[0], SHORE_LIM.w[1], q.w != null ? '흙막이 안쪽 폭 · 직접 입력' : '흙막이 안쪽 폭 = 관경 + 단면 여유폭 × 2 · 고치려면 줄의 «폭» 체크'));
+    { const w = box.querySelector('#sh_w'); w.disabled = q.w == null; w.parentNode.classList.toggle('auto', q.w == null); }
     if (q.t !== 'panel') box.appendChild(num('emb', '근입', shEmb(q), 0.1, SHORE_LIM.emb[0], SHORE_LIM.emb[1], '터파기 바닥 아래 땅속 길이'));
     if (q.t === 'hpile') box.appendChild(num('pitch', 'H-파일 간격', q.pitch || SHORE_PITCH, 0.1, SHORE_LIM.pitch[0], SHORE_LIM.pitch[1], 'H-파일 가운데 사이'));
     return box;
@@ -5354,7 +5534,18 @@
       const del = document.createElement('button');
       del.type = 'button'; del.className = 'shDel'; del.title = '지우기'; del.setAttribute('aria-label', '가시설 지우기'); del.textContent = '×';
       del.addEventListener('click', () => shEdit(L.src, (list) => list.filter((r, j) => j !== q.i)));
-      row.append(sel, go, del);
+      // 폭: 체크 끔 = 관경 + 단면 여유폭 × 2 (단면을 바꾸면 같이 바뀜) · 켬 = 이 가시설만 직접 (JACK 1216)
+      const wa = Math.round((L.dia + 2 * TR.margin) * 100) / 100, wl = document.createElement('label'), wc = document.createElement('input');
+      wl.className = 'shW'; wl.title = q.w != null ? '폭 ' + q.w.toFixed(2) + ' m · 직접 입력 (끄면 자동)' : '폭 ' + wa.toFixed(2) + ' m · 자동 (켜면 직접 입력)';
+      wc.type = 'checkbox'; wc.checked = q.w != null; wc.setAttribute('aria-label', '폭 직접 입력');
+      wc.addEventListener('change', () => {
+        const on = wc.checked;
+        SH.open = oid;
+        shSetVal(L, q, 'w', on ? String(clamp(wa, SHORE_LIM.w[0], SHORE_LIM.w[1])) : '');
+        const b = on ? $('sh_w') : null; if (b) { b.focus(); b.select(); }
+      });
+      wl.append(wc, document.createTextNode('폭'));
+      row.append(sel, go, wl, del);
       if (opened) { row.classList.add('sel'); Object.assign(row.style, { flexWrap: 'wrap', height: 'auto', minHeight: '28px', padding: '6px 4px 6px 10px', rowGap: '6px' }); row.appendChild(shDetail(L, q)); }
       box.appendChild(row);
     }
@@ -6406,7 +6597,7 @@
   const AI_COL = { curb: '#f43f5e', wall: '#a855f7', sidewalk: '#22c55e', asphalt: '#3b82f6', concrete: '#eab308', unpaved: '#b45309', etc: '#14b8a6', unk: '#94a3b8' };
   const AI_LINE = new Set(['curb', 'wall']);
   const AI_ST = { ai: '확인 전', ok: '맞음', no: '아님' };
-  const AI_VIS_KEY = 'rv_ai:vis', AI_360_KEY = 'rv_ai360:' + KEY0, AI_ROWS = 300;
+  const AI_VIS_KEY = 'rv_ai:vis:' + KEY0, AI_360_KEY = 'rv_ai360:' + KEY0, AI_ROWS = 300;
   const BD_Q = [['bd_curb', '연석', 'm'], ['bd_wall', '석축', 'm'], ['bd_wallA', '석축', 'm²'], ['bd_sidewalk', '보도블록', 'm²'], ['bd_asphalt', '아스팔트', 'm²'],
     ['bd_concrete', '콘크리트', 'm²'], ['bd_unpaved', '비포장', 'm²'], ['bd_etc', '기타', 'm²'], ['bd_etcL', '기타', 'm']];
   const AI = { data: null, feats: [], byId: new Map(), man: [], gen: 0, lgen: 0, openN: 0, sel: null, vis: {}, sig: '', ordK: '', order: [], kBuilt: false, bb: null, bbK: '',
@@ -6615,32 +6806,75 @@
     AI.bb = x1 >= x0 ? [x0, y0, x1, y1] : null;
     return AI.bb;
   }
+  const aiInP = (x, y, P) => { let v = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) v = !v; } return v; };
+  // 임시점용 칸들의 바깥 테두리 (잔 토막 [x0, y0, x1, y1] · 칸끼리 맞닿은 변은 뺌) — 잘린 자리에도 경계 선을 그림 (JACK 1216 «바운더리가 확실하게»)
+  const AIE = { of: null, L: [] };
+  function aiPath() {                                                    // 칸 전체 자르기 길 (한 번만 만듦)
+    const CL = aiCells();
+    if (AIE.pOf !== CL) { AIE.pOf = CL; const q = AIE.path = new Path2D(); for (const C of CL) { C.P.forEach((p, i) => (i ? q.lineTo(p[0], p[1]) : q.moveTo(p[0], p[1]))); q.closePath(); } }
+    return AIE.path;
+  }
+  function aiEdges() {
+    const CL = aiCells();
+    if (AIE.of === CL) return AIE.L;
+    AIE.of = CL;
+    const L = AIE.L = [], GS = 4, grid = new Map(), EP = 0.03;
+    CL.forEach((C, n) => {
+      for (let i = Math.floor((C.bb[0] - EP) / GS); i <= Math.floor((C.bb[2] + EP) / GS); i++) for (let j = Math.floor((C.bb[1] - EP) / GS); j <= Math.floor((C.bb[3] + EP) / GS); j++) {
+        const k = i + ',' + j, g = grid.get(k); if (g) g.push(n); else grid.set(k, [n]);
+      }
+    });
+    const ek = (a, b) => { const p = a.map((q) => Math.round(q * 1000)).slice(0, 2).join(','), q = b.map((t) => Math.round(t * 1000)).slice(0, 2).join(','); return p < q ? p + '|' + q : q + '|' + p; }, cnt = new Map();
+    for (const C of CL) for (let i = 0; i < C.P.length; i++) { const k = ek(C.P[i], C.P[(i + 1) % C.P.length]); cnt.set(k, (cnt.get(k) || 0) + 1); }   // 두 칸이 똑같이 쓰는 변 = 안쪽 → 점을 안 찍음
+    const covered = (x, y) => (grid.get(Math.floor(x / GS) + ',' + Math.floor(y / GS)) || []).some((n) => { const C = CL[n]; return x >= C.bb[0] && x <= C.bb[2] && y >= C.bb[1] && y <= C.bb[3] && aiInP(x, y, C.P); });
+    for (const C of CL) {
+      const sg = area2(C.P) >= 0 ? 1 : -1;
+      for (let i = 0; i < C.P.length; i++) {
+        const a = C.P[i], b = C.P[(i + 1) % C.P.length], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy);
+        if (l < 1e-4 || cnt.get(ek(a, b)) > 1) continue;
+        const ox = dy / l * EP * sg, oy = -dx / l * EP * sg, n = Math.max(1, Math.ceil(l / 0.15));
+        for (let k = 0; k < n; k++) {
+          const t = (k + 0.5) / n;
+          if (covered(a[0] + dx * t + ox, a[1] + dy * t + oy)) continue;
+          L.push([a[0] + dx * k / n, a[1] + dy * k / n, a[0] + dx * (k + 1) / n, a[1] + dy * (k + 1) / n]);
+        }
+      }
+    }
+    return L;
+  }
+  function aiRim(F) {                                                    // 이 항목이 임시점용 끝에서 잘린 자리
+    const E = aiEdges();
+    if (F.rimOf !== E) { F.rimOf = E; F.rim = E.filter((e) => { const x = (e[0] + e[2]) / 2, y = (e[1] + e[3]) / 2; return x >= F.bb[0] && x <= F.bb[2] && y >= F.bb[1] && y <= F.bb[3] && aiInP(x, y, F.P); }); }
+    return F.rim;
+  }
   // 땅 위 그림 (dcContent 안 · 세계 좌표 · px = 화면 한 화소 m) · 아님 → 미확인 → 맞음 → 고른 것 차례로 위에
   function aiPaint(c, px) {
     const rank = (F) => (F.id === AI.sel ? 3 : { no: 0, ai: 1, ok: 2 }[aiSt(F)]);
     const list = AI.feats.filter(aiShow).sort((a, b) => rank(a) - rank(b));
     if (!list.length) return false;
     c.lineCap = 'round'; c.lineJoin = 'round'; c.setLineDash([]);
+    const picked = list.some((F) => F.id === AI.sel), path = aiPath();
+    let vb = null;                                                       // 그림 범위 (세계 좌표) — 밖의 항목은 안 그림 (관로 수 km · 항목 수백 개)
+    try { const m = c.getTransform().invertSelf(), q = [[0, 0], [c.canvas.width, 0], [0, c.canvas.height], [c.canvas.width, c.canvas.height]].map(([x, y]) => m.transformPoint({ x: x, y: y })); vb = [Math.min(...q.map((p) => p.x)) - 1, Math.min(...q.map((p) => p.y)) - 1, Math.max(...q.map((p) => p.x)) + 1, Math.max(...q.map((p) => p.y)) + 1]; } catch (e) { vb = null; }
     for (const F of list) {
-      const st = aiSt(F), col = AI_COL[F.f.cls], P = F.P, w = (F.line ? 2.6 : 1.7) * (st === 'ok' ? 1.4 : 1) * px;
+      if (vb && vb.every(Number.isFinite) && bbOff(F.bb, vb)) continue;
+      const st = aiSt(F), col = AI_COL[F.f.cls], P = F.P, sel = F.id === AI.sel, w = (F.line ? 2.6 : 1.7) * (st === 'ok' ? 1.4 : 1) * px;
       const cut = F.f.cls !== 'wall';                                    // 임시점용 밖은 안 그림 (석축은 위 · 아래 선이 한 벌이라 그대로)
-      if (cut) {
-        c.save(); c.beginPath();
-        for (const C of aiCells()) { C.P.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]))); c.closePath(); }
-        c.clip();
-      }
-      c.beginPath(); c.moveTo(P[0][0], P[0][1]);
-      for (let i = 1; i < P.length; i++) c.lineTo(P[i][0], P[i][1]);
-      if (!F.line) c.closePath();
-      if (!F.line && st !== 'no') { c.globalAlpha = st === 'ok' ? 0.4 : 0.22; c.fillStyle = col; c.fill(); }
-      if (F.id === AI.sel) { c.globalAlpha = 1; c.strokeStyle = '#ffffff'; c.lineWidth = w + 5 * px; c.stroke(); }
-      if (st === 'no') {
-        c.setLineDash([4 * px, 4 * px]); c.globalAlpha = 0.55; c.strokeStyle = col; c.lineWidth = 1.3 * px; c.stroke(); c.setLineDash([]);
-      } else {
-        c.globalAlpha = 0.9; c.strokeStyle = 'rgba(8, 10, 14, 0.6)'; c.lineWidth = w + 2 * px; c.stroke();
-        c.globalAlpha = 1; c.strokeStyle = col; c.lineWidth = w; c.stroke();
-      }
-      if (cut) c.restore();
+      const own = () => { c.beginPath(); c.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) c.lineTo(P[i][0], P[i][1]); if (!F.line) c.closePath(); };
+      // 테두리 = 제 모양 선 (임시점용 안) + 임시점용 끝에서 잘린 자리 선 (안 자르고 그려 굵기가 반으로 안 줄게)
+      const R = cut && !F.line && st !== 'no' || cut && !F.line && sel ? aiRim(F) : [];
+      const rim = () => { if (!R.length) return; c.beginPath(); for (const e of R) { c.moveTo(e[0], e[1]); c.lineTo(e[2], e[3]); } c.stroke(); };
+      // 선 두 겹 [색, 굵기, 진하기] · 고른 것 = 검은 띠 + 노란 굵은 선 (흰 눈 · 흰 차선 · 검은 포장 어디서나 보임)
+      const A = sel ? ['#07090d', 11 * px, 1] : ['rgba(8, 10, 14, 0.6)', w + 2 * px, picked ? 0.5 : 0.9], B = sel ? ['#ffe600', 7 * px, 1] : [col, w, picked ? 0.6 : 1];
+      const pen = (q) => { c.strokeStyle = q[0]; c.lineWidth = q[1]; c.globalAlpha = q[2]; };
+      pen(A); rim();
+      c.save(); if (cut) c.clip(path);                                   // 자르기는 항목마다 한 번만
+      own();
+      if (!F.line && (st !== 'no' || sel)) { c.globalAlpha = sel ? 0.5 : (st === 'ok' ? 0.4 : 0.22) * (picked ? 0.45 : 1); c.fillStyle = col; c.fill(); }
+      if (st === 'no' && !sel) { c.setLineDash([4 * px, 4 * px]); pen([col, 1.3 * px, 0.55]); c.stroke(); c.setLineDash([]); }
+      else { pen(A); c.stroke(); pen(B); c.stroke(); if (sel && F.line) { pen([col, 2.6 * px, 1]); c.stroke(); } }
+      c.restore();
+      pen(B); rim();
     }
     c.globalAlpha = 1; c.setLineDash([]);
     return true;
@@ -7120,7 +7354,7 @@
       toast('임시점용 밖 → 주황 점선 안에 그리기'); return;
     }
     f.attrs[d.line ? 'length' : 'area'] = round(F.meas, 1);
-    AI.vis[d.cls] = true;
+    AI.vis[d.cls] = true; lsSet(AI_VIS_KEY, AI.vis);
     msClear(); aiSaveSoon();
     toast(aiNm(f) + ' 추가 · ' + aiMeas(F) + (F.meas - v > 0.1 ? ' (임시점용 밖 · 겹친 곳 뺌)' : ''));
   }
@@ -7756,7 +7990,7 @@
     if (!s) { toast('너무 짧음 · 5 m 이상'); return; }
     msClear();
     const jn = gdRoadJoin(s);
-    if (jn) { toast('«' + jn.name + '» 에 이어 붙임 · ' + qFmt0(gdRes(jn).len) + ' m'); return; }
+    if (jn) { toast('«' + jn.name + '» 에 이어 붙임 · ' + qFmt0(gdRes(jn).len) + ' m', GD.joinBack, '되돌리기'); return; }
     const r = gdRes(s);
     toast(r.bad ? s.name + ' · ' + r.bad : s.name + ' · ' + RD.TYPES[s.rt].short + ' · ' + qFmt0(r.len) + ' m');
   }
@@ -7764,6 +7998,8 @@
   //   그 끝에 다른 도로 끝이 둘 이상 모이면 (여러 갈래) 그대로 교차로 · 거의 되돌아가는 꺾임 (150° 넘게) 도 그대로
   function gdRoadJoin(s) {
     let res = null;
+    const was = GD.sites.slice(), keep = was.map((q) => ({ pts: q.pts, zs: q.zs }));   // 되돌리기 (합치면 한쪽 도로의 종류 · 차로가 사라짐 · 1216 검토)
+    GD.joinBack = () => { GD.sites.splice(0, GD.sites.length, ...was); was.forEach((q, i) => { q.pts = keep[i].pts; q.zs = keep[i].zs; q.v++; }); GD.memo.clear(); GD.mh.clear(); GD.sel = -1; GD.rsel = -1; GD.sig = ''; GD.mk = ''; gdChanged(); };
     for (let guard = 0; guard < 2; guard++) {
       const ends = (q) => [q.pts[0], q.pts[q.pts.length - 1]], near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.5;
       let hit = null;
@@ -7839,7 +8075,8 @@
       return true;
     }
     if (e.key !== 'Delete' || !s) return false;
-    if (nd && s.pts.length > 2) { const i = GD.rsel; s.pts.splice(i, 1); s.zs = (Array.isArray(s.zs) ? s.zs : []).filter((q, k) => k !== i); s.v++; GD.rsel = -1; GD.sig = ''; gdChanged(); toast('점 지움'); return true; }
+    if (nd && s.pts.length <= 2) { toast('점이 둘뿐 · 도로 지우기 = Esc → Del'); return true; }
+    if (nd) { const i = GD.rsel; s.pts.splice(i, 1); s.zs = (Array.isArray(s.zs) ? s.zs : []).filter((q, k) => k !== i); s.v++; GD.rsel = -1; GD.sig = ''; gdChanged(); toast('점 지움'); return true; }
     gdDel(s); return true;
   }
   function gdRoadSet(k, v) {                                             // 값 하나 바꿈 → 한도 안으로 다듬어 다시 셈 (실시간)
@@ -7906,7 +8143,7 @@
     GD.rz = null; if (i >= 0) GD.rsel = i;                              // 누른 점 = 고름 (↕ 손잡이가 나옴)
     GD.rdrag = -1; GD.rmoved = false; GD.sig = '';
     if (moved && s && rz) { const q = gdRoadVz(s)[i]; if (q && Math.abs(q[2] - 0.05 + H0 - s.zs[i]) > 0.1) toast('교차로 안 = 먼저 만든 도로 높이에 맞춤'); }
-    if (moved && s && !rz && (i === 0 || i === s.pts.length - 1)) { const j = gdRoadJoin(s); if (j) { GD.mk = ''; toast('«' + j.name + '» 에 이어 붙임'); return; } }
+    if (moved && s && !rz && (i === 0 || i === s.pts.length - 1)) { const j = gdRoadJoin(s); if (j) { GD.mk = ''; toast('«' + j.name + '» 에 이어 붙임', GD.joinBack, '되돌리기'); return; } }
     if (moved) { GD.mk = ''; gdChanged(); } else redraw();               // 손 뗌 = 모델 버리는 범위 · 관로 땅 높이 · 수량 · 저장 한 번
   }
   function gdRoadOv(s, on) {
@@ -7925,6 +8162,7 @@
     // 차선은 면에 직접 그림 (셰이더 · 교차로 안에서 끊김) → 여기서는 고른 도로의 길어깨 끝 테두리만 (어느 도로를 골랐는지)
     if (on && b && b.ok) b.lines.forEach((L) => { if (L.k === 'shoulder') stroke(L.pts, '#ffd166', 1.6); });
     if (!on) return;
+    if (b && b.ok && b.axis && b.axis.length > 1) { const C = b.axis.map((q) => [q.e, q.n, q.z + 0.03]); stroke(C, PIN_DARK, 4); stroke(C, '#ffb02e', 2); }   // 중심선 (1차로 = 면에 노란 선이 없어 안 보였음 · JACK 1216)
     const V2 = gdRoadVz(s);
     V2.forEach((p, i) => {                                               // 손잡이 (끌어 옮김)
       const q = wScr(p);
@@ -8269,8 +8507,11 @@
   }
   // 테두리 (계획고 높이 · 고른 것 = 굵게 · 이름표)
   function gdOverlay() {
-    if (!GD.show || !GD.sites.length || !SHOW.lbl) return;           // 부지 경계 (노랑) · 이름표 = 보기 › 레이어 › 이름표 와 같이 (JACK 1127)
+    if (!GD.show || !GD.sites.length) return;
+    // 이름표 레이어 (JACK 1127 «부지 경계 · 이름표는 이름표 레이어와 같이») — 꺼도 고른 것의 중심선 · 점 · 테두리는 늘 그림
+    //   (JACK 1216 «도로를 눌러도 노드랑 중심선이 안 보여»: 이름표를 끄면 고른 표시까지 사라져 선택이 안 된 것처럼 보였음)
     GD.sites.forEach((s, i) => {
+      if (!SHOW.lbl && i !== GD.sel) return;
       if (s.kind === 'road') { gdRoadOv(s, i === GD.sel); return; }
       const on = i === GD.sel, z = s.el - H0, c = gdW(s).map((p) => [p[0], p[1], z]);
       c.forEach((p, k) => {
@@ -8285,7 +8526,7 @@
         let cx = 0, cy = 0;
         for (let k = 0; k < c.length; k++) { const p = c[k], q = c[(k + 1) % c.length], w2 = p[0] * q[1] - q[0] * p[1]; cx += (p[0] + q[0]) * w2; cy += (p[1] + q[1]) * w2; }
         const q = Math.abs(a2) > 1e-9 ? wScr([cx / (3 * a2), cy / (3 * a2), z]) : null;
-        if (q) msTag(s.name + ' · EL ' + s.el.toFixed(2), q[0], q[1], '#f5a524');
+        if (q && SHOW.lbl) msTag(s.name + ' · EL ' + s.el.toFixed(2), q[0], q[1], '#f5a524');
       }
     });
   }
@@ -8573,6 +8814,11 @@
     V.d = clamp(Math.max(b[2] - b[0], b[3] - b[1]) * 2.2, 30, 1500);
     redraw();
   }
+  const gdShowOn = () => { if (!GD.show) $('gdShow').click(); };         // 불러오거나 새로 만들면 [보이기] 를 켬
+  function gdFit(n) {                                                    // 방금 넣은 n 개 모두 보이게
+    const L = GD.sites.slice(-n).map((s) => { const b = gdBox(gdW(s)); return { e0: b[0] - TX, n0: b[1] - TY, e1: b[2] - TX, n1: b[3] - TY }; });
+    if (L.length) goFit(boxOf(L));
+  }
   function gdPick(i, go) {
     if (!GD.sites[i]) return;
     GD.sel = i; GD.sig = ''; GD.rsel = -1;
@@ -8723,7 +8969,7 @@
     if (r.ok === false) { toast(r.msg || 'SHP 못 읽음'); return; }
     let n = 0;
     (Array.isArray(r.lines) ? r.lines : []).forEach((q) => { const st = gdRoadAdd(q, true); if (st) { st.shp = 1; n++; } });
-    if (n) { catOpen('grade'); gdRes(GD.sites[GD.sel]); gdGo(GD.sites[GD.sel]); }   // gdRes 먼저 = 계획고 평균 (그쪽 보기 높이)
+    if (n) { catOpen('grade'); gdShowOn(); gdRes(GD.sites[GD.sel]); gdFit(n); }   // gdRes 먼저 = 계획고 평균 (그쪽 보기 높이)
     toast((n ? '도로 ' + n + '개' : '넣을 선 없음') + (r.note ? ' · ' + r.note : ''));
   }));
   $('gdShp').addEventListener('click', () => call('grade_shp').then((r) => {
@@ -8731,7 +8977,7 @@
     if (r.ok === false) { toast(r.msg || 'SHP 못 읽음'); return; }
     let n = 0;
     (Array.isArray(r.polys) ? r.polys : []).forEach((q) => { const st = gdAdd(q, true); if (st) { st.shp = 1; n++; } });
-    if (n) { if (!catIs('grade')) catSet('grade', true); gdGo(GD.sites[GD.sel]); }
+    if (n) { if (!catIs('grade')) catSet('grade', true); gdShowOn(); gdFit(n); }
     toast((n ? '부지 ' + n + '곳' : '넣을 다각형 없음') + (r.note ? ' · ' + r.note : ''));
   }));
   const homeGd = beforeHome;
@@ -9469,13 +9715,14 @@
   function npExtend(sn) {
     const Pp = window.RV_PIPES, raw = Pp && Array.isArray(Pp.lines) ? Pp.lines[sn.src] : null, L = lines.find((q) => q.src === sn.src);
     if (!raw || !L || MS.pts.length < 2) { msClear(); return; }
-    const before = JSON.stringify(raw), cp = ctrlPts(raw), hz = raw.hasZ === true, end = sn.end === 1;
+    const before = JSON.stringify(raw), cp = ctrlPts(raw), hz = raw.hasZ === true, end = sn.end === 1, kE = end ? L.pts.length / 3 - 1 : 0, dEnd = gAt(L, kE) - zcAt(L, kE);   // 이어 그린 점 = 그 끝과 같은 중심 깊이
     const add = MS.pts.slice(1).map((p) => {
       const e = p[0] - TX, n = p[1] - TY;
       let z = null;
-      if (hz) { if (p.sn) z = p.sn.zc; else { const g = groundAt(e, n); z = (Number.isFinite(g) ? g : H0) - S.cover - L.dia / 2; } }
+      if (hz) { if (p.sn) z = p.sn.zc; else { const g = groundAt(e, n); z = (Number.isFinite(g) ? g : H0) - dEnd; } }
       return [e, n, z];
     });
+    { const P0 = end ? cp[cp.length - 1] : cp[0], q = [P0].concat(add); teeStubs(q, [null].concat(MS.pts.slice(1).map((p) => p.sn || null)), L.dia, sn.src); add.splice(0, add.length, ...q.slice(1)); }
     let prev = end ? cp[cp.length - 1] : cp[0], addL = 0;
     add.forEach((q) => { addL += Math.hypot(q[0] - prev[0], q[1] - prev[1]); prev = q; });
     if (end) cp.push(...add); else cp.unshift(...add.reverse());
@@ -10010,7 +10257,7 @@
     npMatUI();
     $('npName').value = xL ? (xL.base || xL.label || '') : '';
     $('npMsg').textContent = '';
-    $('npNote').textContent = (xL ? '이어 그리기 · 관경 다르면 편락관 · ' : '') + '점 ' + MS.pts.length + '개 · ' + msCalc().plan.toFixed(1) + ' m · 깊이 = 평균매설깊이 ' + round(S.cover, 2) + ' m';
+    $('npNote').textContent = (xL ? '이어 그리기 · 관경 다르면 편락관 · ' : '') + '점 ' + MS.pts.length + '개 · ' + msCalc().plan.toFixed(1) + ' m · ' + (MS.pts.some((p) => p.sn) ? '관 중심 맞춤' : '깊이 = 평균매설깊이 ' + round(S.cover, 2) + ' m');
     dlgShow('npDlg');
   }
   function npGo() {
@@ -10030,7 +10277,8 @@
     let li = Pp.layers.findIndex((l) => l && l.name === '새 관');
     if (li < 0) { Pp.layers.push({ name: '새 관', color: '#a3e635' }); li = Pp.layers.length - 1; }
     const raw = { layer: li, label: $('npName').value.trim(), dia: round(mm / 1000, 4), hasZ: false, mat: NP.mat };
-    edRebuild(raw, MS.pts.map((p) => [p[0] - TX, p[1] - TY, null]));
+    const P0 = MS.pts.map((p) => [p[0] - TX, p[1] - TY, null]); teeStubs(P0, MS.pts.map((p) => p.sn || null), raw.dia, -1);
+    edRebuild(raw, P0);
     const src = Pp.lines.length;
     Pp.lines.push({ pts: [] });
     const before = JSON.stringify(Pp.lines[src]);
@@ -10044,7 +10292,7 @@
     dlgClose();
     if (!S.pipes) setPipes(true);
     infoUpd(); redraw();
-    toast('새 관 · D' + Math.round(mm) + ' · ' + (L ? L.len.toFixed(1) : '?') + ' m' + (red ? ' · 편락관 D' + Math.round(xL.dia * 1000) + '×' + Math.round(mm) : ''));
+    toast('새 관 · D' + Math.round(mm) + ' · ' + (L ? L.len.toFixed(1) : '?') + ' m' + (red ? ' · 편락관 D' + Math.round(xL.dia * 1000) + '×' + Math.round(mm) : '') + (L ? pipeLink(L).filter((q) => q && q.mid).map((q) => ' · 분기관 D' + Math.round(q.Q.dia * 1000) + '×' + Math.round(mm)).join('') : ''));
   }
   $('npGo').addEventListener('click', npGo);
   ['npDia', 'npName'].forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); npGo(); } else if (e.key === 'Escape') { e.preventDefault(); dlgClose(); } }));
@@ -10161,7 +10409,7 @@
     if (!mesh) return;
     const mn = mesh.meta.min, mx = mesh.meta.max;
     V.tgt = [(mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, mn[2] + (mx[2] - mn[2]) * 0.3];
-    V.d = Math.hypot(mx[0] - mn[0], mx[1] - mn[1]) * 0.85; V.az = 25; V.el = 38;
+    V.d = Math.hypot(mx[0] - mn[0], mx[1] - mn[1]) * 0.85 * devFit(); V.az = 25; V.el = 38;
     setOn($('bTop'), false); redraw();
   }
   function copyXYZ(E, N, Z) {
@@ -10347,6 +10595,11 @@
     }
     return out;
   }
+  function pfTees(L) {                                                   // 이 관에서 갈라진 자리 (분기관 · JACK 1216)
+    const out = [];
+    lines.forEach((B) => { if (B !== L) pipeLink(B).forEach((q) => { if (q && q.mid && q.Q === L) out.push({ i: -1 - out.length, s: q.s, g: gAt(L, q.k) + (gAt(L, q.k + 1) - gAt(L, q.k)) * q.t, vert: false, deg: 0, t1: '분기관', t2: 'D' + Math.round(L.dia * 1000) + 'x' + Math.round(B.dia * 1000) }); }); });
+    return out;
+  }
   function pfValves(L) { if (!VC.list.length) return []; vcSync(); return VC.list.map((v, i) => ({ name: v.name, dim: vcDim(v), G: VC.geo[i] && VC.geo[i].src === L.src ? Object.assign({ wall: v.wall }, VC.geo[i]) : null })).filter((q) => q.G); }
   function pfOpen(kind, id) {
     if (kind === 'road') { PF.id = id; const i = GD.sites.findIndex((q) => q.id === id); if (i >= 0 && GD.sel !== i) { GD.sel = i; GD.rsel = -1; GD.sig = ''; } } else PF.src = id;
@@ -10369,7 +10622,7 @@
     // 아래 표 (도면 종단처럼 · JACK 1216 «기본적인 라벨»): 절점마다 측점 · 지반고 · 관 중심고 · 관저고 · 토피 / 도로 = 측점 · 계획고
     const BD = O.L ? [['측점 (m)', (q) => q.s.toFixed(1)], ['지반고', (q) => q.g.toFixed(2)], ['관저고', (q) => (q.z - O.r).toFixed(2)], ['토피 (m)', (q) => (q.g - q.z - O.r).toFixed(2)]]
       : [['측점 (m)', (q) => q.s.toFixed(1)], ['계획고', (q) => q.z.toFixed(2)]], RH = 17;
-    const x0 = 72, x1 = w - 26, BN = O.L ? pfBends(O) : [], SHR = O.L ? O.L.shore : [], y0 = BN.length ? 90 : VS.length ? 28 : 16, y1 = h - 8 - BD.length * RH, yb = y1 - (SHR.length ? 24 : 4), s0 = PF.a * O.len, s1 = PF.b * O.len, X = (s) => x0 + (s - s0) / (s1 - s0) * (x1 - x0);
+    const x0 = 72, x1 = w - 26, BN = O.L ? pfBends(O).concat(pfTees(O.L)) : [], SHR = O.L ? O.L.shore : [], y0 = BN.length ? 90 : VS.length ? 28 : 16, y1 = h - 8 - BD.length * RH, yb = y1 - (SHR.length ? 24 : 4), s0 = PF.a * O.len, s1 = PF.b * O.len, X = (s) => x0 + (s - s0) / (s1 - s0) * (x1 - x0);
     let lo = Infinity, hi = -Infinity;
     const see = [pfAt(O, s0), pfAt(O, s1)].concat(O.P.filter((q) => q.s >= s0 && q.s <= s1));
     see.forEach((q) => { lo = Math.min(lo, q.z - O.r); hi = Math.max(hi, q.z + O.r); if (Number.isFinite(q.g)) { lo = Math.min(lo, q.g); hi = Math.max(hi, q.g); } });
@@ -10448,7 +10701,7 @@
       const lv = BN.find((q) => q.i === m.i) === m ? 0 : 1, y = y0 - 12 + lv * 34, left = x + 92 > w - 6;
       if (BX.some((q) => q.i !== m.i && Math.abs(q.x - x) < (lv || q.lv ? 120 : 60))) return;
       BX.push({ i: m.i, x: x, lv: lv });
-      const g = Z(O.nd[m.i].g);
+      const g = Z(m.g != null ? m.g : O.nd[m.i].g);
       c.strokeStyle = '#ff5a5a'; c.lineWidth = 1.2; c.beginPath(); c.moveTo(x, Math.max(g, y)); c.lineTo(x, y); c.stroke();
       c.save(); c.translate(x, y); c.rotate((left ? 30 : -30) * Math.PI / 180); c.beginPath(); c.moveTo(0, 0); c.lineTo(left ? -100 : 100, 0); c.stroke();
       c.font = '11px "맑은 고딕", sans-serif'; c.textAlign = left ? 'right' : 'left'; c.fillStyle = m.vert ? '#5fe08a' : '#ffffff'; c.textBaseline = 'bottom'; c.fillText(m.t1, left ? -6 : 6, -1); c.textBaseline = 'top'; c.fillText(m.t2, left ? -6 : 6, 2); c.restore();
@@ -10477,7 +10730,14 @@
     if (d.k === 'road') gdRoadUp();
     redraw();
   }
+  const PFT = new Map();                                                 // 종단 위 손가락 (태블릿 · 두 손가락 = 확대 · 1216 검토)
+  const pfGone = (e) => { PFT.delete(e.pointerId); if (PFT.size < 2) PF.pin = null; };
   pfCv.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') {
+      PFT.set(e.pointerId, pfXY(e)[0]);
+      if (PFT.size > 2) return;
+      if (PFT.size === 2) { if (PF.d) pfUp(); const q = [...PFT.values()]; if (PF.on && PF.map) PF.pin = { w: Math.max(20, Math.abs(q[0] - q[1])), s: pfS((q[0] + q[1]) / 2), a: PF.a, b: PF.b }; e.preventDefault(); return; }
+    }
     const O = PF.on && PF.map && e.button === 0 ? pfObj() : null;
     if (!O) return;
     e.preventDefault(); pfCv.setPointerCapture(e.pointerId);
@@ -10497,6 +10757,12 @@
   });
   pfCv.addEventListener('pointermove', (e) => {
     if (!PF.on || !PF.map) return;
+    if (PFT.has(e.pointerId)) PFT.set(e.pointerId, pfXY(e)[0]);
+    if (PF.pin) {
+      const O = pfObj(), q = [...PFT.values()]; if (!O || q.length < 2) return;
+      const p = PF.pin, w = clamp((p.b - p.a) * p.w / Math.max(20, Math.abs(q[0] - q[1])), Math.min(1, 5 / O.len), 1), t = p.s / O.len, f = clamp(((q[0] + q[1]) / 2 - PF.map.x0) / (PF.map.x1 - PF.map.x0), 0, 1);
+      PF.a = clamp(t - f * w, 0, 1 - w); PF.b = PF.a + w; redraw(); return;
+    }
     const [x, y] = pfXY(e), d = PF.d;
     if (!d) { const O = pfObj(); if (!O) return; pfCv.style.cursor = pfHit(O, x, y) >= 0 ? 'ns-resize' : 'crosshair'; PF.hs = x >= PF.map.x0 && x <= PF.map.x1 ? pfS(x) : null; redraw(); return; }
     if (d.k === 'pan') { const w = d.b - d.a, t = clamp(d.a - (x - d.x) / (PF.map.x1 - PF.map.x0) * w, 0, 1 - w); PF.a = t; PF.b = t + w; redraw(); return; }
@@ -10506,8 +10772,8 @@
     if (d.k === 'pipe') zPut(d.z, window.RV_PIPES.lines[PF.src], z - d.z.z0, true);
     else { const s = GD.sites.find((q) => q.id === PF.id); if (s) { GD.rdrag = d.i; GD.rz = { i: d.i }; if (gdRoadNodeZ(s, d.i, z)) GD.rmoved = true; redraw(); } }
   });
-  pfCv.addEventListener('pointerup', pfUp);
-  pfCv.addEventListener('pointercancel', pfUp);
+  pfCv.addEventListener('pointerup', (e) => { pfGone(e); pfUp(); });
+  pfCv.addEventListener('pointercancel', (e) => { pfGone(e); pfUp(); });
   pfCv.addEventListener('pointerleave', () => { if (PF.hs != null && !PF.d) { PF.hs = null; redraw(); } });
   pfCv.addEventListener('wheel', (e) => {
     if (!PF.on || !PF.map) return;
@@ -10580,7 +10846,7 @@
       MS.hov = MS.snap ? MS.snap.w.slice() : msPoint(x, y); redraw(); return;
     }
     if (ED.on) { edHover('v', x, y); return; }
-    cv.classList.toggle('point', S.pipes && lines.length > 0 && lineAt('v', x, y) >= 0);
+    cv.classList.toggle('point', S.pipes && lines.length > 0 && lineAt('v', x, y) >= 0 || otherAt(x, y));
   }
   // 손가락 (JACK 1214 · 스마트폰 · 태블릿 · 터치 화면) = 지도 앱 방식 (JACK «위에서 볼 땐 옮기기 · 기울면 돌리기라 이상함» → 통일):
   //   한 손가락 = 늘 옮기기 · 두 손가락 = 벌리면 확대 + 비틀면 돌리기 + 같이 밀면 옮기기 · 나란히 위아래로 밀면 기울기
@@ -10988,9 +11254,15 @@
     ds: () => ({ on: DS.on, el: DS.el }), dsSet: dsSet,
     dt: () => ({ on: DT.on, parts: DT.parts ? DT.parts.length : 0, tris: DT.tris, mt: DT.mt, el: DT.el, ci: CT.minor, every: CT.every, keys: DT.parts ? DT.parts.map((p) => p.key) : [] }),
     rebuildPipes: () => { lines = buildLines(window.RV_PIPES); pipeGen++; redraw(); },
+    tee: {                                                               // 시험 (관 중심 맞춤 · 분기)
+      draw: (P, mm, mat) => { msClear(); MS.kind = 'pipe'; MS.pts = P.map((q) => { const g = groundAt(q[0], q[1]), w = [q[0] + TX, q[1] + TY, (Number.isFinite(g) ? g : H0) + TZ]; if (q[3]) { const L = lines.find((u) => u.src === q[2]); w.sn = { kind: q[3], src: q[2], end: 1, zc: L ? zcAt(L, 0) : 0 }; } return w; }); msFinish(); $('npDia').value = String(mm); NP.mat = mat; npGo(); return window.RV_PIPES.lines.length - 1; },
+      info: (src) => { const L = lines.find((q) => q.src === src), q = pipeLink(L)[0], f = []; tubeM.forEach((m) => { if (m.fit && m.fit.tees) f.push(...m.fit.tees); }); const a = q ? zcAt(q.Q, q.k) : NaN, b = q ? zcAt(q.Q, q.k + 1) : NaN; return { z0: zcAt(L, 0), zq: q ? a + (b - a) * q.t : null, mid: !!q && q.mid, p: L.ctrl.map((k) => [L.pts[k * 3], L.pts[k * 3 + 1]]), tees: f, w: [L.pts[0] + TX, L.pts[1] + TY, zcAt(L, 0) + TZ] }; },
+      cover: (v) => { if (v != null) { S.cover = v; redraw(); } return S.cover; },
+      deep: (src, dz) => { const raw = window.RV_PIPES.lines[src], L = lines.find((q) => q.src === src); raw.pts.forEach((q, k) => { q[2] = round(zcAt(L, k) + dz, 3); }); raw.hasZ = true; edPut(src); },
+    },
     pf: { open: pfOpen, gr: () => pfObj().P.map((q) => [q.s, q.g, q.rd, q.e, q.n]), valves: () => { const O = pfObj(); return O && O.L ? pfValves(O.L).map((q) => [q.name, q.dim, q.G.s, q.G.zx, q.G.g]) : []; }, lineScr: (k) => { vwNow(); const L = lines[0], q = toScr(L.pts[k * 3], L.pts[k * 3 + 1], gAt(L, k)), r = cv.getBoundingClientRect(); return [q[0] + r.left, q[1] + r.top]; }, close: pfClose, st: () => ({ on: PF.on, kind: PF.kind, sel: PF.sel, a: PF.a, b: PF.b }), bends: () => pfBends(pfObj()), nd: () => { const O = pfObj(), r = pfCv.getBoundingClientRect(); return O.nd.map((q) => [r.left + PF.map.X(q.s), r.top + PF.map.Z(q.z), q.s, q.z, q.g == null ? null : q.g]); },
       px: (s) => { const O = pfObj(), r = pfCv.getBoundingClientRect(); return [r.left + PF.map.X(s), r.top + PF.map.Z(pfAt(O, s).z)]; } },
-    gd: { solve: gdRoadsSolve, tri: (i) => gdRes(GD.sites[i]).T.map((t) => ({ rk: t.rk, p: t.p })), hit: (i, x, y) => { const s = GD.sites[i]; return !!s && gdRes(s).T.some(({ p }) => { const f = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]), u = f(p[0], p[1]), v = f(p[1], p[2]), w = f(p[2], p[0]); return (u >= -1e-6 && v >= -1e-6 && w >= -1e-6) || (u <= 1e-6 && v <= 1e-6 && w <= 1e-6); }); }, ground: gdG, join: (i) => { const j = gdRoadJoin(GD.sites[i]); return j ? j.id : null; }, rsel: () => GD.rsel, handle: () => { const s = gdRoadNode(), h = s ? gdRoadHandle(s) : null; return h ? [h.x, h.y] : null; },
+    gd: { solve: gdRoadsSolve, join: (i) => { const r = gdRoadJoin(GD.sites[i]); return r ? r.name : ""; }, joinBack: () => GD.joinBack(), node: (i, k) => { GD.sel = i; GD.rsel = k; redraw(); }, tri: (i) => gdRes(GD.sites[i]).T.map((t) => ({ rk: t.rk, p: t.p })), hit: (i, x, y) => { const s = GD.sites[i]; return !!s && gdRes(s).T.some(({ p }) => { const f = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]), u = f(p[0], p[1]), v = f(p[1], p[2]), w = f(p[2], p[0]); return (u >= -1e-6 && v >= -1e-6 && w >= -1e-6) || (u <= 1e-6 && v <= 1e-6 && w <= 1e-6); }); }, ground: gdG, join: (i) => { const j = gdRoadJoin(GD.sites[i]); return j ? j.id : null; }, rsel: () => GD.rsel, handle: () => { const s = gdRoadNode(), h = s ? gdRoadHandle(s) : null; return h ? [h.x, h.y] : null; },
       nodes: () => { const s = GD.sites[GD.sel]; return gdRoadVz(s).map((p) => { const q = wScr(p) || [NaN, NaN]; return [q[0], q[1], p[2] - 0.05 + H0]; }); }, axisScr: (m) => { const A = gdRes(GD.sites[GD.sel]).road.axis, p = A.find((q) => q.s >= m), c = wScr([p.e, p.n, p.z - H0]); return [c[0], c[1]]; },
       addRoad: (q) => { const s = gdRoadAdd(q); return s ? s.id : null; }, roadSet: gdRoadSet, hAt: gdHAt,
       junc: () => { const st = gdRoadsSolve().stat; return { cross: st.cross, tee: st.tee, moved: st.moved }; },      // 엇갈림 (시험)

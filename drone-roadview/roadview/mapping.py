@@ -44,7 +44,7 @@ TARGET_FACES = {'fast': 1000000, 'normal': 3000000, 'fine': 6000000}
 DENSE_PX_SURVEY = {'fast': 660, 'normal': 1320, 'fine': 2640}
 DENSE_PX_MESH = {'fast': 660, 'normal': 660, 'fine': 1320}
 # 화면 · 기록에 보이는 단계 이름 (stages.json 열쇠는 그대로) — «점구름» 이 LAS 를 만드는 줄로 보여 바꿈 (JACK 1126)
-STAGE_LABEL = {'점구름 준비': '모양 계산 준비', '점구름': '모양 계산 (점구름)', '측량 점구름': '측량용 모양 계산',
+STAGE_LABEL = {'점구름 준비': '모양 계산 준비', '점구름': '모양 계산 (3D 만들기용)', '측량 점구름': '측량용 모양 계산',
                '3D 면': '3D 면 만들기', '질감': '질감 입히기', '결과물': '결과물 만들기', '가우시안': '가우시안 스플래팅'}
 OUTPUTS = ['mesh', 'ortho', 'dsm', 'dtm', 'las', 'contour', 'gs']
 OUTPUT_NAME = {'mesh': '3D 모델', 'ortho': '정사영상', 'dsm': 'DSM', 'dtm': 'DTM', 'las': '점구름(LAS)', 'contour': '등고선 DXF',
@@ -1929,6 +1929,8 @@ def import_pipes(out, path, dia_field=None, label_field=None, depth=None, layers
             else:
                 flush(); run, idx = [], []
         flush()
+    if n_raw and not cut:                             # 모두 현장 밖 → 있던 관로를 빈 것으로 덮어쓰지 않고 알림
+        raise ValueError(pipeload.far_msg([p for ln in lines for p in ln['pts']], (x0, y0, x1, y1)))
     g = ground_sampler(out)                           # 매끈한 땅 (DTM 1 m) — DSM 이면 풀 · 연석 · 도랑 사면에 관이 출렁임 (JACK 1126)
     if not os.path.exists(os.path.join(out, 'data', 'dem.js')):
         write_dem_js(out, log=log)                    # 보기 화면도 같은 땅 (꼭짓점을 끌어 옮길 때)
@@ -2167,7 +2169,8 @@ GUARD = {
     # 1216 노트북(16 GB) 실측: 점구름 엔진 8.8 GB · 여유 1.3 GB 에서 «잠시 멈춤» 이 2시간 넘게 안 풀림 (여유를 쥔 것이 세워 둔 엔진 자신) ·
     #   특징점은 스레드마다 약 2.3 GB (20스레드 42 GB 실측 · 긴 변 3200 px) 인데 18 → 14 → 9 → 5 → 1 로 줄여 1개로 85분 → ① 시작 전에 여유 메모리로 스레드 수를 정함
     #   ② 세운 지 mem_wait 초가 지나도 여유가 안 생기면 이어 감 (윈도우 가상 메모리로 느려도 끝까지) ③ 스레드를 줄여도 메모리가 안 줄어드는 엔진은 끝내지 않음
-    'mem_wait': 180.0, 'sift_gb': 2.3, 'sift_keep_gb': 1.5, 'thr_mem': ('feature_extractor',),
+    'mem_wait': 180.0, 'sift_gb': 0.75, 'sift_keep_gb': 1.0,   # sift_gb = first_octave 0 실측 (4스레드 2.9 GB · 80장) — 두 배 키운 그림 (-1) 은 2.3
+    'thr_mem': ('feature_extractor',),
     'disk_low_gb': 2.0, 'disk_ok_gb': 4.0,       # 작업 · 실행 폴더 디스크 여유
     'low_sec': 10.0,         # 메모리 · 디스크 모자람이 이만큼 이어지면 손씀
     'retry_wait': 5.0,       # 다시 띄우기 전 기다림 초
@@ -2610,8 +2613,12 @@ class _Guard:
                 elif now - self.t_pause >= g['mem_wait']:
                     self.push = True
                     self._resume('mem', '메모리 여유가 안 생김 → 느려도 이어 감 (여유 %.1f GB · 다른 프로그램을 닫으면 빨라짐)' % (avail / GB))
-            elif self.push:
-                pass                                 # 한 번 이어 가기로 했으면 다시 세우지 않음
+            elif self.push:                          # 한 번 이어 가기로 했으면 다시 세우지 않음 · 스레드를 줄여 다시 할 수 있는 엔진은 넘침만 계속 봄
+                if self.kill_ok and self.low['mem'] and now - self.low['mem'] >= g['low_sec']:
+                    eng = self.tree.mem()
+                    self.eng_gb, self.tot_gb = eng / GB, tot / GB
+                    if eng >= g['mem_engine_frac'] * tot:
+                        return 'mem'
             elif self.low['mem'] and now - self.low['mem'] >= g['low_sec']:
                 eng = self.tree.mem()
                 self.eng_gb, self.tot_gb = eng / GB, tot / GB
@@ -3126,7 +3133,9 @@ def _main(argv=None):
                        '--image_list_path', os.path.join(ws, 'names.txt'),
                        '--ImageReader.single_camera', '1', '--ImageReader.camera_model', 'OPENCV']
                       + (['--ImageReader.camera_params', cam] if cam else [])
-                      + ['--FeatureExtraction.max_image_size', str(res_feat), '--FeatureExtraction.use_gpu', g])
+                      # 사진을 두 배로 키워 찾던 단계 (first_octave -1 = 엔진 기본) 를 뺌 (JACK 1216 «노트북은 고쳐야 돼») — 같은 80장 실측:
+                      #   473초 (2스레드 · 5.4 GB) → 46초 (4스레드 · 2.9 GB) · 사진당 특징점 13391 → 13350 · 맞춘 점 213만 → 210만
+                      + ['--FeatureExtraction.max_image_size', str(res_feat), '--FeatureExtraction.use_gpu', g, '--SiftExtraction.first_octave', '0'])
     match = lambda g: [colmap, 'spatial_matcher', '--database_path', db, '--SpatialMatching.max_num_neighbors', '40',   # noqa: E731
                        '--SpatialMatching.max_distance', '300', '--FeatureMatching.use_gpu', g]
     # 특징점 · 맞추기 = CPU 로만 (JACK 1215): 그래픽카드 길은 COLMAP 안의 SiftGPU 를 쓰는데 그 허락이 «교육 · 연구 · 비영리» 뿐이라 설계 업무(영리)에 못 씀.
