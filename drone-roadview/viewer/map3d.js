@@ -1697,6 +1697,7 @@
     try { localStorage.removeItem(TR_KEY); } catch (e) { /* 없어도 됨 */ }
     TR = trClean(window.RV_CALIB && window.RV_CALIB.trench, TR_DEF);
     secUI(); ugUI(); redraw();
+    if (HX.on) HX.snap.cfg = HX_K.cfg.get();
   });
 
   // ---------------------------------------------------------------- 그물 그릇 (꼭짓점 VF 개: 자리 3 + 법선 3 + 색 3 + 덧값 4)
@@ -1776,6 +1777,15 @@
   function linkDep(L, i) {                                               // 그 끝이 닿은 자리 → { z (상대 관 중심), k (여기까지 수평), d (그 점의 땅 − z) } · 안 닿았으면 null
     const q = pipeLink(L)[i];
     if (!q || PLK_IN.has(L)) return null;
+    const ky = S.cover + '|' + gdKey() + '|' + HM.ver + (DT.on ? 'd' : '');   // 한 번 센 깊이는 기억 — 안 하면 줄줄이 이어진 관마다 셈이 두 배 (16개에 멈춤 · 1216 검토)
+    if (LDM.of !== lines || LDM.k !== ky) { LDM.of = lines; LDM.k = ky; LDM.m = new Map(); }
+    let m2 = LDM.m.get(L);
+    if (!m2) { m2 = [undefined, undefined]; LDM.m.set(L, m2); }
+    if (m2[i] !== undefined) return m2[i];
+    return (m2[i] = linkDepOf(L, i, q));
+  }
+  const LDM = { of: null, k: '', m: null };
+  function linkDepOf(L, i, q) {
     PLK_IN.add(L);
     try {
       const z0 = zcAt(q.Q, q.k), z1 = zcAt(q.Q, q.k + 1), z = z0 + (z1 - z0) * q.t, c = L.pts.length / 3 - 1, n = L.ctrl.length;
@@ -2974,7 +2984,7 @@
     hostCall('remove_obstacles', g.id).then((r) => {
       if (!r || !r.ok) { toast((r && r.msg) || '못 지움'); return null; }
       obHide.delete(g.id); lsSet(OB_HIDE, [...obHide]);
-      return loadScript('data/obstacles.js', 'RV_OBST').then(() => { obSet(window.RV_OBST); toast('지장물 묶음 지움 · ' + g.name); });
+      return loadScript('data/obstacles.js', 'RV_OBST').then(() => { obFresh(); hxNote('ob'); obSet(window.RV_OBST); toast('지장물 묶음 지움 · ' + g.name); });
     }).catch((e) => toast(errText(e)));
   }
   // ---- 점 지장물 고치기 · 찍기 (JACK 1214): 두 번 누르기 (터치 = 두 번 탭) → 작은 창 (꼴 원형 / 사각 · 지름 | 가로 · 세로 · 높이 · [삭제]) · 값 바꾸면 바로 모형 ·
@@ -2983,9 +2993,12 @@
   const obRaw = () => (window.RV_OBST && Array.isArray(window.RV_OBST.points) ? window.RV_OBST.points : null);
   function obText() {
     const O = window.RV_OBST || {};
+    if (HX.obFull) return 'window.RV_OBST = ' + JSON.stringify(Object.assign({}, O, { full: true })) + ';\n';   // 묶음 불러오기 · 지우기를 되돌린 뒤 = 줄까지 통째로
     return 'window.RV_OBST = ' + JSON.stringify({ points: O.points || [], groups: (O.groups || []).filter((g) => g && String(g.id).indexOf('pick_') === 0) }) + ';\n';
   }
-  function obSave() { obSet(window.RV_OBST); if (HOST()) hostCall('save_obst_points', obText()).catch(() => {}); }
+  function obFresh() { HX.obFull = false; SV.q.delete('save_obst_points'); }   // 파일을 새로 읽음 = 화면과 같음 → 그 사이 대기하던 옛 내용으로 덮지 않게
+  window.addEventListener('rv:saved', () => { HX.obFull = false; });
+  function obSave() { hxNote('ob'); obSet(window.RV_OBST); if (HOST()) hostCall('save_obst_points', obText()).catch(() => {}); }
   function obPtAt(x, y) {                                               // 화면 (x, y) 14 px 안 가장 가까운 점 지장물 → obPts 번호
     let best = -1, bd = 14;
     obPts.forEach((q, i) => { const s = toScr(q.e, q.n, q.g); if (!s) return; const d = Math.hypot(s[0] - x, s[1] - y); if (d < bd) { bd = d; best = i; } });
@@ -3928,6 +3941,7 @@
   coverEl.addEventListener('input', () => { if (isNum(coverEl.value)) setCover(Number(coverEl.value), coverEl); });
   coverEl.addEventListener('change', () => { coverEl.value = String(round(S.cover, 2)); });
   function setCover(v, from) {
+    hxNote('cfg');
     S.cover = clamp(v, 0, 20);
     if (from !== coverEl) coverEl.value = String(round(S.cover, 2));
     secUI();
@@ -4286,6 +4300,7 @@
   const secIn = {};
   const secVal = (k) => (k === 'cover' ? S.cover : TR[k]);
   function trSet(patch) {
+    hxNote('cfg');
     TR = trClean(Object.assign({}, TR, patch), TR);
     trOff = false;
     if (!HOST()) lsSet(TR_KEY, TR);                                    // 프로그램 안 = 파일만 ([저장] · 저장 안 함이 맞게 · JACK 1127)
@@ -4570,13 +4585,16 @@
     const arg = { path: p.path, dia_field: shp ? $('pmDia').value || null : null, label_field: shp ? $('pmLabel').value || null : null,
       depth: depth, layers: shp ? null : $('pmLayers').value.trim() || null };
     pmMsg(''); pmBusy(true, '넣는 중');
+    const was = JSON.stringify(window.RV_PIPES || null);
+    hxBase(); hxHold(true);
     pipesFlush().then(() => hostCall('import_pipes', arg)).then((r) => {
       if (!r || !r.ok) { pmBusy(false); pmMsg((r && r.msg) || '못 넣음'); return null; }
       return reloadPipes().then((n) => {
+        hxPush({ pipes: { before: was, after: JSON.stringify(window.RV_PIPES) } });
         pmBusy(false); setCover(depth); setPipes(true); if (!SHOW.tmp) showSet('tmp', true); if (!SHOW.perm) showSet('perm', true); dlgClose(); goFit(boxOf(lines), lines);
         toast('관로 ' + (isNum(r.lines) ? Number(r.lines) : n) + '개');
       });
-    }).catch((e) => { pmBusy(false); pmMsg(errText(e)); });
+    }).catch((e) => { pmBusy(false); pmMsg(errText(e)); }).then(() => hxHold(false));
   });
   function loadScript(src, name) {
     const old = window[name];
@@ -4705,7 +4723,7 @@
       return loadScript('data/obstacles.js', 'RV_OBST').then(() => {
         const gi = new Set(((window.RV_OBST && window.RV_OBST.groups) || []).filter((g) => g && g.file === p.name && g.code === k.code).map((g) => String(g.id)));
         gi.forEach((id) => obHide.delete(id)); lsSet(OB_HIDE, [...obHide]);                          // 전에 끈 묶음을 다시 불러옴 = 보이게
-        obSet(window.RV_OBST);
+        obFresh(); hxNote('ob'); obSet(window.RV_OBST);
         { const A = obst.filter((q) => gi.has(q.group)), B = obPts.filter((q) => gi.has(q.group)); goFit(boxOf(A.concat(B.map((q) => ({ e0: q.e, e1: q.e, n0: q.n, n1: q.n })))), A.concat(B)); }
         omBusy(false); obOn = true; lsSet('rv_ui:obst:' + KEY0, true); setOn($('tgObst'), true); dlgClose();
         toast('지장물 ' + (isNum(r.lines) ? Number(r.lines) : obst.length) + '개');
@@ -4935,18 +4953,14 @@
   }
   function edCommit(src, before, after) {
     if (!ED.orig.has(src)) ED.orig.set(src, JSON.parse(before));
-    ED.undo.push({ src: src, before: before, after: after });
-    if (ED.undo.length > 300) ED.undo.shift();
-    ED.redo = [];
+    hxPush({ src: src, before: before, after: after });
     ED.dirty.add(src);
     pipesSaveSoon();
   }
   // 여러 줄을 한 번에 바꾼 일 (관 자르기 = 두 줄) → 되돌리기 한 번에 모두 · 기록 꼴은 edCommit 과 같음 + multi
   function edCommitN(rs) {
     rs.forEach((r) => { if (!ED.orig.has(r.src)) ED.orig.set(r.src, JSON.parse(r.before)); ED.dirty.add(r.src); });
-    ED.undo.push({ src: rs[0].src, before: rs[0].before, after: rs[0].after, multi: rs });
-    if (ED.undo.length > 300) ED.undo.shift();
-    ED.redo = [];
+    hxPush({ src: rs[0].src, before: rs[0].before, after: rs[0].after, multi: rs });
     pipesSaveSoon();
   }
 
@@ -5201,19 +5215,92 @@
     ED.hi = -1; ED.hov = -1;
     edCommit(ED.sel, before, JSON.stringify(raw));
   }
+  // ---------------------------------------------------------------- 되돌리기 = 한 줄로 (JACK 1216 «어떠한 경우라도 바로 그전에 한 것이 순차적으로 · 관로만 되돌려지는 것 같아»)
+  //   ED.undo 하나에 시간 순서대로: 관로 = {src, before, after} (그대로) · 관로 SHP = {pipes} · 그 밖 (부지 · 도로 / 밸브실 / 지장물 / AI / 터파기 설정 / GCP 점) = {also: [{k, before, after}]}
+  //   바꾼 자리는 hxNote(k) 만 부름 → 그 일이 끝난 뒤 한 번 앞뒤를 견줘 쌓음 = 한 번의 조작이 여러 가지를 바꿔도 되돌리기 한 번
+  const HX = { on: false, snap: {}, pend: new Set(), q: false, hold: 0, cur: null, mute: false, last: null, obFull: false };
+  const HX_NAME = { gd: '부지 · 도로', vc: '밸브실', ob: '지장물', ai: 'AI 인식', cfg: '터파기 설정', ck: 'GCP 점' };
+  const HX_K = {   // get → {t: 글, k: 견줄 글 (저절로 바뀌는 값은 뺌)} · put = 되살리기
+    gd: { get: () => { const t = JSON.stringify(GD.sites); return { t: t, k: JSON.stringify(GD.sites, function (q, v) { return q === 'v' || q === 'pv' || (q === 'el' && this.kind === 'road') ? undefined : v; }) }; },   // 도로 el = 이름표 높이 (그릴 때 저절로)
+      put: (t) => {
+        const id = GD.sites[GD.sel] ? GD.sites[GD.sel].id : null, vm = GD.sites.reduce((m, s) => Math.max(m, s.v || 0), 0);
+        const L = JSON.parse(t); L.forEach((s) => { s.v = Math.max(vm, s.v || 0) + 1; });
+        GD.sites.splice(0, GD.sites.length, ...L); GD.memo.clear(); GD.mh.clear();
+        GD.sel = L.findIndex((s) => s.id === id); GD.rsel = -1; GD.setK = ''; GD.mk = ''; gdShowOn(); gdChanged();
+        if (PF.on && PF.id != null && !L.some((s) => s.id === PF.id)) pfClose();
+      } },
+    vc: { get: () => ({ t: JSON.stringify({ l: VC.list, b: [...VC.bad] }), k: JSON.stringify([VC.list, [...VC.bad]], (q, v) => (q === 'x' || q === 'y' ? undefined : v)) }),
+      put: (t) => {
+        const o = JSON.parse(t), id = VC.list[VC.sel] ? VC.list[VC.sel].id : null;
+        vcPopClose(); VC.list = o.l.map((q, i) => vcClean(q, i)).filter((v) => v); VC.bad.clear(); o.b.forEach((b) => VC.bad.add(b));
+        VC.sel = VC.list.findIndex((v) => v.id === id); VC.sig = ''; vcChanged(false);
+      } },
+    ob: { get: () => { if (window.RV_OBST === undefined && HX.snap.ob) return HX.snap.ob; const t = JSON.stringify(window.RV_OBST || null); return { t: t, k: t }; },   // 파일을 다시 읽는 동안 = 그 앞 상태
+      put: (t) => {
+        const a = window.RV_OBST || {}, b = JSON.parse(t) || { groups: [], lines: [], points: [] }, sig = (O) => (O.groups || []).map((g) => g.id).join() + '|' + (O.lines || []).length;
+        if (sig(a) !== sig(b)) HX.obFull = true;                         // 묶음이 달라짐 = 줄까지 통째로 저장
+        obPopClose(); window.RV_OBST = b; obOn = true; lsSet('rv_ui:obst:' + KEY0, true); setOn($('tgObst'), true); obSave();
+      } },
+    ai: { get: () => { const t = JSON.stringify(AI.data || null); return { t: t, k: t }; },
+      put: (t) => { aiSet(JSON.parse(t) || { version: 1, made: '', origin: [ORG[0], ORG[1], H0], features: [] }); aiSaveSoon(); } },
+    cfg: { get: () => { const t = JSON.stringify({ tr: TR, c: S.cover }); return { t: t, k: t }; },
+      put: (t) => { const o = JSON.parse(t); setCover(o.c); trSet(o.tr); } },
+    ck: { get: () => { const t = JSON.stringify(CK.pts); return { t: t, k: t }; },
+      put: (t) => { CK.pts = JSON.parse(t); CK.active = CK.pts.findIndex((p) => !p.m); ckBuild(); ckRender(); gcSave(); redraw(); } },
+  };
+  const hxSame = (a, b) => { const f = (t) => t.replace(/-?\d+(\.\d+)?(e-?\d+)?|null/g, '0'); return a.length < 400000 && f(a) === f(b); };   // 숫자만 다름 (칸을 길게 누르기 · 글자마다)
+  function hxTrim() {                                                    // 300칸 · 글자 1억 (약 200 MB) 까지 — 앞것부터 버림
+    if (ED.undo.length > 300) ED.undo.shift();
+    let n = 0;
+    for (let i = ED.undo.length - 1; i >= 0; i--) { (ED.undo[i].also || []).forEach((r) => { n += r.before.length; }); if (n > 1e8 && i < ED.undo.length - 1) { ED.undo.splice(0, i + 1); break; } }
+  }
+  function hxPush(o) { ED.undo.push(o); hxTrim(); ED.redo = []; HX.last = null; HX.cur = o; hxSoon(); }
+  function hxSoon() { if (HX.q) return; HX.q = true; queueMicrotask(() => { HX.q = false; hxFlush(); }); }
+  function hxNote(k) { if (!HX.on || HX.mute) return; HX.pend.add(k); hxSoon(); }
+  function hxFlush() {
+    if (HX.hold || HX.mute || !HX.on) return;
+    const ch = [];
+    HX.pend.forEach((k) => { const a = HX.snap[k], b = HX_K[k].get(); if (a.k === b.k) return; HX.snap[k] = b; ch.push({ k: k, before: a.t, after: b.t }); });
+    HX.pend.clear();
+    const cur = HX.cur; HX.cur = null;
+    if (!ch.length) return;
+    if (cur) { cur.also = (cur.also || []).concat(ch); return; }         // 관로와 함께 바뀐 것 (관 자르기 = 밸브실도)
+    const now = performance.now(), el = document.activeElement, inp = !!el && el.tagName === 'INPUT', top = ED.undo[ED.undo.length - 1], l = HX.last;
+    if (l && top === l.o && ch.length === 1 && top.also.length === 1 && top.also[0].k === ch[0].k && now - l.t < (inp && l.el === el ? 1200 : 200) && hxSame(top.also[0].after, ch[0].after)) { top.also[0].after = ch[0].after; l.t = now; return; }
+    const o = { also: ch };
+    ED.undo.push(o); hxTrim();
+    ED.redo = []; HX.last = { o: o, t: now, el: el };
+  }
+  function hxHold(on) { HX.hold = Math.max(0, HX.hold + (on ? 1 : -1)); if (!HX.hold) hxFlush(); }   // 여러 단계로 나뉜 일 (SHP 불러오기) = 되돌리기 하나
+  function hxBase() { hxFlush(); Object.keys(HX_K).forEach((k) => { HX.snap[k] = HX_K[k].get(); }); HX.pend.clear(); HX.on = true; }
+  function pipesSwap(text) {                                             // 관로 전체 바꿈 (SHP 불러오기 되돌리기)
+    window.RV_PIPES = JSON.parse(text) || { layers: [], lines: [], origin: { E: ORG[0], N: ORG[1] } };
+    poSet(window.RV_PIPES); lines = buildLines(window.RV_PIPES); pipeGen++; obSet(window.RV_OBST); secUI(); cardHide();
+  }
   function edUndo(redo) {
+    if (ED.down || GD.rdrag >= 0 || PF.d) return;                        // 끄는 중 (3D · 종단 창)
+    if (HX.hold) { toast('불러오는 중'); return; }
+    hxFlush();
     const o = (redo ? ED.redo : ED.undo).pop();
     if (!o) { toast(redo ? '다시 할 것 없음' : '되돌릴 것 없음'); return; }
     (redo ? ED.undo : ED.redo).push(o);
-    const rs = o.multi || [o];                                           // 관 자르기 = 두 줄 한 번에
-    rs.forEach((r) => { window.RV_PIPES.lines[r.src] = JSON.parse(redo ? r.after : r.before); ED.dirty.add(r.src); });
-    ED.sel = o.src; ED.hi = -1; ED.hov = -1; ED.cutLast = null;
-    if (PC.src >= 0 && rs.some((r) => r.src === PC.src)) cardHide();
-    rs.forEach((r) => edPut(r.src));
-    if (o.vc) vcUndoSet(redo ? o.vc.after : o.vc.before);                // 관 자르기 때 옮긴 밸브실
-    pipesSaveSoon();
-    infoUpd();
-    if (!ED.on) toast(redo ? '다시 함' : '되돌림');
+    const pick = (r) => (redo ? r.after : r.before), also = o.also || [];
+    HX.mute = true;
+    try {
+      if (o.pipes) { if (ED.on) { ED.sel = -1; ED.hi = -1; ED.hov = -1; } pipesSwap(pick(o.pipes)); pipesSaveSoon(); } else if (o.src != null) {
+        const rs = o.multi || [o];                                       // 관 자르기 = 두 줄 한 번에
+        rs.forEach((r) => { window.RV_PIPES.lines[r.src] = JSON.parse(pick(r)); ED.dirty.add(r.src); });
+        ED.sel = o.src; ED.hi = -1; ED.hov = -1; ED.cutLast = null;
+        if (PC.src >= 0 && rs.some((r) => r.src === PC.src)) cardHide();
+        rs.forEach((r) => edPut(r.src));
+        pipesSaveSoon();
+      }
+      also.forEach((r) => HX_K[r.k].put(pick(r)));
+    } finally { HX.mute = false; HX.pend.clear(); HX.cur = null; HX.last = null; }
+    Object.keys(HX_K).forEach((k) => { if (k !== 'ai' || also.some((r) => r.k === 'ai')) HX.snap[k] = HX_K[k].get(); });
+    infoUpd(); redraw();
+    const nm = (o.pipes ? ['관로 불러오기'] : o.src != null ? ['관로'] : also.map((r) => HX_NAME[r.k])).join(' · ');
+    if (!ED.on || o.src == null) toast((redo ? '다시 함' : '되돌림') + ' · ' + nm);
   }
   function edKey(e) {
     const k = e.key || '', lk = k.toLowerCase(), mod = e.ctrlKey || e.metaKey;
@@ -5250,7 +5337,7 @@
     shCancel();
     clearTimeout(pipeSaveT);
     pipeSaveT = 0;
-    ED.undo = []; ED.redo = []; ED.dirty.clear(); ED.orig.clear();
+    ED.dirty.clear(); ED.orig.clear();                                  // 되돌리기 목록은 그대로 (관로를 새로 불러온 것도 한 칸 · JACK 1216)
     ED.origSig = pipesSig(window.RV_PIPES);
     ED.origEdited = !!(window.RV_PIPES && window.RV_PIPES.edited);
     edUI();
@@ -5922,7 +6009,7 @@
       }
       if (best) { v.src = best.src; v.s = round(best.s, 3); moved++; } else VC.bad.add(v.id);
     }
-    if (moved || VC.bad.size) { VC.gen++; VC.sig = ''; if (moved) vcSaveSoon(); toast('밸브실' + (moved ? ' · 다시 붙임 ' + moved + '개' : '') + (VC.bad.size ? ' · 관 확인 ' + VC.bad.size + '개' : '')); }
+    if (moved || VC.bad.size) { hxNote('vc'); VC.gen++; VC.sig = ''; if (moved) vcSaveSoon(); toast('밸브실' + (moved ? ' · 다시 붙임 ' + moved + '개' : '') + (VC.bad.size ? ' · 관 확인 ' + VC.bad.size + '개' : '')); }
   }
   // 굴착 · 둘레 땅 높이 (부지정지 · 도로 면 → dem.js · 모델 면 → 파일 땅)
   function vcGz(x, y, dflt) {
@@ -6303,15 +6390,7 @@
     VC.list.forEach((v) => { if (v.src === src && v.s > s) { v.src = nb; v.s = round(v.s - s, 3); } });
     const after = JSON.stringify(VC.list);
     if (after === before) return;
-    const o = ED.undo[ED.undo.length - 1];
-    if (o) o.vc = { before: before, after: after };
-    vcChanged(false);
-  }
-  function vcUndoSet(text) {                                             // edUndo 고리: 관 자르기 되돌리기 · 다시 하기
-    VC.list = (JSON.parse(text) || []).map((q, i) => vcClean(q, i)).filter((v) => v);
-    if (VC.sel >= VC.list.length) VC.sel = -1;
-    if (VC.pop >= VC.list.length) vcPopClose();
-    vcChanged(false);
+    vcChanged(false);                                                    // 되돌리기 = hxNote 가 관 자르기 칸에 함께 붙임
   }
   function vcSaveSoon() { if (!vcHost()) return; clearTimeout(VC.saveT); VC.saveT = setTimeout(vcFlush, 800); }
   function vcFlush() {
@@ -6324,7 +6403,7 @@
   }
   function vcDefs() { const d = lsGet(VC_KEY); return Object.assign({}, VC_DEF, d && typeof d === 'object' ? d : {}); }
   function vcChanged(keepDef) {
-    VC.gen++;
+    VC.gen++; hxNote('vc');
     const v = VC.list[VC.sel];
     if (keepDef !== false && v) { const d = {}; Object.keys(VC_DEF).forEach((k) => { d[k] = v[k]; }); lsSet(VC_KEY, d); }   // 새 밸브실 = 마지막으로 쓴 값
     vcSaveSoon(); vcUI();
@@ -7085,7 +7164,7 @@
       return r;
     }, (e) => { aiSaveTxt('저장 안 됨', true); toast('AI 확인 저장 안 됨 · ' + errText(e).slice(0, 80)); return null; });
   }
-  function aiSaveSoon() { if (!aiHost('ai_save')) return; clearTimeout(AI.saveT); AI.saveT = setTimeout(aiFlush, 800); aiSaveTxt('저장 대기'); }
+  function aiSaveSoon() { hxNote('ai'); if (!aiHost('ai_save')) return; clearTimeout(AI.saveT); AI.saveT = setTimeout(aiFlush, 800); aiSaveTxt('저장 대기'); }
   window.addEventListener('rv:saved', () => { if ($('aiSave').textContent === '저장 대기') aiSaveTxt('저장됨'); });
   function aiMark(F, patch) {
     if (!HOST()) return;                                                 // 브라우저 = 보기만
@@ -7188,7 +7267,7 @@
   function aiReload() {
     const sc = document.querySelector('script[src*="ai_budae"]'), src = ((sc && sc.getAttribute('src')) || 'data/ai_budae.js').replace(/\?.*$/, '');
     return loadScript(src, 'RV_AI').then((d) => {
-      aiSet(d); AI.openN++;
+      aiSet(d); hxNote('ai'); AI.openN++;
       if (!catIs('ai')) catSet('ai', true);
       const nz = AI.feats.filter(aiInZ).length;
       toast(nz ? 'AI 후보 ' + nz + '개 (임시점용 안) → 확인' : 'AI 찾은 것 없음 (임시점용 안)');
@@ -7999,7 +8078,7 @@
   function gdRoadJoin(s) {
     let res = null;
     const was = GD.sites.slice(), keep = was.map((q) => ({ pts: q.pts, zs: q.zs }));   // 되돌리기 (합치면 한쪽 도로의 종류 · 차로가 사라짐 · 1216 검토)
-    GD.joinBack = () => { GD.sites.splice(0, GD.sites.length, ...was); was.forEach((q, i) => { q.pts = keep[i].pts; q.zs = keep[i].zs; q.v++; }); GD.memo.clear(); GD.mh.clear(); GD.sel = -1; GD.rsel = -1; GD.sig = ''; GD.mk = ''; gdChanged(); };
+    GD.joinBack = () => { if (GD.joinG !== GD.gen) { toast('그 뒤 바뀐 것 있음 → Ctrl+Z'); return; } GD.sites.splice(0, GD.sites.length, ...was); was.forEach((q, i) => { q.pts = keep[i].pts; q.zs = keep[i].zs; q.v++; }); GD.memo.clear(); GD.mh.clear(); GD.sel = -1; GD.rsel = -1; GD.sig = ''; GD.mk = ''; gdChanged(); };
     for (let guard = 0; guard < 2; guard++) {
       const ends = (q) => [q.pts[0], q.pts[q.pts.length - 1]], near = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.5;
       let hit = null;
@@ -8015,7 +8094,7 @@
       GD.sites.splice(GD.sites.indexOf(gone), 1); GD.memo.delete(gone.id); GD.mh.delete(gone.id);
       GD.sel = GD.sites.indexOf(old); GD.rsel = -1; s = res = old;
     }
-    if (res) gdChanged();
+    if (res) { gdChanged(); GD.joinG = GD.gen; }
     return res;
   }
   // 중심선 자리 (화면 10 px 안 · 고른 도로 먼저) → {s, e, n, k (그 앞 점 번호)}
@@ -8779,7 +8858,7 @@
 
   // ---- 목록 · 설정 · 저장
   function gdName() { const used = new Set(GD.sites.map((s) => s.name)); let n = 1; while (used.has('부지 ' + n)) n++; return '부지 ' + n; }
-  function gdChanged() { GD.gen++; GD.sig = ''; gdSaveSoon(); redraw(); }
+  function gdChanged() { hxNote('gd'); GD.gen++; GD.sig = ''; gdSaveSoon(); redraw(); }
   function gdAdd(q, quiet) {
     const s = gdClean(Object.assign({}, q, { name: (q && q.name) || gdName() }), GD.sites.length);
     if (!s) return null;
@@ -8825,6 +8904,11 @@
     catOpen('grade');
     if (go) gdGo(GD.sites[i]); else redraw();
   }
+  function gdUnpick() {                                                  // Esc = 고른 도로 · 부지 풀기 (JACK 1216) · 고른 점이 있으면 점 먼저 (gdKeyDn) · 다음 Esc 에 여기
+    if (GD.sel < 0 || !GD.sites[GD.sel]) return false;
+    GD.sel = -1; GD.rsel = -1; GD.sig = ''; redraw();
+    return true;
+  }
   function gdDel(s) {
     // × = 바로 지움 (JACK 1215 «x 누르면 바로 지워지게 · 뷰 창에서 또 지우기 누르지 않게» · 예전 = 알림의 [지우기] 를 한 번 더 눌러야 했음)
     const i = GD.sites.indexOf(s);
@@ -8834,7 +8918,7 @@
     if (GD.sel >= GD.sites.length || GD.sel === i) GD.sel = GD.sites.length ? Math.min(i, GD.sites.length - 1) : -1;
     else if (GD.sel > i) GD.sel--;
     gdChanged();
-    toast('«' + s.name + '» 지움', () => { GD.sites.splice(Math.min(i, GD.sites.length), 0, s); s.v++; GD.sel = GD.sites.indexOf(s); gdChanged(); }, '되돌리기');
+    toast('«' + s.name + '» 지움', () => { if (GD.sites.some((q) => q.id === s.id)) return; GD.sites.splice(Math.min(i, GD.sites.length), 0, s); s.v++; GD.sel = GD.sites.indexOf(s); gdChanged(); }, '되돌리기');
   }
   // 누르기 (관 · 땅 아님이 아닐 때): 부지 안 → 그 부지 고름
   function gdTap(x, y) {
@@ -9471,7 +9555,7 @@
   async function ckLoad() {                     // 검사점 파일 고르기 (프로그램) → true = 읽음
     const r = await call('pick_checkpoints'); if (!r) return false;
     if (!r.ok) { toast(r.msg); return false; }
-    CK.pts = r.points.map((q) => ({ name: q.name, E: q.E, N: q.N, Z: q.Z, m: null })); CK.active = 0;
+    CK.pts = r.points.map((q) => ({ name: q.name, E: q.E, N: q.N, Z: q.Z, m: null })); CK.active = 0; hxNote('ck');
     ckBuild();
     if (r.note) toast(r.note);
     return true;
@@ -9502,7 +9586,7 @@
     const far = (a, b) => Math.abs(a - ORG[0]) > 20000 || Math.abs(b - ORG[1]) > 20000;
     return far(E, N) && !far(N, E) ? [N, E, true] : [E, N, false];
   }
-  function gcSave() { const hh = HOST(); if (hh && typeof hh.gcp_save === 'function') call('gcp_save', { pts: CK.pts.map((p) => ({ name: p.name, E: p.E, N: p.N, Z: p.Z, m: p.m })) }); }
+  function gcSave() { hxNote('ck'); const hh = HOST(); if (hh && typeof hh.gcp_save === 'function') call('gcp_save', { pts: CK.pts.map((p) => ({ name: p.name, E: p.E, N: p.N, Z: p.Z, m: p.m })) }); }
   async function gcLoad() {
     const hh = HOST();
     if (!hh || typeof hh.gcp_get !== 'function' || GC.loaded) return;
@@ -9511,7 +9595,7 @@
     GC.loaded = true; GC.rerun = !!r.rerun; GC.fix = r.fix || null;
     if (!CK.pts.length && Array.isArray(r.pts) && r.pts.length) {
       CK.pts = r.pts.filter((q) => q && isNum(q.E) && isNum(q.N)).map((q, i) => ({ name: String(q.name || 'P' + (i + 1)), E: Number(q.E), N: Number(q.N), Z: isNum(q.Z) ? Number(q.Z) : null, m: Array.isArray(q.m) && q.m.length === 3 && q.m.every(isNum) ? q.m.map(Number) : null }));
-      CK.active = CK.pts.findIndex((p) => !p.m); ckBuild();
+      CK.active = CK.pts.findIndex((p) => !p.m); ckBuild(); HX.snap.ck = HX_K.ck.get();
     }
   }
   function gcOpen(i, pend) {                                             // i = 고칠 줄 (−1 = 새 점) · pend = 먼저 찍은 곳 [E, N, Z]
@@ -10988,7 +11072,10 @@
   });
   window.addEventListener('keydown', (e) => {
     const tg = (e.target && e.target.tagName) || '';
-    if (/^(INPUT|SELECT|TEXTAREA)$/.test(tg)) return;
+    if ((tg === 'SELECT' || (tg === 'INPUT' && /^(number|checkbox|range|radio)$/.test(e.target.type))) && (e.ctrlKey || e.metaKey) && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY') && dlgBack.hidden) {
+      e.preventDefault(); e.target.blur(); edUndo(e.code === 'KeyY' || e.shiftKey); return;   // 숫자 칸에 커서가 있어도 되돌리기 (값은 칠 때 바로 들어감)
+    }
+    if (/^(INPUT|SELECT|TEXTAREA)$/.test(tg)) { if (e.key === 'Escape' && e.target.closest('#gdSet')) { e.target.blur(); gdUnpick(); } return; }   // 도로 · 부지 숫자 칸에서 Esc = 칸 나가고 고른 것 풀기
     if (CTX.open && e.key === 'Escape') { ctxClose(); return; }
     if (e.key === 'Escape' && OP.arm) { obArm(false); return; }
     if (e.key === 'Escape' && OP.i >= 0) { obPopClose(); return; }
@@ -11004,17 +11091,18 @@
       if (e.key === 'Enter' && !dlgBack.hidden) return;                  // 새 관 창이 떠 있으면 창이 받음 (그리기 끝을 또 부르지 않게 · 1215 검토)
       if (e.key === 'Enter') { e.preventDefault(); if (MS.kind === 'crop' && MS.done) crApply(); else if (MS.kind === 'ng' && !MS.pts.length) ngApply(); else msFinish(); return; }
       if ((e.key === ' ' || e.code === 'Space') && dlgBack.hidden && !MS.done && !(MS.kind === 'ng' && !MS.pts.length)) { e.preventDefault(); msFinish(); return; }   // Space = 그리기 끝 (JACK 1215 «enter 로 끝인 거 space 도») · 적용 (다시 만들기) 은 Enter 만
-      if (e.key === 'Backspace' && !MS.done) { e.preventDefault(); msBack(); return; }
+      if ((e.key === 'Backspace' || ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'KeyZ')) && !MS.done) { e.preventDefault(); msBack(); return; }   // 그리는 중 Ctrl+Z = 마지막 점
     }
     if (e.key === 'Escape' && PF.on) { pfClose(); return; }
     if (e.key === 'Escape' && (SH.arm || SH.a)) { shCancel(); return; }
     const umod = e.ctrlKey || e.metaKey, ulk = (e.key || '').toLowerCase();   // Ctrl+Z = 되돌리기 · Ctrl+Y (Ctrl+Shift+Z) = 다시 · 관로 고치기 밖에서도 (JACK 1127 «Ctrl+Z 로 상시»)
     if (umod && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY' || ulk === 'z' || ulk === 'y') && !(e.target && e.target.isContentEditable)) {
-      e.preventDefault(); edUndo(e.code === 'KeyY' || ulk === 'y' || e.shiftKey); return;
+      e.preventDefault(); if (MS.kind && !MS.done && MS.pts.length) return;   // 그리는 중 = 다시 하기 없음 (그린 것이 사라지지 않게)
+      edUndo(e.code === 'KeyY' || ulk === 'y' || e.shiftKey); return;
     }
     if (ED.on && edKey(e)) { e.preventDefault(); return; }
     if (!ED.on && !WLK.on && !umod && gdKeyDn(e)) { e.preventDefault(); return; }
-    if (e.key === 'Escape') { if (!secDlg.hidden) secShow(false); else if (!$('rvDlg').hidden) rvShow(false); else if (!ugEsc() && AI.sel != null) { AI.sel = null; redraw(); } }
+    if (e.key === 'Escape') { if (!secDlg.hidden) secShow(false); else if (!$('rvDlg').hidden) rvShow(false); else if (!ugEsc() && !gdUnpick() && AI.sel != null) { AI.sel = null; redraw(); } }
   });
   window.addEventListener('resize', redraw);
   $('bXray').addEventListener('click', () => { xray = !xray; setOn($('bXray'), xray); redraw(); });
@@ -11289,5 +11377,7 @@
   window.__map3d.cfr = () => S.cfr || [];
   window.__map3d.snapAt = (x, y) => { const s = snapAt(x, y); return s && { kind: s.kind, src: s.src, end: s.end, e: s.e, n: s.n, zc: s.zc, name: s.name }; };
   window.__map3d.pipeCut = (src, k, t) => pipeCut(src, { k: k, t: t });
+  hxBase();                                                              // 되돌리기 = 지금 상태부터
+  window.__map3d.hx = { n: () => ED.undo.length, m: () => ED.redo.length, undo: edUndo, flush: hxFlush, snap: (k) => HX_K[k].get().k, last: () => ED.undo[ED.undo.length - 1], K: HX_K, pipes: () => JSON.stringify(window.RV_PIPES.lines.map((l, i) => [i, l]).filter((q) => q[1] && q[1].pts && q[1].pts.length)) };   // 빈 줄 (지운 관 자리) 뺌
   window.__map3d.vc = vcTest();                                          // 신설관 밸브실 (시험)
 })();

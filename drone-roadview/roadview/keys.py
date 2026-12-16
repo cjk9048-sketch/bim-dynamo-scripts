@@ -159,6 +159,20 @@ def install_keys():
     return {}, '키 파일 없음'
 
 
+def install_nas():
+    """설치본 공유 NAS 설정 dict (없으면 {}) — «nas» 칸이 든 첫 파일.
+    부지정지 설치 키에는 nas 가 없어 install_keys() 로는 그 애드인을 깐 PC 에서 못 찾았음 (1216 · 촬영 이력이 PC 끼리 안 보인 까닭)."""
+    for p, _src in install_key_files():
+        try:
+            with open(p, encoding='utf-8-sig') as f:
+                n = json.load(f).get('nas')
+            if isinstance(n, dict) and n:
+                return dict(n)
+        except Exception:
+            pass
+    return {}
+
+
 def vworld_key():
     """→ (키, 출처) — 없으면 ('', '키 없음')."""
     k = own_key('vworld')

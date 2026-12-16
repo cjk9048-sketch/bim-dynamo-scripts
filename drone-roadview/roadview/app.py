@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = 'DH 에어로사이트'   # JACK 1127 (드론 로드뷰 → 360 · 3D 매핑 · 노선검토 · 실행 파일 · 설정 폴더 이름은 그대로)
-APP_VERSION = '1.0.41'
+APP_VERSION = '1.0.42'
 FROZEN = getattr(sys, 'frozen', False)
 BASE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent      # noqa: SLF001
 HOME_HTML = (BASE / 'roadview' / 'app_home' / 'index.html') if not FROZEN else (BASE / 'app_home' / 'index.html')
@@ -885,7 +885,11 @@ class Api:
         from . import share
         u = str(url or '')
         web = str((share.load_config() or {}).get('Web') or '').rstrip('/') + '/'
-        if not (web.startswith('https://') and u.startswith(web) and len(u) > len(web)
+        # 같은 NAS 의 다른 폴더 (다른 PC 가 올린 것 · 1216) = 방금 받은 촬영 이력에 있는 주소만
+        host = lambda v: '/'.join(v.split('/')[:3]).lower()          # noqa: E731
+        mine = u.startswith(web) and len(u) > len(web)
+        listed = not mine and host(u) == host(web) and any(x.get('url') == u for x in share.load_sites_cache()[0])
+        if not (web.startswith('https://') and (mine or listed)
                 and not any(c in u for c in ' "<>\\\r\n\t')):
             return {'ok': False, 'msg': '열 수 없는 주소'}
         webbrowser.open(u)

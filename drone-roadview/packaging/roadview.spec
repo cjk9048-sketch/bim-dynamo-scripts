@@ -49,6 +49,10 @@ excludes = ['tkinter', 'roadview.gui', 'IPython', 'pytest']
 
 a = Analysis([os.path.join(ROOT, 'rv_app.py'), os.path.join(ROOT, 'rv_cli.py')],
              pathex=[ROOT], datas=datas, hiddenimports=hidden, excludes=excludes, noarchive=False)
+# ffmpeg 는 위 (FF · 'ffmpeg/ffmpeg.exe') 한 벌만 — 꾸러미 안의 같은 것 (약 100 MB) 은 뺌 (1216 검토)
+_dup = lambda t: t[0].replace('\\', '/').startswith('imageio_ffmpeg/binaries/') and t[0].lower().endswith('.exe')
+a.datas = [t for t in a.datas if not _dup(t)]
+a.binaries = [t for t in a.binaries if not _dup(t)]
 pyz = PYZ(a.pure)
 
 boot = [s for s in a.scripts if s[0] not in ('rv_app', 'rv_cli')]          # 시작 스크립트 (pyiboot · pyi_rth_*)

@@ -6,7 +6,7 @@
 
   a  평평한 땅 손셈: 20 m 네모 · 성토 2 m (1:1.5 · 소단 없음) = 400×2 + 둘레×h²·n/2 + π·h³·n²/3 ·
      절토 8 m (1:1 · 5 m 마다 소단 1 m) = 1차원 적분 · 마디 갈래 (평탄면 · 절토 · 소단 · 그대로) · 높이
-  d  그리기: [다각형 그리기] → 위에서 네 점 → Enter → 새 부지 (점 = 누른 자리 · 계획고 = 땅 평균) · 목록 한 줄 · 설정 칸
+  d  그리기: [부지 그리기] → 위에서 네 점 → Enter → 새 부지 (점 = 누른 자리 · 계획고 = 땅 평균) · 목록 한 줄 · 설정 칸
   q  실제 땅 (dem.js) 수량 = 파이썬 따로 셈 (0.25 m 격자) 과 3 % 안 · 계획고 올리면 성토 ↑ 절토 ↓ · 수량 «정지» 갈래 · 전체 갈래
   g  그림: 위에서 · 비스듬히 · 부지 안 배경색 화소 없음 · 평탄면 = 회색 · 절토 = 흙색 · 성토 = 풀색 · [보이기] 끄면 원래 모델 · 맨땅 보기
   s  저장 (save_grade · 0.8 초 모아) · 다시 열면 그대로 · SHP (grade_shp 흉내 · 못 읽음 알림) · 부지 누르기 = 고름 · 지우기 (×)
@@ -437,7 +437,7 @@ def main():
         ed.frames(3)
         img0 = shot(ed, SD, '00_정지_전.png')
         ui_click(ed, inp, 'gdDraw')
-        report('d [다각형 그리기] → 그리는 중 · 안내 줄', J(ed, "__map3d.MS.kind === 'grade' && document.getElementById('gdDraw').classList.contains('on') && document.getElementById('msChip').classList.contains('show')"))
+        report('d [부지 그리기] → 그리는 중 · 안내 줄', J(ed, "__map3d.MS.kind === 'grade' && document.getElementById('gdDraw').classList.contains('on') && document.getElementById('msChip').classList.contains('show')"))
         corners = [(-15, -10), (15, -10), (15, 10), (-15, 10)]
         want = []
         for x, y in corners:

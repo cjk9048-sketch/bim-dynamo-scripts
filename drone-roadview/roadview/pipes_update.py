@@ -309,6 +309,16 @@ def save_obst_points(out, text):
     if not isinstance(V, dict) or not isinstance(V.get('points'), list):
         raise ValueError('지장물 점 자료 꼴이 아님')
     D = _obst_read(out)
+    if V.get('full') is True:                     # 묶음 불러오기 · 지우기를 되돌린 뒤 (JACK 1216) = 줄 · 묶음까지 화면 것으로
+        ls, gs = V.get('lines'), V.get('groups')
+        gs = [] if gs is None else gs                # 아주 옛 자료 (묶음 칸 없음)
+        ls = [] if ls is None else ls
+        if not isinstance(ls, list) or not isinstance(gs, list) or not all(isinstance(q, dict) for q in ls + gs):
+            raise ValueError('지장물 자료 꼴이 아님')
+        ids = {str(g.get('id')) for g in gs}
+        D = {k: v for k, v in V.items() if k != 'full'}
+        D['groups'] = [g for g in gs if g.get('id')]
+        D['lines'] = [q for q in ls if q.get('group') is None or str(q.get('group')) in ids]
     if D is None:
         raise ValueError('지장물 파일 없음')
     gids = {g['id'] for g in D['groups']}

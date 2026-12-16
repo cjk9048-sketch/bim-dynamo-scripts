@@ -207,6 +207,26 @@ def backend(tmp):
     rc = share.do_remove(CFG, pf)
     ok('등록 없는 공유 지우기 = 오류 아님', rc == 0)
 
+    # 두 PC (JACK 1216): 이 PC = 내 설정 폴더 · 다른 PC = 설치본 공유 폴더 → 서로 보임
+    SH = dict(CFG, Folder='/guest/x', Web='https://web.example.test/x'); SH.pop('_src')
+    keep = share._shared_cfg
+    share._shared_cfg = lambda c: None if c.get('Folder') == SH['Folder'] else dict(SH)
+    far = lambda: sorted(k for k in FakeNas.files if k.startswith('/guest/x/_sites/'))          # noqa: E731
+    pa, pb = make_3d(tmp, '이PC것', 36.1, 127.1), make_3d(tmp, '노트북것', 36.2, 127.2)
+    share._shared_cfg, hold = (lambda c: None), share._shared_cfg                              # 예전 판으로 올린 것
+    share.do_upload(CFG, pa, None, False); share.do_upload(SH, pb, None, False)
+    ok('예전 판 = 서로 안 보임', [x['name'] for x in share.list_sites(SH)] == ['노트북것'])
+    share._shared_cfg = hold
+    ok('이 PC 목록 = 둘 다', [x['name'] for x in share.list_sites(CFG)] == ['노트북것', '이PC것'])
+    LB = share.list_sites(SH)
+    ok('다른 PC 목록 = 둘 다 (이 PC 가 채워 넣음)', [x['name'] for x in LB] == ['노트북것', '이PC것'] and len(far()) == 2, far())
+    share.load_config = lambda: dict(SH); u = [x['url'] for x in LB if x['name'] == '이PC것'][0]; n = len(OPENED)
+    ok('다른 PC 에서 이 PC 것 [3D 보기] = 열림 · 목록에 없는 주소 = 거절', api.site_open(u)['ok'] and len(OPENED) == n + 1 and not api.site_open(u + 'x')['ok'] and not api.site_open('https://web.example.test/3d/rv_zz/index.html')['ok'])
+    share.load_config = lambda: dict(CFG)
+    share.do_remove(CFG, pa); ok('공유 지우기 = 양쪽 등록 지움', len(far()) == 1 and [x['name'] for x in share.list_sites(CFG)] == ['노트북것'], far())
+    pc = make_3d(tmp, '새것', 36.3, 127.3); share.do_upload(CFG, pc, None, False); ok('새로 올리기 = 양쪽 등록', len(far()) == 2); share.do_remove(CFG, pc); share.do_remove(SH, pb)
+    share._shared_cfg = keep; OPENED.clear()
+
     # site_open = 설정 웹 주소 (https) 로 시작하는 주소만
     good = CFG['Web'] + '/rv_abc/index.html?v=261214120000'
     r1 = api.site_open(good)

@@ -1947,13 +1947,16 @@ def import_pipes(out, path, dia_field=None, label_field=None, depth=None, layers
                        g=[round(float(v), 3) if np.isfinite(v) else None for v in gz],
                        ll=[[round(v, 8) for v in geo.en_to_ll(p[0], p[1])] for p in pts],
                        ctrl=ln.get('ctrl') or list(range(len(pts)))))
-    with open(os.path.join(out, 'data', 'pipes.js'), 'w', encoding='utf-8') as fp:
-        fp.write('window.RV_PIPES = ' + json.dumps({'layers': lay, 'lines': pl, 'origin': {'E': E0, 'N': N0},
-                                                    'source': os.path.basename(path)}, ensure_ascii=False) + ';\n')
+    def put(name, text):                              # 쓰는 중에 꺼져도 옛 파일이 남게
+        p = os.path.join(out, 'data', name)
+        with open(p + '.tmp', 'w', encoding='utf-8') as fp:
+            fp.write(text)
+        os.replace(p + '.tmp', p)
+    put('pipes.js', 'window.RV_PIPES = ' + json.dumps({'layers': lay, 'lines': pl, 'origin': {'E': E0, 'N': N0},
+                                                       'source': os.path.basename(path)}, ensure_ascii=False) + ';\n')
     if depth is not None:
         P['cover'] = float(depth)
-        with open(os.path.join(out, 'data', 'mapping.js'), 'w', encoding='utf-8') as fp:
-            fp.write('window.RV_MAPPING = ' + json.dumps(P, ensure_ascii=False, indent=1) + ';\n')
+        put('mapping.js', 'window.RV_MAPPING = ' + json.dumps(P, ensure_ascii=False, indent=1) + ';\n')
     msg = '관로 %d개 → 매핑 범위 안 조각 %d개%s' % (n_raw, len(pl), (' · ' + note) if note else '')
     log(msg)
     return len(pl), msg
@@ -2821,7 +2824,7 @@ def run(cmd, logpath, cwd=None, prog=None, n_img=0):
             if r['mem_sign']:
                 kind = 'mem'
         if kind == 'mem':
-            if lv + 1 >= total:
+            if lv + 1 >= total or (lv >= 1 and 'ReconstructMesh' in c[0]):   # 면 만들기 메모리 = 스레드 수와 상관없음 → 한 번만 더 (같은 실패를 되풀이하지 않게 · 1216 검토)
                 return done(RC_MEM, '메모리 부족 (%sPC %.0f GB) → 처리 수준을 낮추거나 사진 수 줄이기' % (
                     ('엔진 %.1f GB · ' % r['eng_gb']) if r['eng_gb'] > 0 else '', r['tot_gb']))
             lv, again = lv + 1, 0

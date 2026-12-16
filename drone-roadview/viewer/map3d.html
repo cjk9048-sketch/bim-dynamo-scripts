@@ -140,6 +140,7 @@ html.tab:not(.mob) #side { scroll-padding-top: 46px; }
 .fgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
 .fgrid.c3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .fgrid.off { opacity: .45; }
+.gdBtns .fb { height: 64px; }                                           /* «부지경계 SHP 불러오기» = 두 줄 */
 .fb { min-width: 0; height: 56px; padding: 5px 3px 4px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; border: 0; border-radius: var(--r-s);
   background: var(--wall); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font-size: 11.5px; font-weight: 600; line-height: 1.15; text-align: center; word-break: keep-all; transition: background .12s; }
 .fb svg { flex: none; width: 20px; height: 20px; stroke-width: 1.8; color: var(--dh); }
@@ -928,9 +929,9 @@ html.pcForced #mBack { display: inline-block; }
   <section class="cat" data-cat="grade">
     <button class="catH" id="hd_grade" type="button" title="간단 부지정지 (다각형 · 계획고 · 사면)"><svg viewBox="0 0 24 24"><path d="M2 19h4.5l3.5-6h4l3.5 6H22"/><path d="M10 13h4" stroke-width="2.6"/><path d="M2 22h20" opacity=".45"/><path d="M12 3v6M9.5 6.5 12 9l2.5-2.5" opacity=".7"/></svg><b>부지정지</b><span id="gdTag" class="tag user"></span><i class="chev"></i></button>
     <div class="catB" id="gdBox">
-      <div class="fgrid" role="group" aria-label="부지정지">
-        <button class="fb" id="gdDraw" type="button" data-ms="grade" title="부지 다각형 그리기 · 점 찍기 · 두 번 누르기 · Enter = 닫기"><svg viewBox="0 0 24 24"><path d="M4 18l4-12 9 2 3 10z"/><circle cx="4" cy="18" r="1.4"/><circle cx="8" cy="6" r="1.4"/><circle cx="17" cy="8" r="1.4"/><circle cx="20" cy="18" r="1.4"/></svg><span>다각형 그리기</span></button>
-        <button class="fb" id="gdShp" type="button" title="부지 다각형 SHP 불러오기" data-host hidden><svg viewBox="0 0 24 24"><path d="M4 19l3-8 10 1 3 7z"/><path d="M12 3v7M9 7.5l3 3 3-3"/></svg><span>SHP 불러오기</span></button>
+      <div class="fgrid c3 gdBtns" role="group" aria-label="부지정지">
+        <button class="fb" id="gdDraw" type="button" data-ms="grade" title="부지 그리기 · 점 찍기 · 두 번 누르기 · Enter = 닫기"><svg viewBox="0 0 24 24"><path d="M4 18l4-12 9 2 3 10z"/><circle cx="4" cy="18" r="1.4"/><circle cx="8" cy="6" r="1.4"/><circle cx="17" cy="8" r="1.4"/><circle cx="20" cy="18" r="1.4"/></svg><span>부지 그리기</span></button>
+        <button class="fb" id="gdShp" type="button" title="부지경계 SHP 불러오기 (다각형)" data-host hidden><svg viewBox="0 0 24 24"><path d="M4 19l3-8 10 1 3 7z"/><path d="M12 3v7M9 7.5l3 3 3-3"/></svg><span>부지경계 SHP 불러오기</span></button>
         <button class="fb" id="gdRoad" type="button" data-ms="road" title="도로 중심선 그리기 · 점 찍기 · 두 번 누르기 · Enter = 끝" hidden><svg viewBox="0 0 24 24"><path d="M8 21L10 3M16 21L14 3"/><path d="M12 5v3M12 11v3M12 17v3"/></svg><span>도로 그리기</span></button>
         <button class="fb" id="gdRoadShp" type="button" title="도로 중심선 SHP 불러오기 (선)" data-host hidden><svg viewBox="0 0 24 24"><path d="M8 21L10 9M16 21L14 9"/><path d="M12 2v6M9 5.5l3 3 3-3"/></svg><span>도로 SHP</span></button>
         <button class="fb on" id="gdShow" type="button" title="정지 보이기 · 숨기기 (원래 땅과 견주기)"><svg viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>보이기</span></button>

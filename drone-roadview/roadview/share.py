@@ -250,8 +250,8 @@ def load_config():
     except (OSError, ValueError):
         pass
     try:
-        from .keys import install_keys
-        c = dict(install_keys()[0].get("nas") or {})
+        from .keys import install_nas
+        c = install_nas()
         if _valid(c):
             c["_src"] = "설치본 공유 계정"
             return c
@@ -507,9 +507,8 @@ def _sites_key(cfg):
     import hashlib
     secret = ""
     try:
-        from .keys import install_keys
-        n = install_keys()[0].get("nas") or {}
-        p = n.get("Pass", "")
+        from .keys import install_nas
+        p = install_nas().get("Pass", "")
         secret = reveal(p) if p.startswith("o1:") else ""
     except Exception:                                    # noqa: BLE001
         secret = ""
@@ -521,10 +520,34 @@ def _sites_key(cfg):
     return hashlib.sha256(b"DH.AeroSite.Sites.v1\0" + secret.encode("utf-8")).digest()
 
 
-def _site_file(cfg, rn):
+def _sites_key_old(cfg):
+    """1.0.41 까지 부지정지 애드인을 깐 PC 가 쓰던 열쇠 (그 설정의 비밀번호) — 그때 올린 등록을 읽고 지울 때만."""
+    import hashlib
+    try:
+        secret = password(cfg)
+    except Exception:                                    # noqa: BLE001
+        secret = str(cfg.get("Pass", ""))
+    return hashlib.sha256(b"DH.AeroSite.Sites.v1\0" + secret.encode("utf-8")).digest()
+
+
+def _shared_cfg(cfg):
+    """내 설정으로 올리는 PC → 설치본 공유 설정 (같은 NAS · 다른 폴더일 때만) · 아니면 None.
+    JACK 1216: 이 PC 는 내 설정 폴더 · 노트북은 설치본 공유 폴더 → 서로의 촬영 이력이 안 보였음 → 등록은 공유 폴더에도 함께, 목록은 둘을 합쳐 봄."""
+    try:
+        from .keys import install_nas
+        c = install_nas()
+    except Exception:                                    # noqa: BLE001
+        return None
+    n = lambda v: str(v or "").rstrip("/").lower()       # noqa: E731
+    if not _valid(c) or n(c.get("Dsm")) != n(cfg.get("Dsm")) or n(c.get("Folder")) == n(cfg.get("Folder")):
+        return None
+    return c
+
+
+def _site_file(cfg, rn, key=None):
     import hashlib
     import hmac
-    return "s_" + hmac.new(_sites_key(cfg), rn.encode("utf-8"), hashlib.sha256).hexdigest()[:32] + ".bin"
+    return "s_" + hmac.new(key or _sites_key(cfg), rn.encode("utf-8"), hashlib.sha256).hexdigest()[:32] + ".bin"
 
 
 def _site_seal(cfg, entry):
@@ -534,7 +557,16 @@ def _site_seal(cfg, entry):
 
 def _site_open(cfg, blob):
     from . import weblock
-    return json.loads(weblock.unseal(_sites_key(cfg), blob).decode("utf-8"))
+    try:
+        return json.loads(weblock.unseal(_sites_key(cfg), blob).decode("utf-8"))
+    except Exception:                                    # noqa: BLE001 — 옛 열쇠로 올린 것
+        return json.loads(weblock.unseal(_sites_key_old(cfg), blob).decode("utf-8"))
+
+
+def _site_rn(d):
+    """등록 내용의 주소 → rv 이름 (…/<rv 이름>/index.html?v=…) · 아니면 ''."""
+    q = str(d.get("url") or "").split("?")[0].split("/")
+    return q[-2] if len(q) > 4 and _safe_name(q[-2]) else ""
 
 
 def _read_mapping(folder):
@@ -658,17 +690,39 @@ def register_site(cfg, folder, rn, url, dept="", owner="", locked=False):
         s = Session(cfg)
         try:
             s.upload(_sites_root(cfg), _site_file(cfg, rn), _site_seal(cfg, e))
+            _drop_old_site(s, cfg, rn)
         finally:
             s.logout()
     except Exception as ex:                          # noqa: BLE001
         print("⚠ 촬영 이력 등록 실패 (웹 공유는 됨) · %s" % ex, flush=True)
         return False
+    sh = _shared_cfg(cfg)
+    if sh:                                           # 다른 PC 에서도 보이게 (같은 열쇠 · 같은 파일 이름)
+        try:
+            s = Session(sh)
+            try:
+                s.upload(_sites_root(sh), _site_file(cfg, rn), _site_seal(cfg, e))
+            finally:
+                s.logout()
+        except Exception as ex:                      # noqa: BLE001
+            print("⚠ 촬영 이력 · 다른 PC 쪽 등록 실패 (촬영 이력을 열면 다시 함) · %s" % ex, flush=True)
     print("촬영 이력 등록 · " + e["name"], flush=True)
     return True
 
 
+def _drop_old_site(s, cfg, rn):
+    """옛 열쇠 이름의 등록 파일 지움 (없으면 그만)."""
+    old = _site_file(cfg, rn, _sites_key_old(cfg))
+    if old != _site_file(cfg, rn):
+        try:
+            s.delete(_sites_root(cfg) + "/" + old)
+        except Exception:                            # noqa: BLE001
+            pass
+
+
 def unregister_site(s, cfg, rn):
     """공유 지우기 때 등록 파일도 지움 (없어도 됨 · 실패 = 알림 한 줄)."""
+    _drop_old_site(s, cfg, rn)
     try:
         s.delete(_sites_root(cfg) + "/" + _site_file(cfg, rn))
     except NasError as e:
@@ -676,6 +730,18 @@ def unregister_site(s, cfg, rn):
             print("⚠ 촬영 이력 등록 지우기 실패 · %s" % e)
     except Exception as ex:                          # noqa: BLE001
         print("⚠ 촬영 이력 등록 지우기 실패 · %s" % ex)
+    sh = _shared_cfg(cfg)
+    if not sh:
+        return
+    try:
+        s2 = Session(sh)
+        try:
+            s2.delete(_sites_root(sh) + "/" + _site_file(cfg, rn))
+        finally:
+            s2.logout()
+    except Exception as ex:                          # noqa: BLE001
+        if getattr(ex, "code", None) != 408:
+            print("⚠ 촬영 이력 · 다른 PC 쪽 지우기 실패 · %s" % ex)
 
 
 def _clean_site(d, rn):
@@ -722,8 +788,8 @@ def load_sites_cache():
         return [], None
 
 
-def list_sites(cfg):
-    """등록부 읽기 → [등록] (이름 차례) · _sites 폴더 없음 = [] · 깨진 파일은 건너뜀 · 받은 목록은 sites_cache.json 에 보관."""
+def _read_sites(cfg):
+    """등록부 폴더 하나 → {파일 이름: (등록 원본 dict, 다듬은 dict 또는 None)} · 폴더 없음 = {}."""
     root = _sites_root(cfg)
     s = Session(cfg)
     try:
@@ -738,14 +804,52 @@ def list_sites(cfg):
         def get(n):
             try:
                 blob = s.download(root + "/" + n)
-                return _clean_site(_site_open(cfg, blob), n[:-4]) if len(blob) <= 65536 else None
+                if len(blob) > 65536:
+                    return n, None, None
+                d = _site_open(cfg, blob)
+                return n, d, _clean_site(d, n[:-4])
             except Exception:                        # noqa: BLE001 — 파일 하나 깨짐 = 그것만 뺌
-                return None
+                return n, None, None
         with ThreadPoolExecutor(THREADS) as ex:
-            items = [x for x in ex.map(get, want) if x]
+            return {n: (b, x) for n, b, x in ex.map(get, want)}
     finally:
         s.logout()
-    items.sort(key=lambda x: (x["name"], x["id"]))
+
+
+def list_sites(cfg):
+    """등록부 읽기 → [등록] (이름 차례) · _sites 폴더 없음 = [] · 깨진 파일은 건너뜀 · 받은 목록은 sites_cache.json 에 보관.
+    내 설정으로 올리는 PC = 설치본 공유 등록부도 합침 · 거기 없는 (더 새) 내 등록은 채워 넣음 → 다른 PC 에서도 보임 (1216)."""
+    both = {}                                        # rv 이름 → 다듬은 등록 (같은 현장이 여럿이면 최신 것)
+
+    def put(m):
+        for n, (d, x) in m.items():
+            if x:
+                k = _site_rn(d) or n
+                if k not in both or (both[k]["updated"] or "") < (x["updated"] or ""):
+                    both[k] = x
+    own = _read_sites(cfg)
+    put(own)
+    sh = _shared_cfg(cfg)
+    if sh:
+        try:
+            far = _read_sites(sh)
+            have = {_site_rn(d): (x["updated"] or "") for d, x in far.values() if x}
+            new = {}
+            for d, x in own.values():
+                rn = _site_rn(d) if x else ""
+                if rn and have.get(rn, " ") < (x["updated"] or "") and (rn not in new or new[rn][1] < (x["updated"] or "")):
+                    new[rn] = (d, x["updated"] or "")
+            if new:
+                s = Session(sh)
+                try:
+                    for rn, (d, _u) in new.items():
+                        s.upload(_sites_root(sh), _site_file(sh, rn), _site_seal(sh, d))
+                finally:
+                    s.logout()
+            put(far)
+        except Exception as ex:                      # noqa: BLE001 — 공유 쪽이 안 돼도 내 목록은 보임
+            print("⚠ 촬영 이력 · 다른 PC 쪽 못 읽음 · %s" % ex, flush=True)
+    items = sorted(both.values(), key=lambda x: (x["name"], x["id"]))
     _save_sites_cache(items)
     return items
 

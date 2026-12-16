@@ -36,6 +36,8 @@ def far_msg(pts, box):
     if best is None:
         return '넣을 것 없음 (빈 파일)'
     d, dx, dy = best
+    if d < 1:
+        return '촬영한 곳에서 200 m 넘게 떨어짐 → 다른 현장 파일인지 확인 (넣지 않음)'
     way = ('동', '북동', '북', '북서', '서', '남서', '남', '남동')[int(round(math.degrees(math.atan2(dy, dx)) / 45.0)) % 8]
     return '현장 밖 · %s쪽 %s 떨어짐 → 다른 현장 파일인지 · 좌표계 확인 (넣지 않음)' % (way, ('%.1f km' % (d / 1000)) if d >= 1000 else '%d m' % round(d))
 
