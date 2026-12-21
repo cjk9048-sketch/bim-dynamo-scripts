@@ -215,9 +215,9 @@
     $('dzRunLine').textContent = j.state === 'run' ? (j.label || j.line || '만드는 중') : (j.line || '');
     if (j.state === 'run') {                               // 만드는 동안 = 남은 시간 · 끝나는 시각 (JACK 1221 «수행 시에는 예상 시간이 아예 안 떠»)
       const L = j.left;
-      $('dzEstBig').textContent = L >= 0 ? (L < 50 ? '곧 끝' : L < 90 ? '남은 1분' : '남은 ' + Math.ceil(L / 60) + '분') : '재는 중';
+      $('dzEstBig').textContent = L >= 0 ? (L < 50 ? '3D 모델 로드 중' : L < 90 ? '남은 1분' : '남은 ' + Math.ceil(L / 60) + '분') : '재는 중';
       $('dzEstSub').innerHTML = (L >= 0 && j.eta ? '<b>' + esc(j.eta) + '</b> 끝 예정 · ' : '') + '지난 ' + (j.elapsed >= 60 ? Math.floor(j.elapsed / 60) + '분 ' : '') + (j.elapsed % 60) + '초';
-      $('dzRunEta').textContent = L >= 0 ? (L < 50 ? '곧 끝' : '남은 약 ' + (L < 90 ? '1분' : Math.ceil(L / 60) + '분') + (j.eta ? ' · ' + j.eta + ' 끝' : '')) : '';
+      $('dzRunEta').textContent = L >= 0 ? (L < 50 ? '3D 모델 로드 중' : '남은 약 ' + (L < 90 ? '1분' : Math.ceil(L / 60) + '분') + (j.eta ? ' · ' + j.eta + ' 끝' : '')) : '';
     }
     if (j.state === 'run') { setTimeout(poll, 600); return; }
     const out = j.out || S.out; S.job = null; paint();

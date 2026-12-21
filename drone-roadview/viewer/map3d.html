@@ -558,6 +558,9 @@ body.edOn #toast, body.shOn #toast, body.msOn #toast { bottom: 92px; }
 #vcList { display: flex; flex-direction: column; gap: 3px; max-height: 132px; overflow-y: auto; margin-top: 8px; }
 #vcList:empty { display: none; }
 .vcRow.off .shGo { color: var(--sub); }
+.vcFold { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--sub); font-size: 13px; line-height: 1; transition: transform .15s; }   /* ▾ = 세부설정 펴고 접기 (JACK 1221) */
+.vcFold:hover { background: var(--dhDim); color: var(--ink); }
+.vcFold.on { transform: rotate(180deg); color: var(--dh); }
 #vcSet { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; padding: 8px 8px 9px; background: var(--wall); border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--line); }
 #vcSet .lk { width: 52px; }
 .vcGrid { display: grid; grid-template-columns: minmax(0, 1fr) 26px 70px 26px 16px; gap: 5px; align-items: center; }
@@ -576,6 +579,60 @@ body.edOn #toast, body.shOn #toast, body.msOn #toast { bottom: 92px; }
 #vcPop .dlgBody { gap: 8px; padding: 10px 12px 12px; }
 #c.vcArm { cursor: crosshair; }
 html.mob #vcAdd, html.mob #vcSet { display: none !important; }
+/* 관 카드 관경 = 누르면 고치는 칸 (JACK 1221) */
+#pipeCard .pcDia { justify-self: end; min-width: 60px; cursor: text; padding: 0 5px; border-radius: 4px; box-shadow: inset 0 0 0 1px var(--line-2); }
+#pipeCard .pcDia:hover, #pipeCard .pcDia:focus { box-shadow: inset 0 0 0 1px var(--dh); outline: none; }
+#pipeCard .pcDia i { margin-left: 4px; color: var(--sub); font-style: normal; }
+#pipeCard .pcDiaIn { width: 58px; height: 20px; padding: 0 4px; text-align: right; font: inherit; }
+/* 관로 속성표 (JACK 1221): 엑셀 꼴 표 · 열 머리 ▾ = 필터 칸 (DH 관로 DBF 편집기 꼴) · 크기 = 오른쪽 아래 끌기 */
+#ptDlg { position: fixed; left: 12px; top: calc(var(--topH) + 10px); z-index: 8; width: min(860px, calc(100% - 24px)); height: clamp(260px, 44vh, 480px); max-height: calc(100% - var(--topH) - 20px);
+  min-width: 360px; min-height: 180px; display: flex; flex-direction: column; overflow: hidden; resize: both; }
+body.sideOn #ptDlg { width: min(860px, calc(100% - var(--sideW, 300px) - 36px)); }
+#ptDlg .dlgHead { flex: none; height: 40px; }
+#ptDlg .dlgHead b { flex: none; }
+#ptCnt { flex: 1; min-width: 0; color: var(--sub); font-size: 12px; font-variant-numeric: tabular-nums; }
+.ptBar { flex: none; display: flex; align-items: center; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+.ptLk { color: var(--sub); font-size: 12px; font-weight: 600; }
+#ptFind { width: 180px; height: 26px; padding: 0 8px; }
+#ptHits { color: var(--sub); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+#ptHits.none { color: #f59e0b; }
+#ptDlg button.ptChip, #ptFlt button.ptChip { height: 24px; padding: 0 8px; border: 0; border-radius: 5px; background: var(--wall); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+#ptDlg button.ptChip:hover, #ptFlt button.ptChip:hover { background: var(--dhDim); }
+#ptOff { margin-left: auto; }
+#ptWrap { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; }
+#ptTab { min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; font-variant-numeric: tabular-nums; }
+#ptTab th, #ptTab td { height: 24px; padding: 0 8px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+#ptTab th { position: sticky; top: 0; z-index: 1; padding-right: 3px; background: var(--panel-2); color: var(--sub); font-weight: 600; }
+#ptTab .n { text-align: right; }
+.ptTh { display: flex; align-items: center; gap: 4px; }
+.ptTh span { flex: 1; }
+#ptDlg button.ptF { flex: none; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 4px; background: transparent; box-shadow: none; color: var(--sub); font-size: 11px; line-height: 1; }
+#ptDlg button.ptF:hover { background: var(--dhDim); color: var(--ink); }
+#ptDlg button.ptF.on { color: var(--dh); }
+#ptTab tbody tr { cursor: pointer; }
+#ptTab tbody tr:nth-child(even) td { background: rgba(255, 255, 255, .025); }
+#ptTab tbody tr:hover td { background: var(--dhDim); }
+#ptTab tbody tr.sel td { background: var(--acc-soft); color: #fff; }
+#ptTab tbody tr.ptPad td { padding: 0; border: 0; background: transparent !important; cursor: default; }   /* 가상 스크롤 위 · 아래 빈 줄 (1,500 줄 넘을 때) */
+#ptTab td.hit { box-shadow: inset 0 0 0 1px rgba(250, 204, 21, .6); }
+#ptTab td.hitAt { box-shadow: inset 0 0 0 2px var(--yel); }
+#ptTab td[data-k=dia] { padding: 0 2px; }
+#ptTab input.ptDia { width: 100%; min-width: 56px; height: 20px; padding: 0 6px; border-color: transparent; background: transparent; text-align: right; font: inherit; }
+#ptTab input.ptDia:hover { border-color: var(--line-2); }
+#ptTab input.ptDia:focus { border-color: var(--dh); background: var(--bg); }
+#ptFlt { position: fixed; z-index: 12; width: 240px; max-height: min(460px, calc(100% - 16px)); display: flex; flex-direction: column; gap: 6px; padding: 10px; background: var(--panel-2); color: var(--ink);
+  border: 1px solid var(--line-2); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, .55); font-size: 12px; }
+#ptFlt b { font-size: 12.5px; }
+#ptFlt .ptLine { display: flex; gap: 4px; }
+#ptFlt .ptLine button { flex: 1; }
+#ptFlt input[type=text] { width: 100%; height: 26px; padding: 0 8px; }
+.ptVals { flex: 1; min-height: 60px; overflow-y: auto; padding: 4px 2px; background: var(--bg); border: 1px solid var(--line-2); border-radius: 6px; scrollbar-width: thin; }
+.ptVals label { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 4px; border-radius: 4px; cursor: pointer; }
+.ptVals label:hover { background: var(--dhDim); }
+.ptVals input { margin: 0; accent-color: var(--dh); }
+.ptVals span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ptVals i { color: var(--sub); font-style: normal; font-variant-numeric: tabular-nums; }
+html.mob #ptOpen, html.mob #ptDlg, html.mob #ptFlt { display: none !important; }
 .hint { color: var(--sub); font-size: 12px; }
 .hint:empty, .err:empty { display: none; }
 .fields .hint { margin-top: -4px; text-align: right; }
@@ -634,6 +691,23 @@ body.sideOn #phBox { width: min(760px, calc(100% - var(--sideW, 300px) - 24px));
 #ctxMenu .ci:hover, #ctxMenu .ci:focus-visible { background: var(--dhDim); outline: none; }
 #ctxMenu .ci.warn:hover { background: rgba(239, 68, 68, .16); }
 #ctxMenu .ci.warn:hover svg { color: var(--red); }
+#mcpDock { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 9; width: min(760px, calc(100vw - 420px)); min-width: 380px; height: 290px; display: flex; flex-direction: column; background: var(--panel); color: var(--ink); border-radius: var(--r); box-shadow: 0 10px 34px rgba(0,0,0,.55), inset 0 0 0 1px var(--line); }
+#mcpDock[hidden] { display: none; }
+#mcpDock .mcpHd { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+#mcpDock .mcpHd .sp { flex: 1; }
+#mcpDock select, #mcpDock button, #mcpDock input { font: inherit; color: var(--ink); background: var(--wall); border: 0; border-radius: var(--r-s); box-shadow: inset 0 0 0 1px var(--line); height: 28px; padding: 0 10px; }
+#mcpDock button { cursor: pointer; } #mcpDock button:hover { background: var(--dhDim); } #mcpDock button:disabled { opacity: .45; cursor: default; }
+#mcpDock .mcpStat { color: var(--sub); } #mcpDock .mcpStat.on { color: #6fdc8c; }
+#mcpLog { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 7px; font-size: 13px; line-height: 1.5; user-select: text; }
+#mcpLog .mcpMsg { max-width: 88%; padding: 6px 10px; border-radius: 9px; white-space: normal; word-break: break-word; }
+#mcpLog .me { align-self: flex-end; background: var(--dhDim); } #mcpLog .ai { align-self: flex-start; background: var(--wall); }
+#mcpLog .wait, #mcpLog .note { color: var(--sub); } #mcpLog .bad { color: #ff9b8a; }
+#mcpDock .mcpIn { display: flex; gap: 8px; padding: 8px 10px; border-top: 1px solid var(--line); } #mcpDock .mcpIn input { flex: 1; height: 32px; } #mcpDock .mcpIn button { height: 32px; }
+.svb.on { background: var(--dhDim); color: #fff; }
+#mcpDock .mcpAsk { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-top: 1px solid var(--line); background: var(--acc-soft); font-size: 12.5px; font-weight: 600; }   /* AI 저장 요청 (JACK 1221 검토 · 사람이 눌러야 저장) */
+#mcpDock .mcpAsk span { flex: 1; }
+#mcpDock .mcpAsk button.ok { background: var(--dh); color: #fff; box-shadow: none; }
+html.mob #mcpDock, html.mob #bMcp { display: none !important; }
 #ctxDot { position: fixed; z-index: 10; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #ff2d2d; box-shadow: 0 0 0 2px #fff, 0 0 8px rgba(0,0,0,.6); pointer-events: none; }
 #ctxDot[hidden] { display: none; }
 #ctxMenu .sep { height: 1px; margin: 4px 6px; background: var(--line); }
@@ -804,6 +878,7 @@ html.pcForced #mBack { display: inline-block; }
   <div class="spacer"></div>
   <button id="mBack" type="button" title="스마트폰 · 태블릿 화면으로">모바일 화면</button><!-- PC 꼴로 보는 터치 기기만 (JACK 1214) -->
   <button class="svb" id="bSave" type="button" title="저장할 것 없음" aria-label="저장" data-host hidden><svg viewBox="0 0 24 24"><path d="M5 4h11.5L19 6.5V20H5z"/><path d="M8.5 4v4.5h6V4"/><path d="M8 20v-6h8v6"/></svg><span>저장</span></button>
+  <button class="svb" id="bMcp" type="button" title="AI 에게 말로 시키기 (MCP)" aria-label="MCP" hidden><svg viewBox="0 0 24 24"><path d="M5 5h14v10H10l-4 4v-4H5z"/><path d="M9 9h6M9 12h4"/></svg><span>MCP</span></button>
   <button class="ib" id="bHelp" type="button" title="조작법" aria-label="조작법"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2 1-1.2 1.8v.4"/><path d="M12 17.3v.2"/></svg></button>
   <button class="ib on" id="tgSide" type="button" title="오른쪽 칸 (기능)" aria-label="오른쪽 칸"><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M14.5 4.5v15"/></svg></button>
 </header>
@@ -884,6 +959,7 @@ html.pcForced #mBack { display: inline-block; }
         <button class="fb" id="tgEdit" type="button" title="관로 고치기 · 점 끌기 · Delete = 고른 점 빼기 (점을 안 고르면 그 관 지우기) · Esc 끝"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13 7l4 4"/></svg><span>고치기</span></button>
         <button class="fb" id="hObst" type="button" title="지장물 가져오기 (SHP)" data-host hidden><svg viewBox="0 0 24 24"><path d="M2 12h2.5M7 12h2.5M12 12h.5"/><path d="M2 7.5h10M2 16.5h10" opacity=".45"/><path d="M18 8v8M14 12h8"/></svg><span>지장물 가져오기</span></button>
         <button class="fb" id="vcAdd" type="button" title="밸브실 넣기 · 신설 관로 위 누르기 · Esc · 다시 누르기 = 끝"><svg viewBox="0 0 24 24"><path d="M5 9h14v11H5z"/><ellipse cx="12" cy="6.5" rx="4.5" ry="1.8"/><path d="M2 15h3M19 15h3"/></svg><span>밸브실</span></button>
+        <button class="fb act" id="ptOpen" type="button" title="관로 속성표 (필터 · 구경 고치기 · 줄 누르면 그 관)"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 4v16"/></svg><span>속성표</span></button>
       </div>
       <div id="obList" class="obList" aria-label="지장물 묶음" hidden></div>
       <div id="obPickRow" class="obPick" hidden><select id="obPickKind" aria-label="찍을 점 지장물" title="찍을 점 지장물 종류"></select><button id="obPickGo" class="tg" type="button" title="지장물 관 위를 눌러 점 지장물 넣기 · Esc · 다시 누르기 = 끝">찍기</button></div>
@@ -1077,6 +1153,17 @@ html.pcForced #mBack { display: inline-block; }
       <div id="tbProg" hidden><div class="bar"><i id="tbBar"></i></div><div id="tbLine"></div></div>
     </div>
   </section>
+  <!-- 다리 자리 AI 보정 (JACK 1221 · 프로그램 안 · 자료 폴더가 있을 때만 = map3d.js aipkPaint · data-host 아님) -->
+  <section class="cat" data-cat="aipk" hidden>
+    <button class="catH" id="hd_aipk" type="button" title="다리 자리 AI 보정 (생성형 AI 로 고친 땅 그림)"><svg viewBox="0 0 24 24"><path d="M2 16h20"/><path d="M4 16v4M20 16v4"/><path d="M4 16c2-5.5 14-5.5 16 0"/><path d="M8 13.4V16M12 12.4V16M16 13.4V16"/></svg><b>다리 자리 AI 보정</b><span id="aipkTag" class="tag user"></span><i class="chev"></i></button>
+    <div class="catB" id="aipkBox">
+      <div class="fgrid c3" role="group" aria-label="다리 자리 AI 보정">
+        <button class="fb" id="aipkOpen" type="button" title="AI 에 넘길 자료 폴더 열기"><svg viewBox="0 0 24 24"><path d="M4 6h5l2 2h9v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg><span>자료 폴더</span></button>
+        <button class="fb" id="aipkImp" type="button" title="«…_결과.png» 를 땅 그림에 합침"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 8v7M9 12l3 3 3-3"/></svg><span>고친 그림 넣기</span></button>
+        <button class="fb" id="aipkRes" type="button" title="원본 땅 그림으로 되돌림"><svg viewBox="0 0 24 24"><path d="M4 9h11a5 5 0 0 1 0 10H8"/><path d="M8 5 4 9l4 4"/></svg><span>원본으로</span></button>
+      </div>
+    </div>
+  </section>
   <!-- 웹 공유 (프로그램 안에서만 · NAS) -->
   <section class="cat" data-cat="web" data-flat data-host hidden>
     <button class="catH" id="hd_web" type="button" title="웹 공유 (NAS 웹 주소)"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg><b>웹 공유</b><span id="webTag" class="tag ok"></span><i class="chev"></i></button>
@@ -1104,6 +1191,11 @@ html.pcForced #mBack { display: inline-block; }
   <svg id="msSvg" viewBox="0 0 400 210" role="img" aria-label="지형 단면" hidden></svg>
 </div>
 <div id="dtLeg" hidden><i class="sw ramp"></i><span id="dtMt"><span>땅으로 잰 곳</span><i class="sw fill"></i><span>메운 곳</span></span><span id="dtTx"></span></div>
+<div id="mcpDock" hidden>
+  <div class="mcpHd"><b>MCP</b><select id="mcpSel"><option value="code">Claude Code</option><option value="desktop">Claude 데스크톱</option><option value="codex">ChatGPT (Codex)</option><option value="gemini">Gemini (Gemini CLI)</option></select><span id="mcpStat" class="mcpStat"></span><button id="mcpConn" type="button">연결</button><span class="sp"></span><button id="mcpNew" type="button" title="대화 새로">새 대화</button><button id="mcpX" type="button" aria-label="닫기">✕</button></div>
+  <div id="mcpLog"></div>
+  <div class="mcpIn"><input id="mcpIn" type="text" spellcheck="false" autocomplete="off"><button id="mcpSend" type="button">보내기</button></div>
+</div>
 <div id="ctxMenu" role="menu" hidden></div>
 <div id="ctxDot" hidden></div>
 <section id="phBox" class="dlg" role="dialog" aria-label="원본 사진" hidden>
@@ -1268,6 +1360,13 @@ html.pcForced #mBack { display: inline-block; }
   <div class="dlgHead"><b id="vcPopName">밸브실</b><button id="vcPopX" class="dlgX" type="button" title="닫기 (Esc)">×</button></div>
   <div id="vcPopBody" class="dlgBody"></div>
 </section>
+<!-- 관로 속성표 (JACK 1221 · map3d.js ptShow · 필터 = DH 관로 DBF 편집기 꼴 · 크기 = 오른쪽 아래 끌기) -->
+<section id="ptDlg" class="dlg" role="dialog" aria-label="관로 속성표" hidden>
+  <div class="dlgHead"><b>관로 속성표</b><span id="ptCnt"></span><button id="ptX" class="dlgX" type="button" title="닫기">×</button></div>
+  <div class="ptBar"><span class="ptLk">찾기</span><input id="ptFind" type="text" spellcheck="false" autocomplete="off" title="Enter = 다음 · Shift+Enter = 앞 · Esc = 지움"><button id="ptPrev" class="ptChip" type="button" title="앞 (Shift+Enter)">▲</button><button id="ptNext" class="ptChip" type="button" title="다음 (Enter)">▼</button><span id="ptHits"></span><button id="ptOff" class="ptChip" type="button" title="걸어 둔 필터를 모두 풂" hidden>필터 풀기</button></div>
+  <div id="ptWrap"><table id="ptTab"><thead><tr id="ptHead"></tr></thead><tbody id="ptBody"></tbody></table></div>
+</section>
+<div id="ptFlt" role="dialog" aria-label="필터" hidden></div>
 <div id="load">불러오는 중…</div>
 <div id="info"></div>
 <div id="toast"></div>

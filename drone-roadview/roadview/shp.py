@@ -294,5 +294,12 @@ def read_pipes(path, dia_field=None, label_field=None, dia_scale=0.001):
                 dia = float(v) * dia_scale
         label = str(r.get(label_field, '')) if (r and label_field) else ''
         # SHP 의 Z 는 땅 높이 · 0 · 관 높이가 섞여 있어 믿지 않는다 → 늘 «땅 − 평균매설깊이» (JACK 1123)
-        lines.append({'pts': [[p[0], p[1], None] for p in pts], 'dia': dia, 'label': label, 'hasZ': False})
+        attrs = None                                   # DBF 속성 한 줄 (JACK 1221 «SHP 속성도 속성표에 나오게») — 보기 화면 관로 속성표의 열이 됨
+        if r:
+            attrs = {}
+            for k_, v_ in r.items():
+                if v_ is None or k_.startswith('_'):
+                    continue
+                attrs[str(k_)] = ((int(v_) if float(v_).is_integer() else round(v_, 6)) if isinstance(v_, float) else v_) if isinstance(v_, (int, float)) and not isinstance(v_, bool) else str(v_).strip()
+        lines.append({'pts': [[p[0], p[1], None] for p in pts], 'dia': dia, 'label': label, 'hasZ': False, 'attrs': attrs})
     return lines, prj_crs(path)

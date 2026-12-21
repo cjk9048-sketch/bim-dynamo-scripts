@@ -1996,7 +1996,35 @@ def dsm_sampler(out):
     """땅 높이 f(E 배열, N 배열) = 표고 (빈칸 NaN) — data/지면.tif (1.0.15 · 늘 만듦) · 없으면 결과물/DSM.tif."""
     if os.path.exists(os.path.join(out, 'data', '지면.tif')):
         return tif_sampler(os.path.join(out, 'data'), '지면')
+    if not os.path.exists(os.path.join(out, '결과물', 'DSM.tif')) and os.path.exists(os.path.join(out, 'data', 'dem.js')):
+        return demjs_sampler(out)                         # 3D 설계 (지도 기반) 프로젝트 = tif 없음 · 땅 높이는 dem.js 뿐 (1221: 관로 SHP 불러오기가 DSM.tif 없다고 실패)
     return tif_sampler(os.path.join(out, '결과물'), 'DSM')
+
+
+def demjs_sampler(out):
+    """data/dem.js (칸 조각 · 원점 기준) → f(E 배열, N 배열) = 표고 (겹선형 · 밖 NaN)"""
+    import base64
+    d = json.loads(open(os.path.join(out, 'data', 'dem.js'), encoding='utf-8').read().split('=', 1)[1].strip().rstrip(';'))
+    m = json.loads(open(os.path.join(out, 'data', 'mapping.js'), encoding='utf-8').read().split('=', 1)[1].strip().rstrip(';'))
+    E0, N0, H0 = (list(m.get('origin') or [0, 0, 0]) + [0, 0, 0])[:3]
+    T, cell = int(d['tile']), float(d['cell'])
+    keys = [tuple(int(v) for v in k.split('_')) for k in d['tiles']]
+    nx, ny = max(k[0] for k in keys) + 1, max(k[1] for k in keys) + 1
+    Z = np.full((ny * T + 1, nx * T + 1), np.nan, np.float32)
+    for (ix, iy), k in zip(keys, d['tiles']):
+        Z[iy * T:iy * T + T + 1, ix * T:ix * T + T + 1] = np.frombuffer(base64.b64decode(d['tiles'][k]), '<f4').reshape(T + 1, T + 1)
+    x0, y0 = E0 + float(d['x0']), N0 + float(d['y0'])
+
+    def f(E, N):
+        E = np.asarray(E, float); N = np.asarray(N, float)
+        fx = (E - x0) / cell; fy = (N - y0) / cell
+        c = np.floor(fx).astype(int); r = np.floor(fy).astype(int); tx = fx - c; ty = fy - r
+        ok = (r >= 0) & (r + 1 < Z.shape[0]) & (c >= 0) & (c + 1 < Z.shape[1])
+        z = np.full(E.shape, np.nan)
+        rr, cc, ax, ay = r[ok], c[ok], tx[ok], ty[ok]
+        z[ok] = (Z[rr, cc] * (1 - ax) + Z[rr, cc + 1] * ax) * (1 - ay) + (Z[rr + 1, cc] * (1 - ax) + Z[rr + 1, cc + 1] * ax) * ay
+        return z
+    return f
 
 
 def import_pipes(out, path, dia_field=None, label_field=None, depth=None, layers=None, default_dia=200.0, log=print):
@@ -2046,7 +2074,7 @@ def import_pipes(out, path, dia_field=None, label_field=None, depth=None, layers
                        pts=[[round(p[0] - E0, 3), round(p[1] - N0, 3), (round(p[2], 3) if (ln['hasZ'] and p[2] is not None) else None)] for p in pts],
                        g=[round(float(v), 3) if np.isfinite(v) else None for v in gz],
                        ll=[[round(v, 8) for v in geo.en_to_ll(p[0], p[1])] for p in pts],
-                       ctrl=ln.get('ctrl') or list(range(len(pts)))))
+                       ctrl=ln.get('ctrl') or list(range(len(pts))), **({'attrs': ln['attrs']} if ln.get('attrs') else {})))
     def put(name, text):                              # 쓰는 중에 꺼져도 옛 파일이 남게
         p = os.path.join(out, 'data', name)
         with open(p + '.tmp', 'w', encoding='utf-8') as fp:

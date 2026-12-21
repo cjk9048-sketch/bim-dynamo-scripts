@@ -454,7 +454,7 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
     X, area = poly_to_crs(poly_ll, crs)
     check_range(X, area)
     b = (float(X[:, 0].min()), float(X[:, 1].min()), float(X[:, 0].max()), float(X[:, 1].max()))
-    o = dict(cell=0, sigma=20, zoom=19, smooth=20, margin=6, crossfall=0.02, floor_h=3.5, no_floor=0, tree_den=1.0, bldg_ai=1, f_bridge=1, f_sign=1, f_mark=1, grass=1, sat_ai=1, f_portal=0, fill_cloud=1)   # 세부 옵션 (처음 화면 카드 «⋯»)
+    o = dict(cell=0, sigma=20, zoom=19, smooth=20, margin=6, crossfall=0.02, floor_h=3.5, no_floor=0, tree_den=1.0, bldg_ai=1, f_bridge=1, f_sign=1, f_mark=1, grass=1, sat_ai=1, f_portal=0, river=1, river_depth=2.5)   # 세부 옵션 (처음 화면 카드 «⋯»)
     o.update({k: float(v) for k, v in (opts or {}).items() if k in o})
     cell = float(o['cell']) if o['cell'] in (1, 2, 5, 10) and area / o['cell'] ** 2 <= 2.5e6 else grid_cell(area)
     say('3D 설계 · 지도 기반 · 범위 %.0f × %.0f m (%.2f km²) · 격자 %.0f m · %s' % (b[2] - b[0], b[3] - b[1], area / 1e6, cell, crs))
@@ -482,6 +482,32 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
     Z = f(GE, GN).astype(np.float64)
     if not np.isfinite(Z).all():
         raise RuntimeError('지형 높이를 못 구함')
+    # 하천 (JACK 1221 «하천이 있는데 전부 평평해 — 하천 경계도 가져와 3D 지표면에») — 하천 면 자료로 물길을 새김 (도로 다듬기 앞: 하천을 건너는 길은 그 뒤에 다시 다듬어짐)
+    vinfo, rv, rv_rings = None, [], []
+
+    def carve(Z_, keep=None):                             # 하천 물길 새기기 (keep = 깎지 않을 칸 — 다리를 안 세우는 설정일 때 도로 자리)
+        from . import mapextras as MXr2
+        Zn, ra, rd = MXr2.carve_rivers(Z_, gx0, gy0, cell, rv_rings, depth=min(6.0, max(0.5, float(o.get('river_depth', 2.5)))))
+        if keep is not None:
+            Zn = np.where(keep, Z_, Zn)
+        say('  하천 = %d면 (%s) · 물길 %.0f ㎡ · 가장 깊이 %.1f m 낮춤' % (len(rv), ' · '.join(sorted({q[1] for q in rv if q[1]})[:6]) or '이름 없음', ra, rd))
+        return Zn, {'n': len(rv), 'area_m2': round(ra), 'max_depth': round(rd, 2), 'names': sorted({q[1] for q in rv if q[1]})[:6]}
+    def RFx_n(seg):                                       # 선의 왼쪽 법선 (점마다)
+        t_ = np.gradient(seg, axis=0); t_ = t_ / np.maximum(np.hypot(t_[:, 0], t_[:, 1]), 1e-9)[:, None]
+        return np.stack([-t_[:, 1], t_[:, 0]], 1)
+    from . import mapextras as MX0
+    if o.get('river', 1):
+        try:
+            from . import mapextras as MXr
+            from .keys import vworld_key as _vk
+            t0 = time.time()
+            rv = MXr.fetch_rivers(_vk()[0], crs, (b[0] - 20, b[1] - 20, b[2] + 20, b[3] + 20))
+            if rv:
+                rv_rings = [q[0] for q in rv]
+            else:
+                say('  하천 = 이 범위에 하천 면 자료 없음')
+        except Exception as ex:                          # noqa: BLE001
+            say('  ⚠ 하천 못 넣음 (%s)' % (str(ex)[:70] or type(ex).__name__))
     # 도로 다듬기 (JACK 1221 · 부지정지 · 관로 애드인의 VWorld 도로 다듬기 · roadview/roadsmooth.py) — 못 받으면 알리고 그대로
     rinfo, rmask, cen, lnk, ltyp, xb, planned, prof = None, None, None, [], [], (0, 0), [], {}
     if roads or furn:
@@ -491,6 +517,47 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
             from .keys import vworld_key
             t0 = time.time()
             cen, lnk, ltyp = roadsmooth.fetch(vworld_key()[0], crs, (b[0] - 30, b[1] - 30, b[2] + 30, b[3] + 30))
+            if rv_rings:
+                try:                                     # 이 덩어리가 틀어져도 도로 다듬기 · 다리 찾기는 계속 (검토 M5)
+                    # ★[JACK 1221 스샷 «도로 경계가 들어갔을 텐데 왜 도로가 무너졌지 · 교량이 빠진 곳이 있어»] 하천 물길을 새기면 하천을 건너는 도로 밑까지 파임 (자료에 «교량» 표시가 없는 작은 다리)
+                    #   → 도로 중심선이 하천 면을 건너는 곳마다 «교량» 으로 더함 (상판이 서고 그 밑으로 물길) · 다리를 안 세우는 설정이면 도로 자리는 안 깎음
+                    from . import roadfurn as RFx
+                    br = [np.asarray(P_, float) for P_, ty_ in zip(lnk, ltyp) if ty_ in ('교량', '고가도로')]
+                    nx_ = 0
+                    band = np.zeros(Z.shape, bool)
+                    for c_ in cen:
+                        if len(c_['pts']) < 2:
+                            continue
+                        Qr = RFx._resample(c_['pts'], 2.0)[0]
+                        inr = np.zeros(len(Qr), bool)
+                        for R_ in rv_rings:
+                            if Qr[:, 0].max() < R_[:, 0].min() or Qr[:, 0].min() > R_[:, 0].max() or Qr[:, 1].max() < R_[:, 1].min() or Qr[:, 1].min() > R_[:, 1].max():
+                                continue
+                            inr |= in_poly(R_, Qr[:, 0], Qr[:, 1])
+                        i_ = 0
+                        while i_ < len(Qr):
+                            if not inr[i_]:
+                                i_ += 1; continue
+                            j_ = i_
+                            while j_ + 1 < len(Qr) and inr[j_ + 1]:
+                                j_ += 1
+                            L_ = (j_ - i_) * 2.0
+                            if 3.0 <= L_ <= 400.0 and i_ > 0 and j_ < len(Qr) - 1:       # 양쪽 둑이 있는 건넘만 (하천을 따라 가는 길 · 끝이 물속인 선은 뺌)
+                                seg = Qr[max(0, i_ - 4):min(len(Qr), j_ + 5)]         # 둑 밖 8 m 까지
+                                mid = seg[len(seg) // 2]
+                                if not any(np.hypot(B_[:, 0] - mid[0], B_[:, 1] - mid[1]).min() < 15.0 for B_ in br):
+                                    if furn and o['f_bridge']:
+                                        lnk.append(seg.copy()); ltyp.append('교량'); br.append(seg); nx_ += 1
+                                    else:
+                                        band |= MX0.raster_polys([np.vstack([seg + RFx_n(seg) * (c_['w'] / 2 + 2), (seg - RFx_n(seg) * (c_['w'] / 2 + 2))[::-1]])], gx0, gy0, cell, Z.shape, grow=1.0)
+                            i_ = j_ + 1
+                    Z, vinfo = carve(Z, band if band.any() else None)
+                    if nx_:
+                        vinfo['bridges'] = nx_
+                        say('  하천을 건너는 도로 = 다리 %d곳 더함 (자료에 교량 표시가 없던 곳)' % nx_)
+                    rv_rings = []
+                except Exception as ex:                  # noqa: BLE001
+                    say('  ⚠ 하천 건넘 다리 못 넣음 (%s)' % (str(ex)[:60] or type(ex).__name__))
             xb = (0, 0)
             if furn and o['f_bridge']:                       # 링크에 표시 없는 다리 (제원 좌표 · 골짜기 건넘) → «교량» 링크로 더함: 다듬기에서 빠지고 상판이 세워짐
                 try:
@@ -521,6 +588,12 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
             pass
         except Exception as ex:                          # noqa: BLE001
             say('  ⚠ 도로 %s (%s) → 지형 그대로' % ('다듬기 못 함' if roads else '자료 못 받음', str(ex)[:80] or type(ex).__name__))
+    if rv_rings:                                          # 도로를 안 받았거나 못 받음 = 여기서 물길만 새김
+        try:
+            Z, vinfo = carve(Z, None if not cen else MX0.raster_polys([np.vstack([q_ + RFx_n(q_) * (c_['w'] / 2 + 2), (q_ - RFx_n(q_) * (c_['w'] / 2 + 2))[::-1]]) for c_ in cen if len(c_['pts']) >= 2 for q_ in [np.asarray(c_['pts'], float)]], gx0, gy0, cell, Z.shape, grow=1.0))      # 다리를 못 세운 경우 = 도로 자리는 안 깎음 (도로가 파이지 않게)
+        except Exception as ex:                          # noqa: BLE001
+            say('  ⚠ 하천 못 넣음 (%s)' % (str(ex)[:70] or type(ex).__name__))
+        rv_rings = []
     keep = in_poly(X, GE[:-1, :-1] + cell / 2, GN[:-1, :-1] + cell / 2)     # 칸 가운데가 범위 안
     if not keep.any():
         raise RuntimeError('범위 안에 지형 칸이 없음')
@@ -528,8 +601,15 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
     origin = [round((b[0] + b[2]) / 2, 1), round((b[1] + b[3]) / 2, 1), round(float(zin.min()), 1)]
     data = os.path.join(out, 'data'); tdir = os.path.join(data, 'tiles'); work = os.path.join(out, 'work')
     os.makedirs(tdir, exist_ok=True); os.makedirs(os.path.join(out, '결과물'), exist_ok=True)
-    for fn in os.listdir(tdir):
-        os.remove(os.path.join(tdir, fn))
+    import shutil as _shu
+    for fn in os.listdir(tdir):                           # 앞 판 조각 지움 (폴더가 섞여 있어도 — 검토 H1: 폴더에 os.remove → 오류)
+        fp_ = os.path.join(tdir, fn)
+        if os.path.isdir(fp_):
+            _shu.rmtree(fp_, ignore_errors=True)
+        else:
+            os.remove(fp_)
+    _shu.rmtree(os.path.join(data, '_원본보관'), ignore_errors=True)      # [고친 그림 넣기] 의 원본 보관 = 앞 판 조각 → 새로 만들면 버림 (새 조각 위에 옛 그림이 덮이지 않게)
+    ai_fills, ai_roads, foot = None, None, []
     # 겉 그림
     sat, zl = None, 0
     if tex == 'sat':
@@ -617,7 +697,7 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
                         dk = 'x_deck_' + os.path.basename(dfn)
                         _sh.copyfile(dfn, os.path.join(tdir, dk))
                         add_tile(dmesh[0], dmesh[1], 'furn', 'tiles/' + dk, [TEX_PX, TEX_PX])
-                fi['filled'], fi['fill_by'] = RF.fill_under(satf, fi.pop('fills', {}), work, say, under=fi.pop('under', None), use_cloud=bool(o['fill_cloud']))      # 다리 아래 땅 그림 보정 (깔려 보이는 다리 사진을 둘레 땅으로 메움)
+                ai_fills, ai_roads = fi.pop('fills', {}), fi.pop('under', None)      # 다리 자리 = 프로그램이 그리지 않음 (JACK 1221 «퀄리티가 떨어져 — 그 기능 전부 없애») → 맨 끝에서 «AI 보정 자료» 로 내보냄 (aipack)
                 if fm is not None:
                     fsz = fat.save(os.path.join(tdir, 'x_furn.png'))
                     add_tile(fm[0], fm[1], 'furn', 'tiles/x_furn.png', fsz)
@@ -722,7 +802,7 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
                     if len(tE):
                         keepm = ~MX.is_paved(pix(tE, tN))
                         tE, tN, tH, tW, tK = tE[keepm], tN[keepm], tH[keepm], tW[keepm], tK[keepm]
-                    if o['grass']:
+                    if False and o['grass']:              # ★[JACK 1221 스샷 «이상한 X 모양 풀 좀 다 없애»] 사진 녹지의 풀 뿌리기 끔 (엇갈린 판이 위에서 X 로 보임) — 코드만 둠
                         st = MX.raster_polys([q['rings'][0] for q in stands], gx0, gy0, cell, Z.shape) if stands else np.zeros(Z.shape, bool)
                         no2 = no | st
 
@@ -764,6 +844,13 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
                 if not t.get('kind') and os.path.exists(hi):
                     t['tex_hi'] = t['tex'][:-4] + '_hi.jpg'; t['texsize_hi'] = [TEX_PX * 2, TEX_PX * 2]
             say('  위성지도 AI 초해상화 = %d장 (가까이 볼 때 2배 선명) · %.0f초' % (sr_n, time.time() - t0))
+    apk = 0
+    try:                                                  # 다리 자리 AI 보정 자료 (초해상화 그림 · 지울 자리 · 도로 경계 · 건물 경계 안내 · 지시문 · 스킬) — 생성형 AI 에 넘길 묶음
+        if satf and texk == 'sat' and ai_fills:
+            from . import aipack
+            apk = aipack.export(out, satf, ai_fills, ai_roads, [f[0] for f in (foot or [])], say)
+    except Exception as ex:                              # noqa: BLE001
+        say('  ⚠ 다리 자리 AI 보정 자료 못 만듦 (%s)' % (str(ex)[:70] or type(ex).__name__))
     with open(os.path.join(data, 'mesh.json'), 'w', encoding='utf-8') as fp:
         json.dump({'crs': crs, 'height': '수치지도 표고', 'origin': origin, 'tris': int(tris), 'tiles': tiles, 'min': mn.tolist(), 'max': mx.tolist()}, fp, indent=1)
     step(99.6, '땅 높이 · 마무리')
@@ -783,7 +870,7 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
         fp.write('window.RV_DEM = ' + json.dumps({'cell': cell, 'tile': DEM_T, 'x0': round(gx0 - origin[0], 3), 'y0': round(gy0 - origin[1], 3),
                                                   'tiles': dt, 'kind': 'ground'}) + ';\n')
     src = {'kind': 'map', 'terrain': 'db', 'terrain_name': '사내 지형 DB 등고선', 'interval': info['interval'], 'contours': info['contours'],
-           'spots': info['spots'], 'tex': texk, 'tex_ai': sr_n, 'tex_zoom': zl if texk == 'sat' else 0, 'cell': cell, 'area_m2': round(area), 'roads': rinfo, 'bldg': binfo, 'trees': tinfo, 'furn': finfo}
+           'spots': info['spots'], 'tex': texk, 'tex_ai': sr_n, 'tex_zoom': zl if texk == 'sat' else 0, 'cell': cell, 'area_m2': round(area), 'roads': rinfo, 'river': vinfo, 'ai_pack': apk, 'bldg': binfo, 'trees': tinfo, 'furn': finfo}
     proj = {'version': 1, 'kind': 'mapping', 'title': title, 'crs': crs, 'height': '수치지도 표고', 'origin': origin, 'quality': 'map',
             'photos': 0, 'registered': 0, 'rtk_rms': None, 'cell': cell, 'bbox': list(b), 'outputs': ['mesh'], 'made': time.strftime('%Y-%m-%d %H:%M'),
             'source': src, 'range': [[round(float(p[0]), 3), round(float(p[1]), 3)] for p in X]}

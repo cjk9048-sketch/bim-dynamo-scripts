@@ -38,8 +38,7 @@ UV_URL = 'https://github.com/astral-sh/uv/releases/latest/download/uv-x86_64-pc-
 PY_VER = '3.12'
 # transformers 4.x 로 묶음 (5.x 는 Grounding DINO 뒤처리 이름이 바뀔 수 있음 · 바꿀 때 시험 다시)
 PKGS = ['torch', 'transformers>=4.51,<5', 'numpy', 'pillow', 'opencv-python-headless', 'shapely', 'scipy', 'safetensors', 'hf_xet',
-        'diffusers>=0.33,<0.36', 'accelerate', 'huggingface-hub>=0.34,<1.0']      # diffusers = 3D 설계의 다리 자리 그림 채우기 (ai_fill.py) · hub 1.x 는 transformers 4.x 와 안 맞음 (1221 실측) → 묶음
-PKGS_FILL = ['diffusers>=0.33,<0.36', 'accelerate', 'huggingface-hub>=0.34,<1.0', 'transformers>=4.51,<5']
+        'huggingface-hub>=0.34,<1.0']      # hub 1.x 는 transformers 4.x 와 안 맞음 (1221 실측) → 묶음
 # 모델 (모두 Hugging Face · 라이선스: Grounding DINO · SAM = Apache-2.0 · CLIP = MIT (openai/CLIP 저장소))
 # CLIP 은 large-patch14 (재질 · 균열 같은 잔 무늬 판정이 base-patch32 보다 나음 · safetensors 있음 — base 는 .bin 만)
 MODELS = {'det': 'IDEA-Research/grounding-dino-base', 'sam': 'facebook/sam-vit-base', 'clip': 'openai/clip-vit-large-patch14'}

@@ -102,17 +102,17 @@
 <div id="mcp" class="chk hide" role="dialog" aria-label="AI 연결 (MCP)"><div class="chkBox nasBox">
   <div class="chkHead"><b>AI 연결 (MCP)</b><span>3D 설계</span><button id="mcpClose" class="mini">닫기</button></div>
   <div class="nasForm keysForm">
-    <label>Claude Code</label><input id="mcpCode" type="text" readonly tabindex="-1"><button id="mcpCodeB" class="mini">연결</button>
-    <label>Claude 데스크톱</label><input id="mcpDesk" type="text" readonly tabindex="-1"><button id="mcpDeskB" class="mini">연결</button>
-    <label>직접 등록 명령</label><input id="mcpCmd" type="text" readonly spellcheck="false" title="다른 AI 프로그램에 직접 등록할 때 쓰는 명령"><button id="mcpCopy" class="mini">복사</button>
+    <label>쓰는 AI</label><select id="mcpSel" class="mcpSel"><option value="code">Claude Code</option><option value="desktop">Claude 데스크톱</option><option value="codex">ChatGPT (Codex)</option><option value="gemini">Gemini (Gemini CLI)</option></select><span></span>
+    <label>상태</label><input id="mcpS1" type="text" readonly tabindex="-1"><button id="mcpB1" class="mini">연결</button>
+    <label class="mcpAdv hide">직접 등록 명령</label><input id="mcpCmd" class="mcpAdv hide" type="text" readonly spellcheck="false" title="다른 AI 프로그램에 직접 등록할 때 쓰는 명령"><button id="mcpCopy" class="mini mcpAdv hide">복사</button>
   </div>
   <div id="mcpMsg" class="nasMsg"></div>
+  <div class="nasFoot"><button id="mcpMore" class="mini" title="다른 AI 프로그램에 손으로 등록할 때 쓰는 명령">다른 프로그램 (직접 등록)</button><span class="sp"></span></div>
 </div></div>
 <div id="keys" class="chk hide" role="dialog" aria-label="API 키"><div class="chkBox nasBox">
   <div class="chkHead"><b>API 키</b><span></span><button id="keysClose" class="mini">닫기</button></div>
   <div class="nasForm keysForm">
     <label>지도 (VWorld)</label><input id="keyVworld" type="password" spellcheck="false" autocomplete="off" title="위성지도 · 일반지도 · 지적도"><button id="keyVworldX" class="mini" title="넣은 키를 지우고 기본 키로">기본값</button>
-    <label>생성형 AI (Gemini)</label><input id="keyGemini" type="password" spellcheck="false" autocomplete="off" title="구글 Gemini API 키 (Google AI Studio 에서 받음) · 3D 설계에서 다리 자리의 땅 그림을 생성형 AI 로 그릴 때 씀 · 다리 둘레 땅 그림 조각이 구글 서버로 나감 · 요금 있음"><button id="keyGeminiX" class="mini" title="넣은 키를 지움">지움</button>
     <label>공공데이터 (data.go.kr)</label><input id="keyDatago" type="password" spellcheck="false" autocomplete="off" title="공공데이터포털 인증키 · 교량 · 터널 제원 · 도로 표지"><button id="keyDatagoX" class="mini" title="넣은 키를 지우고 기본 키로">기본값</button>
     <label>로드뷰 (카카오)</label><input id="keyKakao" type="password" spellcheck="false" autocomplete="off" title="카카오 JavaScript 키 · 카카오 개발자 사이트에 도메인 https://dh.map 등록 필요"><button id="keyKakaoX" class="mini" title="넣은 키를 지우고 기본 키로">기본값</button>
   </div>
@@ -606,8 +606,6 @@
             <div class="tcb">
               <div class="tr"><span class="tl">심는 양<i class="qi" title="임상도 밀도 대비 · 적게 = 가볍고 땅이 잘 보임">i</i></span>
                 <select data-k="treeDen"><option value="100">임상도대로</option><option value="50">절반</option><option value="25">조금만</option></select></div>
-              <div class="tr"><span class="tl">풀<i class="qi" title="임상도에는 없는데 위성지도에 녹지로 보이는 곳 = 풀">i</i></span>
-                <select data-k="grass"><option value="1">넣음</option><option value="0">안 넣음</option></select></div>
               <div class="tr"><span class="tl">도로 · 건물 위</span><span class="tv"><span class="chip">안 심음</span></span></div>
             </div></div>
         </div>

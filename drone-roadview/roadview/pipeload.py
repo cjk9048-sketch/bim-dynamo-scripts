@@ -64,7 +64,7 @@ def load(path, crs='EPSG:5186', dia_field=None, label_field=None, layer_patterns
         for ln in lines:
             dia = ln['dia']
             grp = ('D%d' % round(dia * 1000)) if dia else '관경 없음'
-            raw.append((grp, ln['label'], dia, False, ln['pts']))
+            raw.append((grp, ln['label'], dia, False, ln['pts'], ln.get('attrs')))
     elif ext == '.dxf':
         from .pipes import read_dxf
         layers, lines = read_dxf(path, layer_patterns)
@@ -72,17 +72,17 @@ def load(path, crs='EPSG:5186', dia_field=None, label_field=None, layer_patterns
             name = layers[ln['layer']]['name']
             dia = dia_from_text(name)
             hasz = any(abs(p[2]) > 1e-9 for p in ln['pts'])
-            raw.append((name, ln['label'], dia, hasz, [list(p) for p in ln['pts']]))
+            raw.append((name, ln['label'], dia, hasz, [list(p) for p in ln['pts']], None))
     else:
         raise ValueError('관로 파일은 .shp 또는 .dxf')
     # 관경 없으면 기본값
     out_lines = []
     groups = []
-    for grp, label, dia, hasz, pts in raw:
+    for grp, label, dia, hasz, pts, attrs in raw:
         if grp not in groups:
             groups.append(grp)
         out_lines.append({'layer': grp, 'label': label, 'dia': dia if dia else default_dia_mm / 1000.0,
-                          'diaKnown': bool(dia), 'hasZ': hasz, 'pts': pts})
+                          'diaKnown': bool(dia), 'hasZ': hasz, 'pts': pts, 'attrs': attrs})
     # 그룹 순서: 관경 작은 것부터
     def gkey(g):
         m = re.match(r'D(\d+)$', g)

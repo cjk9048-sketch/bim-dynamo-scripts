@@ -75,6 +75,7 @@ def main():
             J("__map3d.qShow(false)")
             q0 = J("__map3d.rv.lineQty(%d)" % src)
             i0 = J("__map3d.vc.add(%d, %f)" % (src, s0))
+            J("__map3d.vc.fold(0, true)")                               # 1221: 세부설정 기본 접힘 (× 앞 ▾) → 펼친 뒤 설정 칸 시험
             J("__map3d.redraw()")
             ed.wait_js("__map3d.vc.tris() > 0", 10)
             L1 = J("__map3d.vc.list()")

@@ -71,7 +71,7 @@ def _protect(text: str, entropy: bytes) -> str:
 # ---------- 에어로사이트 설정에서 넣은 키 (JACK 1215 «API 키도 설정 안에서 관리 · 기본은 안 나타나게 · 추가하면 그걸로») ----------
 # %APPDATA%\DH.Roadview\keys.json = {"vworld": DPAPI, "kakao": DPAPI} · 있으면 이것이 가장 먼저 · 지우면 예전 차례 (내 키 → 설치 키)
 OWN_SRC = '에어로사이트 설정'
-OWN_NAMES = ('vworld', 'kakao', 'gemini', 'datago')      # gemini = 3D 설계의 다리 자리 땅 그림 생성 (계정 연동 · 1221) · datago = 공공데이터포털 (교량 · 터널 · 표지)
+OWN_NAMES = ('vworld', 'kakao', 'datago')      # datago = 공공데이터포털 (교량 · 터널 · 표지)
 _OWN_ENTROPY = b'DH.Roadview.ApiKeys.v1'
 
 
@@ -105,8 +105,6 @@ def check_key(name, value):
         return '' if _KEY_RE.match(v) else '지도 키 꼴 아님 (8-4-4-4-12 자리 영문 · 숫자)'
     if name == 'kakao':
         return '' if re.fullmatch(r'[0-9A-Za-z]{20,64}', v) else '카카오 키 꼴 아님 (영문 · 숫자 20~64자)'
-    if name == 'gemini':
-        return '' if re.fullmatch(r'[\x21-\x7e]{20,2000}', v) else 'Gemini 키 꼴 아님 (빈칸 · 한글 없이 20자 이상)'      # 꼴은 느슨하게 (키 꼴이 바뀜 · 1221: 긴 키가 걸림) — 되는지는 구글에 물어서 확인
     if name == 'datago':
         return '' if re.fullmatch(r'[0-9A-Za-z%+/=_\-]{30,200}', v) else '공공데이터 키 꼴 아님'
     return '모르는 키'
@@ -175,20 +173,6 @@ def install_nas():
         except Exception:
             pass
     return {}
-
-
-def gemini_key():
-    """→ (키, 모델 이름 | '') — 설정에서 넣은 것 · 없으면 설치 키 파일 «gemini» (모델 = «gemini_model»). 값은 찍지 않는다."""
-    k = own_key('gemini')
-    model = ''
-    for p, _ in install_key_files():
-        try:
-            d = json.load(open(p, encoding='utf-8-sig'))
-            k = k or str(d.get('gemini') or '').strip()
-            model = model or str(d.get('gemini_model') or '').strip()
-        except Exception:
-            pass
-    return k, model
 
 
 def vworld_key():

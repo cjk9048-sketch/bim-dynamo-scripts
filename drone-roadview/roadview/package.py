@@ -16,7 +16,7 @@ import zipfile
 
 EXT = '.aerosite'
 FORMAT = 1
-SKIP_DIRS = {'__pycache__'}
+SKIP_DIRS = {'__pycache__', '_원본보관'}      # _원본보관 = [고친 그림 넣기] 의 원본 땅 그림 보관 (되돌리기용 · 묶음 · 공유에는 안 넣음)
 SKIP_FILES = re.compile(r'(\.tmp$|^만들기_기록\.txt$|^에어로사이트_로그_.*\.txt$|^pano_index\.json$|^terrain\.json$|^\.tutorial_ver$|^tutorial\.json$)')
 
 

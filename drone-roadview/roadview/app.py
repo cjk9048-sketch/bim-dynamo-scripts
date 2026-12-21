@@ -296,7 +296,7 @@ class Job:
             return '남은 시간 재는 중'
         r = self.eta_at - time.time()
         if r < 60:
-            return '곧 끝'
+            return '3D 모델 로드 중' if getattr(self, 'kind', '') in ('design', 'map') else '마무리 단계'      # JACK 1221 · 3D 를 만드는 작업 (3D 설계 · 3D 매핑) 만 — 올리기 · AI 같은 작업은 그대로
         m = int(math.ceil(r / 60.0))
         hm = ('%d시간 %d분' % divmod(m, 60)) if m >= 60 else ('%d분' % m)
         return '남은 %s · %s 끝' % (hm, time.strftime('%H:%M', time.localtime(self.eta_at)))
@@ -774,7 +774,6 @@ class Api:
             k, src = fn()
             out[name] = {'own': src == keys.OWN_SRC, 'have': bool(k)}
         from . import bti
-        out['gemini'] = {'own': bool(keys.own_key('gemini')), 'have': bool(keys.gemini_key()[0])}
         out['datago'] = {'own': bool(keys.own_key('datago')), 'have': bool(bti.key())}
         return out
 
@@ -783,7 +782,7 @@ class Api:
         from . import keys
         done = []
         try:
-            for name, label in (('vworld', '지도 키'), ('kakao', '로드뷰 키'), ('gemini', 'Gemini 키'), ('datago', '공공데이터 키')):
+            for name, label in (('vworld', '지도 키'), ('kakao', '로드뷰 키'), ('datago', '공공데이터 키')):
                 v = str((p or {}).get(name) or '').strip()
                 if not v:
                     continue
@@ -792,11 +791,6 @@ class Api:
                     return {'ok': False, 'msg': why}
                 if name == 'vworld':
                     why = _vworld_try(v)
-                    if why:
-                        return {'ok': False, 'msg': why}
-                if name == 'gemini':                      # 실제로 구글에 물어 봄 (키는 구글 서버로만)
-                    from . import ai_gemini
-                    why = ai_gemini.check(v)
                     if why:
                         return {'ok': False, 'msg': why}
                 keys.set_own_key(name, v)
@@ -1420,7 +1414,7 @@ class Api:
         try:
             return mcp_server.setup_status()
         except Exception as ex:                          # noqa: BLE001
-            return {'cmd': '', 'code': {'have': False, 'on': False}, 'desktop': {'have': False, 'on': False}, 'msg': str(ex)[:80]}
+            return {'cmd': '', 'msg': str(ex)[:80]}
 
     def mcp_set(self, p):
         from . import mcp_server
@@ -1429,6 +1423,108 @@ class Api:
             return mcp_server.setup_set(str(p.get('target') or ''), bool(p.get('on')))
         except Exception as ex:                          # noqa: BLE001
             return {'ok': False, 'msg': str(ex)[:80] or '연결 못 함'}
+
+    def _mcp_bridge(self):
+        """AI (MCP 서버) ↔ 열린 3D 화면 다리: 폴더에 온 요청 파일 (req_*.json) 을 화면의 window.__dhMcp 에 넘기고 답을 res_*.json 으로 적음 (JACK 1221 «3D 설계에서 말로 관 그리기 · 구경 바꾸기»)"""
+        import tempfile
+        import threading
+        if not hasattr(Api, '_mcp_lock'):
+            Api._mcp_lock = threading.Lock()
+        with Api._mcp_lock:                              # 두 번 만들지 않게
+            d = getattr(self, '_mcp_dir', None)
+            if d:
+                return d
+            d = tempfile.mkdtemp(prefix='dh_mcp_')
+            self._mcp_dir = d
+
+        def loop():
+            while True:
+                try:
+                    for fn in sorted(os.listdir(d)):
+                        if not (fn.startswith('req_') and fn.endswith('.json')):
+                            continue
+                        fp = os.path.join(d, fn)
+                        try:
+                            old = time.time() - os.path.getmtime(fp) > 45.0      # 묻는 쪽이 이미 포기한 요청 (40초) = 버림 (나중에 실행되면 두 번 그려짐)
+                            txt = open(fp, encoding='utf-8').read()
+                            os.remove(fp)
+                        except OSError:
+                            continue
+                        if old:
+                            continue
+                        try:
+                            js = ('(function () { try { return window.__dhMcp ? window.__dhMcp(%s) : JSON.stringify({ ok: false, msg: "3D 설계 화면이 열려 있지 않음" }); }'
+                                  ' catch (e) { return JSON.stringify({ ok: false, msg: String(e && e.message || e).slice(0, 120) }); } })()' % json.dumps(txt))
+                            r = self._window.evaluate_js(js)
+                            out = r if isinstance(r, str) and r else json.dumps({'ok': False, 'msg': '화면이 답하지 않음'}, ensure_ascii=False)
+                        except Exception as ex:          # noqa: BLE001
+                            out = json.dumps({'ok': False, 'msg': '화면 호출 실패 (%s)' % (str(ex)[:60] or type(ex).__name__)}, ensure_ascii=False)
+                        tmp = os.path.join(d, fn.replace('req_', 'res_') + '.tmp')
+                        with open(tmp, 'w', encoding='utf-8') as wf:
+                            wf.write(out)
+                        os.replace(tmp, tmp[:-4])
+                    for fn in os.listdir(d):             # 아무도 안 가져간 답 파일 정리
+                        if fn.startswith('res_') and time.time() - os.path.getmtime(os.path.join(d, fn)) > 120.0:
+                            os.remove(os.path.join(d, fn))
+                except Exception:                        # noqa: BLE001
+                    pass
+                time.sleep(0.1)
+        threading.Thread(target=loop, daemon=True).start()
+        return d
+
+    def mcp_chat(self, p):
+        """3D 화면 아래 «MCP» 창의 대화: 글 → 이 PC 의 Claude Code 가 3D 설계 도구로 답 → {ok, id}"""
+        from . import mcp_server
+        p = p or {}
+        try:
+            return mcp_server.chat_start(p.get('text'), str(p.get('ai') or 'code'), str(p.get('session') or ''), self._project or '', self._mcp_bridge())
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:80] or '못 보냄'}
+
+    def mcp_chat_poll(self, cid):
+        from . import mcp_server
+        return mcp_server.chat_poll(str(cid))
+
+    def mcp_chat_stop(self, cid):
+        from . import mcp_server
+        return mcp_server.chat_stop(str(cid))
+
+    # ---- 다리 자리 AI 보정 자료 (roadview/aipack.py · JACK 1221): 프로그램은 그리지 않고, 생성형 AI 에 넘길 자료를 내보내고 고친 그림을 다시 넣음
+    def aipack_info(self):
+        from . import aipack
+        if not self._project:
+            return {'have': False}
+        try:
+            return aipack.status(self._project)
+        except Exception as ex:                          # noqa: BLE001
+            return {'have': False, 'msg': str(ex)[:80]}
+
+    def aipack_open(self):
+        from . import aipack
+        d = os.path.join(self._project or '', '결과물', aipack.DIR)
+        if not os.path.isdir(d):
+            return {'ok': False, 'msg': '자료 없음 (다리가 없는 현장 · 또는 앞 판으로 만든 프로젝트 → 다시 만들기)'}
+        try:
+            os.startfile(d)                              # noqa: S606 — 탐색기로 폴더 열기
+        except OSError as ex:
+            return {'ok': False, 'msg': '폴더 못 엶 (%s)' % (getattr(ex, 'strerror', '') or type(ex).__name__)}
+        return {'ok': True}
+
+    def aipack_import(self):
+        from . import aipack
+        try:
+            n, msg = aipack.import_results(self._project)
+            return {'ok': n > 0, 'n': n, 'msg': msg if n else (msg if '못 쓴' in msg else '«…_결과.png» 없음 → 폴더에 저장 뒤 다시')}
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:80] or '못 넣음'}
+
+    def aipack_restore(self):
+        from . import aipack
+        try:
+            n = aipack.restore(self._project)
+            return {'ok': n > 0, 'msg': '원본 땅 그림으로 되돌림' if n else '되돌릴 것 없음'}
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:80]}
 
     def design_route(self, p):
         """노선 SHP 고르기 (path 없으면 파일 창) + 버퍼 → {ok, path, name, poly, lines, len_m, parts}"""

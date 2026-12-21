@@ -421,7 +421,7 @@ def building_mesh(blds, ground, inside, origin, floor_h=FLOOR_H, skin=None):
             return (a0 + (a1 - a0) * min(1.0, max(0.0, (x - e0) / (e1 - e0))), b0 + (b1 - b0) * min(1.0, max(0.0, (n1 - y) / (n1 - n0))))
         kind = sk.get('kind') if sk else None
         ob = obb(R) if kind in ('house', 'factory', 'green') else None
-        if ob and ob[4] >= 0.8 and ob[3] >= 1.5:          # 네모에 가까운 집 · 공장 · 하우스 = 박공 지붕 (용마루 = 긴 쪽)
+        if ob and ob[4] >= 0.95 and ob[3] >= 1.5:         # **네모인** 집 · 공장 · 하우스만 박공 지붕 (JACK 1221 스샷: ㄱ자 · 다각형 건물에 네모 지붕이 얹혀 튀어나옴 — 0.8 → 0.95 · 그 밖은 바닥 꼴대로 평지붕)
             c0, u, ha, hb, _ = ob
             v = np.array((-u[1], u[0]))
             rise = min({'house': 0.42, 'factory': 0.16, 'green': 0.5}[kind] * hb, {'house': 2.6, 'factory': 2.2, 'green': 2.4}[kind])
@@ -866,6 +866,59 @@ def scatter_grass(box, ok, pix, step=2.5):
         m[m] &= is_veg(pix(x[m], y[m]))
     IX, IY, x, y = IX[m], IY[m], x[m], y[m]
     return x, y, 0.25 + 0.45 * _hash01(IX, IY, 23), 1.1 + 0.9 * _hash01(IX, IY, 24)      # 키 0.25 ~ 0.7 m · 폭 1.1 ~ 2 m (낮게)
+
+
+def fetch_rivers(key, crs, box):
+    """하천 면 (VWorld 하천망 LT_C_WKMSTRM · 이름 riv_nm) → [(바깥 고리 (n,2), 이름)…] — JACK 1221 «하천이 있는데 도로까지 전부 평평해 — API 에서 하천 경계도 가져와 하천도 고려해서 3D 지표면»"""
+    import json as _json
+    import urllib.request
+    out, pg = [], 1
+    while pg <= 20:
+        u = ('https://api.vworld.kr/req/data?service=data&request=GetFeature&format=json&size=1000&page=%d&data=LT_C_WKMSTRM&crs=%s&geomFilter=BOX(%s)'
+             '&geometry=true&attribute=true&key=%s&domain=https://dh.map' % (pg, crs, ','.join('%.1f' % v for v in box), key))
+        r = (_json.loads(urllib.request.urlopen(urllib.request.Request(u, headers={'User-Agent': 'Mozilla/5.0'}), timeout=25).read().decode('utf-8')).get('response') or {})
+        if r.get('status') != 'OK':
+            if r.get('status') != 'NOT_FOUND':               # 키 오류 등 = «자료 없음» 으로 덮지 않고 알림
+                raise RuntimeError('하천 자료 오류 — %s' % str((r.get('error') or {}).get('text') or r.get('status'))[:60])
+            break
+        for f in ((r.get('result') or {}).get('featureCollection') or {}).get('features') or []:
+            g = f.get('geometry') or {}
+            polys = g.get('coordinates') or []
+            if g.get('type') == 'Polygon':
+                polys = [polys]
+            for poly in polys:
+                if poly and len(poly[0]) >= 4:
+                    R = np.array([(float(v[0]), float(v[1])) for v in poly[0]], float)
+                    out.append((R[:-1] if np.allclose(R[0], R[-1]) else R, str((f.get('properties') or {}).get('riv_nm') or '')))
+        if pg >= int((r.get('page') or {}).get('total') or 1):
+            break
+        pg += 1
+    return out
+
+
+def carve_rivers(Z, gx0, gy0, cell, rings, depth=2.5):
+    """하천 면 안의 땅을 물길 꼴로 낮춤: 둑 (가장 가까운 하천 밖 땅) 높이에서 안쪽으로 1:2 비탈로 내려가 깊이 depth 까지 → (새 Z, 낮춘 넓이 ㎡, 가장 깊이 m)
+    등고선 5 m 간격 지형은 폭 좁은 하천을 평평하게 뭉갬 → 자료의 하천 면으로 물길을 새김 (깊이는 어림 — 측량값 아님)"""
+    import cv2
+    M = raster_polys(rings, gx0, gy0, cell, Z.shape)
+    if not M.any():
+        return Z, 0.0, 0.0
+    dist = cv2.distanceTransform(M.astype(np.uint8), cv2.DIST_L2, 5)          # 하천 안 칸에서 둑까지 (칸)
+    w0 = (~M).astype(np.float32); z0 = np.where(M, 0.0, Z).astype(np.float32)
+    bank = np.full(Z.shape, np.nan, np.float32)
+    sg = max(1.5, 5.0 / cell)
+    for _ in range(8):                                    # 둑 높이 = 하천 밖 땅의 가중 평균 (좁은 하천은 가까운 둑 · 넓으면 반경을 키워 가며)
+        ws = cv2.GaussianBlur(w0, (0, 0), sg); zs = cv2.GaussianBlur(z0, (0, 0), sg)
+        ok = np.isnan(bank) & (ws > 0.05)
+        bank[ok] = zs[ok] / ws[ok]
+        if not np.isnan(bank[M]).any():
+            break
+        sg *= 2.0
+    bank = np.where(np.isnan(bank), Z, bank)
+    d = np.minimum(depth, dist * cell / 2.0)
+    Zn = np.where(M, np.minimum(Z, bank - d), Z)
+    low = (Z - Zn)[M]
+    return Zn, float(M.sum() * cell * cell), float(low.max()) if len(low) else 0.0
 
 
 def raster_polys(rings, gx0, gy0, cell, shape, grow=0.0):

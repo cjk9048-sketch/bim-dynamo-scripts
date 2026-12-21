@@ -574,6 +574,15 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
             done_pts.append(Q)
             return True
 
+        # ★[JACK 1221 «우리 프로그램은 도로 경계 안에 교량 교각이 배치되지 않도록 해»] 땅 위 도로 = 다리 자신 · 다른 다리 (계획된 다리 길에서 9 m 안의 중심선) 를 뺀 중심선 전부
+        CPG = np.ones(len(CP), bool)
+        own = [np.asarray(pb_['path'], float) for pb_ in (planned or [])] + [np.asarray(P_, float) for P_, ty_ in zip(links, types) if ty_ in ('교량', '고가도로') and len(P_) >= 2]
+        for P_ in own:                                       # 다리 길 (계획된 다리 + 자료 · 하천 건넘으로 더한 교량 링크 전부) 곁의 중심선 = 그 다리 자신 → 땅 위 도로가 아님 (검토 H2: 자기 중심선에 막혀 교각이 안 섬)
+            Pq = _resample(P_, 5.0)[0]
+            for k0 in range(0, len(CP), 4000):
+                dd_ = np.hypot(CP[k0:k0 + 4000, None, 0] - Pq[None, :, 0], CP[k0:k0 + 4000, None, 1] - Pq[None, :, 1]).min(1)
+                CPG[k0:k0 + 4000] &= dd_ > np.maximum(9.0, CP[k0:k0 + 4000, 3] / 2 + 3.0)
+
         def clear_at(i, tan, n, Qd, offs=None):
             """교각 자리 i 가 다른 길 (다리 밑을 가로지르는 아랫길) 위면 앞뒤로 5 m 씩 (20 m 까지) 옮겨 봄 → 자리 번호 | None
             ★[JACK 1221 스샷 «교각이 하부도로 중간에 만들어졌어»] 같은 방향으로 가는 길 (이 다리 자신 · 나란한 반대 차로) 은 안 봄."""
@@ -583,15 +592,15 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
                 for o_ in (offs or [np.zeros(2)]):            # 기둥 자리마다
                     q = Qd[j] + o_
                     d = np.hypot(CP[:, 0] - q[0], CP[:, 1] - q[1])
-                    near = d < CP[:, 3] / 2 + 3.5
-                    if near.any() and bool((np.abs(np.cos(CP[near, 2]) * tan[j][0] + np.sin(CP[near, 2]) * tan[j][1]) < 0.8).any()):
-                        return True                           # 엇갈려 지나는 길 위
+                    near = (d < CP[:, 3] / 2 + 1.0) & CPG          # 도로 경계 (중심선 ± 폭/2 · 폭에는 길어깨 포함) 안 + 1 m
+                    if near.any():
+                        return True                           # 땅 위 도로 경계 안 — 방향과 상관없이 (나란한 길도)
                 return False
-            for off in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6):
+            for off in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8):
                 j = i + off
                 if 1 <= j < n - 1 and not blocked(j):
                     return j
-            return None
+            return None                                   # 40 m 안에 빈 자리 없음 = 그 교각은 안 세움 (도로 위에 세우느니)
 
         def frame(P):
             Q, t, L = _resample(P, 5.0)
@@ -783,36 +792,13 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
     info['fills'] = fills
     # ★[JACK 1221 «다리 때문에 밑의 도로가 잘린 경우 AI 가 잘 이어서 그려 줘야 해 — 그게 제일 중요»] 다리 밑을 지나는 아랫길 (다리 자신 · 나란한 차로는 빼고) 을 채우기 일감에 실어 보냄
     under = []
-    if fills:
-        try:
-            D = np.vstack(done_pts) if done_pts else np.zeros((0, 2))
-            DT = np.vstack([np.gradient(q, axis=0) for q in done_pts]) if done_pts else np.zeros((0, 2))      # 다리 방향 (점마다)
-            DT = DT / np.maximum(np.hypot(DT[:, 0], DT[:, 1]), 1e-9)[:, None]
-            for c in centers:
-                if len(c['pts']) < 2 or not len(D):
-                    continue
-                Qc = _resample(c['pts'], 4.0)[0]
-                tc = np.gradient(Qc, axis=0); tc = tc / np.maximum(np.hypot(tc[:, 0], tc[:, 1]), 1e-9)[:, None]
-                dd = np.empty(len(Qc)); par = np.zeros(len(Qc), bool)
-                for q, (x, y) in enumerate(Qc):
-                    d_ = np.hypot(D[:, 0] - x, D[:, 1] - y)
-                    j = int(d_.argmin()); dd[q] = d_[j]
-                    par[q] = d_[j] < 30.0 and abs(float(tc[q] @ DT[j])) > 0.8          # 다리와 나란히 가까이 = 다리가 올라탄 길 · 나란한 반대 차로
-                near = (dd < 150.0) & ~par                         # 다리 둘레의, 다리와 엇갈려 지나는 길만 (이어진 토막마다)
-                if not ((dd < 20.0) & ~par).any():
-                    continue                                  # 다리 밑을 실제로 지나지 않는 길
-                i = 0
-                while i < len(Qc):
-                    if not near[i]:
-                        i += 1; continue
-                    j = i
-                    while j + 1 < len(Qc) and near[j + 1]:
-                        j += 1
-                    if j - i >= 2 and (dd[i:j + 1] < 20.0).any():
-                        under.append((Qc[i:j + 1], max(3.0, c['w'] - 3.0)))
-                    i = j + 1
-        except Exception:                                    # noqa: BLE001
-            under = []
+    if fills:                                            # 도로 중심선 전부 (폭과 함께) — 어느 것이 다리 밑을 지나는지 · 다리와 나란한지는 AI 보정 자료 (aipack) 의 안내 그림에 도로 경계로 그려짐
+        for c in centers:
+            try:
+                if len(c['pts']) >= 2:
+                    under.append((_resample(c['pts'], 4.0)[0], max(3.0, float(c['w']) - 3.0)))
+            except Exception:                            # noqa: BLE001
+                pass
     info['under'] = under
     return M.out(), A, marks, info, {fn: dm.out() for fn, dm in decks.items()}
 
@@ -850,144 +836,4 @@ def paint_marks(satf, marks, inside=None):
             im.paste(t, (x, y), t)
             n += 1
         im.save(fn, quality=88)
-    return n
-
-
-def fill_under(satf, fills, work=None, say=lambda s: None, grow_m=4.0, under=None, use_cloud=True):
-    """다리 아래 땅 그림 보정 (JACK 1221 «포토샵처럼 교량 부분을 지워서 AI 이미지로 보정 — 교량을 만들어 넣었는데 아래 또 교량 이미지가 생기잖아») —
-    상판 자리의 땅 그림 (사진 속 다리) 을 지우고 둘레 땅으로 채움. AI 엔진이 있으면 LaMa (내용 인식 채우기 · roadview/ai_fill.py) · 없으면 단순 메우기 (cv2).
-    fills = {땅 그림 파일: [상판 네모 (x, y) 넷…]} → (고친 조각 수, 'ai' | 'plain').  ※ 상판에 입힐 사진은 부르는 쪽이 먼저 따로 떠 둘 것 (이 함수가 원본을 고침)"""
-    import subprocess
-    by = {fn: (e0, n0, ts) for (fn, e0, n0, ts) in satf.values()}
-    items = []
-    for fn, quads in fills.items():
-        if fn in by and quads:
-            e0, n0, ts = by[fn]
-            sc = 2048.0 / ts
-            try:
-                from PIL import Image
-                sc = Image.open(fn).size[0] / ts
-            except Exception:                            # noqa: BLE001
-                pass
-            items.append({'file': fn, 'org': [e0, n0, ts], 'polys': [[[round((x - e0) * sc), round((n0 + ts - y) * sc)] for x, y in q] for q in quads], 'sc': sc,
-                          'roads': [{'pts': [[round((x - e0) * sc, 1), round((n0 + ts - y) * sc, 1)] for x, y in P], 'w': round(w * sc, 1)} for P, w in (under or [])]})   # 아랫길 (화소 · 조각 밖 점도 그대로 — 선이 이어지게)
-    if not items:
-        return 0, 'plain'
-    if os.environ.get('RV_NOFILL') and work:              # 개발: 지우지 않고 일감만 적어 둠 (채우기 방식 견주기)
-        with open(os.path.join(work, 'fill_job.json'), 'w', encoding='utf-8') as fp:
-            json.dump({'items': items, 'grow': int(round(grow_m * items[0]['sc']))}, fp)
-        return 0, 'none'
-    mode = 'ai'
-    try:                                                 # ① 계정 연동 = 구글 Gemini 이미지 편집 (roadview/ai_gemini.py · 설정 창 «API 키» 에 키가 있을 때) — 생성형 AI 품질
-        from . import ai_gemini, keys as _keys
-        gk, gm = _keys.gemini_key()
-        if gk and use_cloud:
-            sc0 = items[0]['sc']
-            n_ok, sent, used, rest = ai_gemini.fill(items, gk, int(round(grow_m * sc0)), int(round(18.0 * sc0)), int(round(5.0 * sc0)), say, EMIT, ((gm,) + ai_gemini.MODELS) if gm else None)
-            say('  다리 자리 땅 그림 = Gemini (%s) · %d장 고침 · 조각 %d개 보냄' % (used or '?', n_ok, sent))
-            if not rest:
-                return n_ok, 'gemini'
-            items, mode = rest, 'gemini+ai'              # 안 된 조각만 로컬 AI 로
-    except Exception as ex:                              # noqa: BLE001
-        say('  ⚠ Gemini 채우기 못 함 → 로컬 AI (%s)' % (str(ex)[:60] or type(ex).__name__))
-    try:                                                 # ② 로컬 AI = Stable Diffusion 인페인팅 (roadview/ai_fill.py · 1221 견줌에서 가장 자연스러움) — 두 다리 · 그 사이까지 한 덩어리로
-        from . import ai_budae as AB
-        if work and AB.status().get('ready'):
-            chk = subprocess.run([str(AB._py()), '-c', 'import diffusers'], capture_output=True, env=AB._env(), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            if chk.returncode != 0:                           # 먼저 깐 AI 엔진에는 그림 생성 도구가 없음 → 한 번 넣음 (판을 묶어서 — 기존 AI 가 안 깨지게)
-                EMIT(92.5, '그림 채우기 AI 도구 넣는 중 (처음 한 번)')
-                uv = AB.AI_DIR / 'uv' / 'uv.exe'
-                subprocess.run([str(uv), 'pip', 'install', '--python', str(AB._py())] + AB.PKGS_FILL, capture_output=True, env=AB._env(), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            job = os.path.join(work, 'fill_job.json')
-            with open(job, 'w', encoding='utf-8') as fp:
-                json.dump({'items': items, 'tiles': [{'file': f_, 'org': [e_, n_, t_]} for (f_, e_, n_, t_) in satf.values() if os.path.isfile(f_)],      # 조각 전부 (한 장으로 이어 붙여 채움 — 경계 없음)
-                           'grow': int(round(grow_m * items[0]['sc'])), 'close': int(round(18.0 * items[0]['sc'])), 'wide': int(round(5.0 * items[0]['sc']))}, fp)
-            pr = subprocess.Popen([str(AB._py()), str(AB._base() / 'ai_fill.py'), '--job', job], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=AB._env(),
-                                  creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-            last = ''
-            for raw in iter(pr.stdout.readline, b''):
-                ln = raw.decode('utf-8', 'replace').rstrip()
-                if ln.startswith('@진행'):
-                    q = ln.split(' ', 3)
-                    EMIT(92.5 + 0.5 * float(q[1]) / 100.0, q[3] if len(q) > 3 else 'AI')
-                elif ln:
-                    last = ln
-            pr.wait()
-            if pr.returncode == 0:
-                say('  ' + last)
-                return len(items), mode
-            say('  ⚠ 다리 아래 AI 보정 실패 → 단순 메우기 (%s)' % last[:70])
-    except Exception as ex:                              # noqa: BLE001
-        say('  ⚠ 다리 아래 AI 보정 못 함 → 단순 메우기 (%s)' % (str(ex)[:60] or type(ex).__name__))
-    return _fill_plain(items, grow_m), 'plain'                # AI 엔진 없음 = 단순 메우기 (흐릿함)
-
-
-def _fill_plain(items, grow_m):
-    import cv2
-    n = 0
-    for it in items:
-        fn = it['file']
-        im = cv2.imdecode(np.fromfile(fn, np.uint8), cv2.IMREAD_COLOR)          # 한글 경로
-        if im is None:
-            continue
-        S = im.shape[0]
-        k = 0.5                                              # 절반 크기에서 메움
-        sm = cv2.resize(im, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
-        mask = np.zeros(sm.shape[:2], np.uint8)
-        sc = it['sc'] * k
-        for q in it['polys']:
-            cv2.fillConvexPoly(mask, (np.array(q, float) * k).astype(np.int32), 255)
-        g = max(1, int(round(grow_m * sc)))
-        mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1, 2 * g + 1)))
-        if not mask.any():
-            continue
-        fill = cv2.inpaint(sm, mask, 7, cv2.INPAINT_TELEA)
-        fill = cv2.GaussianBlur(fill, (0, 0), 2.0)
-        big = cv2.resize(fill, (S, S), interpolation=cv2.INTER_LINEAR)
-        mb = cv2.GaussianBlur(cv2.resize(mask, (S, S), interpolation=cv2.INTER_LINEAR), (0, 0), 3.0).astype(np.float32)[..., None] / 255.0
-        out = im.astype(np.float32) * (1 - mb) + big.astype(np.float32) * 0.78 * mb       # 다리 그늘
-        ok, buf = cv2.imencode('.jpg', np.clip(out, 0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 88])
-        if ok:
-            buf.tofile(fn); n += 1
-    return n
-
-
-def _fill_mirror(items, grow_m):
-    """다리 자리를 **양옆 땅의 무늬로** 채움 — 지울 자리 (나란한 다리 · 그 사이 · 가장자리까지 한 덩어리) 의 화소마다 가장 가까운 바깥 자리를 찾아
-    그 너머를 되비춘 화소를 가져옴 (가장자리에서 이어지고 · 숲 옆은 숲 · 논 옆은 논). ★[JACK 1221 스샷 «다리 아래 여전히 원래 다리가 보여»]"""
-    import cv2
-    n = 0
-    for it in items:
-        fn = it['file']
-        im = cv2.imdecode(np.fromfile(fn, np.uint8), cv2.IMREAD_COLOR)
-        if im is None:
-            continue
-        H, W = im.shape[:2]
-        mask = np.zeros((H, W), np.uint8)
-        for q in it['polys']:
-            cv2.fillConvexPoly(mask, np.array(q, np.int32), 255)
-        g = max(2, int(round(grow_m * it['sc'])))
-        mask = cv2.dilate(mask, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * g + 1, 2 * g + 1)))
-        kc = max(3, int(round(16.0 * it['sc'])))            # 나란한 다리 사이 (16 m 안) 를 메워 한 덩어리로
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * kc + 1, 2 * kc + 1)))
-        if not mask.any():
-            continue
-        dist, lab = cv2.distanceTransformWithLabels(mask, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
-        ys, xs = np.nonzero(mask == 0)
-        lx = np.zeros(int(lab.max()) + 1, np.int32); ly = np.zeros(int(lab.max()) + 1, np.int32)
-        lx[lab[ys, xs]] = xs; ly[lab[ys, xs]] = ys
-        my, mxx = np.nonzero(mask)
-        nx_, ny_ = lx[lab[my, mxx]], ly[lab[my, mxx]]          # 가장 가까운 바깥 화소
-        sx = np.clip(2 * nx_ - mxx, 0, W - 1); sy = np.clip(2 * ny_ - my, 0, H - 1)       # 그 너머로 되비춤
-        bad = mask[sy, sx] > 0                                # 되비춘 자리가 또 지울 자리면 (좁은 틈) = 가까운 바깥 화소 그대로
-        sx[bad], sy[bad] = nx_[bad], ny_[bad]
-        out = im.copy()
-        out[my, mxx] = im[sy, sx]
-        soft = cv2.GaussianBlur(out, (0, 0), 1.2)             # 이음매만 살짝 고름
-        edge = cv2.GaussianBlur(mask, (0, 0), 2.0).astype(np.float32)[..., None] / 255.0
-        w_ = np.clip(1.0 - np.abs(edge - 0.5) * 2.0, 0, 1) * 0.6
-        out = (out.astype(np.float32) * (1 - w_) + soft.astype(np.float32) * w_).astype(np.uint8)
-        ok, buf = cv2.imencode('.jpg', out, [cv2.IMWRITE_JPEG_QUALITY, 90])
-        if ok:
-            buf.tofile(fn); n += 1
     return n
