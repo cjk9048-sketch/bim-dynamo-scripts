@@ -323,7 +323,9 @@
     AX.push({ s: L, e: V[m][0], n: V[m][1], dir: sU[m - 1].slice() });
     vs[m] = L;
     const N = AX.length, sA = new Float64Array(N), gA = new Float64Array(N);
-    for (let i = 0; i < N; i++) { sA[i] = AX[i].s; gA[i] = G(AX[i].e, AX[i].n); }
+    // 종단용 땅 = opt.terrain (있으면) — 교차로에서 마지막 셈의 «땅» 은 상대 도로 면이라, 그것으로 종단을 다시 정하면 모서리와 높이가 어긋남 (JACK 1217 «분기 보도 깨짐»)
+    const GT = typeof opt.terrain === 'function' ? (e, n) => { const v = opt.terrain(e, n); return typeof v === 'number' && Number.isFinite(v) ? v : NaN; } : G;
+    for (let i = 0; i < N; i++) { sA[i] = AX[i].s; gA[i] = GT(AX[i].e, AX[i].n); }
     for (let k = 1; k < m; k++) {
       const f = FL[k];
       if (!f) continue;
@@ -349,7 +351,7 @@
       zA = sA.map((s) => z0 + (z1 - z0) * s / L);
     } else {
       const zv = new Float64Array(m + 1);
-      for (let k = 0; k <= m; k++) { const q = P.zs[VI[k]]; zv[k] = q !== null && q !== undefined ? q : G(V[k][0], V[k][1]); }   // zs = 원래 점 번호로
+      for (let k = 0; k <= m; k++) { const q = P.zs[VI[k]]; zv[k] = q !== null && q !== undefined ? q : GT(V[k][0], V[k][1]); }   // zs = 원래 점 번호로
       const zf = fillGaps(vs, zv);
       if (!zf) return empty('꼭짓점 높이 없음');
       zA = sA.map((s) => vcurve(vs, zf, s));
@@ -434,7 +436,8 @@
         const ov = OV ? OV(a.e + ox * uS, a.n + oy * uS) || (hasW && OV(a.e + ox * uWm, a.n + oy * uWm)) : false;
         const tz = TZ[sd][ov ? 1 : 0];
         const pl = UL.map((u, j) => { const x = a.e + ox * u, y = a.n + oy * u; if (!NR || !j) return [x, y, z + tz[j]];
-          const up = j > 2 && !ov ? tz[j] - laneDz(ws, sd) : 0; return [x, y, warp(x, y, zB[i] + tz[j] - up) + up]; }), se = pl[NP - 1];   // up = 연석 · 보도가 올라선 높이
+          if (j > 2 && !ov) return [x, y, NaN]; return [x, y, warp(x, y, zB[i] + tz[j])]; }), se = pl[NP - 1];
+        if (NR && hasW && !ov) for (let j = 3; j < NP; j++) pl[j][2] = pl[2][2] + tz[j] - tz[2];   // 연석 · 보도 = 길 가장자리 높이에서 올라섬 (모서리 보도와 같은 셈 · 저마다 녹이면 이음 자리가 14 cm 까지 어긋났음 · JACK 1217)
         const r = slope(se[0], se[1], se[2], ox, oy);
         for (const q of r.pts) pl.push(q);
         if (r.nog && !gWarn) { gWarn = true; warns.push({ kind: 'ground', s: a.s, e: se[0], n: se[1], text: '땅 높이 없음 · 포장만' }); }
@@ -627,6 +630,8 @@
       // 사면 (둥근 선 → 바깥) · 양 끝은 두 도로 가장자리를 따라 2.5 m 더 감 (도로 단면 간격 때문에 도로 사면이 모서리 앞에서 끊겨 세모 틈이 났음 · JACK 1216)
       //   보도가 있으면 바깥 = 보도 끝 선. 둥근 선 점마다 연석 (턱) → 보도 → 바깥 끝 · 반지름이 보도 폭보다 작으면 (짧은 도로) 두 보도 바깥 선이 만나는 점으로 모음
       const NQ = Q.map((p, k) => { const a = Q[Math.max(0, k - 1)], b = Q[Math.min(NV, k + 1)], x = b[1] - a[1], y = a[0] - b[0], l = Math.hypot(x, y) || 1; return [x / l, y / l]; }), m0 = NV >> 1;
+      // 양 끝 = 도로 가장자리에 정확히 직각 (현으로 잡으면 몇 도 틀어져 경사진 도로에서 보도 이음이 어긋남 · JACK 1217)
+      [[0, E, h.s + gm * T], [NV, F, h.f + gb * T]].forEach(([k, K, s0]) => { const a = at(K, s0 - 0.1), b = at(K, s0 + 0.1), l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (!(l > 1e-6)) return; let x = (b[1] - a[1]) / l, y = (a[0] - b[0]) / l; if (x * NQ[k][0] + y * NQ[k][1] < 0) { x = -x; y = -y; } NQ[k] = [x, y]; });
       const so = NQ[m0][0] * (C[0] - Q[m0][0]) + NQ[m0][1] * (C[1] - Q[m0][1]) > 0 ? -1 : 1, Re = T * Math.tan(ph / 2), tight = wX > 0 && Re < wX + 0.2, tOut = wX ? Math.max(T, wX / Math.tan(ph / 2)) : T;
       let QO = Q;
       if (wX > 0) {

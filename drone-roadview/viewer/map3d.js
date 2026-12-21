@@ -120,6 +120,41 @@
       document.body.appendChild(bar); document.body.classList.add('lyOn');
     }
   }
+  // 일반 드론 사진 (RTK 없음 · JACK 1217) = 위치 · 높이가 몇 m 틀릴 수 있음 → GCP 로 보정하기 전까지 늘 보이는 딱지 · 누르면 [GCP 보정]
+  function gpsTag() {
+    const g = P.gps;
+    if (!g || g.mode !== 'gps' || (P.gcp && P.gcp.n > 0) || document.getElementById('gpsTag')) return;
+    const b = document.createElement('button'), no = g.dz == null && g.near == null;
+    b.id = 'gpsTag'; b.type = 'button';
+    b.innerHTML = '<b></b><span></span>';
+    b.firstChild.textContent = '일반 GPS · 위치 · 높이 보정 필요';
+    b.lastChild.textContent = no ? (g.alt_rel ? '높이 = 이륙 기준 → EL 쓰지 말 것' : '높이 확인 안 됨 → EL 쓰지 말 것') : g.dz != null ? '높이 = 지형에 대략 맞춤 (몇 m 오차)' : '높이 = 사진 고도 (몇 m 오차)';
+    b.classList.toggle('bad', no);
+    b.title = '설계 · 수량 전에 [GCP 보정] (좌표를 아는 점 3곳 이상)';
+    b.addEventListener('click', () => { const c = document.getElementById('bCheck'); if (c && RAW() && document.getElementById('ck').style.display === 'none') c.click(); else toast('검토 탭 → [GCP 보정]'); });
+    document.body.appendChild(b);
+  }
+  setTimeout(gpsTag, 0);
+  // 3D 설계 = 지도 기반 프로젝트 (JACK 1221 · roadview/mapdesign.py · P.source.kind 'map'): 드론 사진이 없음 → 딱지 · 사진이 있어야 하는 기능 숨김
+  const MAPSRC = () => (P.source && P.source.kind === 'map' ? P.source : null);
+  function srcTag() {
+    const s = MAPSRC();
+    if (!s || document.getElementById('gpsTag')) return;
+    const b = document.createElement('div'), iv = Number(s.interval) > 0 ? Number(s.interval) : 0;
+    b.id = 'gpsTag'; b.className = 'src';
+    b.innerHTML = '<b></b><span></span>';
+    b.firstChild.textContent = '지도 기반 지형 · 개략';
+    const ex = [s.roads && s.roads.roads ? '도로 다듬음' : '', s.bldg && s.bldg.n ? '건물 ' + s.bldg.n + '동 (층수 어림)' : '', s.trees && s.trees.n ? '나무 = 임상도' : ''].filter(Boolean).join(' · ');
+    b.lastChild.textContent = (iv ? '등고선 ' + iv + ' m 간격 → 높이 약 ±' + (Math.round(iv * 5) / 10) + ' m' : '높이 오차 큼') + (ex ? ' · ' + ex : '');
+    b.title = '드론 측량이 아닌 ' + (s.terrain_name || '지도 자료') + ' 로 만든 지형 · 수량 · EL 은 개략 검토용';
+    document.body.appendChild(b);
+    ['ai'].forEach((k) => { const c = document.querySelector('#side .cat[data-cat=' + k + ']'); if (c) c.hidden = true; });   // AI 구조물 인식 = 사진 · 정사영상이 있어야 함
+    ['tbFix', 'ngRow'].forEach((id) => { const e = document.getElementById(id); if (e) { e.hidden = true; e.style.display = 'none'; } });
+    { const e = document.getElementById('tbState'); if (e && e.parentNode) e.parentNode.style.display = 'none'; }   // 결과물 다듬기 = 드론 매핑 중간 파일이 있어야 함
+    document.body.classList.add('mapsrc');
+    try { document.title = '3D 설계 · DH 에어로사이트'; } catch (e) { /* 그대로 */ }
+  }
+  setTimeout(srcTag, 0);
   const svTut = () => !!(SV.info && SV.info.tutorial);
   const svDirty = () => SV.q.size > 0 || (svTut() && SV.touched);
   const svSsKey = () => 'rv_sv:' + location.pathname;
@@ -381,7 +416,7 @@
   const P = window.RV_MAPPING || {};
   const ORG = Array.isArray(P.origin) ? P.origin.map(Number) : [0, 0, 0];
   const H0 = ORG[2] || 0, TZ = -H0;
-  $('title').textContent = P.title || '3D 매핑';
+  $('title').textContent = P.title || (P.source && P.source.kind === 'map' ? '3D 설계' : '3D 매핑');
   let beforeHome = () => Promise.resolve();
   $('bHome').addEventListener('click', () => { svLeave().then((go) => { if (go) call('go_home'); }); });   // 저장 안 한 것 → 묻기 (JACK 1127)
   $('bSave').addEventListener('click', () => svSave());
@@ -720,8 +755,8 @@
     f.innerHTML = '<img src="data/미리보기.png" alt=""><div class="fl">3D 모델 없음 · 만든 것: ' + P.outputs.map((k) => NM[k] || k).join(' · ') + '</div>';
     if (window.dhSrc) { const im = f.querySelector('img'); im.removeAttribute('src'); window.dhSrc('data/미리보기.png').then((u) => { im.src = u; }, () => {}); }   // 잠가 올린 공유본 = 풀어서
     document.body.appendChild(f);
-    if (P.rtk_rms > 1) setTimeout(() => toast('위치 맞춤 이상 (어긋남 ' + P.rtk_rms.toFixed(1) + ' m) → 길이 · 수량 쓰지 말 것 · 매핑 다시'), 1500);   // 1216 실측: 95.7 m = 현장이 77 % 크기
-    $('info').textContent = '사진 ' + (P.registered || '?') + '/' + (P.photos || '?') + '장 · RTK 어긋남 ' + (P.rtk_rms != null ? P.rtk_rms.toFixed(2) + ' m' : '-') + ' · ' + (P.crs || 'EPSG:5186') + ' + ' + (P.height || 'EGM2008');
+    if (P.rtk_rms > (P.gps ? 10 : 1)) setTimeout(() => toast('위치 맞춤 이상 (어긋남 ' + P.rtk_rms.toFixed(1) + ' m) → 길이 · 수량 쓰지 말 것 · 매핑 다시'), 1500);   // 1216 실측: 95.7 m = 현장이 77 % 크기
+    $('info').textContent = '사진 ' + (P.registered || '?') + '/' + (P.photos || '?') + '장 · ' + (P.gps ? 'GPS' : 'RTK') + ' 어긋남 ' + (P.rtk_rms != null ? P.rtk_rms.toFixed(2) + ' m' : '-') + ' · ' + (P.crs || 'EPSG:5186') + ' + ' + (P.height || 'EGM2008');
     tbRefresh();
     window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dlgBack.hidden) dlgClose(); });   // 3D 없는 화면 = 아래 단축키 묶음이 없어 여기서
     window.__map3d = { flat: true, reveal: reveal, catSet: catSet, catIs: catIs, tabOf: tabOf, tab: () => TAB.cur };
@@ -756,7 +791,7 @@
   // 모델: 질감 + 땅 위 그림 (터파기 영역 · 관 띠 · 자른 선 = 위에서 본 그림 두 장 · 가까이 dl · 전체 dg · 미리 곱한 알파)
   const MESH = prog('in vec3 aP; in vec2 aT; uniform mat4 M; out vec2 t; out vec3 w; void main(){ t = aT; w = aP; gl_Position = M * vec4(aP, 1.0); }',
     'in vec2 t; in vec3 w; uniform sampler2D tex, dg, dl; uniform vec4 rg, rl; uniform float dOn; out vec4 o;\n' + GD_U +
-    'void main(){ vec3 c = texture(tex, t).rgb;\n' +
+    'void main(){ vec4 c4 = texture(tex, t); if (c4.a < 0.3) discard; vec3 c = c4.rgb;\n' +   // 투명한 곳 = 안 그림 (나무 잎 사이 · JPG 질감은 늘 1)
     '  if (dOn > 0.5) {\n' +
     '    vec2 ug = (w.xy - rg.xy) / rg.zw, ul = (w.xy - rl.xy) / rl.zw; vec4 a = texture(dg, ug), b = texture(dl, ul);\n' +
     '    bool il = all(greaterThanEqual(ul, vec2(0.0))) && all(lessThanEqual(ul, vec2(1.0)));\n' +
@@ -965,9 +1000,9 @@
     }
     gl.bindVertexArray(null); return vao;
   }
-  function texUp(src) {
+  function texUp(src, alpha) {                                           // alpha = 투명 있는 그림 (3D 설계의 나무 잎 · PNG) — 그 밖은 RGB 그대로
     const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, src);
+    gl.texImage2D(gl.TEXTURE_2D, 0, alpha ? gl.RGBA : gl.RGB, alpha ? gl.RGBA : gl.RGB, gl.UNSIGNED_BYTE, src);
     if (gl.getError() === gl.OUT_OF_MEMORY) { gl.deleteTexture(t); throw new Error('그래픽 메모리 모자람'); }
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
@@ -1003,7 +1038,7 @@
       const k = maxTex / Math.max(img.width, img.height), c2 = document.createElement('canvas');
       c2.width = Math.floor(img.width * k); c2.height = Math.floor(img.height * k); c2.getContext('2d').drawImage(img, 0, 0, c2.width, c2.height); src = c2;
     }
-    return { t: texUp(src), size: [img.width, img.height], up: [src.width, src.height] };
+    return { t: texUp(src, /\.png(\?|$)/i.test(url)), size: [img.width, img.height], up: [src.width, src.height] };
   }
   async function loadMesh() {
     if (Array.isArray(P.outputs) && !P.outputs.includes('mesh') && GS.ok) {      // 가우시안만 만든 프로젝트: 모델 그물 없이 (깊이 · 고르기 = 맨땅 그물)
@@ -1032,7 +1067,7 @@
       for (let k = 0; k < n * 3; k += 3) for (let a = 0; a < 3; a++) { const v = pos[k + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
       for (let k = 2; k < n * 3; k += 3 * 97) DS.zs.push(pos[k]);                 // DSM 색 범위 (높이 표본)
       parts.push({ n, vao: buf([[0, pos, 3], [1, new Float32Array(b, n * 12, n * 2), 2]]), tex: tx.t, size: tx.size, up: tx.up, lo: tx, hi: null,
-        hiUrl: L.tex_hi ? 'data/' + L.tex_hi : null, hiSize: Array.isArray(L.texsize_hi) ? L.texsize_hi : null, hiFail: false, bb: [lo, hi], score: 0 });
+        hiUrl: L.tex_hi ? 'data/' + L.tex_hi : null, hiSize: Array.isArray(L.texsize_hi) ? L.texsize_hi : null, hiFail: false, bb: [lo, hi], score: 0, kind: L.kind || '' });
       redraw();
       if (i === 0) {
         const mn = meta.min, mxp = meta.max;
@@ -1041,10 +1076,25 @@
         mesh = { meta, parts };
       }
     }
-    mesh = { meta, parts, done: true };
+    mesh = { meta, parts, all: parts, done: true };
+    mxInit();
     $('bDsm').hidden = !DSP || !parts.length;                           // DSM 보기 = 3D 모델이 있을 때만
     try { if (!DT.on && !GS.on && sessionStorage.getItem(DS_KEY) === '1') dsSet(true); } catch (e) { /* 저장소 못 씀 */ }
     window.__mesh = { tris: meta.tris, tiles: parts.length, tex: parts.map((p) => p.size), up: parts.map((p) => p.up) };
+  }
+
+  // 3D 설계 (지도 기반) 의 건물 · 나무 조각 켜고 끄기 (JACK 1221 · mesh.json tiles[].kind 'bldg' | 'tree' · roadview/mapextras.py)
+  const MX_HIDE = { bldg: false, tree: false }, MX_KEY = 'rv.mx.' + (location.pathname || '');
+  function mxApply() { if (mesh && mesh.all) { mesh.parts = mesh.all.filter((p) => !MX_HIDE[p.kind]); redraw(); } }
+  function mxInit() {
+    try { const v = JSON.parse(localStorage.getItem(MX_KEY) || 'null'); if (v) { MX_HIDE.bldg = !!v.bldg; MX_HIDE.tree = !!v.tree; } } catch (e) { /* 저장소 못 씀 */ }
+    [['tgBldg', 'bldg'], ['tgTree', 'tree']].forEach(([id, k]) => {
+      const b = $(id); if (!b) return;
+      b.hidden = !mesh.all.some((p) => p.kind === k);
+      b.classList.toggle('on', !MX_HIDE[k]);
+      b.onclick = () => { MX_HIDE[k] = !MX_HIDE[k]; b.classList.toggle('on', !MX_HIDE[k]); mxApply(); try { localStorage.setItem(MX_KEY, JSON.stringify(MX_HIDE)); } catch (e) { /* 저장소 못 씀 */ } };
+    });
+    mxApply();
   }
 
   // ---------------------------------------------------------------- 질감 고해상도 (LOD): 가까이 · 화면에 큰 조각만 tex_hi · 멀어지면 내림
@@ -7953,7 +8003,7 @@
       };
       B = B.map((b0, i) => {
         if (!meet[i] || !ok(b0)) return b0;
-        const b2 = bld(i, { pins: pins[i], near: near[i], nomark: nomark[i], cuts: cuts[i], ground: (x, y) => { const q = car(i, x, y); return q ? q.z : gdG(x, y); }, paved: (x, y) => !!car(i, x, y) });
+        const b2 = bld(i, { pins: pins[i], near: near[i], nomark: nomark[i], cuts: cuts[i], terrain: gdG, ground: (x, y) => { const q = car(i, x, y); return q ? q.z : gdG(x, y); }, paved: (x, y) => !!car(i, x, y) });
         return ok(b2) ? b2 : b0;
       });
     }
@@ -8441,6 +8491,52 @@
     if (!q.h) return null;
     return (x, y) => { const i = Math.floor((x - q.G.X0) / q.G.c), j = Math.floor((y - q.G.Y0) / q.G.c); return i < 0 || j < 0 || i >= q.G.nx || j >= q.G.ny ? NaN : q.h[j * q.G.nx + i]; };
   }
+  // 정지 범위 가장자리 ↔ 보이는 모델 면 잇기 (JACK 1217 «정지사면이 시작되는 부분 깨짐»)
+  //   사면 끝은 맨땅 (DTM) 에 맞는데 화면에는 풀 · 흙더미가 든 모델이 보임 → 가장자리에 단차. 수량은 맨땅 그대로 · 여기는 그림만.
+  //   ① 성토 끝인데 모델이 더 높음 (1.2 m 까지) = 모델을 남겨 사면 위에 자연히 얹힘 (keep → gdTexBuild 가 그 띠를 안 버림)
+  //   ② 절토 끝인데 모델이 더 높음 = 절토 기울기 그대로 모델 면까지 더 올림 · ③ 성토 끝인데 모델이 더 낮음 = 성토 기울기로 더 내림
+  //   ④ 그 밖 (포장 끝 · 3 m 안에 못 만남) = 모델 면까지 세운 벽 (밖으로 조금 기울여 모델 실선이 안 비치게)
+  //   → { T 세모 {p, k, h}, F 덮는 세모 (버리는 범위에 더함), B 새 바깥 변, keep [[p, q]] }
+  const GD_RIMH = 3, GD_KEEPH = 1.2;
+  function gdRim(s, r) {
+    if (DT.on) return null;
+    const key = r.key + '|' + (mesh && mesh.done ? 1 : 0);
+    if (r.rim && r.rim.key === key) return r.rim;
+    const mh = gdMH(s, r);
+    if (!mh) return null;
+    const Z = (x, y) => { let a = 0, n = 0; for (const u of [-0.12, 0.12]) for (const v of [-0.12, 0.12]) { const z = mh(x + u, y + v); if (Number.isFinite(z)) { a += z; n++; } } return n ? a / n + H0 : NaN; };
+    const pk = (p) => Math.round(p[0] * 1000) + ',' + Math.round(p[1] * 1000), DV = new Map(), out = { key: key, T: [], F: [], B: [], keep: [], Z: Z }, EV = new Map();
+    for (const [p, q, , h] of r.BD) { const l = Math.hypot(h[0], h[1]) || 1; for (const a of [p, q]) { const k = pk(a), d = DV.get(k) || [0, 0]; d[0] += h[0] / l; d[1] += h[1] / l; DV.set(k, d); } }
+    const OFF = 0.06;
+    const end = (p, k) => {                                              // 꼭짓점 하나의 바깥 끝 → { e: [x, y, z], keep }
+      const id = pk(p) + '|' + k, had = EV.get(id);
+      if (had) return had;
+      const d = DV.get(pk(p)), l = Math.hypot(d[0], d[1]) || 1, ox = d[0] / l, oy = d[1] / l, g = Z(p[0] + ox * 0.15, p[1] + oy * 0.15), dz = g - p[2];
+      let R = { e: p, keep: false };
+      if (Number.isFinite(dz) && Math.abs(dz) >= 0.02) {
+        const up = dz > 0, n = k === 1 ? s.cs : k === 2 ? s.fs : 0;
+        if (up && k === 2 && dz <= GD_KEEPH) R = { e: p, keep: true };
+        else {
+          if (n > 0 && (up ? k === 1 : k === 2)) for (let t = 0.05; t <= GD_RIMH * n; t += 0.05) { const z = p[2] + (up ? t : -t) / n, m = Z(p[0] + ox * t, p[1] + oy * t); if (!Number.isFinite(m)) break; if (up ? z >= m : z <= m) { R = { e: [p[0] + ox * t, p[1] + oy * t, m - 0.01], keep: false }; break; } }
+          if (R.e === p) R = { e: [p[0] + ox * OFF, p[1] + oy * OFF, up ? Math.min(g, p[2] + GD_RIMH) : Math.max(g, p[2] - GD_RIMH) - 0.03], keep: false, wall: up ? [-ox, -oy, 0.3] : [ox, oy, 0.3] };
+        }
+      }
+      EV.set(id, R);
+      return R;
+    };
+    const by = new Map();
+    for (const [p, q, k] of r.BD) {
+      const a = end(p, k), b = end(q, k);
+      for (const [v, u] of [[p, a], [q, b]]) { const id = pk(v), o = by.get(id); if (o && o.u !== u && o.u.e !== u.e) { const t = [v, o.u.e, u.e]; out.T.push({ p: t, k: k, h: u.wall || [0, 0, 1] }); out.F.push({ p: t, k: k }); out.B.push([o.u.e, u.e]); } else if (!o) by.set(id, { u: u }); }
+      if (a.keep || b.keep) out.keep.push([p, q]);
+      if (a.e === p && b.e === q) { out.B.push([p, q]); continue; }
+      const h = a.wall || b.wall || [0, 0, 1];
+      for (const t of [[p, q, b.e], [p, b.e, a.e]]) { out.T.push({ p: t, k: k, h: h }); out.F.push({ p: t, k: k }); }
+      out.B.push([a.e, b.e]);
+    }
+    r.rim = out;
+    return out;
+  }
   function gdBuild() {
     const o = MO.slice(), VB = [], IB = [];
     if (!GD.show) return { o: o, v: new Float32Array(0), i: new Uint32Array(0) };
@@ -8457,22 +8553,9 @@
     for (const s of GD.sites) {
       const r = gdRes(s);
       for (const t of r.T) put(t.p[0], t.p[1], t.p[2], t.k, [0, 0, 1], t.rc || 0, t.hw || 0);
-      // 치마: 정지 범위 바깥 변 (r.BD) 마다 정지 면 끝 → 그 자리 3D 모델 면 (둘레 0.25 m 가장 높은 곳 · 땅 + 3 m 까지) 벽
-      //   맨땅 ≠ 모델 면인 곳 (풀 · 수풀 · 절토 ↔ 성토 바뀌는 모서리) 에서 모델을 버린 곳 아래 빈 곳이 안 보이게 (맨땅 보기 = 땅 그대로라 없음)
-      const mh = DT.on || GD.rdrag >= 0 ? null : gdMH(s, r);              // 도로 점 끄는 중 = 치마 벽 생략 (모델 높이 재기는 손 뗄 때)
-      if (!mh) continue;
-      const topOf = (p) => {
-        let m = -Infinity;
-        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const v = mh(p[0] + a * 0.25, p[1] + b * 0.25); if (v > m) m = v; }
-        m += H0;
-        return Number.isFinite(m) && m > p[2] ? Math.min(m, p[2] + 3) : p[2];
-      };
-      for (const [p, q, k, hint] of r.BD) {
-        const tp = topOf(p), tq = topOf(q);
-        if (tp - p[2] < 0.02 && tq - q[2] < 0.02) continue;
-        const P2 = [p[0], p[1], tp], Q2 = [q[0], q[1], tq];
-        put(p, q, Q2, k, hint); put(p, Q2, P2, k, hint);
-      }
+      // 가장자리: 맨땅 기준 사면 끝 ↔ 보이는 3D 모델 면의 높이 차를 메움 (gdRim · JACK 1217 · 예전 = 수직 벽 «치마»)
+      const E = GD.rdrag >= 0 ? null : gdRim(s, r);                       // 도로 점 끄는 중 = 생략 (모델 높이 재기는 손 뗄 때)
+      if (E) for (const t of E.T) put(t.p[0], t.p[1], t.p[2], t.k, t.h);
     }
     return { o: o, v: Float32Array.from(VB), i: Uint32Array.from(IB) };
   }
@@ -8492,16 +8575,19 @@
     if (!GD.show || !GD.sites.length) return;
     const rs = GD.sites.map(gdRes);
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-    for (const r of rs) for (const t of r.T) for (const p of t.p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
+    const RM = rs.map((r, i) => gdRim(GD.sites[i], r));
+    for (const r of rs.concat(RM.filter((q) => q).map((q) => ({ T: q.F })))) for (const t of r.T) for (const p of t.p) { x0 = Math.min(x0, p[0]); y0 = Math.min(y0, p[1]); x1 = Math.max(x1, p[0]); y1 = Math.max(y1, p[1]); }
     if (!(x1 > x0)) return;
     const cap = Math.min(GD_TEX, maxTex), tc = Math.max(0.03, (x1 - x0) / (cap - 8), (y1 - y0) / (cap - 8));
     const G = { c: tc, X0: x0 - 4 * tc, Y0: y0 - 4 * tc, nx: Math.ceil((x1 - x0) / tc) + 8, ny: Math.ceil((y1 - y0) / tc) + 8 }, nx = G.nx, ny = G.ny;
     const D = new Float32Array(nx * ny), mk = new Uint8Array(nx * ny), cl = 2 * tc, sh = 0.75 * tc;
     for (const r of rs) gdRaster(r.T, G, D, mk);
+    const dz = RM.some((q) => q && q.keep.length) ? D.slice() : null;        // 정지 면 높이 (성토 끝 모델 남기기용)
+    for (const q of RM) if (q) gdRaster(q.F, G, D, mk);
     // 바깥 변 (gdRes BD) → 칸 (8 칸 크기) 마다 모음 → 변 둘레 칸 = 참 거리 · 부호 = 세모 안 · 밖 · 버리는 범위를 0.75 칸 안쪽으로
     //   (칸보다 좁은 홈 · 절토 ↔ 성토 바뀌는 모서리 V 홈에서 모델만 버리고 정지 면은 없는 «구멍» 이 안 생기게)
     const bs = 8 * tc, bw = Math.ceil(nx * tc / bs) + 2, bh = Math.ceil(ny * tc / bs) + 2, bk = new Array(bw * bh);
-    for (const r of rs) for (const [p, q] of r.BD) {
+    for (const L of rs.map((r, i) => (RM[i] ? RM[i].B : r.BD))) for (const [p, q] of L) {
       const i0 = Math.floor((Math.min(p[0], q[0]) - G.X0) / bs), i1 = Math.floor((Math.max(p[0], q[0]) - G.X0) / bs);
       const j0 = Math.floor((Math.min(p[1], q[1]) - G.Y0) / bs), j1 = Math.floor((Math.max(p[1], q[1]) - G.Y0) / bs);
       for (let j = Math.max(0, j0); j <= Math.min(bh - 1, j1); j++) for (let i = Math.max(0, i0); i <= Math.min(bw - 1, i1); i++) (bk[j * bw + i] = bk[j * bw + i] || []).push(p, q);
@@ -8518,6 +8604,15 @@
         D[id] = (mk[id] ? d : -d) - sh;
       }
     }
+    // 성토 끝 안쪽 띠: 모델이 정지 면보다 높은 (−0.1 ~ 1.2 m) 칸을 가장자리부터 4 m 까지 번져 가며 남김 → 버리는 선이 사면 밑에 숨음
+    if (dz) RM.forEach((E) => {
+      if (!E || !E.keep.length) return;
+      let Q = [];
+      const seen = new Uint8Array(nx * ny), add = (i, j, L) => { if (i < 0 || j < 0 || i >= nx || j >= ny) return; const id = j * nx + i; if (seen[id]) return; seen[id] = 1; if (mk[id] !== 3) return;   // 성토 사면에서만 (평탄면 · 포장 위로는 안 남김)
+        const h = E.Z(G.X0 + (i + 0.5) * tc, G.Y0 + (j + 0.5) * tc) - dz[id]; if (!(h > -0.1 && h < GD_KEEPH + 0.3)) return; D[id] = -cl; L.push(i, j); };
+      for (const [p, q] of E.keep) { const n = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / tc * 1.5)); for (let k = 0; k <= n; k++) { const i = Math.floor((p[0] + (q[0] - p[0]) * k / n - G.X0) / tc), j = Math.floor((p[1] + (q[1] - p[1]) * k / n - G.Y0) / tc); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) add(i + a, j + b, Q); } }
+      for (let step = Math.ceil(4 / tc); step > 0 && Q.length; step--) { const N2 = []; for (let k = 0; k < Q.length; k += 2) { add(Q[k] + 1, Q[k + 1], N2); add(Q[k] - 1, Q[k + 1], N2); add(Q[k], Q[k + 1] + 1, N2); add(Q[k], Q[k + 1] - 1, N2); } Q = N2; }
+    });
     GD.tex = gdTexUp(D, nx, ny);
     GD.rect = [G.X0, G.Y0, nx * tc, ny * tc];
     GD.tn = [nx, ny];
@@ -9344,9 +9439,9 @@
   })();
   // 간섭 카테고리: 이격 · 간섭 수 (머리줄 이름표도) · 지장물 종류 단추 · 목록 (간섭 자리 바뀔 때만 다시 그림)
   const CFV = { kind: '', ver: -1, has: null };
-  const cfKind = (sp) => (obst[sp.oi] && obst[sp.oi].kind) || '지장물';
+  const cfKind = (sp) => sp.kind || (obst[sp.oi] && obst[sp.oi].kind) || '지장물';
   function cfUI() {
-    const has = obst.length > 0;
+    const has = obst.length > 0 || obPts.length > 0;
     if (CFV.has !== has) {
       CFV.has = has; CFV.ver = -1;
       $('cfNone').hidden = has; $('qClr').hidden = !has; $('cfKinds').hidden = !has; $('qList').hidden = !has;
@@ -9366,7 +9461,7 @@
     if (cnt.size) {
       [['', '전체', n]].concat([...cnt].map(([k, c]) => [k, k, c])).forEach(([k, t, c]) => {
         const b = document.createElement('button');
-        b.type = 'button'; b.className = 'tg' + (CFV.kind === k ? ' on' : ''); b.dataset.k = k; b.title = k ? '관로 ↔ ' + k : '관로 ↔ 지장물 전체';
+        b.type = 'button'; b.className = 'tg' + (CFV.kind === k ? ' on' : ''); b.dataset.k = k; b.title = k ? '관로 · 밸브실 ↔ ' + k : '관로 · 밸브실 ↔ 지장물 전체';
         b.append(t);
         const ni = document.createElement('i'); ni.className = 'n'; ni.textContent = String(c); b.appendChild(ni);
         b.addEventListener('click', () => { CFV.kind = k; CFV.ver = -1; cfUI(); });
@@ -9378,7 +9473,7 @@
       if (CFV.kind && cfKind(sp) !== CFV.kind) return;
       const b = document.createElement('button');
       b.type = 'button';
-      b.textContent = (i + 1) + ' · ' + sp.p + ' ↔ ' + sp.o + ' · ' + sp.c.toFixed(2) + ' m';
+      b.textContent = (i + 1) + ' · ' + sp.p + ' ↔ ' + sp.o + ' · ' + (sp.c < -0.005 ? '겹침 ' + (-sp.c).toFixed(2) : Math.max(0, sp.c).toFixed(2)) + ' m';
       b.title = '그쪽 보기';
       b.dataset.at = [sp.e, sp.n, sp.c].map((v) => round(v, 4)).join(',');
       b.addEventListener('click', () => goTo(sp.e, sp.n, sp.z));
@@ -9474,7 +9569,83 @@
     [...runs.keys()].forEach(flush);
     return out;
   }
-  const cfKey = () => S.cover + '|' + CF.gap + '|' + obGen + '|' + gdKey();
+  // ---- 밸브실 · 점 지장물 (맨홀 · 전주 …) 간섭 (JACK 1217 «밸브실이랑 겹친 게 인식이 안 돼»: 전에는 관 ↔ 선 지장물만 견줬음)
+  //   덩어리 = 네모 {box} · 원기둥 {r} (높이 z0 ~ z1) · 거리 = 겉까지 (안 = −)
+  function cfSdf(q, x, y, z) {
+    const dx = x - q.e, dy = y - q.n, dz = Math.max(q.z0 - z, z - q.z1);
+    if (q.r != null) { const dr = Math.hypot(dx, dy) - q.r; return dr > 0 && dz > 0 ? Math.hypot(dr, dz) : Math.max(dr, dz); }
+    const a = Math.abs(dx * q.ax[0] + dy * q.ax[1]) - q.ha, b = Math.abs(dx * q.bx[0] + dy * q.bx[1]) - q.hb;
+    const o = Math.hypot(Math.max(a, 0), Math.max(b, 0), Math.max(dz, 0));
+    return o > 0 ? o : Math.max(a, b, dz);
+  }
+  const cfRad = (q) => (q.r != null ? q.r : Math.hypot(q.ha, q.hb));
+  function cfValves() {                                                  // 밸브실마다 구조물 덩어리 (바닥판 · 몸통 · 맨홀 목 / 원형 한 통)
+    vcSync();
+    const out = [];
+    VC.geo.forEach((G, i) => {
+      if (!G) return;
+      const v = VC.list[i], P = [];
+      if (v.shape === 'rect') {
+        const b = { e: G.e, n: G.n, ax: G.ax, bx: [-G.ax[1], G.ax[0]] };
+        P.push(Object.assign({ ha: G.W / 2, hb: G.Lo / 2, z0: G.zb, z1: G.zt }, b), Object.assign({ ha: G.fa, hb: G.fb, z0: G.zb, z1: G.zb + G.tbs }, b));
+        if (G.neck) P.push({ e: G.e, n: G.n, r: VC_NECK, z0: G.zt, z1: G.g });
+      } else P.push({ e: G.e, n: G.n, r: G.W / 2, z0: G.zb, z1: G.g });
+      out.push({ name: v.name || '밸브실', src: G.src, g: G.g, parts: P });
+    });
+    return out;
+  }
+  const cfPoint = (q) => (q.shape === 'rect' ? { e: q.e, n: q.n, ax: [1, 0], bx: [0, 1], ha: q.w / 2, hb: q.l / 2, z0: q.g - q.depth, z1: q.g }
+    : { e: q.e, n: q.n, r: q.dia / 2, z0: q.g - q.depth, z1: q.g + (q.shape === 'pole' ? q.height : 0) });
+  function cfLineSolid(P, zAt, rad, parts) {                             // 선 (관 · 지장물) ↔ 덩어리들 → 가장 가까운 자리 {c, e, n, z} · 이격 밖 = null
+    let best = null;
+    for (const q of parts) {
+      const R = cfRad(q) + rad + CF.gap + 0.1;
+      for (let k = 0; k + 1 < P.length / 3; k++) {
+        const ax = P[k * 3], ay = P[k * 3 + 1], dx = P[k * 3 + 3] - ax, dy = P[k * 3 + 4] - ay, l2 = dx * dx + dy * dy, l = Math.sqrt(l2);
+        const tm = l2 > 0 ? ((q.e - ax) * dx + (q.n - ay) * dy) / l2 : 0, d = Math.hypot(ax + dx * tm - q.e, ay + dy * tm - q.n);
+        if (d > R) continue;
+        const h = l > 0 ? Math.sqrt(R * R - d * d) / l : 0, t0 = clamp(tm - h, 0, 1), t1 = clamp(tm + h, 0, 1);
+        if (Math.hypot(ax + dx * (t0 + t1) / 2 - q.e, ay + dy * (t0 + t1) / 2 - q.n) > R + 0.01) continue;
+        const za = zAt(k), zb = zAt(k + 1), N = Math.max(1, Math.ceil((t1 - t0) * l / 0.05));
+        for (let i = 0; i <= N; i++) {
+          const t = t0 + (t1 - t0) * i / N, x = ax + dx * t, y = ay + dy * t, z = za + (zb - za) * t, c = cfSdf(q, x, y, z) - rad;
+          if (c < CF.gap && (!best || c < best.c)) best = { c: c, e: x, n: y, z: z };
+        }
+      }
+    }
+    return best;
+  }
+  function cfSolids() {                                                  // 밸브실 ↔ 선 · 점 지장물 · 관 ↔ 점 지장물
+    const out = [], V = cfValves(), Q = obPts.map(cfPoint), add = (b, g, p, o, kind, src) => { if (b) out.push({ src: src, oi: -1, c: b.c, e: b.e, n: b.n, z: b.z, g: g, p: p, o: o, kind: kind }); };
+    for (const v of V) {
+      for (const O of obst) {
+        const c0 = v.parts[0], R = Math.max(...v.parts.map(cfRad)) + O.dia / 2 + CF.gap + 0.1;
+        if (O.e1 < c0.e - R || O.e0 > c0.e + R || O.n1 < c0.n - R || O.n0 > c0.n + R) continue;
+        add(cfLineSolid(O.pts, (k) => O.pts[k * 3 + 2], O.dia / 2, v.parts), v.g, v.name, O.text, O.kind, v.src);
+      }
+      Q.forEach((q, i) => {                                              // 점 지장물 = 둘레 16점 + 가운데 · 높이 0.2 m 마다
+        let b = null;
+        for (const s of v.parts) {
+          if (Math.hypot(s.e - q.e, s.n - q.n) > cfRad(s) + cfRad(q) + CF.gap) continue;
+          const z0 = Math.max(q.z0, s.z0 - CF.gap), z1 = Math.min(q.z1, s.z1 + CF.gap), nz = Math.max(1, Math.ceil((z1 - z0) / 0.2));
+          if (z1 < z0) continue;
+          for (let j = 0; j <= nz; j++) for (let a = -1; a < 16; a++) {
+            const z = z0 + (z1 - z0) * j / nz, u = a < 0 ? 0 : Math.cos(a * Math.PI / 8), w = a < 0 ? 0 : Math.sin(a * Math.PI / 8), m = q.r != null ? q.r : 1 / Math.max(Math.abs(u) / q.ha, Math.abs(w) / q.hb, 1e-9);
+            const x = q.e + (a < 0 ? 0 : u * m), y = q.n + (a < 0 ? 0 : w * m), c = cfSdf(s, x, y, z);
+            if (c < CF.gap && (!b || c < b.c)) b = { c: c, e: x, n: y, z: z };
+          }
+        }
+        add(b, v.g, v.name, obPts[i].tag || '점 지장물', obPts[i].tag || '점 지장물', v.src);
+      });
+    }
+    for (const L of lines) Q.forEach((q, i) => {
+      const R = cfRad(q) + L.dia / 2 + CF.gap + 0.1;
+      if (L.e1 < q.e - R || L.e0 > q.e + R || L.n1 < q.n - R || L.n0 > q.n + R) return;
+      add(cfLineSolid(L.pts, (k) => zcQ(L, k), L.dia / 2, [q]), obPts[i].g, L.label || 'D' + Math.round(L.dia * 1000), obPts[i].tag || '점 지장물', obPts[i].tag || '점 지장물', L.src);
+    });
+    return out;
+  }
+  const cfKey = () => S.cover + '|' + CF.gap + '|' + obGen + '|' + gdKey() + '|' + vcVer();
   function cfCheck() {
     if (CF.of === lines && CF.key === cfKey()) return;
     if (!CF.t) CF.t = setTimeout(cfRun, 200);
@@ -9491,6 +9662,7 @@
         out.push(...m.s);
       }
     }
+    if (obst.length || obPts.length) out.push(...cfSolids());
     CF.list = out;
     CF.ver++;
     redraw();
@@ -9664,7 +9836,7 @@
     if (!fx || !bt) return;
     setOn($('ckPick'), GC.arm);
     bt.disabled = !can || !F || F.bad || TB.id != null;
-    if (!F) { fx.textContent = GC.fix ? '보정 적용됨' : ''; return; }
+    if (!F) { fx.textContent = GC.fix ? (GC.fix.auto && !GC.fix.n ? '높이만 지형에 대략 맞춤 (' + (GC.fix.t[2] >= 0 ? '+' : '') + Number(GC.fix.t[2]).toFixed(1) + ' m)' : '보정 적용됨') : ''; return; }
     const mv = Math.hypot(F.d[0], F.d[1]);
     fx.textContent = F.bad ? '점 다시 확인 · 크기 ' + F.s.toFixed(4) + ' · 회전 ' + (F.rot * 180 / Math.PI).toFixed(2) + '°'
       : (F.full ? '이동 ' + mv.toFixed(3) + ' · 회전 ' + (F.rot * 180 / Math.PI).toFixed(3) + '° · 크기 ' + F.s.toFixed(5) : '이동 ' + mv.toFixed(3) + (GC.rerun ? '' : ' (이동만)')) + ' · 높이 ' + (F.d[2] >= 0 ? '+' : '') + F.d[2].toFixed(3) + ' m → 평면 ' + F.h1.toFixed(3) + (F.v1 != null ? ' · 높이 ' + F.v1.toFixed(3) : '');
@@ -10350,7 +10522,7 @@
     if (MS.kind !== 'pipe' || MS.pts.length < 2) { dlgClose(); return; }
     const xs = NP.ext, xL = xs ? lines.find((q) => q.src === xs.src) : null;
     NP.ext = null;
-    if (xL && Math.round(xL.dia * 1000) === Math.round(mm) && (xL.mat || '') === NP.mat) { dlgClose(); npExtend(xs); return; }   // 같은 관경 · 관종 = 그 관이 늘어남
+    if (xL && Math.round(xL.dia * 1000) === Math.round(mm) && (xL.mat || '') === NP.mat) { npExtend(xs); dlgClose(); return; }   // 먼저 늘리고 닫음 — 창을 닫으면 그린 점이 지워져 안 그려졌음 (JACK 1217)   // 같은 관경 · 관종 = 그 관이 늘어남
     const red = !!xL && Math.round(xL.dia * 1000) !== Math.round(mm);       // 관경이 다름 = 새 관 + 이음 자리에 편락관 (그물에서 저절로)
     if (!window.RV_PIPES || !Array.isArray(window.RV_PIPES.lines)) {
       window.RV_PIPES = { layers: [], lines: [], origin: { E: ORG[0], N: ORG[1] } };
@@ -11239,8 +11411,8 @@
   function infoUpd() {
     if (!mesh) return;
     const gn = P.gs && P.gs.web ? ' · 가우시안 ' + Number(P.gs.web).toLocaleString() : '';
-    $('info').textContent = (mesh.parts.length ? '세모 ' + mesh.meta.tris.toLocaleString() : '3D 모델 없음') + gn + ' · 사진 ' + (P.registered || '?') + '/' + (P.photos || '?') + '장 · RTK 어긋남 ' +
-      (P.rtk_rms != null ? P.rtk_rms.toFixed(2) + ' m' : '-') + ' · ' + (P.crs || 'EPSG:5186') + ' + ' + (P.height || 'EGM2008') + (lines.length ? ' · 관로 ' + lines.length + '줄' : '');
+    $('info').textContent = (mesh.parts.length ? '세모 ' + mesh.meta.tris.toLocaleString() : '3D 모델 없음') + gn + ' · ' + (MAPSRC() ? '지도 기반 (' + (MAPSRC().terrain_name || '지도') + ') · 격자 ' + (MAPSRC().cell || '?') + ' m' : '사진 ' + (P.registered || '?') + '/' + (P.photos || '?') + '장 · ' + (P.gps ? 'GPS' : 'RTK') + ' 어긋남 ' +
+      (P.rtk_rms != null ? P.rtk_rms.toFixed(2) + ' m' : '-')) + ' · ' + (P.crs || 'EPSG:5186') + ' + ' + (P.height || 'EGM2008') + (lines.length ? ' · 관로 ' + lines.length + '줄' : '');
   }
   obSet(window.RV_OBST);
   if (!TP) toast('지하 시설물 그리기 안 됨 (그래픽)');

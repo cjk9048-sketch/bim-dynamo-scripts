@@ -21,7 +21,7 @@ import zipfile
 from pathlib import Path
 
 APP_NAME = 'DH 에어로사이트'   # JACK 1127 (드론 로드뷰 → 360 · 3D 매핑 · 노선검토 · 실행 파일 · 설정 폴더 이름은 그대로)
-APP_VERSION = '1.0.42'
+APP_VERSION = '1.0.45'
 FROZEN = getattr(sys, 'frozen', False)
 BASE = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parent.parent      # noqa: SLF001
 HOME_HTML = (BASE / 'roadview' / 'app_home' / 'index.html') if not FROZEN else (BASE / 'app_home' / 'index.html')
@@ -160,7 +160,7 @@ def _cli(cmd, args):
         if os.path.exists(cand):
             py = cand
     mod = {'build': 'roadview.build', 'share': 'roadview.share', 'map': 'roadview.mapping', 'helper': 'roadview.cluster',
-           'ai': 'roadview.ai_budae'}[cmd]
+           'ai': 'roadview.ai_budae', 'design': 'roadview.mapdesign'}[cmd]
     return [py, '-u', '-m', mod] + args, str(BASE)
 
 
@@ -172,7 +172,7 @@ def _page_url(folder):
     return None
 
 
-JOB_NAME = {'map': '매핑', 'build': '360만들기', 'share': '웹공유', 'ai': 'AI인식'}
+JOB_NAME = {'map': '매핑', 'build': '360만들기', 'share': '웹공유', 'ai': 'AI인식', 'design': '3D설계'}
 
 
 class Job:
@@ -311,7 +311,7 @@ class Job:
 
     def _parse(self, s):
         el = time.time() - self.t0
-        if self.kind in ('map', 'ai'):              # 진행 · 남은 시간은 «@진행» 줄 (mapping.Eta · ai_budae)
+        if self.kind in ('map', 'ai', 'design'):    # 진행 · 남은 시간은 «@진행» 줄 (mapping.Eta · ai_budae)
             self.line = s.split(' ', 1)[-1].strip()[:100]
             return
         if self.kind == 'share':
@@ -597,6 +597,9 @@ class Api:
             x['cut_urls'] = [Path(c).as_uri() for c in x.get('cuts', []) if os.path.exists(c)]
             if x.get('kind') not in ('mapping', '360'):       # 옛 기록 = 폴더를 보고 (3D 매핑 = data/mapping.js)
                 x['kind'] = 'mapping' if (Path(x['path']) / 'data' / 'mapping.js').exists() else '360'
+            if x['kind'] == 'mapping' and x['exists']:        # 3D 설계 (지도 기반) 로 만든 것 = 처음 화면에서 «수치지도» 초록 라벨 (JACK 1221)
+                from . import mapdesign
+                x['src'] = 'map' if mapdesign._is_map_project(x['path']) else ''
             out.append(x)
         return out
 
@@ -1319,6 +1322,7 @@ class Api:
             ps = scan_folder(folder)
         except Exception as ex:
             return {'ok': False, 'msg': str(ex)[:160]}
+        self._map_dir_add(folder)
         return {'ok': True, 'folder': folder, 'photos': ps,
                 'out': os.path.join(os.path.dirname(folder.rstrip('\\/')), '매핑_' + os.path.basename(folder.rstrip('\\/')))}
 
@@ -1339,7 +1343,93 @@ class Api:
         except Exception as ex:                          # noqa: BLE001
             return {'ok': False, 'msg': str(ex)[:160]}
         out = os.path.join(os.path.dirname(folder.rstrip('\\/')), '매핑_' + os.path.basename(folder.rstrip('\\/')))
+        self._map_dir_add(folder)
         return {'ok': True, 'folder': folder, 'photos': ps, 'out': out, 'picked': len(same), 'other_dir': len(files) - len(same)}
+
+    def _map_dir_add(self, folder):
+        """이번에 부른 사진 폴더 — 사진 정보 · 모으기는 이 폴더들 안의 사진만."""
+        s = getattr(self, '_map_dirs', None)
+        if s is None:
+            s = self._map_dirs = set()
+        s.add(os.path.normcase(os.path.abspath(folder)))
+
+    def _map_photo_ok(self, path):
+        p = os.path.abspath(str(path or ''))
+        return p.lower().endswith(('.jpg', '.jpeg')) and os.path.normcase(os.path.dirname(p)) in (getattr(self, '_map_dirs', None) or ()) and os.path.isfile(p)
+
+    def map_photo_info(self, path):
+        """매핑 화면 사진 목록 (JACK 1217): 사진 하나의 미리보기 (긴 변 560) + 찍은 시각 · 노출 · 파일 크기."""
+        if not self._map_photo_ok(path):
+            return {'ok': False, 'msg': '사진 파일 없음'}
+        try:
+            import base64
+            import io
+            from PIL import Image
+            with Image.open(path) as im:
+                ex = im.getexif(); sub = ex.get_ifd(0x8769) if hasattr(ex, 'get_ifd') else {}
+                im.draft('RGB', (1120, 1120)); im.thumbnail((560, 560)); b = io.BytesIO(); im.convert('RGB').save(b, 'JPEG', quality=80)
+            num = lambda v: None if v is None else float(v)      # noqa: E731
+            t = num(sub.get(33434)); iso = sub.get(34855)
+            return {'ok': True, 'img': 'data:image/jpeg;base64,' + base64.b64encode(b.getvalue()).decode('ascii'), 'time': str(sub.get(36867) or ex.get(306) or '')[:19],
+                    'mb': round(os.path.getsize(path) / 1048576.0, 1), 'shutter': ('1/%d' % round(1 / t)) if t and t < 1 else ('%g' % t if t else ''),
+                    'f': num(sub.get(33437)), 'iso': int(iso[0] if isinstance(iso, (tuple, list)) else iso) if iso else None}
+        except Exception as ex:                              # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:120]}
+
+    # ---------------------------------------------------------------- 3D 설계 = 지도 기반 3D (JACK 1221 · roadview/mapdesign.py)
+    @staticmethod
+    def _design_home():
+        return str(Path.home() / 'Documents' / 'DH에어로사이트')
+
+    def design_info(self):
+        """3D 설계 창을 열 때: 기본 저장 위치 · 사내 지형 DB 가 되는지 · 넓이 한도."""
+        from . import mapdesign
+        try:
+            from .terrain import db_available
+            db = bool(db_available())
+        except Exception:                                # noqa: BLE001
+            db = False
+        return {'ok': True, 'parent': self._design_home(), 'db': db, 'max_km2': mapdesign.MAX_KM2, 'min_m': mapdesign.MIN_M}
+
+    def design_search(self, q):
+        """주소 · 지번 · 행정구역 · 장소 → {ok, items: [{title, sub, lat, lon}]}"""
+        from . import mapdesign
+        try:
+            return {'ok': True, 'items': mapdesign.search(q)}
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:120], 'items': []}
+
+    def start_design(self, p):
+        """범위 (위경도 다각형) → 지도 기반 3D 프로젝트 만들기 작업 → {ok, job, out}."""
+        from . import mapdesign
+        p = p or {}
+        title = self._tpl_name(p.get('title'))
+        if not title:
+            return {'ok': False, 'msg': '프로젝트 이름 넣기'}
+        crs = p.get('crs') if p.get('crs') in ('EPSG:5186', 'EPSG:5185', 'EPSG:5187', 'EPSG:5188', 'EPSG:5179') else 'EPSG:5186'
+        try:
+            poly = [[float(q[0]), float(q[1])] for q in (p.get('poly') or [])]
+            X, area = mapdesign.poly_to_crs(poly, crs)
+            mapdesign.check_range(X, area)
+        except (TypeError, ValueError, IndexError) as ex:
+            return {'ok': False, 'msg': str(ex)[:120] or '범위 확인'}
+        parent = str(p.get('parent') or '').strip() or self._design_home()
+        out = Path(parent) / ('설계_' + title)
+        if (out / 'data' / 'project.js').exists() or ((out / 'data' / 'mapping.js').exists() and not mapdesign._is_map_project(str(out))):
+            return {'ok': False, 'msg': '같은 이름의 다른 프로젝트가 있음 → 이름 바꾸기'}
+        if self._busy(str(out)):
+            return {'ok': False, 'msg': '이 프로젝트를 만드는 작업이 이미 돌고 있음'}
+        try:
+            (out / 'work').mkdir(parents=True, exist_ok=True)
+            rf = out / 'work' / 'range.txt'
+            rf.write_text(';'.join('%.8f,%.8f' % (q[0], q[1]) for q in poly), encoding='utf-8')
+        except OSError as ex:
+            return {'ok': False, 'msg': '저장 위치에 쓸 수 없음 (%s)' % (getattr(ex, 'strerror', '') or type(ex).__name__)}
+        cmd, cwd = _cli('design', ['--out', str(out), '--poly', str(rf), '--title', title, '--crs', crs, '--tex', 'shade' if p.get('tex') == 'shade' else 'sat'] + ([] if p.get('roads', True) else ['--no-roads']) + ([] if p.get('bldg', True) else ['--no-bldg']) + ([] if p.get('trees', True) else ['--no-trees'])
+                        + (['--opts', json.dumps({k: float(v) for k, v in p['opts'].items() if isinstance(v, (int, float))})] if isinstance(p.get('opts'), dict) else []))
+        j = Job('design', cmd, cwd, out=str(out), src=str(out))
+        self._jobs[j.id] = j
+        return {'ok': True, 'job': j.id, 'out': str(out)}
 
     def pick_mapping_files(self):
         import webview
@@ -1522,7 +1612,7 @@ class Api:
     def _busy(self, folder):
         """같은 결과 폴더에 매핑 작업이 돌고 있으면 True (stages · tiles 가 엉키지 않게 · 1126 검토)."""
         f = os.path.normcase(os.path.abspath(folder))
-        return any(j.kind == 'map' and j.state == 'run' and os.path.normcase(os.path.abspath(j.out or '')) == f for j in self._jobs.values())
+        return any(j.kind in ('map', 'design') and j.state == 'run' and os.path.normcase(os.path.abspath(j.out or '')) == f for j in self._jobs.values())
 
     # ---- 중간 파일 (work) 보관 · 삭제 (JACK 1214: 용량이 큼 · 보기 · 관로 · 공유에는 필요 없음 · 결과물 다듬기 · 원본 사진 보기에만 필요)
     def work_info(self):
@@ -1683,7 +1773,8 @@ class Api:
         num = lambda v: float(v) if isinstance(v, (int, float)) and math.isfinite(v) else None   # noqa: E731
         fix = dict(gcp_compose(read_gcp(str(pj), M.get('crs') or 'EPSG:5186'), add), version=1, crs=M.get('crs') or 'EPSG:5186',
                    made=time.strftime('%Y-%m-%d %H:%M'), n=int(num(p.get('n')) or 0), rms0=num(p.get('rms0')), rms1=num(p.get('rms1')))
-        fix = {k: fix[k] for k in ('version', 's', 'rot_deg', 't', 'crs', 'made', 'n', 'rms0', 'rms1')}
+        old = read_gcp(str(pj), M.get('crs') or 'EPSG:5186') or {}
+        fix = dict({k: fix[k] for k in ('version', 's', 'rot_deg', 't', 'crs', 'made', 'n', 'rms0', 'rms1')}, **({'auto': old['auto']} if old.get('auto') else {}))   # auto = 일반 드론 높이 자동 맞춤 (보정을 없애도 이것은 남김)
         if (pj / 'work' / 'stages.json').exists():
             try:                                         # 설정 · 사진 폴더를 먼저 확인 (안 되면 파일을 바꾸지 않음)
                 A = self._map_args()
@@ -1720,6 +1811,11 @@ class Api:
             if gj.exists():                              # 깨진 파일
                 gj.unlink()
             return {'ok': True, 'msg': '보정 없음'}
+        base = None                                      # 일반 드론 = 높이 자동 맞춤으로 되돌아감 (JACK 1217)
+        if fix.get('auto'):
+            if not fix.get('n'):
+                return {'ok': True, 'msg': '보정 없음'}
+            base = {'version': 1, 's': 1.0, 'rot_deg': 0.0, 't': [0.0, 0.0, float(fix['auto'].get('dz') or 0.0)], 'crs': fix.get('crs'), 'made': fix.get('made'), 'n': 0, 'rms0': None, 'rms1': None, 'auto': fix['auto']}
         if (pj / 'work' / 'stages.json').exists():
             try:
                 A = self._map_args()
@@ -1729,7 +1825,10 @@ class Api:
                 return {'ok': False, 'msg': '이 결과물을 만드는 작업이 이미 돌고 있음'}
             got = self._gcp_backup(pj, ['data/gcp.json', 'data/crop.json', 'data/nonground.json'])
             try:
-                gj.unlink()
+                if base:
+                    gj.write_text(json.dumps(base, ensure_ascii=False, indent=1), encoding='utf-8')
+                else:
+                    gj.unlink()
                 self._gcp_polys(pj, lambda E, N: gcp_inv(fix, E, N, 0.0)[:2])
             except Exception as ex:                      # noqa: BLE001
                 self._gcp_restore(pj, got)
@@ -1742,7 +1841,7 @@ class Api:
             return {'ok': False, 'msg': '중간 파일 없음 → 회전 보정은 되돌릴 수 없음 · 다시 매핑'}
         if self._busy(self._project):
             return {'ok': False, 'msg': '이 결과물을 만드는 작업이 이미 돌고 있음'}
-        return self._gcp_move(pj, [-v for v in fix['t']], None)
+        return self._gcp_move(pj, [(base['t'][i] if base else 0.0) - fix['t'][i] for i in range(3)], base)
 
     @staticmethod
     def _gcp_backup(pj, rels):
@@ -1862,15 +1961,18 @@ class Api:
             if f.exists():
                 L = []
                 for x in f.read_text(encoding='utf-8').splitlines():
-                    if x.startswith('GCP 보정'):
+                    if x.startswith(('GCP 보정', '높이 자동 맞춤', '⚠ 일반 GPS')):
                         continue
                     if x.startswith('원점(3D 보기 자료):'):
                         x = '원점(3D 보기 자료): E %.1f · N %.1f · H %.1f' % tuple(M['origin'])
                     elif x.startswith('범위:') and len(M.get('bbox') or []) == 4:
                         x = '범위: E %.1f ~ %.1f · N %.1f ~ %.1f' % (M['bbox'][0], M['bbox'][2], M['bbox'][1], M['bbox'][3])
-                    elif x.startswith('카메라 위치 ↔ RTK'):
-                        a0, a1 = 'GCP 없이 RTK 로만 맞춤 · 검사점 검증은 따로 해야 함', 'RTK 로 맞춘 뒤 아래 GCP 보정'
-                        L.append(x.replace(a0, a1) if fix else x.replace(a1, a0))
+                    elif x.startswith(('카메라 위치 ↔ RTK', '카메라 위치 ↔ GPS')):
+                        g = 'GPS' if x.startswith('카메라 위치 ↔ GPS') else 'RTK'
+                        a0, a1 = 'GCP 없이 %s 로만 맞춤 · 검사점 검증은 따로 해야 함' % g, '%s 로 맞춘 뒤 아래 GCP 보정' % g
+                        L.append(x.replace(a0, a1) if fix and fix.get('n') else x.replace(a1, a0))
+                        if g == 'GPS' and not (fix and fix.get('n')):
+                            L.append('⚠ 일반 GPS 드론 사진 → 위치 · 높이가 몇 m 틀릴 수 있음 · 설계 전에 GCP 보정')
                         if fix:
                             L.append(gcp_text(fix))
                         continue
@@ -2034,7 +2136,16 @@ class Api:
         work.mkdir(parents=True, exist_ok=True)
         lst = work / 'pick.txt'
         lst.write_text('\n'.join(names) + '\n', encoding='utf-8')
-        args = [folder, '--out', out, '--quality', q, '--names', str(lst), '--title', p.get('title') or Path(out).name]
+        srcs = p.get('sources')                          # 여러 폴더 사진 (JACK 1217) → work/모은사진 에 모은 뒤 매핑 (공유 · 패키지에는 안 들어감)
+        extra = []
+        if srcs:
+            if not isinstance(srcs, list) or not all(isinstance(s, dict) and self._map_photo_ok(s.get('path')) for s in srcs) or len(srcs) != len(names):
+                return {'ok': False, 'msg': '사진을 다시 불러오기 (옮겼거나 지운 사진 있음)'}
+            folder = str(work / '모은사진')
+            sf = work / 'sources.json'
+            sf.write_text(json.dumps([{'path': os.path.abspath(s['path']), 'name': os.path.basename(str(s.get('name') or ''))} for s in srcs], ensure_ascii=False), encoding='utf-8')
+            extra = ['--sources', str(sf)]
+        args = [folder] + extra + ['--out', out, '--quality', q, '--names', str(lst), '--title', p.get('title') or Path(out).name]
         if p.get('crs') in ('EPSG:5186', 'EPSG:5185', 'EPSG:5187', 'EPSG:5188', 'EPSG:5179'):
             args += ['--crs', p['crs']]
         sel = p.get('outputs')

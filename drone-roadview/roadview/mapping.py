@@ -133,6 +133,8 @@ def gcp_text(fix):
     """정보.txt 한 줄 (보정 없으면 None)."""
     if not fix:
         return None
+    if fix.get('auto') and not fix.get('n'):
+        return '높이 자동 맞춤: %+.1f m (%s · 대략값 · 설계 전에 GCP 보정)' % (fix['t'][2], fix['auto'].get('src') or '지형')
     f = lambda v: '-' if v is None else '%.3f m' % float(v)    # noqa: E731
     return 'GCP 보정: 점 %s개 · 어긋남 RMS %s → %s · 배율 %.6f · 돌림 %.4f° (%s · data/gcp.json — 모든 결과물이 이 보정 뒤 좌표)' % (
         fix.get('n', '?'), f(fix.get('rms0')), f(fix.get('rms1')), fix['s'], fix['rot_deg'], fix.get('made') or '?')
@@ -210,16 +212,105 @@ def install_engines(progress=print):
 
 
 # ---------------------------------------------------------------- 사진
-_XMP_KEYS = ('GpsLatitude', 'GpsLongitude', 'AbsoluteAltitude', 'RelativeAltitude', 'GimbalYawDegree', 'GimbalPitchDegree', 'RtkFlag')
+_XMP_KEYS = ('GpsLatitude', 'GpsLongitude', 'AbsoluteAltitude', 'RelativeAltitude', 'GimbalYawDegree', 'GimbalPitchDegree', 'RtkFlag', 'RtkStdLon', 'RtkStdLat', 'RtkStdHgt')
+
+
+def _rtk_std(v):
+    """드론이 사진마다 적은 추정 오차 (표준편차 m) → [수평, 높이] · 없거나 이상하면 None (JACK 1217 사진 목록 정확도)."""
+    a = [v.get(k) for k in ('RtkStdLon', 'RtkStdLat', 'RtkStdHgt')]
+    if any(q is None or not math.isfinite(q) or q < 0 for q in a) or not any(a):
+        return None
+    return [round(math.hypot(a[0], a[1]), 4), round(a[2], 4)]
+
+
+def _exif_gps(path):
+    """일반 GPS (EXIF) → (위도, 경도, 높이 또는 None, 기종) · 없으면 None (DJI 위치 정보가 없는 드론 · 옛 기종 · JACK 1217)."""
+    try:
+        from PIL import Image
+        with Image.open(path) as im:
+            ex = im.getexif(); g = ex.get_ifd(0x8825); model = str(ex.get(272) or '').strip().strip('\0')
+        dg = lambda v: float(v[0]) + float(v[1]) / 60.0 + float(v[2]) / 3600.0      # noqa: E731
+        la, lo = dg(g[2]), dg(g[4])
+        la = -la if str(g.get(1, 'N')).upper().startswith('S') else la
+        lo = -lo if str(g.get(3, 'E')).upper().startswith('W') else lo
+        if not (math.isfinite(la) and math.isfinite(lo)) or (abs(la) < 1e-9 and abs(lo) < 1e-9) or abs(la) > 90 or abs(lo) > 180:
+            return None
+        al = float(g[6]) if g.get(6) is not None else None
+        if al is not None and g.get(5) in (1, b'\x01'):
+            al = -al
+        return la, lo, al, model
+    except Exception:                                    # noqa: BLE001 — 위치 없음 · 깨진 EXIF
+        return None
+
+
+def gps_mode(photos):
+    """사진 묶음의 위치 방식 → 'rtk' (반 넘게 RTK 고정) · 'gps' (일반 드론 · 고정 안 됨) — 사람이 고르지 않고 사진으로 알아챔 (JACK 1217)."""
+    return 'rtk' if photos and 2 * sum(p.get('rtk') == 50 for p in photos) >= len(photos) else 'gps'
+
+
+def prior_std(photos):
+    """카메라 풀기에 주는 사진 위치의 믿는 정도 (표준편차 m) → (수평, 높이). RTK = 5 · 10 cm (지금까지 값) · 일반 = 사진에 적힌 추정 오차 · 없으면 2 m."""
+    if gps_mode(photos) == 'rtk':
+        return 0.05, 0.1
+    L = [p['std'] for p in photos if p.get('std')]
+    if 2 * len(L) >= len(photos) and L:
+        return max(0.05, float(np.median([q[0] for q in L]))), max(0.1, float(np.median([q[1] for q in L])))
+    return 2.0, 2.0
+
+
+def alt_is_relative(photos):
+    """«고도» 칸에 이륙 기준 높이가 든 사진들인지 (매빅 에어 2 + 드론디플로이 실측 497장 모두 · 1217) → 표고로 쓰면 현장 지반고만큼 통째로 틀림."""
+    L = [abs(p['alt'] - p['rel']) < 0.5 for p in photos if p.get('alt') is not None and p.get('rel') is not None and p['rel'] > 10]
+    return len(L) >= 3 and sum(L) >= 0.8 * len(L)
+
+
+def terrain_dz(ws, s, R, t, epsg):
+    """일반 드론 높이를 사내 지형 등고선에 대략 맞추는 값 (JACK 1217) → {dz, n, spread, src} · 못 구하면 {dz: None, why}.
+    풀린 점 (sparse) 을 15 m 칸마다 낮은 쪽 (10 %) = 땅으로 보고, 등고선으로 만든 땅과의 차 가운데값. 등고선 간격만큼 (몇 m) 은 틀릴 수 있음 → GCP 전의 임시값."""
+    X = []
+    with open(os.path.join(ws, 'sparse_txt', 'points3D.txt'), encoding='utf-8') as f:
+        for l in f:
+            q = l.split() if not l.startswith('#') else ()
+            if len(q) >= 14 and float(q[7]) < 2.0:       # 3장 넘게 보고 · 어긋남 작은 점만
+                X.append((float(q[1]), float(q[2]), float(q[3])))
+    if len(X) < 200:
+        return {'dz': None, 'why': '땅 점 부족'}
+    E, N, H = to_5186_h((s * (R @ np.array(X).T)).T + t)
+    ok = np.isfinite(H)
+    for v in (E, N):
+        a, b = np.percentile(v[ok], [2, 98]); ok &= (v >= a) & (v <= b)
+    E, N, H = E[ok], N[ok], H[ok]
+    i, j = ((E - E.min()) // 15).astype(int), ((N - N.min()) // 15).astype(int)
+    key = i * 100000 + j; od = np.argsort(key, kind='stable'); ks, st = np.unique(key[od], return_index=True)
+    C = np.array([[E[g].mean(), N[g].mean(), np.percentile(H[g], 10)] for g in np.split(od, st[1:]) if len(g) >= 8])
+    if len(C) < 6:
+        return {'dz': None, 'why': '땅 점 부족'}
+    from .terrain import Dem, contours_from_db
+    L = []
+    for m in (300, 1000, 2500):
+        L = contours_from_db((C[:, 0].min() - m, C[:, 1].min() - m, C[:, 0].max() + m, C[:, 1].max() + m), epsg)
+        if len(L) >= 3 and len({float(a[0, 2]) for a in L}) >= 2:
+            break
+    if not L:
+        return {'dz': None, 'why': '둘레에 등고선 없음'}
+    P = np.vstack(L)
+    z = np.full(len(C), np.nan)
+    if len(np.unique(P[:, 2])) >= 2 and len(P) >= 4:
+        try:
+            z = np.asarray(Dem(P)(C[:, 0], C[:, 1]), float)
+        except Exception:                                # noqa: BLE001 — 한 줄에 놓인 점 등 → 가까운 등고선
+            pass
+    for k in np.flatnonzero(~np.isfinite(z)):
+        z[k] = P[np.argmin((P[:, 0] - C[k, 0]) ** 2 + (P[:, 1] - C[k, 1]) ** 2), 2]
+    d = z - C[:, 2]; md = float(np.median(d))
+    return {'dz': round(md, 2), 'n': int(len(C)), 'spread': round(float(np.median(np.abs(d - md))) * 1.4826, 2), 'src': '사내 지형 등고선'}
 
 
 def photo_info(path):
     """DJI 사진 XMP → {lat, lon, alt, rel, yaw, pitch, rtk} · 매핑 사진이 아니면 None (360 등장방형 · 위치 없음)."""
     raw = open(path, 'rb').read(200000)
     i = raw.find(b'<x:xmpmeta')
-    if i < 0:
-        return None
-    s = raw[i:raw.find(b'</x:xmpmeta>', i)].decode('utf-8', 'replace')
+    s = raw[i:raw.find(b'</x:xmpmeta>', i)].decode('utf-8', 'replace') if i >= 0 else ''
     if 'GPano:ProjectionType' in s and 'equirectangular' in s:
         return None
     v = {}
@@ -230,8 +321,14 @@ def photo_info(path):
                 v[k] = float(m.group(1))
             except ValueError:
                 pass
-    if 'GpsLatitude' not in v or 'GpsLongitude' not in v:
-        return None
+    ex_model = ''
+    if 'GpsLatitude' not in v or 'GpsLongitude' not in v:    # DJI 위치 칸 없음 → 일반 GPS (EXIF)
+        g = _exif_gps(path)
+        if not g:
+            return None
+        v['GpsLatitude'], v['GpsLongitude'], ex_model = g[0], g[1], g[3]
+        if g[2] is not None:
+            v.setdefault('AbsoluteAltitude', g[2])
     # 카메라 구분 (설계서 4.3 · 5.2: 기체 이름이 아니라 실제 찍은 카메라마다 내부표정) — 광각 · 망원 · 크기
     src = re.search(r'drone-dji:ImageSource="([^"]*)"', s)
     fcal = re.search(r'drone-dji:CalibratedFocalLength="([^"]*)"', s)
@@ -241,12 +338,13 @@ def photo_info(path):
         from PIL import Image
         with Image.open(path) as im:
             w, h = im.size
+            ex_model = ex_model or str(im.getexif().get(272) or '').strip().strip('\0')
     except Exception:
         w = h = 0
     return {'name': os.path.basename(path), 'lat': v['GpsLatitude'], 'lon': v['GpsLongitude'], 'alt': v.get('AbsoluteAltitude'),
             'rel': v.get('RelativeAltitude'), 'yaw': v.get('GimbalYawDegree', 0.0), 'pitch': v.get('GimbalPitchDegree', -90.0),
-            'rtk': int(v.get('RtkFlag', 0)), 'w': w, 'h': h, 'src': src.group(1) if src else '',
-            'model': model.group(1).decode() if model else '', 'fcal': float(fcal.group(1)) if fcal else None,
+            'rtk': int(v.get('RtkFlag', 0)), 'std': _rtk_std(v), 'w': w, 'h': h, 'src': src.group(1) if src else '',
+            'model': ex_model[:20] or (model.group(1).decode() if model else ''), 'fcal': float(fcal.group(1)) if fcal else None,
             'dewarp': dew.group(1) if dew else ''}
 
 
@@ -340,7 +438,7 @@ def robust_sim(X, P, tol=1.0, rounds=400):
     return best + (ok, err(best))
 
 
-def model_to_ecef(ws, bad=None):
+def model_to_ecef(ws, bad=None, tol=1.0):
     """(배율 s, 회전 R, 이동 t, 카메라 어긋남 RMS m, 쓴 사진 수): ECEF = s·R·X + t (풀린 카메라 중심 ↔ RTK 위치 닮음 맞춤).
     엉뚱한 자리로 풀린 사진은 빼고 맞춤 (robust_sim) · bad = 목록을 주면 [(이름, 어긋남 m)] 을 담음."""
     import pyproj
@@ -356,11 +454,13 @@ def model_to_ecef(ws, bad=None):
     pri = {}
     for iid, pos in db.execute('select corr_data_id, position from pose_priors'):
         lat, lon, h = struct.unpack('<3d', pos)
+        if not (math.isfinite(lat) and math.isfinite(lon) and math.isfinite(h)):
+            continue                                 # 높이 없는 사진 = 위치 맞춤에서만 뺌
         pri[names[iid]] = np.array(tr.transform(lon, lat, h))
     db.close()
     ks = [k for k in cams if k in pri]
     X = np.array([cams[k] for k in ks]); P = np.array([pri[k] for k in ks])
-    s, R, t, ok, e = robust_sim(X, P)
+    s, R, t, ok, e = robust_sim(X, P, tol=tol)
     if bad is not None:
         bad += [(ks[i], float(e[i])) for i in np.argsort(-e) if not ok[i]]
     return s, R, t, float(math.sqrt((e[ok] ** 2).mean())), int(ok.sum())
@@ -2878,6 +2978,53 @@ def main(argv=None):
         _awake(False)
 
 
+def gather_photos(sources, dst, say):
+    """여러 폴더에서 고른 사진을 한 폴더 (dst) 로 모음 (JACK 1217) — 엔진은 사진 폴더 하나만 받음. sources = [{path, name}] · name = 모은 폴더에서의 이름 (겹치면 화면이 _2 를 붙임).
+    같은 디스크 = 같은 파일에 이름만 더함 (하드 링크 · 자리 안 씀) · 다른 디스크 = 복사 · 원본은 안 건드림 · 이번에 안 쓰는 지난번 것은 모은 폴더에서만 지움. → 모은 이름 목록 (못 읽으면 OSError)."""
+    mark = os.path.join(dst, '_모은사진.txt')                 # 우리가 만든 폴더 표시 — 다른 파일이 든 폴더는 건드리지 않음
+    if os.path.isdir(dst) and os.listdir(dst) and not os.path.exists(mark):
+        raise OSError('이미 다른 파일이 든 폴더 · %s' % dst)
+    if any(os.path.normcase(os.path.dirname(os.path.abspath(str(q['path'])))) == os.path.normcase(os.path.abspath(dst)) for q in sources):
+        raise ValueError('모은 폴더 안의 사진은 다시 모을 수 없음 → 원래 폴더에서 고르기')
+    os.makedirs(dst, exist_ok=True)
+    with open(mark, 'w', encoding='utf-8') as f:
+        f.write('여러 폴더에서 모은 매핑 사진 (원본은 각 폴더에 그대로)\n')
+    want, todo, need = {}, [], 0
+    for q in sources:
+        n = os.path.basename(str(q['name'])); s = str(q['path'])
+        if not n.lower().endswith(('.jpg', '.jpeg')) or n.lower() in want:
+            raise ValueError('사진 이름이 이상함 · %s' % n)
+        want[n.lower()] = n
+        st = os.stat(s); d = os.path.join(dst, n)
+        if os.path.exists(d):
+            e = os.stat(d)
+            if e.st_size == st.st_size and int(e.st_mtime) == int(st.st_mtime):
+                continue
+        todo.append((s, d, st.st_size))
+    for f in os.listdir(dst):
+        if f.lower() not in want and f.lower().endswith(('.jpg', '.jpeg', '.tmp')):
+            os.remove(os.path.join(dst, f))
+    t0 = tl = time.time(); link = 0
+    for i, (s, d, sz) in enumerate(todo):
+        tmp = d + '.tmp'
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        try:
+            os.link(s, tmp); link += 1
+        except OSError:
+            if not need:                                 # 처음 복사할 때 한 번 자리 확인
+                need = sum(q[2] for q in todo[i:])
+                if need > shutil.disk_usage(dst).free - 5 * 2 ** 30:
+                    raise OSError('사진을 모을 자리 부족 (필요 %.1f GB)' % (need / 2 ** 30))
+            shutil.copy2(s, tmp)
+        os.replace(tmp, d)
+        if time.time() - tl >= 5 or i == len(todo) - 1:
+            tl = time.time()
+            print('@진행 %.1f -1 사진 모으기' % (1.0 * (i + 1) / len(todo)), flush=True)
+    say('여러 폴더 사진 %d장 모음 → %s (새로 %d장 · 자리 안 쓴 것 %d장 · %.0f초)' % (len(want), dst, len(todo), link, time.time() - t0))
+    return list(want.values())
+
+
 def localize_photos(src, names, ws, say):
     """사진이 NAS · USB 에 있으면 PC 로 먼저 복사 (work/사진) → 엔진은 복사본을 읽음. 돌려주는 값 = 엔진이 읽을 폴더.
     JACK 1209: 다른 PC 에서 «NAS · USB 에서 바로 부르면 매핑이 멈춤» — 엔진이 단계마다 원본을 여러 번 읽는데 네트워크 · USB 는 느리고 끊김.
@@ -2930,6 +3077,7 @@ def localize_photos(src, names, ws, say):
 def _main(argv=None):
     ap = argparse.ArgumentParser(description='경사촬영 사진 → 3D 매핑')
     ap.add_argument('photos', help='사진 폴더')
+    ap.add_argument('--sources', help='여러 폴더 사진 목록 JSON [{path, name}] → 사진 폴더 자리에 먼저 모음 (1217)')
     ap.add_argument('--out', required=True, help='결과 폴더')
     ap.add_argument('--quality', choices=list(QUALITY), default='normal')
     ap.add_argument('--names', help='쓸 사진 이름 목록 파일 (한 줄에 하나 · 없으면 폴더 전체)')
@@ -3004,6 +3152,8 @@ def _main(argv=None):
     a.gs_dom = gsplat.last_dom(ws) if a.gs_dom is None else a.gs_dom
     fp = open(os.path.join(out, '매핑_기록.txt'), 'a', encoding='utf-8')
     _FP = fp                                         # 엔진 지킴 알림 (잠시 멈춤 · 다시 시도) 도 매핑_기록에
+    if (read_gcp(out) or {}).get('auto') and not read_gcp(out).get('n'):      # 지난번 «높이 자동 맞춤» 만 있음 → 이번에 다시 셈 (GCP 를 찍은 보정은 그대로)
+        os.remove(os.path.join(out, 'data', 'gcp.json'))
     if set_gcp(out):                                 # GCP 보정 (data/gcp.json · 결과물 단계 to_5186_h 끝에서 걸림 · JACK 1215)
         log('GCP 보정 씀 · 점 %s개 · 배율 %.6f · 돌림 %.4f°' % (GCP_FIX.get('n', '?'), GCP_FIX['s'], GCP_FIX['rot_deg']), fp)
     colmap, mvs = find_engines()
@@ -3017,6 +3167,11 @@ def _main(argv=None):
         len(os.listdir(a.photos)) if os.path.isdir(a.photos) else -1, ','.join(sorted(outs_sel)), a.crs))
     env_path = os.pathsep.join([os.path.dirname(colmap), os.path.join(os.path.dirname(os.path.dirname(colmap)), 'lib'), mvs])
     os.environ['PATH'] = env_path + os.pathsep + os.environ.get('PATH', '')
+    if a.sources:
+        try:
+            gather_photos(json.load(open(a.sources, encoding='utf-8')), a.photos, lambda s_: log(s_, fp))
+        except (OSError, ValueError, KeyError) as ex:
+            log('사진 모으기 실패 · %s' % ex, fp); return 2
     photos = [p for p in scan_folder(a.photos)]
     if a.names:
         want = {l.strip().lower() for l in open(a.names, encoding='utf-8') if l.strip()}
@@ -3028,6 +3183,10 @@ def _main(argv=None):
             gm or '?', gs or '?', gw, gh, len(main_ph), sum(len(v) for _, v in groups[1:]),
             ' · '.join('%s %s %d×%d %d장' % (k[0] or '?', k[1] or '?', k[2], k[3], len(v)) for k, v in groups[1:])), fp)
         photos = main_ph
+    gmode = gps_mode(photos); pstd = prior_std(photos)      # 일반 드론 자동 인식 (JACK 1217)
+    if gmode == 'gps' and photos:
+        log('  일반 GPS 사진 (RTK 고정 %d / %d장) → 위치를 느슨하게 맞춤 (수평 %.2f m · 높이 %.2f m)%s' % (
+            sum(p['rtk'] == 50 for p in photos), len(photos), pstd[0], pstd[1], ' · 사진 고도 = 이륙 기준 높이' if alt_is_relative(photos) else ''), fp)
     if len(photos) < 3:
         log('매핑 사진 부족 (%d장) → 위치(XMP) 있는 사진 3장 이상' % len(photos), fp); return 2
     names = [p['name'] for p in photos]
@@ -3151,7 +3310,7 @@ def _main(argv=None):
     use_global = a.mapper == 'global' or (a.mapper == 'auto' and len(photos) >= GLOBAL_MIN)
     prior_cmd = [colmap, 'pose_prior_mapper', '--database_path', db, '--image_path', a.photos,
                  '--output_path', os.path.join(ws, 'sparse'), '--overwrite_priors_covariance', '1',
-                 '--prior_position_std_x', '0.05', '--prior_position_std_y', '0.05', '--prior_position_std_z', '0.1',
+                 '--prior_position_std_x', '%g' % pstd[0], '--prior_position_std_y', '%g' % pstd[0], '--prior_position_std_z', '%g' % pstd[1],
                  '--use_robust_loss_on_prior_position', '1']
     sparse_ok = lambda: bool(glob.glob(os.path.join(ws, 'sparse', '*', 'images.bin')))     # noqa: E731
     if ok and use_global:
@@ -3170,7 +3329,7 @@ def _main(argv=None):
             if rc == 0 and gm:
                 shutil.rmtree(os.path.join(ws, 'sparse'), ignore_errors=True); os.makedirs(aligned, exist_ok=True)
                 rc2 = run([colmap, 'model_aligner', '--input_path', os.path.dirname(max(gm, key=os.path.getsize)), '--output_path', aligned,
-                           '--database_path', db, '--ref_is_gps', '1', '--alignment_type', 'enu', '--alignment_max_error', '3'],
+                           '--database_path', db, '--ref_is_gps', '1', '--alignment_type', 'enu', '--alignment_max_error', '3' if gmode == 'rtk' else '15'],
                           os.path.join(ws, '3b_미터맞춤.log'))
             nreg_g = 0
             if rc2 == 0 and sparse_ok():
@@ -3202,7 +3361,7 @@ def _main(argv=None):
                                         '--output_type', 'TXT'], capture_output=True, creationflags=NO_WINDOW)
     to_txt(model)
     bad = []
-    s, R, t, rms, nreg = model_to_ecef(ws, bad)
+    s, R, t, rms, nreg = model_to_ecef(ws, bad, 1.0 if gmode == 'rtk' else 10.0)      # 일반 GPS = 몇 m 튀는 것은 사진이 나쁜 게 아님 → 그대로 씀
     if bad:                                          # 엉뚱한 자리로 풀린 사진 → 위치 맞춤 · 정사 · 질감에서 뺌 (1216)
         log('  위치가 안 맞는 사진 %d장 뺌: %s' % (len(bad), ' · '.join('%s (%.1f m)' % b for b in bad[:6]) + (' …' if len(bad) > 6 else '')), fp)
         if '왜곡 펴기' not in stages['done']:          # 아직 점구름 전 = 모델에서도 지움 (이미 만든 것을 다시 쓸 때는 그대로 둠)
@@ -3214,9 +3373,32 @@ def _main(argv=None):
                    os.path.join(ws, '3c_사진빼기.log')) == 0 and os.path.exists(os.path.join(clean, 'images.bin')):
                 model = clean; to_txt(model)
         drop_images_txt(ws, [b[0] for b in bad])
-    log('  등록 %d / %d장 · RTK 와 어긋남 %.3f m · 배율 %.5f' % (nreg, len(photos), rms, s), fp)
-    if len(bad) > 0.1 * len(photos) or rms > 1.0:
+    log('  등록 %d / %d장 · %s 와 어긋남 %.3f m · 배율 %.5f' % (nreg, len(photos), 'RTK' if gmode == 'rtk' else 'GPS', rms, s), fp)
+    if len(bad) > 0.1 * len(photos) or rms > (1.0 if gmode == 'rtk' else 10.0):
         log('  ※ 위치 맞춤이 좋지 않음 → 길이 · 넓이 · 수량을 쓰기 전에 검사점으로 확인 (사진 겹침 · RTK 상태 보기)', fp)
+    gps = None
+    if gmode == 'gps':                               # 일반 드론 (JACK 1217): 높이 = 사내 지형에 대략 맞춤 (GCP 를 찍은 보정이 있으면 그대로)
+        gps = {'mode': 'gps', 'std': [round(v, 2) for v in pstd], 'alt_rel': alt_is_relative(photos), 'dz': None, 'why': ''}
+        if GCP_FIX:
+            gps.update({k: GCP_FIX['auto'].get(k) for k in ('dz', 'src', 'spread')} if GCP_FIX.get('auto') else {})
+        else:
+            try:
+                q = terrain_dz(ws, s, R, t, int(CRS.split(':')[1]))
+            except Exception as ex:                  # noqa: BLE001 — 회사 망 밖 · DB 안 됨 → 알리고 그대로
+                q = {'dz': None, 'why': str(ex)[:80]}
+            if q['dz'] is not None and (gps['alt_rel'] or abs(q['dz']) > 5.0):
+                fix = {'version': 1, 's': 1.0, 'rot_deg': 0.0, 't': [0.0, 0.0, q['dz']], 'crs': CRS, 'made': time.strftime('%Y-%m-%d %H:%M'), 'n': 0, 'rms0': None, 'rms1': None, 'auto': q}
+                os.makedirs(os.path.join(out, 'data'), exist_ok=True)
+                with open(os.path.join(out, 'data', 'gcp.json'), 'w', encoding='utf-8') as f6:
+                    json.dump(fix, f6, ensure_ascii=False, indent=1)
+                set_gcp(out); gps.update(dz=q['dz'], src=q['src'], spread=q['spread'])
+                log('  높이 자동 맞춤 %+.1f m · %s · 칸 %d곳 · 퍼짐 %.1f m → 대략값 · 설계 전에 GCP 보정' % (q['dz'], q['src'], q['n'], q['spread']), fp)
+            elif q['dz'] is not None:
+                gps.update(near=q['dz'])
+                log('  높이 = 사진 고도 그대로 (사내 지형과 %+.1f m) → 설계 전에 GCP 보정' % q['dz'], fp)
+            else:
+                gps['why'] = q['why']
+                log('  ⚠ 높이를 맞추지 못함 (%s)%s → GCP 보정 전에는 EL 을 쓰지 말 것' % (q['why'], ' · 사진 고도 = 이륙 기준' if gps['alt_rel'] else ''), fp)
     ok = step('왜곡 펴기', [colmap, 'image_undistorter', '--image_path', a.photos, '--input_path', model, '--output_path', dense,
                             '--output_type', 'COLMAP', '--max_image_size', str(res_tex)], '4_왜곡펴기.log',
               check=lambda: has('dense', 'sparse'))
@@ -3545,6 +3727,8 @@ def _main(argv=None):
         proj['crop'] = crop
     if GCP_FIX:                                  # GCP 보정 요약 (보기 화면 · data/gcp.json)
         proj['gcp'] = {k: GCP_FIX.get(k) for k in ('n', 'rms0', 'rms1', 'made')}
+    if gps:                                      # 일반 드론 = 보기 화면에 «위치 · 높이 보정 필요» (GCP 를 찍으면 사라짐)
+        proj['gps'] = gps
     if have['contour']:
         proj['contour'] = ({'minor': a.contour, 'major': a.contour * 5, 'base': a.contour_base, 'label': a.contour_label,
                             'clean': bool(a.contour_clean)} if 'contour' in outs_sel else P_old.get('contour'))
@@ -3605,7 +3789,7 @@ def write_info(outs, proj, photos, a, cam, rms, scale, npt, ntri, colmap, mvs, d
             return m.group(1) if m else '?'
         except Exception:
             return '?'
-    rtk = sum(p['rtk'] == 50 for p in photos)
+    rtk = sum(p['rtk'] == 50 for p in photos); gps = proj.get('gps'); gname = 'GPS' if gps else 'RTK'
     lines = [
         '3D 매핑 결과물 정보 · %s' % proj['made'],
         '',
@@ -3617,9 +3801,9 @@ def write_info(outs, proj, photos, a, cam, rms, scale, npt, ntri, colmap, mvs, d
         '',
         '[정확도]',
         '사진 %d장 중 등록 %d장 · RTK 고정해 %d장' % (proj['photos'], proj['registered'], rtk),
-        '카메라 위치 ↔ RTK 위치 어긋남 RMS %.3f m · 배율 %.5f (%s)' % (
-            rms, scale, 'RTK 로 맞춘 뒤 아래 GCP 보정' if GCP_FIX else 'GCP 없이 RTK 로만 맞춤 · 검사점 검증은 따로 해야 함'),
-    ] + ([gcp_text(GCP_FIX)] if GCP_FIX else []) + [
+        '카메라 위치 ↔ %s 위치 어긋남 RMS %.3f m · 배율 %.5f (%s)' % (
+            gname, rms, scale, '%s 로 맞춘 뒤 아래 GCP 보정' % gname if GCP_FIX and GCP_FIX.get('n') else 'GCP 없이 %s 로만 맞춤 · 검사점 검증은 따로 해야 함' % gname),
+    ] + (['⚠ 일반 GPS 드론 사진 → 위치 · 높이가 몇 m 틀릴 수 있음 · 설계 전에 GCP 보정'] if gps and not (GCP_FIX or {}).get('n') else []) + ([gcp_text(GCP_FIX)] if GCP_FIX else []) + [
         '',
         '[결과물] (%s)' % ' · '.join(OUTPUT_NAME[k] for k in proj.get('outputs', [])),
     ]

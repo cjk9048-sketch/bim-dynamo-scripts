@@ -262,11 +262,12 @@
       const [x, y] = P(p.lat, p.lon), nm = esc(p.name), on = S.sel.has(p.name);
       if (!on) { off += '<circle cx="' + x + '" cy="' + y + '" r="2.6" class="dOff"><title>' + nm + ' · 미선택</title></circle>'; continue; }
       ray += viewShape(+x, +y, p.yaw, p.pitch);
-      shot += '<circle cx="' + x + '" cy="' + y + '" r="3.2" class="dShot' + (p.rtk === 50 ? '' : ' noRtk') + '"><title>' + nm + (p.rtk === 50 ? '' : ' · RTK 아님') + '</title></circle>';
+      shot += '<circle cx="' + x + '" cy="' + y + '" r="3.2" class="dShot a' + acc(p).c + '"><title>' + nm + ' · ' + acc(p).t + '</title></circle>';
     }
     s += off + ray + shot;
+    { const p = PL.cur && S.photos.find((q) => q.name === PL.cur); if (p) { const [x, y] = P(p.lat, p.lon); s += viewShape(+x, +y, p.yaw, p.pitch) + '<circle cx="' + x + '" cy="' + y + '" r="9" class="dCur"/>'; } }   // 사진 목록에서 고른 사진
     const lg = $('mLegend'); if (lg) lg.classList.toggle('hide', !S.photos.length);
-    if (lg) lg.querySelector('.lgNoRtk').classList.toggle('hide', !S.photos.some((p) => p.rtk !== 50));
+    if (lg) [1, 2, 3].forEach((c) => lg.querySelector('.lgA' + c).classList.toggle('hide', !S.photos.some((p) => acc(p).c === c)));
     if (S.range) {                                    // 작업 영역 (주황 점선) — 이 안을 보는 사진만 · 결과물도 이 안만
       const pts = S.range.map((q) => P(q[0], q[1]).join(',')).join(' ');
       s = '<polygon points="' + pts + '" fill="#ffb020" fill-opacity=".10" stroke="#ffb020" stroke-width="2" stroke-dasharray="6 4"/>' + s;
@@ -291,33 +292,128 @@
     if (!r) return;
     if (!r.ok) { toast(r.msg); return; }
     if (r.photos.length < 3) { toast('위치 있는 매핑 사진 부족 (' + r.photos.length + '장)'); return; }
+    r.photos.forEach((p) => { p.dir = r.folder; p.file = p.name; });
     S.folder = r.folder; S.photos = r.photos; S.sel = new Set(r.photos.map((p) => p.name)); S.range = null;
     info(r.picked != null ? '고른 사진 ' : '', r.other_dir);
     if (!S.outTouched) $('mOut').value = r.out;
     $('mOut').title = $('mOut').value;
     if (!$('mTitle').value) $('mTitle').value = r.folder.split(/[\\/]/).filter(Boolean).pop();
-    MAP.fitted = false; draw(); est();
+    MAP.fitted = false; draw(); est(); plDraw();
   }
+  // 일반 드론 사진 자동 인식 (JACK 1217) = 반 넘게 RTK 고정이 아님 (mapping.gps_mode 와 같은 잣대) → 매핑이 알아서 위치를 느슨하게 · 높이는 지형에 대략 맞춤
+  const isGps = () => S.photos.length > 0 && 2 * S.photos.filter((p) => p.rtk === 50).length < S.photos.length;
+  function gpsNote() { const on = isGps(); if (on && !S.gpsOn) toast('일반 드론 사진 → 일반 GPS 방식으로 자동 전환 · 매핑 뒤 GCP 보정 필요'); S.gpsOn = on; const t = $('mGps'); if (t) t.classList.toggle('hide', !on); }
   function info(head, other) {
+    gpsNote();
     const rtk = S.photos.filter((p) => p.rtk === 50).length;
-    $('mInfo').textContent = (head || '') + S.photos.length + '장 · RTK 고정 ' + rtk + '장 · ' + S.folder + (other ? ' · 다른 폴더 ' + other + '장 뺌' : '');
-    $('mInfo').title = S.folder;
+    $('mInfo').textContent = (head || '') + S.photos.length + '장 · ' + (isGps() ? '일반 GPS 드론' + (rtk ? ' (RTK 고정 ' + rtk + '장)' : '') : 'RTK 고정 ' + rtk + '장') + ' · ' + (dirGroups().length > 1 ? '폴더 ' + dirGroups().length + '곳' : dirName(S.folder)) + (other ? ' · 다른 폴더 ' + other + '장 뺌' : '');
+    $('mInfo').title = '누르면 사진 목록 · ' + dirGroups().map((g) => g.dir + ' (' + g.list.length + '장)').join('\n');
   }
-  // 사진 더 넣기 (JACK 1214 «처음 부르고 추가로 더 부를 수도») : 같은 폴더 사진만 — 매핑 엔진이 사진 폴더 하나를 받음
+  // 사진 더 넣기 (JACK 1214 «처음 부르고 추가로 더 부를 수도» · 1217 다른 폴더도) : 여러 폴더면 만들 때 한 폴더로 모음 · 같은 이름이면 뒤에 _2
   function addMore(r) {
     if (!r) return;
     if (!r.ok) { toast(r.msg); return; }
-    const norm = (d) => String(d || '').replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
-    if (norm(r.folder) !== norm(S.folder)) { toast('동일 폴더 사진만 추가 가능 · 다른 폴더는 아래 «사진 폴더 열기» 로 교체'); return; }
-    const have = new Set(S.photos.map((p) => p.name)), add = r.photos.filter((p) => !have.has(p.name));
-    if (!add.length) { toast('이미 넣은 사진'); return; }
-    S.photos = S.photos.concat(add).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    const k = normDir(r.folder), same = new Set(S.photos.filter((p) => normDir(dirOf(p)) === k).map((p) => (p.file || p.name).toLowerCase())), names = new Set(S.photos.map((p) => p.name.toLowerCase()));
+    const add = r.photos.filter((p) => !same.has(p.name.toLowerCase()));
+    if (!add.length) { toast(r.photos.length ? '이미 넣은 사진' : '위치 있는 매핑 사진 없음'); return; }
+    add.forEach((p) => { p.dir = r.folder; p.file = p.name; const m = /^(.*?)(\.[^.]+)$/.exec(p.name) || [0, p.name, '']; for (let i = 2; names.has(p.name.toLowerCase()); i++) p.name = m[1] + '_' + i + m[2]; names.add(p.name.toLowerCase()); });
+    const cm = (p) => [p.model, p.src, p.w, p.h].join('|'), c0 = cm(S.photos[0]), odd = add.filter((p) => cm(p) !== c0).length;   // 매핑 = 카메라 한 종류만 (많은 쪽)
+    S.photos = S.photos.concat(add);
     for (const p of add) S.sel.add(p.name);
     info('', r.other_dir);
-    toast('사진 ' + add.length + '장 추가');
-    MAP.fitted = false; draw(); est();
+    toast('사진 ' + add.length + '장 추가' + (odd ? ' · 카메라가 다른 사진 ' + odd + '장 → 많은 쪽 카메라만 씀' : ''));
+    MAP.fitted = false; draw(); est(); plDraw();
   }
-  // 사진 부르기 → [폴더] [파일] 고르기 (JACK 1214) · 사진이 이미 있으면 더하기 (같은 폴더) · 없으면 새로
+  // 위치 정확도 (JACK 1217): 드론이 사진에 적은 추정 오차 (수평 · 높이 합침) → { c 단계 0 초록 · 1 노랑 · 2 주황 · 3 빨강, t 글, v 차례용 m }
+  const ACC_OK = 0.03;
+  const mTxt = (v) => (v < 1 ? (v * 100).toFixed(v < 0.1 ? 1 : 0) + ' cm' : v.toFixed(1) + ' m');
+  function acc(p) {
+    const v = Array.isArray(p.std) ? Math.hypot(p.std[0], p.std[1]) : NaN, has = Number.isFinite(v), fl = p.rtk | 0;
+    if (fl === 50) return { c: has && v > ACC_OK ? 1 : 0, t: has ? mTxt(v) : 'RTK', v: has ? v : 0.02, s: 'RTK 고정' };
+    if (fl > 0) return { c: 2, t: has ? mTxt(v) : 'RTK 고정 안 됨', v: 10 + (has ? v : 5), s: 'RTK 고정 안 됨' };
+    return { c: 3, t: 'RTK 없음', v: 100, s: 'RTK 없음 (일반 GPS · 몇 m 오차 가능)' };
+  }
+  // ---- 사진 목록 (JACK 1217): 부른 폴더마다 묶음 · 사진 누르면 정보 + 미리보기 + 지도에서 깜박 · 빼기 = 목록에서만 (파일은 그대로)
+  const PL = { on: false, bad: false, cur: '', got: new Map(), fold: new Set() };
+  const dirOf = (p) => p.dir || S.folder, fullOf = (p) => dirOf(p).replace(/[\\/]+$/, '') + '\\' + (p.file || p.name);
+  const normDir = (d) => String(d || '').replace(/[\\/]+$/, '').replace(/\//g, '\\').toLowerCase();
+  const dirName = (d) => String(d || '').split(/[\\/]/).filter(Boolean).pop() || d;
+  function dirGroups() { const m = new Map(); for (const p of S.photos) { const d = dirOf(p), k = normDir(d); if (!m.has(k)) m.set(k, { dir: d, list: [] }); m.get(k).list.push(p); } const L = [...m.values()]; if (PL.bad) { const w = (g) => acc(g.list[0]).v; L.forEach((g) => g.list.sort((a, b) => acc(b).v - acc(a).v)); L.sort((a, b) => w(b) - w(a)); } return L; }   // 나쁜 것부터 = 폴더 안 · 폴더끼리
+  function plShow(on) { PL.on = !!on && S.photos.length > 0; $('mList').classList.toggle('hide', !PL.on); $('mListBtn').classList.toggle('on', PL.on); if (PL.on) plDraw(); else if (PL.cur) { PL.cur = ''; draw(); } }
+  function plDraw() {
+    if (!PL.on) return;
+    if (!S.photos.length) { plShow(false); return; }
+    const gs = dirGroups(), lock = !!S.job, X = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+    if (PL.cur && !S.photos.some((p) => p.name === PL.cur)) PL.cur = '';
+    $('mListN').textContent = S.photos.length + '장' + (gs.length > 1 ? ' · 폴더 ' + gs.length + '곳' : '');
+    $('mListAll').disabled = lock;
+    { const n = S.photos.filter((p) => acc(p).c > 0).length; $('mListBad').textContent = '나쁜 것부터' + (n ? ' · ' + n + '장' : ''); $('mListBad').classList.toggle('has', n > 0); }
+    const top = $('mListRows').scrollTop;
+    $('mListRows').innerHTML = gs.map((g, i) => {
+      const f = PL.fold.has(normDir(g.dir));
+      return '<div class="plg" data-g="' + i + '"><button class="plgn" title="' + esc(g.dir) + '"><i class="' + (f ? 'cl' : '') + '"></i><b>' + esc(dirName(g.dir)) + '</b><span>' + g.list.length + '장</span></button>'
+        + '<button class="plx" data-dir="' + i + '" title="이 폴더 사진 모두 빼기 (파일은 그대로)" aria-label="폴더 빼기"' + (lock ? ' disabled' : '') + '>폴더 빼기</button></div>'
+        + (f ? '' : g.list.map((p) => '<div class="plr' + (p.name === PL.cur ? ' cur' : '') + (S.sel.has(p.name) ? '' : ' off') + '" data-n="' + esc(p.name) + '"><span class="pn">' + esc(p.name) + '</span><span class="pr a' + acc(p).c + '">' + acc(p).t + '</span>'
+          + '<button class="plx1" title="목록에서 빼기 (파일은 그대로)" aria-label="빼기"' + (lock ? ' disabled' : '') + '>' + X + '</button></div>').join(''));
+    }).join('');
+    $('mListRows').scrollTop = top;
+    PL.gs = gs;
+    plInfo();
+  }
+  async function plInfo() {
+    const p = S.photos.find((q) => q.name === PL.cur), box = $('mListInfo');
+    if (!p) { box.innerHTML = '<div class="pli0">사진 정보</div>'; return; }
+    const full = fullOf(p), f1 = (v, d) => (Number.isFinite(v) ? Number(v).toFixed(d) : '–'), got = PL.got.get(full) || null;
+    const row = (k, v) => '<div class="plk"><span>' + k + '</span><b>' + esc(v || '–') + '</b></div>';
+    box.innerHTML = '<div class="plimg">' + (got && got.img ? '<img alt="" src="' + got.img + '">' : '<span>' + (got ? '미리보기 없음' : '불러오는 중') + '</span>') + '</div><div class="plt" title="' + esc(full) + '">' + esc(p.name) + '</div>'
+      + row('찍은 시각', got && got.time ? got.time.replace(/^(\d+):(\d+):(\d+)/, '$1.$2.$3') : '') + row('위치 방식', acc(p).s) + (Array.isArray(p.std) ? row('정확도 (추정)', '수평 ' + mTxt(p.std[0]) + ' · 높이 ' + mTxt(p.std[1])) : '')
+      + row('위도 · 경도', f1(p.lat, 6) + ' · ' + f1(p.lon, 6)) + row('이륙 기준 높이', f1(p.rel, 1) + ' m') + row('고도 (파일 값)', f1(p.alt, 1) + ' m')
+      + row('카메라 방향', f1(p.yaw, 0) + '° · 아래로 ' + f1(-(p.pitch == null ? -90 : p.pitch), 0) + '°') + row('카메라', [p.model, p.src].filter(Boolean).join(' · ')) + row('크기', (p.w ? p.w + ' × ' + p.h : '') + (got && got.mb ? ' · ' + got.mb + ' MB' : ''))
+      + row('노출', got ? [got.shutter && got.shutter + '초', got.f && 'f/' + got.f, got.iso && 'ISO ' + got.iso].filter(Boolean).join(' · ') : '') + row('매핑에 씀', S.sel.has(p.name) ? '고름' : '미선택 (작업 영역 밖)') + row('폴더', dirOf(p));
+    if (!got) { const r = await call('map_photo_info', full); PL.got.set(full, r && r.ok ? r : { bad: true }); if (PL.got.size > 60) PL.got.delete(PL.got.keys().next().value); if (PL.cur === p.name && PL.on) plInfo(); }
+  }
+  function plPick(name) {
+    PL.cur = name;
+    const p = S.photos.find((q) => q.name === name);
+    if (p) { const [w, h] = size(), q = wpx(p.lat, p.lon, MAP.z), x = q[0] - MAP.cx + w / 2, y = q[1] - MAP.cy + h / 2, L = Math.min(w * 0.6, 720); if (x < L || x > w - 30 || y < 60 || y > h - 80) { MAP.cx = q[0] - L / 2; MAP.cy = q[1]; MAP.fitted = true; } }   // 목록에 안 가리게 오른쪽 가운데로
+    draw(); $$('#mListRows .plr').forEach((e) => e.classList.toggle('cur', e.dataset.n === name)); plInfo();
+  }
+  function plDrop(names, what) {                                         // 목록에서 빼기 → 알림 [되돌리기]
+    if (S.job || !names.length) return;
+    const kill = new Set(names), was = { photos: S.photos, sel: new Set(S.sel), folder: S.folder, range: S.range, out: $('mOut').value, title: $('mTitle').value };
+    let next = -1; if (kill.has(PL.cur)) { const i = S.photos.findIndex((p) => p.name === PL.cur); next = S.photos.slice(i + 1).concat(S.photos.slice(0, i).reverse()).findIndex((p) => !kill.has(p.name)); next = next < 0 ? '' : S.photos.slice(i + 1).concat(S.photos.slice(0, i).reverse())[next].name; }
+    S.photos = S.photos.filter((p) => !kill.has(p.name)); kill.forEach((n) => S.sel.delete(n));
+    if (next !== -1) PL.cur = next;
+    if (!S.photos.length) { gpsNote(); S.folder = ''; S.range = null; $('mInfo').textContent = ''; $('mp').classList.remove('phx'); if (!S.outTouched) $('mOut').value = ''; MAP.fitted = false; }
+    else if (!S.photos.some((p) => normDir(dirOf(p)) === normDir(S.folder))) S.folder = dirOf(S.photos[0]);
+    if (S.photos.length) info(''); draw(); est(); plDraw(); if (!S.photos.length) plShow(false);
+    undoBar(what + ' 뺌 · 파일은 그대로', () => { if (S.job) return; S.photos = was.photos; S.sel = was.sel; S.folder = was.folder; S.range = was.range; $('mOut').value = was.out; info(''); draw(); est(); plDraw(); });
+  }
+  function undoBar(text, back) {
+    const b = $('mUndo'); b.innerHTML = '<span></span><button>되돌리기</button>'; b.firstChild.textContent = text; b.classList.remove('hide');
+    b.lastChild.addEventListener('click', () => { b.classList.add('hide'); back(); }); clearTimeout(b._t); b._t = setTimeout(() => b.classList.add('hide'), 8000);
+  }
+  function plInit() {
+    $('mListBtn').addEventListener('click', () => plShow(!PL.on)); $('mInfo').addEventListener('click', () => { if (S.photos.length) plShow(!PL.on); });
+    $('mListX').addEventListener('click', () => plShow(false));
+    $('mListBad').addEventListener('click', () => { PL.bad = !PL.bad; $('mListBad').classList.toggle('on', PL.bad); $('mListRows').scrollTop = 0; plDraw(); });
+    $('mListAll').addEventListener('click', () => plDrop(S.photos.map((p) => p.name), '사진 ' + S.photos.length + '장 모두'));
+    $('mListRows').addEventListener('click', (e) => {
+      const r = e.target.closest('.plr'), d = e.target.closest('[data-dir]'), g = e.target.closest('.plgn');
+      if (d) { const q = PL.gs[+d.dataset.dir]; plDrop(q.list.map((p) => p.name), '«' + dirName(q.dir) + '» ' + q.list.length + '장'); return; }
+      if (g) { const k = normDir(PL.gs[+g.parentNode.dataset.g].dir); if (PL.fold.has(k)) PL.fold.delete(k); else PL.fold.add(k); plDraw(); return; }
+      if (!r) return;
+      if (e.target.closest('.plx1')) plDrop([r.dataset.n], r.dataset.n); else plPick(r.dataset.n);
+    });
+    document.addEventListener('keydown', (e) => {
+      if (!PL.on || $('mp').classList.contains('hide') || /^(INPUT|SELECT|TEXTAREA)$/.test((e.target && e.target.tagName) || '')) return;
+      if (e.key === 'Escape') { plShow(false); return; }
+      if (!PL.cur) return;
+      if (e.key === 'Delete') { e.preventDefault(); plDrop([PL.cur], PL.cur); }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const L = [].concat(...dirGroups().map((g) => g.list)), i = L.findIndex((p) => p.name === PL.cur), n = L[Math.max(0, Math.min(L.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))]; plPick(n.name); const el = document.querySelector('#mListRows .plr.cur'); if (el) el.scrollIntoView({ block: 'nearest' }); }
+    });
+  }
+  // 사진 부르기 → [폴더] [파일] 고르기 (JACK 1214) · 사진이 이미 있으면 더하기 (다른 폴더도) · 없으면 새로
   const loadMenu = (on) => { const m = $('mLoadMenu'); m.classList.toggle('hide', !on); $('mLoad').classList.toggle('on', on); $('mLoad').setAttribute('aria-expanded', on ? 'true' : 'false'); };
   const load = async (api) => { loadMenu(false); const r = await call(api); if (S.photos.length) addMore(r); else take(r); };
   const pick = async () => take(await call('pick_mapping_folder'));
@@ -424,7 +520,7 @@
     if (!S.outs.size) { toast('받을 결과 카드 켜기'); stepGo('outs'); return; }
     const v = S.v;
     $('mBuild').disabled = true;                                        // 시작 요청 기다리는 동안 두 번 누르기 막음
-    const r = await call('start_mapping', { folder: S.folder, out: $('mOut').value, names: [...S.sel], quality: S.q, title: $('mTitle').value, crs: $('mCrs').value,
+    const r = await call('start_mapping', { folder: S.folder, out: $('mOut').value, names: [...S.sel], sources: dirGroups().length > 1 || S.photos.some((p) => p.file && p.file !== p.name) ? S.photos.filter((p) => S.sel.has(p.name)).map((p) => ({ path: fullOf(p), name: p.name })) : null, quality: S.q, title: $('mTitle').value, crs: $('mCrs').value,
       outputs: [...S.outs], contour: clamp('ct', $('mCt').value), range: S.range,
       feat: v.feat, ortho_res: v.orthoRes, ortho_fill: v.orthoFill, mesh_ratio: v.meshRatio, mesh_formats: v.meshFmt, gs_quality: v.gsQ, gs_dom: v.gsDom,
       las_density: v.lasDensity, las_classify: v.lasClassify, dem_cell: v.demCell, contour_base: 0 /* 기준 높이 칸 뺌 (JACK 1214) → 늘 0 · 옛 저장값 안 씀 */, contour_label: v.ctLabel,
@@ -472,6 +568,7 @@
   function lockUi(on) {
     $('mp').classList.toggle('running', on);
     if (on) { popClose(); if (S.area) areaMode(false); }
+    plDraw();
     LOCK_IDS.forEach((id) => { const e = $(id); if (e) e.disabled = on; });
     $$('#mp [data-lock] select, #mp [data-lock] input, #mp [data-lock] button').forEach((e) => { if (!LOCK_IDS.includes(e.id)) e.disabled = on; });
     if (!on) paint();                                                    // 끈 카드 옵션은 다시 잠긴 채로
@@ -590,7 +687,7 @@
     try { baseSet(localStorage.getItem(BASEK)); } catch (e) { baseSet('Satellite'); }
     $$('#mBase button').forEach((e) => e.addEventListener('click', () => { baseSet(e.dataset.base); try { localStorage.setItem(BASEK, MAP.base); } catch (e2) { /* 저장소 없음 */ } tiles(); }));
     $('mPhX').addEventListener('click', () => $('mp').classList.add('phx'));
-    tipInit(); logGripInit(); popInit();
+    tipInit(); logGripInit(); popInit(); plInit();
     $('mBuild').addEventListener('click', build);
     $('mStop').addEventListener('click', async () => { if (S.job) await call('stop_job', S.job); });
     $('mAll').addEventListener('click', () => { areaMode(false); S.sel = new Set(S.photos.map((p) => p.name)); S.range = null; draw(); est(); });   // 모든 사진 = 작업 영역 지정도 풀림 (JACK 1214)

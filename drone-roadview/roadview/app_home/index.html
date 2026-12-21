@@ -69,6 +69,11 @@
           <span class="ttl"><b>OSV 촬영 로드뷰 작성</b></span></span>
         <span class="hrow"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8" stroke="#1b1b1b" stroke-width="2.2"/></svg><span class="cs">어안렌즈용 드론</span><span class="ex">ex) DJI Avata360</span></span>
       </button>
+      <button id="bDesign" class="hero herodz" aria-label="3D 설계 · 공개 수치지형도 사용 · 수치지도 · 위성지도">
+        <span class="art"><canvas id="hCvDz" aria-hidden="true"></canvas>
+          <span class="ttl"><b>3D 설계</b></span></span>
+        <span class="hrow"><svg viewBox="0 0 24 24"><path d="M3 18 9 8l4 6 3-4 5 8z"/></svg><span class="cs">공개 수치지형도 사용</span><span class="ex">수치지도 · 위성지도</span></span>
+      </button>
     </div>
     <div id="tutBox" class="hide">
       <div class="bar"><div class="h">튜토리얼 <span>· 매핑 결과 예시</span></div></div>
@@ -264,6 +269,7 @@
       <button id="mArea" class="mt"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-dasharray="3.2 2.4"/><path d="M2.5 3.5h4v4h-4zM17.5 16.5h4v4h-4z"/></svg>작업 영역 지정</button>
       <button id="mNone" class="mt" title="고른 사진 · 작업 영역 모두 비움"><svg viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11" fill="none" stroke="currentColor" stroke-width="2"/></svg>영역 지우기</button>
       <span id="mSel" class="msel"></span>
+      <span id="mGps" class="mgps hide" title="RTK 없는 사진 → 위치를 느슨하게 맞추고 높이는 사내 지형에 대략 맞춤 · 설계 전에 [GCP 보정] (좌표를 아는 점 3곳 이상)">일반 GPS · 보정 필요</span>
     </div>
     <div id="mLoadMenu" class="mloadmenu hide" role="menu" aria-label="사진 부르기">
       <button id="mLoadDir" class="mt" role="menuitem"><svg viewBox="0 0 24 24"><path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H10l2 2h7.5A1.5 1.5 0 0 1 21 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z"/></svg>폴더</button>
@@ -288,11 +294,19 @@
         <button id="mPickFiles" class="mpb"><svg viewBox="0 0 24 24"><path d="M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2v9.5l4-4 3 3 3.5-3.5L19 15.5V7zm3.5 1a1.5 1.5 0 1 1 0 3 1.5 1.5 0 0 1 0-3z" fill-rule="evenodd"/></svg>사진 파일 고르기</button>
       </div>
       <div id="mInfo" class="minfo"></div>
+      <button id="mListBtn" class="mpb mlb" title="부른 사진 보기 · 빼기"><svg viewBox="0 0 24 24"><path d="M4 5h4v4H4zM4 10h4v4H4zM4 15h4v4H4zM10 6h10v2H10zM10 11h10v2H10zM10 16h10v2H10z"/></svg>사진 목록</button>
     </div>
+    <div id="mList" class="mlist hide" role="dialog" aria-label="사진 목록">
+      <div class="plh"><b>사진 목록</b><span id="mListN"></span><span class="sp"></span><button id="mListBad" class="mini" title="위치 정확도가 나쁜 사진부터 (한 번 더 = 이름 차례)">나쁜 것부터</button><button id="mListAll" class="mini" title="부른 사진 모두 빼기 (파일은 그대로)">모두 빼기</button><button id="mListX" class="ib" title="닫기" aria-label="닫기"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></div>
+      <div class="plb"><div id="mListRows" class="plrows"></div><div id="mListInfo" class="plinfo"></div></div>
+    </div>
+    <div id="mUndo" class="mundo hide"></div>
     <div id="mBase" class="mbase" role="group" aria-label="지도 종류"><button data-base="Satellite" class="on">위성지도</button><button data-base="Base">일반지도</button></div>
     <div id="mLegend" class="mlegend hide">
       <span><svg viewBox="0 0 26 12"><path d="M14 1.5L23 1.5L23 10.5L14 10.5ZM5 6L14 1.5M5 6L23 1.5M5 6L23 10.5M5 6L14 10.5" class="dView"/><circle cx="5" cy="6" r="3.2" class="dShot"/></svg>촬영 지점</span>
-      <span class="lgNoRtk"><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.3" class="dShot noRtk"/></svg>RTK 아님</span>
+      <span class="lgA1"><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.3" class="dShot a1"/></svg>3 cm 초과</span>
+      <span class="lgA2"><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.3" class="dShot a2"/></svg>RTK 고정 안 됨</span>
+      <span class="lgA3"><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.3" class="dShot a3"/></svg>RTK 없음</span>
       <span><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="2.6" class="dOff"/></svg>미선택</span>
       <span><svg viewBox="0 0 16 12"><rect x="1.5" y="1.5" width="13" height="9" class="dRange"/></svg>작업 영역</span>
     </div>
@@ -460,8 +474,120 @@
   </footer>
 </div>
 <div id="toast"></div>
+<!-- 3D 설계 = 지도 기반 3D 만들기 창 (JACK 1221 · design.js · 틀 = 매핑 화면 .mp 를 같이 씀) -->
+<div id="dz" class="mp dzp hide">
+  <header class="mhead">
+    <button id="dzBack" class="ib" title="처음 화면"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></button>
+    <img class="mlogo" src="dohwa_logo.png" alt="DOHWA"><span class="mkind">3D 설계</span>
+    <nav id="dzSteps" class="msteps" aria-label="만드는 순서">
+      <button class="mstep" data-step="pos" title="주소 · 지번으로 찾아가기"><i class="wp">1</i><span class="st"><b>위치</b><em></em></span></button>
+      <span class="mlink"></span>
+      <button class="mstep" data-step="area" title="지도에서 범위 그리기"><i class="wp">2</i><span class="st"><b>범위</b><em></em></span></button>
+      <span class="mlink"></span>
+      <button class="mstep" data-step="go" title="이름 넣고 만들기"><i class="wp">3</i><span class="st"><b>만들기</b><em></em></span></button>
+    </nav>
+    <div class="sp"></div>
+    <input id="dzTitle" class="mname" type="text" maxlength="40" spellcheck="false" placeholder="프로젝트 이름" aria-label="프로젝트 이름">
+  </header>
+  <div class="dzmap">
+    <div id="dzMap" class="dzm"><div class="tiles"></div><svg class="ov"></svg><div id="dzBox" class="dzbox hide"></div></div>
+    <div class="dzfind">
+      <div class="dzq"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 5 5" stroke="currentColor" stroke-width="2.2" fill="none"/></svg>
+        <input id="dzQ" type="text" spellcheck="false" placeholder="주소 · 지번 · 행정구역" aria-label="주소 검색"><button id="dzGo" title="찾기">찾기</button></div>
+      <div id="dzHits" class="dzhits hide"></div>
+    </div>
+    <div class="dztools">
+      <button id="dzRect" class="mt" title="끌어서 네모 범위"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/></svg>네모</button>
+      <button id="dzPoly" class="mt" title="점을 찍어 다각형 범위"><svg viewBox="0 0 24 24"><path d="M5 9 13 4l7 6-3 9H7z" fill="none" stroke="currentColor" stroke-width="2"/></svg>다각형</button>
+      <button id="dzClear" class="mt" title="범위 지우기"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2.2" fill="none"/></svg>지우기</button>
+      <button id="dzFit" class="mt" title="범위 전체 보기"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="2"/></svg></button>
+    </div>
+    <div id="dzBase" class="dzbase"><button data-base="Satellite">위성</button><button data-base="Base">지도</button></div>
+    <div id="dzSize" class="dzsize"></div>
+    <div id="dzHint" class="dzhint"></div>
+    <div id="dzNoKey" class="dznokey hide">지도 키 없음 → 설정에서 지도 키 넣기</div>
+    <div id="dzDb" class="dznokey hide">사내 지형 DB 연결 정보 없음 → 설정 확인</div>
+    <div class="dzrun"><div class="bar"><i id="dzBar"></i></div><div id="dzRunLine"></div></div>
+  </div>
+  <section id="dzDock" class="mdock dzdk">
+    <div class="mdmain">
+      <div class="mdh"><b>3D 에 넣을 것</b><span class="mdsum">카드를 눌러 켜고 끄기 · ⋯ = 세부 옵션</span><div class="sp"></div>
+        <label class="dzl">저장 위치<input id="dzOut" type="text" readonly spellcheck="false"><button id="dzOutB" class="mbb">바꾸기</button></label>
+        <label class="dzl">좌표계<select id="dzCrs"><option value="EPSG:5186">중부원점 (5186)</option><option value="EPSG:5185">서부원점 (5185)</option><option value="EPSG:5187">동부원점 (5187)</option><option value="EPSG:5188">동해원점 (5188)</option><option value="EPSG:5179">UTM-K (5179)</option></select></label></div>
+      <div id="dzCards" class="mcards">
+        <div class="tcard" data-sec="terrain">
+          <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><path d="M3 16.5c3-4 5-7.5 8-7.5s4 4.5 6.5 4.5c1.6 0 2.6-1.5 3.5-2.5"/><path d="M3 20.5h18" opacity=".55"/></svg></span>
+            <button class="cmore" data-pop="terrain" title="세부 옵션" aria-label="세부 옵션">⋯</button><span class="dzfix">기본</span></div>
+          <b class="cn">지형</b><span class="cd">사내 지형 DB 등고선 · 표고점</span>
+          <div class="mpop" data-pop-of="terrain"><div class="mpoph"><b>지형</b><span class="mpst">등고선 5 m 간격 → 높이 약 ±2.5 m</span></div>
+            <div class="tcb">
+              <div class="tr"><span class="tl">격자 간격<i class="qi" title="땅을 나누는 칸 크기 · 자동 = 넓이에 맞춤 (2 ~ 10 m) · 작을수록 파일이 큼">i</i></span>
+                <select data-k="cell"><option value="0">자동</option><option value="1">1 m</option><option value="2">2 m</option><option value="5">5 m</option><option value="10">10 m</option></select></div>
+              <div class="tr"><span class="tl">고르기<i class="qi" title="등고선 계단 (평평 · 급경사 되풀이) 을 펴는 세기 · 강하게 = 매끈 · 약하게 = 등고선 그대로">i</i></span>
+                <select data-k="sigma"><option value="10">약하게</option><option value="20">보통</option><option value="35">강하게</option></select></div>
+            </div></div>
+        </div>
+        <div class="tcard" data-sec="sat">
+          <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><rect x="3.5" y="3.5" width="17" height="17" rx="2"/><path d="M3.5 15c4-1 5.5-5.5 9.5-6.5s5 .5 7.5-.3"/></svg></span>
+            <button class="cmore" data-pop="sat" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="sat" role="switch" title="위성지도 입히기 (끄면 음영 지형)"></button></div>
+          <b class="cn">위성지도</b><span class="cd">땅에 입히는 그림 · 끄면 음영 지형</span>
+          <div class="mpop" data-pop-of="sat"><div class="mpoph"><b>위성지도</b><span class="mpst"></span></div>
+            <div class="tcb">
+              <div class="tr"><span class="tl">화질<i class="qi" title="고화질 = 약 0.25 m (19단계) · 보통 = 0.5 m · 빠르게 = 1 m · 넓으면 자동으로 낮춤">i</i></span>
+                <select data-k="zoom"><option value="19">고화질 (0.25 m)</option><option value="18">보통 (0.5 m)</option><option value="17">빠르게 (1 m)</option></select></div>
+            </div></div>
+        </div>
+        <div class="tcard" data-sec="roads">
+          <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><path d="M8 3 4 21M16 3l4 18"/><path d="M12 5v3M12 11v3M12 17v3" opacity=".7"/></svg></span>
+            <button class="cmore" data-pop="roads" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="roads" role="switch" title="도로 다듬기"></button></div>
+          <b class="cn">도로 다듬기</b><span class="cd">울퉁불퉁한 도로를 판판하게</span>
+          <div class="mpop" data-pop-of="roads"><div class="mpoph"><b>도로 다듬기</b><span class="mpst"></span></div>
+            <div class="tcb">
+              <div class="tr"><span class="tl">다듬는 길이<i class="qi" title="길 따라 평균 내는 길이 · 길수록 매끈 (경사는 그대로)">i</i></span>
+                <select data-k="smooth"><option value="10">10 m</option><option value="20">20 m</option><option value="40">40 m</option></select></div>
+              <div class="tr"><span class="tl">가장자리 이음<i class="qi" title="도로 밖 이 폭만큼 원래 땅과 비탈로 이음">i</i></span>
+                <select data-k="margin"><option value="3">3 m</option><option value="6">6 m</option><option value="10">10 m</option></select></div>
+              <div class="tr"><span class="tl">횡단 기울기<i class="qi" title="가운데 → 가장자리로 내려가는 기울기">i</i></span>
+                <select data-k="crossfall"><option value="0">0 %</option><option value="2">2 %</option></select></div>
+              <div class="tr"><span class="tl">교량 · 터널 · 둑</span><span class="tv"><span class="chip">그대로 둠</span></span></div>
+            </div></div>
+        </div>
+        <div class="tcard" data-sec="bldg">
+          <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><path d="M4 21V8l7-4v17M11 10h9v11"/><path d="M7 11v.01M7 15v.01M15 14v.01M15 18v.01" stroke-width="2.4"/></svg></span>
+            <button class="cmore" data-pop="bldg" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="bldg" role="switch" title="건물 세우기"></button></div>
+          <b class="cn">건물</b><span class="cd">층수만큼 올린 상자</span>
+          <div class="mpop" data-pop-of="bldg"><div class="mpoph"><b>건물</b><span class="mpst"></span></div>
+            <div class="tcb">
+              <div class="tr"><span class="tl">한 층 높이<i class="qi" title="건물 높이 = 지상층수 × 이 값">i</i></span>
+                <select data-k="floorH"><option value="3">3.0 m</option><option value="3.5">3.5 m</option><option value="4">4.0 m</option></select></div>
+              <div class="tr"><span class="tl">층수 없는 건물<i class="qi" title="건물 자료에 층수가 빈 것">i</i></span>
+                <select data-k="noFloor"><option value="0">안 그림</option><option value="1">1층으로</option></select></div>
+            </div></div>
+        </div>
+        <div class="tcard" data-sec="trees">
+          <div class="ctop"><span class="cic"><svg viewBox="0 0 24 24"><path d="M12 3 6 12h3l-4 6h14l-4-6h3z"/><path d="M12 18v3"/></svg></span>
+            <button class="cmore" data-pop="trees" title="세부 옵션" aria-label="세부 옵션">⋯</button><button class="sw" data-o="trees" role="switch" title="나무 심기 (임상도 · 회사망에서만)"></button></div>
+          <b class="cn">나무</b><span class="cd">임상도 수종 · 키 · 밀도대로</span>
+          <div class="mpop" data-pop-of="trees"><div class="mpoph"><b>나무</b><span class="mpst"></span></div>
+            <div class="tcb">
+              <div class="tr"><span class="tl">심는 양<i class="qi" title="임상도 밀도 대비 · 적게 = 가볍고 땅이 잘 보임">i</i></span>
+                <select data-k="treeDen"><option value="100">임상도대로</option><option value="50">절반</option><option value="25">조금만</option></select></div>
+              <div class="tr"><span class="tl">도로 · 건물 위</span><span class="tv"><span class="chip">안 심음</span></span></div>
+            </div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+  <footer class="mbar">
+    <div class="mest"><span class="tk">예상 시간</span><span id="dzEstBig" class="tbig"></span><span id="dzEstSub" class="tsm"></span></div>
+    <div class="sp"></div>
+    <button id="dzStop" class="mstop">정지</button>
+    <button id="dzBuild" class="mgo" disabled><svg viewBox="0 0 24 24"><path d="M3 18 9 8l4 6 3-4 5 8z"/></svg>3D 지표면 만들기</button>
+  </footer>
+</div>
 <script src="resize.js"></script>
 <script src="mapping.js"></script>
+<script src="design.js"></script>
 <script src="cluster.js"></script>
 <script src="edit.js"></script>
 <script src="vendor/drone3d.js"></script>

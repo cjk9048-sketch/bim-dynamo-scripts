@@ -25,6 +25,8 @@
   // ------------------------------------------------------------ 최근 프로젝트
   // 종류 마커 (썸네일 왼쪽 위 알약) — 3D 매핑 = 하늘색 · 360 로드뷰 = 주황
   function kindPill(kd) {
+    // 3D 설계 (지도 기반) 로 만든 프로젝트 = «수치지도» · 초록 (JACK 1221 «3d매핑이라고 나오게 하지 말고»)
+    if (kd === 'design') return '<span class="mk"><svg viewBox="0 0 24 24"><path d="M3 18 9 8l4 6 3-4 5 8z"/></svg>수치지도</span>';
     return kd === 'mapping'
       ? '<span class="mk"><svg viewBox="0 0 24 24"><path d="M12 2 3 7v10l9 5 9-5V7zm0 2.3 6.6 3.7L12 11.7 5.4 8zM5 9.7l6 3.4v6.6l-6-3.4zm8 10V13.1l6-3.4v6.6z"/></svg>3D 매핑</span>'
       : '<span class="mk"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zm0 2c1.7 0 3.4 2.6 3.9 6H8.1C8.6 7.6 10.3 5 12 5zM5.1 11a7 7 0 0 1 3-5 11 11 0 0 0-1 5zm0 2h2a11 11 0 0 0 1 5 7 7 0 0 1-3-5zm3 0h7.8c-.5 3.4-2.2 6-3.9 6s-3.4-2.6-3.9-6zm9.8 0h2a7 7 0 0 1-3 5 11 11 0 0 0 1-5zm0-2a11 11 0 0 0-1-5 7 7 0 0 1 3 5z"/></svg>360</span>';
@@ -67,7 +69,7 @@
     $('empty').classList.toggle('hide', L.length > 0);
     for (const x of L) {
       const d = document.createElement('div');
-      const kd = x.kind === 'mapping' ? 'mapping' : '360';           // kind 가 없으면 360 (옛 기록)
+      const kd = x.kind === 'mapping' ? (x.src === 'map' ? 'design' : 'mapping') : '360';           // kind 가 없으면 360 (옛 기록)
       d.className = 'card k-' + kd + (x.exists ? '' : ' gone');
       d.innerHTML = '<div class="thumb"></div>' + kindPill(kd) + '<div class="t"></div><div class="m"></div><button class="rm" title="목록에서 빼기">×</button>';
       const th = d.querySelector('.thumb');
@@ -123,6 +125,33 @@
     return (cloudImg = k);
   }
   const CLOUDS = [[.05, .62, 1.5, .010, .9], [.35, .78, 1.9, .007, .8], [.62, .58, 1.3, .013, .7], [.85, .86, 2.1, .008, .85], [.2, .93, 2.4, .006, .9], [.5, .40, 0.9, .016, .45], [.9, .35, 0.8, .012, .4]];
+
+  // ---- 3D 설계 카드 (JACK 1221): 등고선 지형 그물이 천천히 돌고 그 위로 관로 한 줄 · 드론 없음 = 지도 자료로 만든 땅
+  function frameDesign(c, w, h, t) {
+    const bg = c.createLinearGradient(0, 0, 0, h); bg.addColorStop(0, '#050a07'); bg.addColorStop(1, '#0d2016');
+    c.fillStyle = bg; c.fillRect(0, 0, w, h);
+    const N = 22, a = t * 0.12, ca = Math.cos(a), sa = Math.sin(a), f = Math.min(w, h) * 0.95, cx = w / 2, cy = h * 0.58;
+    const Z = (x, y) => 0.55 * Math.exp(-((x - 0.3) * (x - 0.3) + (y + 0.2) * (y + 0.2)) * 3) + 0.32 * Math.exp(-((x + 0.5) * (x + 0.5) + (y - 0.4) * (y - 0.4)) * 5) + 0.06 * Math.sin(x * 5 + y * 3);
+    const P = (x, y, z) => { const X = x * ca - y * sa, Y = x * sa + y * ca, d = 3.1 + Y * 0.9; return [cx + X / d * f * 1.35, cy - (z * 0.9 - 0.42 + Y * 0.36) / d * f * 1.35, d]; };
+    c.lineWidth = 1;
+    for (let k = 0; k < 2; k++) for (let i = 0; i <= N; i++) {
+      c.beginPath();
+      for (let j = 0; j <= N; j++) { const u = -1 + 2 * i / N, v = -1 + 2 * j / N, x = k ? v : u, y = k ? u : v, p = P(x, y, Z(x, y)); if (j) c.lineTo(p[0], p[1]); else c.moveTo(p[0], p[1]); }
+      c.strokeStyle = 'rgba(74,222,128,' + (0.16 + 0.1 * Math.sin(i * 0.7 + t)) + ')'; c.stroke();
+    }
+    // 등고선 (높이마다 점으로)
+    for (let lv = 0.1; lv < 0.6; lv += 0.1) {
+      c.fillStyle = 'rgba(190,255,215,' + (0.35 + lv * 0.7) + ')';
+      for (let i = 0; i < 90; i++) for (let j = 0; j < 90; j++) { const x = -1 + i / 45, y = -1 + j / 45, z = Z(x, y); if (Math.abs(z - lv) < 0.006) { const p = P(x, y, z); c.fillRect(p[0], p[1], 1.6, 1.6); } }
+    }
+    // 관로 한 줄 (땅 위로 따라감 · 빛이 흐름)
+    c.beginPath(); const L = [];
+    for (let i = 0; i <= 60; i++) { const s = i / 60, x = -0.85 + 1.7 * s, y = 0.55 - 0.9 * s + 0.25 * Math.sin(s * 5), p = P(x, y, Z(x, y) + 0.015); L.push(p); if (i) c.lineTo(p[0], p[1]); else c.moveTo(p[0], p[1]); }
+    c.strokeStyle = 'rgba(96,165,250,.95)'; c.lineWidth = 3; c.lineJoin = 'round'; c.stroke();
+    const q = L[Math.floor(((t * 0.25) % 1) * 60)];
+    const g = c.createRadialGradient(q[0], q[1], 0, q[0], q[1], 16); g.addColorStop(0, 'rgba(191,219,254,.95)'); g.addColorStop(1, 'rgba(96,165,250,0)');
+    c.fillStyle = g; c.fillRect(q[0] - 16, q[1] - 16, 32, 32);
+  }
 
   // ---- 360 드론 (정면) : 프로펠러 가드 · 가운데 검은 몸통 · 위아래 둥근 360 렌즈
   function drone360(c, cx, cy, s, t) {
@@ -329,7 +358,7 @@
   }
   let hRaf = 0, hTimer = 0, hLast = 0;
   function heroActive() {
-    return !document.hidden && !$('pageHome').classList.contains('hide') && $('ed').classList.contains('hide') && $('mp').classList.contains('hide');
+    return !document.hidden && !$('pageHome').classList.contains('hide') && $('ed').classList.contains('hide') && $('mp').classList.contains('hide') && (!$('dz') || $('dz').classList.contains('hide'));
   }
   function heroTick(now) {
     hRaf = 0;
@@ -343,6 +372,7 @@
     // 카드 = 움직이는 3D 드론 + 우리 영상 바탕 (JACK 1127 «실제 드론 사진 쓴 거 그냥 애니메이션으로» · 사진 인자를 안 넘김 = 사진 안 씀)
     heroSetup('hCvMap', frameMap, 'hG3Map', 'mapping', 'hVidMap', 'home_3d');
     heroSetup('hCv360', frame360, 'hG3360', '360', 'hVid360', 'home_360');
+    heroSetup('hCvDz', frameDesign, '', '', '', '');
     if (reduce) return;
     document.addEventListener('visibilitychange', heroKick);
     heroKick();
@@ -630,8 +660,10 @@
       if (window.RVMap && window.RVMap._S.job) window.RVMap.open(); else if (window.RVEdit) window.RVEdit.open();
     });
     $('bMapping').addEventListener('click', () => window.RVMap && window.RVMap.open());
+    $('bDesign').addEventListener('click', () => window.RVDesign && window.RVDesign.open());
     if (window.RVEdit) window.RVEdit.init(info);
     if (window.RVMap) window.RVMap.init(info);
+    if (window.RVDesign) window.RVDesign.init(info);
     if (window.RVCluster) window.RVCluster.init();
     sitesInit(info);
   });

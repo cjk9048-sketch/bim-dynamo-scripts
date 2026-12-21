@@ -195,6 +195,11 @@ html.tab .shW { min-height: 36px; padding: 0 4px; } html.tab .shW input { width:
 #rvSet .lk { width: 52px; }
 #rvSet .numbox input[type=number] ~ input[type=number] { margin-left: 0; }
 #rvSet .numbox .xx { color: var(--sub); font-weight: 400; }
+/* 일반 드론 (RTK 없음) 딱지 · 왼쪽 위 (JACK 1217) */
+#gpsTag { position: fixed; left: 10px; top: calc(var(--topH) + 8px); z-index: 5; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 13px; border: 0; border-radius: 999px; background: rgba(60, 42, 0, .9); box-shadow: 0 1px 6px rgba(0, 0, 0, .4), inset 0 0 0 1px #ffb020; color: #ffd98a; font-size: 12px; cursor: pointer; white-space: nowrap; }
+#gpsTag span { color: #e6cf9f; } #gpsTag.bad { background: rgba(70, 12, 12, .92); box-shadow: 0 1px 6px rgba(0, 0, 0, .4), inset 0 0 0 1px #ef4444; color: #ffc2c2; } #gpsTag.bad span { color: #f0b4b4; }
+#gpsTag.src { cursor: default; background: rgba(14, 40, 24, .92); box-shadow: 0 1px 6px rgba(0, 0, 0, .4), inset 0 0 0 1.5px #4ade80; color: #86efac; } #gpsTag.src span { color: #b7e4c7; }
+html.mob #gpsTag span { display: none; } html.mob #gpsTag { height: 28px; font-size: 11px; }
 /* 레이어 · 투시 막대 (3D 화면 오른쪽 위 · JACK 1216) · 같은 자리에 뜨는 창은 그 아래로 */
 #lyBar { position: fixed; right: 10px; top: calc(var(--topH) + 8px); z-index: 5; display: flex; align-items: center; gap: 4px; padding: 4px; background: rgba(18, 20, 26, .78); border-radius: 999px; box-shadow: 0 1px 6px rgba(0, 0, 0, .4), inset 0 0 0 1px var(--line); }
 body.sideOn #lyBar { right: calc(var(--sideW, 300px) + 10px); }
@@ -860,6 +865,8 @@ html.pcForced #mBack { display: inline-block; }
           <button id="tgPipes" class="tg on" type="button" title="관로 본체">관로</button>
           <button id="tgObst" class="tg on" type="button" title="지장물" hidden>지장물</button>
           <button id="tgLbl" class="tg" type="button" title="이름표 (관경 · 토피)">이름표</button>
+          <button id="tgBldg" class="tg on" type="button" title="건물 (수치지도 · 층수 × 3.5 m)" hidden>건물</button>
+          <button id="tgTree" class="tg on" type="button" title="나무 (임상도)" hidden>나무</button>
         </div>
       </div>
     </div>
@@ -1002,7 +1009,7 @@ html.pcForced #mBack { display: inline-block; }
     <button class="catH" id="hd_cf" type="button"><svg viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4.5M12 17.2v.3"/></svg><b>간섭</b><span id="cfTag" class="tag"></span><i class="chev"></i></button>
     <div class="catB">
       <div id="cfNone" class="dimTxt">지장물 없음</div>
-      <div id="qClr"><label title="관 바깥 ↔ 지장물 바깥 이 거리 안 = 간섭">이격<input id="qGap" type="number" step="0.05" min="0" max="5" inputmode="decimal">m</label><b id="qHit"></b></div>
+      <div id="qClr"><label title="관 · 밸브실 바깥 ↔ 지장물 바깥 이 거리 안 = 간섭">이격<input id="qGap" type="number" step="0.05" min="0" max="5" inputmode="decimal">m</label><b id="qHit"></b></div>
       <div id="cfKinds" class="chips" role="group" aria-label="지장물 갈래"></div>
       <div id="qList"></div>
     </div>
