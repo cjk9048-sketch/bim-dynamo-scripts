@@ -15,6 +15,7 @@ import json
 import math
 import os
 import struct
+import time
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +25,11 @@ import numpy as np
 from .cadastral import CadError, _btxt, _get, split_box
 
 FLOOR_H = 3.5
+
+
+def EMIT(pct, label):                    # 진행 줄 — mapdesign 이 «걸리는 시간에 맞춘 막대 · 남은 시간» 으로 바꿔 끼움 (Prog.emit)
+    print('@진행 %.1f -1 %s' % (pct, label), flush=True)
+
 MAX_BLDG = 8000
 MAX_TREES = 80000
 FOREST_LAYER = 'tb_fgdi_im5000'
@@ -43,7 +49,7 @@ WALLS = [(0, 0), (2, 0), (0, 1)]         # 벽 무늬 3가지 (밝은 면 칸 ·
 ROOFS = [(2, 1), (3, 1), (3, 3)]
 # 나무 그림 = 따로 한 장 (x_trees.png · 4 × 4 칸) — 같은 수종도 꼴이 여럿 (JACK 1221 «같은 침엽수라도 다 똑같은 모양이 아니라 진짜 산처럼»)
 #   꼴을 늘려도 세모 수는 그대로 (그림 칸만 다름) → 가벼움
-TREE_VARS = {'con': 3, 'con2': 3, 'broad': 3, 'broad2': 2, 'bamboo': 1, 'leaf': 2, 'needle': 2}
+TREE_VARS = {'con': 3, 'con2': 3, 'broad': 3, 'broad2': 2, 'bamboo': 1, 'leaf': 2, 'needle': 1, 'grass': 1}
 TREE_CELL, TREE_SPAN = {}, {}
 _k = 0
 for _n, _m in TREE_VARS.items():
@@ -178,7 +184,18 @@ def _paint_trees(A, rng):
     dabs(d, P, (116, 152, 72), 0.45, 1.25, size=(3.0, 6.0), streak=1.6)
     TREE_SPAN['bamboo_0'] = 0.5
     put('bamboo_0', im)
-    # ---- 위에서 본 수관 (활엽 · 침엽) — 수관 윗면을 채우는 판 · 꼴 둘씩
+    # ---- 풀 (JACK 1221 «임상도에 없는데 위성에 녹지인 곳은 풀로») — 아래에서 부채꼴로 뻗은 잎 줄기
+    im, d = cell('grass_0', (72, 100, 54))
+    for _ in range(900):
+        x0 = 256 + rng.normal(0, 120)
+        ang = rng.normal(0, 0.5); L = rng.uniform(120, 440)
+        g = rng.uniform(0.5, 1.05)                         # 차분한 풀색 (땅 그림보다 튀지 않게)
+        col = tuple(int(min(255, v * g)) for v in hue((74, 104, 54), 0.1)) + (255,)
+        pts = [(x0 + math.sin(ang) * L * t + math.sin(ang * 2.5) * 30 * t * t, 508 - math.cos(ang) * L * t) for t in np.linspace(0, 1, 7)]
+        d.line(pts, fill=col, width=int(rng.uniform(4, 9)))
+    TREE_SPAN['grass_0'] = 0.9
+    put('grass_0', im)
+    # ---- 위에서 본 수관 (활엽 · 침엽) — 수관 윗면을 채우는 판
     for v in range(2):
         base = hue((80, 124, 50), 0.07)
         im, d = cell('leaf_%d' % v, base)
@@ -188,6 +205,8 @@ def _paint_trees(A, rng):
             P += clump(256 + math.cos(a) * q * 230, 256 + math.sin(a) * q * 230, 80, 80, 300, 0.8 + 0.2 * rng.random())
         dabs(d, P, base, 0.45, 1.28)
         put('leaf_%d' % v, im)
+        if v:
+            continue
         base = hue((44, 88, 58), 0.06)
         im, d = cell('needle_%d' % v, base)
         P = []
@@ -397,15 +416,45 @@ def building_mesh(blds, ground, inside, origin, floor_h=FLOOR_H, skin=None):
                     q = [(p0[0], p0[1], za, ua, va), (p1[0], p1[1], za, ub, va), (p1[0], p1[1], zb, ub, vb), (p0[0], p0[1], zb, ua, vb)]
                     for t in (0, 1, 2, 0, 2, 3):
                         pos.append(q[t][:3]); uv.append(q[t][3:])
+        def ruv(x, y):                                    # 지붕 사진 (BuildingSkins 가 오려 둔 조각) 에서 이 자리
+            e0, n0, e1, n1, a0, b0, a1, b1 = sk['roof']
+            return (a0 + (a1 - a0) * min(1.0, max(0.0, (x - e0) / (e1 - e0))), b0 + (b1 - b0) * min(1.0, max(0.0, (n1 - y) / (n1 - n0))))
+        kind = sk.get('kind') if sk else None
+        ob = obb(R) if kind in ('house', 'factory', 'green') else None
+        if ob and ob[4] >= 0.8 and ob[3] >= 1.5:          # 네모에 가까운 집 · 공장 · 하우스 = 박공 지붕 (용마루 = 긴 쪽)
+            c0, u, ha, hb, _ = ob
+            v = np.array((-u[1], u[0]))
+            rise = min({'house': 0.42, 'factory': 0.16, 'green': 0.5}[kind] * hb, {'house': 2.6, 'factory': 2.2, 'green': 2.4}[kind])
+            ov = 0.35 if kind == 'house' else 0.15       # 처마 내밂
+            e = [c0 + u * sa * (ha + ov) + v * sb * (hb + ov) for sa, sb in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+            r0, r1 = c0 - u * (ha + ov), c0 + u * (ha + ov)
+            zt, ze = top + rise, top - ov * rise / max(hb, 1e-6)
+            quads = [((e[0], ze), (e[1], ze), (r1, zt), (r0, zt)), ((e[2], ze), (e[3], ze), (r0, zt), (r1, zt))]
+            a0, b0, a1, b1 = sk['roofc']
+            au = a0 + (a1 - a0) * min(1.0, max(0.2, 2 * ha / 24.0))                 # 골 무늬가 긴 건물에서 늘어지지 않게 (24 m = 한 칸)
+            quv = [(a0, b1), (au, b1), (au, b0), (a0, b0)]                           # 처마 = 아래 · 용마루 = 위
+            for q in quads:
+                for t in (0, 1, 2, 0, 2, 3):
+                    pos.append((q[t][0][0], q[t][0][1], q[t][1]))
+                    uv.append(ruv(q[t][0][0], q[t][0][1]) if 'roof' in sk else quv[t])      # AI 가 맞춘 건물 = 그 자리 사진 (위에서 본 그대로 얹힘)
+            wu0, wv0, wu1, wv1 = sk['wall']
+            for sa in (-1, 1):                            # 박공 벽 (세모)
+                g = [c0 + u * sa * ha - v * hb, c0 + u * sa * ha + v * hb, c0 + u * sa * ha]
+                for pt, zz in ((g[0], top), (g[1], top), (g[2], top + rise)):
+                    pos.append((pt[0], pt[1], zz)); uv.append((wu0 + (wu1 - wu0) * 0.05, wv0 + (wv1 - wv0) * 0.02))
+            top_flat = False
+        else:
+            top_flat = True
         u0, v0, u1, v1 = _cell(rc, rr)
         mn, sz = R.min(0), np.maximum(R.max(0) - R.min(0), 1e-6)
-        for i, j, k in earclip(R):
+        for i, j, k in (earclip(R) if top_flat else []):
             for t in (i, j, k):
                 pos.append((R[t, 0], R[t, 1], top))
-                if sk:                                    # 지붕 = 그 자리 위성지도 그림 그대로
-                    e0, n0, e1, n1, a0, b0, a1, b1 = sk['roof']
-                    uv.append((a0 + (a1 - a0) * (R[t, 0] - e0) / (e1 - e0), b0 + (b1 - b0) * (n1 - R[t, 1]) / (n1 - n0)))
+                if sk and 'roof' in sk:                   # AI 가 맞춘 건물 = 그 자리 사진
+                    uv.append(ruv(R[t, 0], R[t, 1]))
                     continue
+                if sk:                                    # 못 맞춘 건물 = 읽은 지붕 색 (민 무늬)
+                    u0, v0, u1, v1 = sk['roofc_flat']
                 uv.append((u0 + (u1 - u0) * (R[t, 0] - mn[0]) / max(sz), v0 + (v1 - v0) * (R[t, 1] - mn[1]) / max(sz)))
         foot.append((R, z0, top - z0))
     out = {}
@@ -415,85 +464,408 @@ def building_mesh(blds, ground, inside, origin, floor_h=FLOOR_H, skin=None):
     return out, foot
 
 
-class BuildingSkins:
-    """건물 겉 그림을 위성지도에서 (JACK 1221 «위성지도상의 건물 색상 고려해서 건물 모델 텍스처»).
+KINDS = ('apt', 'house', 'flat', 'factory', 'green')
+KIND_KO = {'apt': '아파트 · 고층', 'house': '경사 지붕 집', 'flat': '평지붕 건물', 'factory': '공장 · 창고', 'green': '비닐하우스'}
+# 벽 색 = 지붕 색을 종류마다 다른 바탕색 쪽으로 섞음 (위에서 찍은 그림이라 벽은 안 보임 → 종류에 어울리는 색으로 어림 · 지붕 색 몫, 바탕색)
+WALL_MIX = {'apt': (0.22, (224, 222, 216)), 'house': (0.32, (228, 221, 206)), 'flat': (0.5, (208, 203, 194)), 'factory': (0.78, (198, 200, 202)), 'green': (0.9, (214, 220, 222))}
 
-    지붕 = 건물 자리의 위성지도 그림을 그대로 오려 붙임 · 벽 = 그 건물 색 (오린 그림 가운데 쪽 중간값) 에 맞춘 창 무늬 — 비슷한 색끼리 16가지로 묶음.
-    그림 한 쪽 (PAGE²): 위 512 줄 = 벽 무늬 (16색 × 밝은 면 · 그늘 면) · 그 아래 = 지붕 조각들."""
-    PAGE, WALL_H, NPAL = 2048, 512, 16
+
+def obb(R):
+    """다각형을 감싸는 가장 작은 기운 네모 → (가운데, 긴 쪽 단위벡터, 긴 반길이, 짧은 반길이, 채움 비율)"""
+    best = None
+    for i in range(len(R)):
+        d = R[(i + 1) % len(R)] - R[i]
+        L = float(np.hypot(*d))
+        if L < 0.3:
+            continue
+        u = d / L; v = np.array((-u[1], u[0]))
+        a, b = R @ u, R @ v
+        w, h = a.max() - a.min(), b.max() - b.min()
+        if best is None or w * h < best[0]:
+            best = (w * h, u, v, (a.max() + a.min()) / 2, (b.max() + b.min()) / 2, w / 2, h / 2)
+    if best is None:
+        return None
+    area, u, v, ca, cb, ha, hb = best
+    pa = 0.5 * abs(float(np.sum(R[:, 0] * np.roll(R[:, 1], -1) - np.roll(R[:, 0], -1) * R[:, 1])))
+    c = u * ca + v * cb
+    if hb > ha:
+        u, v, ha, hb = v, -u, hb, ha
+    return c, u, ha, hb, pa / max(area, 1e-9)
+
+
+def guess_kinds(blds, cols):
+    """AI 엔진이 없을 때 — 층수 · 넓이 · 꼴 · 색으로 어림 (정확도 낮음)"""
+    out = {}
+    for i, b in enumerate(blds):
+        R = b['ring']
+        area = 0.5 * abs(float(np.sum(R[:, 0] * np.roll(R[:, 1], -1) - np.roll(R[:, 0], -1) * R[:, 1])))
+        o = obb(R)
+        c = cols.get(i, np.array((128, 128, 128.0)))
+        sat = float(c.max() - c.min())
+        if b['floors'] >= 6:
+            k = 'apt'
+        elif area > 600 and b['floors'] <= 2:
+            k = 'factory'
+        elif b['floors'] <= 2 and area < 220 and sat > 28 and o and o[4] > 0.8:
+            k = 'house'                                   # 작고 색 있는 네모 = 색 지붕 집
+        else:
+            k = 'flat'
+        out[i] = (k, 0.0)
+    return out
+
+
+def ai_scene(blds, satf, work, say=lambda s: None, timeout=1800):
+    """AI 가 위성사진을 보고 건물마다 자리 · 색 · 종류를 정함 (roadview/ai_scene.py · SAM + CLIP · 이 PC 안에서만) → {i: {dx, dy, iou, col, kind, conf}}. 엔진 없음 · 실패 = None.
+
+    satf = {(iy, ix): (조각 그림 파일, e0, n0, 한 변 m)} · dx dy = 자료의 바닥 다각형을 사진 속 지붕에 맞추려면 옮길 거리 (m · 동 · 북 +) · iou = 겹침 (0.5 넘으면 맞춘 것)"""
+    import shutil
+    import subprocess
+    try:
+        from . import ai_budae as AB
+        if not AB.status().get('ready'):
+            return None
+        d = os.path.join(work, 'bldg_ai')
+        shutil.rmtree(d, ignore_errors=True)
+        os.makedirs(d)
+        job, outf = os.path.join(d, 'job.json'), os.path.join(d, 'out.json')
+        with open(job, 'w', encoding='utf-8') as fp:
+            json.dump({'tiles': [{'file': f, 'e0': float(e0), 'n0': float(n0), 'size': float(ts)} for (f, e0, n0, ts) in satf.values()],
+                       'blds': [{'i': i, 'ring': [[float(x), float(y)] for x, y in b['ring']]} for i, b in enumerate(blds)],
+                       'sam': os.environ.get('RV_AI_SAM') or AB.MODELS['sam'], 'clip': os.environ.get('RV_AI_CLIP') or AB.MODELS['clip'], 'out': outf}, fp)      # env = 개발 (모델 견주기)
+        env = AB._env(); env['HF_HUB_OFFLINE'] = '1'
+        pr = subprocess.Popen([str(AB._py()), str(AB._base() / 'ai_scene.py'), '--job', job], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        last, t0 = '', time.time()
+        for raw in iter(pr.stdout.readline, b''):
+            ln = raw.decode('utf-8', 'replace').rstrip()
+            if ln.startswith('@진행'):
+                q = ln.split(' ', 3)
+                EMIT(93.0 + 2.5 * float(q[1]) / 100.0, q[3] if len(q) > 3 else 'AI')
+            elif ln:
+                last = ln
+            if time.time() - t0 > timeout:
+                pr.kill()
+                break
+        pr.wait()
+        if pr.returncode != 0 or not os.path.exists(outf):
+            say('  ⚠ AI 건물 맞춤 실패 → 어림 (%s)' % last[:80])
+            return None
+        r = json.load(open(outf, encoding='utf-8'))
+        say('  ' + last)
+        out = {}
+        for k, v in r['b'].items():                       # 종류 = 확률 높은 차례로 보되 층수 · 넓이 · 꼴에 안 맞는 것은 건너뜀 (위에서 본 그림만으로는 높이 · 크기를 모름)
+            i = int(k)
+            R = blds[i]['ring']; fl = blds[i]['floors']
+            area = 0.5 * abs(float(np.sum(R[:, 0] * np.roll(R[:, 1], -1) - np.roll(R[:, 0], -1) * R[:, 1])))
+            ob = obb(R)
+            long_ = ob[2] / max(ob[3], 0.1) if ob else 1.0
+            kind, conf = 'flat', 0.0
+            for pp, kd in sorted(zip(v.get('p') or [], r['keys']), reverse=True):
+                if kd == 'apt' and fl < 5:
+                    continue
+                if kd == 'green' and not (fl <= 1 and area >= 80 and long_ >= 2.5 and pp >= 0.5):
+                    continue
+                if kd == 'factory' and not (fl <= 3 and area >= 80):
+                    continue
+                if kd == 'house' and fl > 2:
+                    continue
+                kind, conf = kd, float(pp)
+                break
+            out[i] = {'dx': float(v.get('dx', 0)), 'dy': float(v.get('dy', 0)), 'iou': float(v.get('iou', 0)), 'col': v.get('col'), 'kind': kind, 'conf': conf}
+        shutil.rmtree(d, ignore_errors=True)
+        return out
+    except Exception as ex:                              # noqa: BLE001
+        say('  ⚠ AI 건물 맞춤 못 함 → 어림 (%s)' % (str(ex)[:60] or type(ex).__name__))
+        return None
+
+
+def roof_color(im):
+    """건물 둘레 위성 그림 → 지붕 색 (JACK 1221 «지붕 색상을 인식해서 같은 색으로 칠해야»).
+
+    화소 색을 4 무리로 묶고 (k-평균), 풀 · 나무 (어두운 녹색) · 그림자 (아주 어두움) 무리는 빼고, 가운데 쪽에 많은 큰 무리의 색을 고름."""
+    h, w = im.shape[:2]
+    st = max(1, int(max(h, w) / 64))
+    A = im[::st, ::st].astype(np.float32)
+    hh, ww = A.shape[:2]
+    yy, xx = np.mgrid[0:hh, 0:ww]
+    cen = 1.0 - np.clip(np.hypot((xx - ww / 2) / (ww / 2 + 1e-6), (yy - hh / 2) / (hh / 2 + 1e-6)), 0, 1) * 0.75       # 가운데 화소에 무게
+    X, Wt = A.reshape(-1, 3), cen.reshape(-1)
+    K = min(4, len(X))
+    C = X[np.linspace(0, len(X) - 1, K).astype(int)].copy()
+    for _ in range(10):
+        lab = np.argmin(((X[:, None] - C[None]) ** 2).sum(-1), 1)
+        for k in range(K):
+            if (lab == k).any():
+                C[k] = X[lab == k].mean(0)
+    best, bs = None, -1.0
+    for k in range(K):
+        m = lab == k
+        if not m.any():
+            continue
+        r, g, b = C[k]
+        br = (r + g + b) / 3.0
+        veg = g > r * 1.06 and g > b * 1.06 and br < 125           # 풀 · 나무 (밝은 녹색 옥상 방수는 남김)
+        sc = float(Wt[m].sum()) * (0.12 if veg else 1.0) * (0.15 if br < 52 else 1.0)
+        if sc > bs:
+            best, bs = C[k], sc
+    return np.asarray(best if best is not None else X.mean(0), float)
+
+
+class BuildingSkins:
+    """건물 겉 그림을 위성지도에서 (JACK 1221 «위성지도상의 건물 색상 고려해서 · AI 로 건물 종류 판정 · 위성사진상의 집과 최대한 비슷하게»).
+
+    지붕 = 건물 둘레 위성지도에서 지붕 색을 읽어 (roof_color) 그 색의 깨끗한 무늬로 칠함 — 오려 붙이면 건물 자료와 사진이 어긋나 풀 · 그림자가 묻음 (JACK 1221 스샷) ·
+    벽 = 종류 (아파트 · 집 · 평지붕 건물 · 공장 · 비닐하우스) 마다 다른 무늬 + 그 건물 지붕 색에 맞춘 색 — 비슷한 것끼리 32가지로 묶음.
+    그림 한 쪽 (PAGE²): 위 1024 줄 = 벽 무늬 (32가지 × 밝은 면 · 그늘 면) · 그 아래 = 지붕 무늬 (색 16 × 기와 · 골 판 · 민)."""
+    PAGE, WALL_H, NPAL, COLS, ROOF_N, ROOF_PX = 2048, 1024, 32, 16, 16, 128
+    ROOF_PHOTO = False                                    # 지붕에 사진 조각을 입힐지 (끔 — 그래픽으로)
 
     def __init__(self, blds, sample, res=0.25, max_px=420):
         """sample(e0, n0, e1, n1, w, h) → (h, w, 3) uint8 위성 그림 (북 = 위) 또는 None"""
-        self.pages, self.skin = [], {}
-        crops, cols = {}, {}
+        self.pages, self.skin, self.crops, self.cols, self.kinds, self.photo = [], {}, {}, {}, {}, set()
         for i, b in enumerate(blds):
             R = b['ring']
-            e0, n0, e1, n1 = R[:, 0].min() - 0.5, R[:, 1].min() - 0.5, R[:, 0].max() + 0.5, R[:, 1].max() + 0.5
+            if b.get('photo'):                            # AI 가 사진 속 지붕 자리를 찾은 건물 = 그 자리 사진을 지붕에 그대로 (tex = 사진이 놓인 쪽으로 옮길 거리)
+                tx, ty = b.get('tex', (0.0, 0.0))
+                e0, n0, e1, n1 = R[:, 0].min() + tx - 0.4, R[:, 1].min() + ty - 0.4, R[:, 0].max() + tx + 0.4, R[:, 1].max() + ty + 0.4
+                k = min(1.0, max_px / max((e1 - e0) / res, (n1 - n0) / res))
+                w, h = max(4, int((e1 - e0) / res * k)), max(4, int((n1 - n0) / res * k))
+                im = sample(e0, n0, e1, n1, w, h)
+                if im is not None:
+                    self.crops[i] = (im, (e0 - tx, n0 - ty, e1 - tx, n1 - ty))      # 상자는 건물 좌표로 (지붕 꼭짓점 E, N 으로 바로 입힘)
+                    self.cols[i] = np.array(b['col'], float) if b.get('col') else roof_color(im)
+                    self.photo.add(i)
+                    continue
+            e0, n0, e1, n1 = R[:, 0].min() - 3.0, R[:, 1].min() - 3.0, R[:, 0].max() + 3.0, R[:, 1].max() + 3.0   # 못 맞춘 건물 = 넉넉히 보고 지붕 색만 찾음 (칠함)
             k = min(1.0, max_px / max((e1 - e0) / res, (n1 - n0) / res))
             w, h = max(4, int((e1 - e0) / res * k)), max(4, int((n1 - n0) / res * k))
             im = sample(e0, n0, e1, n1, w, h)
             if im is None:
                 continue
-            crops[i] = (im, (e0, n0, e1, n1))
-            c = im[h // 4:max(h // 4 + 1, h - h // 4), w // 4:max(w // 4 + 1, w - w // 4)].reshape(-1, 3)
-            cols[i] = np.median(c, 0)
-        if not crops:
+            self.crops[i] = (im, (e0, n0, e1, n1))
+            self.cols[i] = roof_color(im)
+
+    @staticmethod
+    def _wall_cell(kind, base, cw, ch, rng):
+        """벽 무늬 한 칸 (가로 4칸 × 8층) — 종류마다 다름"""
+        base = np.asarray(base, np.float32)
+        cell = np.ones((ch, cw, 3), np.float32) * base + rng.normal(0, 3.0, (ch, cw, 1))
+        glass = np.array((70, 92, 112.0)) * 0.72 + base * 0.16
+        fh, bw = ch / WALL_FLOORS, cw / WALL_BAYS
+        if kind in ('factory', 'green'):                  # 판 벽: 세로 골 · 창 없음 (공장은 위에 띠)
+            for x in range(0, cw, 4 if kind == 'factory' else 8):
+                cell[:, x] *= 0.9 if kind == 'factory' else 0.95
+            if kind == 'factory':
+                for f in range(WALL_FLOORS):
+                    y = int(f * fh)
+                    cell[y:y + max(2, int(fh * 0.12))] = base * 0.72
+            else:
+                cell = cell * 0.9 + 26
+            return cell
+        for f in range(WALL_FLOORS):
+            y0, y1 = int(f * fh + fh * 0.22), int(f * fh + fh * 0.72)
+            for bb in range(WALL_BAYS):
+                if kind == 'house' and bb % 2 == 1:       # 집 = 창이 드문드문
+                    continue
+                m = 0.1 if kind == 'apt' else 0.2 if kind == 'flat' else 0.26
+                x0, x1 = int(bb * bw + bw * m), int(bb * bw + bw * (1 - m))
+                cell[y0:y1, x0:x1] = glass * (0.85 + 0.3 * rng.random())
+                if kind == 'apt':                         # 아파트 = 넓은 창 + 난간 줄
+                    cell[y1 - 1:y1 + max(1, int(fh * 0.08)), int(bb * bw):int((bb + 1) * bw)] = base * 0.7
+                    cell[y0:y1, (x0 + x1) // 2] = base * 0.85
+            cell[int(f * fh)] = base * 0.8
+        return cell
+
+    def pack(self, blds, kinds=None):
+        """kinds = {i: (종류, 확신)} (AI · 없으면 어림) → 그림 쪽을 만들고 건물마다 자리를 정함"""
+        if not self.crops:
             return
-        ids = list(crops)
-        # 벽 색 = 지붕 색을 밝은 회백색 쪽으로 반쯤 (위에서 찍은 그림이라 벽 자체는 안 보임 → 어울리는 색으로 어림)
-        W = np.array([cols[i] for i in ids], float) * 0.55 + np.array((208, 203, 194.0)) * 0.45
-        W = np.clip(W, 70, 235)
-        K = min(self.NPAL, len(ids))
-        cen = W[np.linspace(0, len(ids) - 1, K).astype(int)].copy()
-        for _ in range(8):                               # 색 묶기 (k-평균)
-            lab = np.argmin(((W[:, None] - cen[None]) ** 2).sum(-1), 1)
-            for k in range(K):
-                if (lab == k).any():
-                    cen[k] = W[lab == k].mean(0)
-        lab = np.argmin(((W[:, None] - cen[None]) ** 2).sum(-1), 1)
-        self.palette = cen
+        ids = list(self.crops)
+        self.kinds = {i: (kinds or {}).get(i, ('flat', 0.0)) for i in ids}
+        for i in ids:                                     # 층수가 높으면 무조건 아파트 · 고층 꼴 (위에서 본 그림만으로는 높이를 모름)
+            if blds[i]['floors'] >= 6 and self.kinds[i][0] in ('house', 'flat', 'green'):
+                self.kinds[i] = ('apt', self.kinds[i][1])
+            elif blds[i]['floors'] >= 3 and self.kinds[i][0] in ('house', 'green'):
+                self.kinds[i] = ('flat', self.kinds[i][1])
+        W = np.zeros((len(ids), 3))
+        for n, i in enumerate(ids):
+            a, tone = WALL_MIX[self.kinds[i][0]]
+            W[n] = np.clip(self.cols[i] * a + np.array(tone, float) * (1 - a), 70, 238)
+        # 종류마다 색 묶기 (k-평균) — 칸 수는 건물 수 비율로
+        present = [k for k in KINDS if any(self.kinds[i][0] == k for i in ids)]
+        share = {k: sum(1 for i in ids if self.kinds[i][0] == k) for k in present}
+        nk = {k: max(1, min(share[k], int(round(self.NPAL * share[k] / float(len(ids)))))) for k in present}
+        while sum(nk.values()) > self.NPAL:
+            nk[max(nk, key=nk.get)] -= 1
         P = self.PAGE
-        cw, ch = P // self.NPAL, self.WALL_H // 2
+        cw, ch = P // self.COLS, self.WALL_H // 4
         rng = np.random.default_rng(5)
         head = np.zeros((self.WALL_H, P, 3), np.float32)
-        for k in range(K):
-            base = cen[k]
-            glass = np.array((70, 92, 112.0)) * 0.7 + base * 0.18
-            cell = np.ones((ch, cw, 3), np.float32) * base + rng.normal(0, 3.5, (ch, cw, 1))
-            fh, bw = ch / WALL_FLOORS, cw / WALL_BAYS
-            for f in range(WALL_FLOORS):
-                y0, y1 = int(f * fh + fh * 0.22), int(f * fh + fh * 0.72)
-                for bb in range(WALL_BAYS):
-                    x0, x1 = int(bb * bw + bw * 0.18), int(bb * bw + bw * 0.82)
-                    cell[y0:y1, x0:x1] = glass * (0.85 + 0.3 * rng.random())
-                cell[int(f * fh)] = base * 0.8
-            head[0:ch, k * cw:(k + 1) * cw] = cell
-            head[ch:2 * ch, k * cw:(k + 1) * cw] = cell * 0.66
+        slot, cellof = 0, {}
+        for k in present:
+            idx = [n for n, i in enumerate(ids) if self.kinds[i][0] == k]
+            Wk = W[idx]
+            K = nk[k]
+            cen = Wk[np.linspace(0, len(idx) - 1, K).astype(int)].copy()
+            for _ in range(8):
+                lab = np.argmin(((Wk[:, None] - cen[None]) ** 2).sum(-1), 1)
+                for q in range(K):
+                    if (lab == q).any():
+                        cen[q] = Wk[lab == q].mean(0)
+            lab = np.argmin(((Wk[:, None] - cen[None]) ** 2).sum(-1), 1)
+            for q in range(K):
+                c, r = (slot + q) % self.COLS, (slot + q) // self.COLS
+                cell = self._wall_cell(k, cen[q], cw, ch, rng)
+                head[r * 2 * ch:r * 2 * ch + ch, c * cw:(c + 1) * cw] = cell
+                head[r * 2 * ch + ch:(r + 1) * 2 * ch, c * cw:(c + 1) * cw] = cell * 0.66
+            for n, q in zip(idx, lab):
+                cellof[ids[n]] = slot + int(q)
+            slot += K
         head = np.clip(head, 0, 255).astype(np.uint8)
 
-        def wall(k, dark):
-            return ((k * cw + 2.0) / P, ((ch if dark else 0) + 2.0) / P, ((k + 1) * cw - 2.0) / P, ((2 * ch if dark else ch) - 2.0) / P)
+        def wall(s, dark):
+            c, r = s % self.COLS, s // self.COLS
+            y = r * 2 * ch + (ch if dark else 0)
+            return ((c * cw + 2.0) / P, (y + 2.0) / P, ((c + 1) * cw - 2.0) / P, (y + ch - 2.0) / P)
 
-        def new_page():
-            A = np.full((P, P, 3), 128, np.uint8); A[:self.WALL_H] = head
-            self.pages.append(A)
-            return [self.WALL_H + 2, 2, 0]               # 선반: y · x · 줄 높이
-        cur = new_page()
-        for n, i in sorted(enumerate(ids), key=lambda q: -crops[q[1]][0].shape[0]):          # 키 큰 조각부터 선반에
-            im, box = crops[i]
+        # 지붕 = 읽은 색으로 칠한 깨끗한 무늬 (기와 줄 · 골 진 판 · 민 콘크리트) — 색 16가지 × 무늬 3
+        RC = np.array([self.cols[i] for i in ids], float)
+        KR = min(self.ROOF_N, len(ids))
+        rcen = RC[np.linspace(0, len(ids) - 1, KR).astype(int)].copy()
+        for _ in range(10):
+            rl = np.argmin(((RC[:, None] - rcen[None]) ** 2).sum(-1), 1)
+            for q in range(KR):
+                if (rl == q).any():
+                    rcen[q] = RC[rl == q].mean(0)
+        rl = np.argmin(((RC[:, None] - rcen[None]) ** 2).sum(-1), 1)
+        A = np.full((P, P, 3), 128, np.uint8); A[:self.WALL_H] = head
+        rp = self.ROOF_PX
+        for q in range(KR):
+            base = rcen[q].astype(np.float32)
+            for pat in range(3):                          # 0 기와 (용마루와 나란한 줄) · 1 골 진 판 (물매 따라 골) · 2 민 지붕
+                cell = np.ones((rp, rp, 3), np.float32) * base + rng.normal(0, 2.5, (rp, rp, 1))
+                if pat == 0:
+                    for y in range(0, rp, 8):
+                        cell[y] *= 0.78; cell[(y + 1) % rp] *= 0.9; cell[(y + 4) % rp] *= 1.05
+                elif pat == 1:
+                    for x in range(0, rp, 6):
+                        cell[:, x] *= 0.82; cell[:, (x + 3) % rp] *= 1.06
+                else:
+                    cell += rng.normal(0, 4.0, (rp // 8, rp // 8, 1)).repeat(8, 0).repeat(8, 1)
+                y0 = self.WALL_H + pat * rp
+                A[y0:y0 + rp, q * rp:(q + 1) * rp] = np.clip(cell, 0, 255).astype(np.uint8)
+        self.pages.append(A)
+        headA = A.copy()
+        PAT = {'house': 0, 'factory': 1, 'green': 1, 'flat': 2, 'apt': 2}
+
+        def roofc(q, pat):
+            y0 = self.WALL_H + pat * rp
+            return ((q * rp + 3.0) / P, (y0 + 3.0) / P, ((q + 1) * rp - 3.0) / P, (y0 + rp - 3.0) / P)
+        for n, i in enumerate(ids):
+            kd = self.kinds[i][0]
+            self.skin[i] = {'page': 0, 'wall': wall(cellof[i], False), 'walld': wall(cellof[i], True), 'kind': kd,
+                            'roofc': roofc(int(rl[n]), PAT[kd]), 'roofc_flat': roofc(int(rl[n]), 2), 'color': [int(v) for v in self.cols[i]]}
+        # AI 가 자리를 맞춘 건물의 지붕 사진 조각을 그 아래 선반에 (쪽이 차면 새 쪽 · 벽 · 지붕 무늬는 쪽마다 같이)
+        y_top = self.WALL_H + 3 * rp + 2
+        cur = [y_top, 2, 0]
+        # ★[JACK 1221 «지붕에 위성지도를 그대로 입히지 말고 그래픽으로 · 지붕은 원래 색상으로»] 사진 조각은 안 입힘 — AI 가 맞춘 자리 · 읽은 색만 쓰고 지붕은 그 색의 무늬로
+        for i in ([] if not self.ROOF_PHOTO else sorted(self.photo, key=lambda q: -self.crops[q][0].shape[0])):
+            im, box = self.crops[i]
             h, w = im.shape[:2]
             if cur[1] + w + 2 > P:
                 cur[0] += cur[2] + 2; cur[1] = 2; cur[2] = 0
             if cur[0] + h + 2 > P:
-                cur = new_page()
+                self.pages.append(headA.copy()); cur = [y_top, 2, 0]
             y, x = cur[0], cur[1]
             self.pages[-1][y:y + h, x:x + w] = im
             cur[1] += w + 2; cur[2] = max(cur[2], h)
-            self.skin[i] = {'page': len(self.pages) - 1, 'wall': wall(lab[n], False), 'walld': wall(lab[n], True),
-                            'roof': box + ((x + 0.5) / P, (y + 0.5) / P, (x + w - 0.5) / P, (y + h - 0.5) / P)}
+            self.skin[i]['page'] = len(self.pages) - 1
+            self.skin[i]['roof'] = box + ((x + 0.5) / P, (y + 0.5) / P, (x + w - 0.5) / P, (y + h - 0.5) / P)
 
     def __call__(self, i):
         return self.skin.get(i)
+
+
+def ai_sr(files, work, say=lambda s: None, timeout=3600):
+    """위성 조각 그림들을 AI 로 선명하게 (roadview/ai_sr.py · Real-ESRGAN 4배 → 2배 크기로 저장) — files = [(원본, 결과)] → 된 개수. 엔진 없음 · 실패 = 0."""
+    import subprocess
+    try:
+        from . import ai_budae as AB
+        if not files or not AB.status().get('ready'):
+            return 0
+        job = os.path.join(work, 'sr_job.json')
+        with open(job, 'w', encoding='utf-8') as fp:
+            json.dump({'files': [[a, b] for a, b in files], 'scale': 2}, fp)
+        pr = subprocess.Popen([str(AB._py()), str(AB._base() / 'ai_sr.py'), '--job', job], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=AB._env(),   # 모델은 처음 한 번 받음 (67 MB)
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        last, t0 = '', time.time()
+        for raw in iter(pr.stdout.readline, b''):
+            ln = raw.decode('utf-8', 'replace').rstrip()
+            if ln.startswith('@진행'):
+                q = ln.split(' ', 3)
+                EMIT(97.0 + 2.5 * float(q[1]) / 100.0, q[3] if len(q) > 3 else 'AI')
+            elif ln:
+                last = ln
+            if time.time() - t0 > timeout:
+                pr.kill()
+                break
+        pr.wait()
+        n = sum(1 for _, b in files if os.path.exists(b))
+        say('  ' + (last if pr.returncode == 0 else '⚠ 위성지도 AI 선명화 실패 (%s)' % last[:80]))
+        return n if pr.returncode == 0 else 0
+    except Exception as ex:                              # noqa: BLE001
+        say('  ⚠ 위성지도 AI 선명화 못 함 (%s)' % (str(ex)[:60] or type(ex).__name__))
+        return 0
+
+
+class TilePix:
+    """땅 그림 (위성 조각) 에서 자리마다 색 읽기 — satf = {(iy, ix): (파일, e0, n0, 한 변 m)}"""
+
+    def __init__(self, satf):
+        self.t = list(satf.values()); self.mem = {}
+
+    def __call__(self, E, N):
+        from PIL import Image
+        E, N = np.asarray(E, float), np.asarray(N, float)
+        out = np.zeros(E.shape + (3,), np.uint8)
+        for fn, e0, n0, ts in self.t:
+            m = (E >= e0) & (E < e0 + ts) & (N >= n0) & (N < n0 + ts)
+            if not m.any():
+                continue
+            if fn not in self.mem:
+                if len(self.mem) > 8:
+                    self.mem.clear()
+                self.mem[fn] = np.asarray(Image.open(fn).convert('RGB'))
+            A = self.mem[fn]; s = A.shape[0] / ts
+            out[m] = A[np.clip(((n0 + ts - N[m]) * s).astype(int), 0, A.shape[0] - 1), np.clip(((E[m] - e0) * s).astype(int), 0, A.shape[1] - 1)]
+        return out
+
+
+def is_veg(rgb):
+    """화소 색이 풀 · 나무인가 (녹색이 가장 셈) → bool"""
+    r, g, b = rgb[..., 0].astype(float), rgb[..., 1].astype(float), rgb[..., 2].astype(float)
+    return (g > r * 1.03) & (g > b * 1.03) & (g > 28)
+
+
+def is_paved(rgb):
+    """화소 색이 분명한 포장 · 건물 (회색 · 밝음 · 녹색 기 없음) 인가 — 나무를 심으면 안 되는 자리"""
+    r, g, b = rgb[..., 0].astype(float), rgb[..., 1].astype(float), rgb[..., 2].astype(float)
+    mx, mn = np.maximum(np.maximum(r, g), b), np.minimum(np.minimum(r, g), b)
+    return (mx - mn < 26) & (mx > 78) & ~(g > r * 1.03)
+
+
+def scatter_grass(box, ok, pix, step=2.5):
+    """범위 안 «사진이 녹지» 인 자리에 풀 (ok = 심어도 되는 자리 · 임상도 숲 · 건물 · 도로 밖) → (E, N, 키, 폭)"""
+    ix = np.arange(int(math.floor(box[0] / step)), int(math.ceil(box[2] / step)) + 1); iy = np.arange(int(math.floor(box[1] / step)), int(math.ceil(box[3] / step)) + 1)
+    IX, IY = np.meshgrid(ix, iy)
+    IX, IY = IX.ravel(), IY.ravel()
+    x = (IX + 0.5 + (_hash01(IX, IY, 21) - 0.5) * 0.9) * step
+    y = (IY + 0.5 + (_hash01(IX, IY, 22) - 0.5) * 0.9) * step
+    m = ok(x, y)
+    if m.any():
+        m[m] &= is_veg(pix(x[m], y[m]))
+    IX, IY, x, y = IX[m], IY[m], x[m], y[m]
+    return x, y, 0.25 + 0.45 * _hash01(IX, IY, 23), 1.1 + 0.9 * _hash01(IX, IY, 24)      # 키 0.25 ~ 0.7 m · 폭 1.1 ~ 2 m (낮게)
 
 
 def raster_polys(rings, gx0, gy0, cell, shape, grow=0.0):
@@ -774,14 +1146,15 @@ def _tree_templates():
         return out
     top = lambda z, size, name: card(0, 0, z, size, (0.05, 0.03, 1.0), name, 1.0)      # noqa: E731 — 위에서 볼 때 보이는 판
     out = {}                                              # 수종 → [꼴마다 (꼭짓점, uv)] · 세모: 침엽 8 · 활엽 12 · 대 6 (꼴이 늘어도 그대로)
-    out['con'] = [join(cross('con_%d' % v, 2), top(0.9, 0.78, 'needle_%d' % (v % 2)), top(0.7, 1.05, 'needle_%d' % ((v + 1) % 2))) for v in range(3)]
-    out['con2'] = [join(cross('con2_%d' % v, 2), top(0.72, 0.55, 'needle_%d' % (v % 2)), top(0.34, 1.0, 'needle_%d' % ((v + 1) % 2))) for v in range(3)]
+    out['con'] = [join(cross('con_%d' % v, 2), top(0.9, 0.78, 'needle_0'), top(0.7, 1.05, 'needle_0')) for v in range(3)]
+    out['con2'] = [join(cross('con2_%d' % v, 2), top(0.72, 0.55, 'needle_0'), top(0.34, 1.0, 'needle_0')) for v in range(3)]
     out['broad'] = [join(cross('broad_%d' % v, 2), top(0.9, 0.8, 'leaf_%d' % (v % 2)), top(0.72, 1.08, 'leaf_%d' % ((v + 1) % 2)),
                          *crown_cards('leaf_%d' % (v % 2), 0.62, 0.3, 0.9, 2, 0.6)) for v in range(3)]
     out['broad2'] = [join(cross('broad2_%d' % v, 2), top(0.9, 0.7, 'leaf_%d' % (v % 2)), top(0.66, 1.05, 'leaf_%d' % ((v + 1) % 2)),
                           *crown_cards('leaf_%d' % ((v + 1) % 2), 0.58, 0.36, 0.85, 2, 0.55)) for v in range(2)]
     out['bamboo'] = [join(cross('bamboo_0', 2), top(0.86, 0.8, 'leaf_0'))]
-    return [out[k] for k in ('con', 'con2', 'broad', 'broad2', 'bamboo')]
+    out['grass'] = [join(cross('grass_0', 2))]            # 풀 = 엇갈린 판 둘 (세모 4)
+    return [out[k] for k in ('con', 'con2', 'broad', 'broad2', 'bamboo', 'grass')]
 
 
 def tree_mesh(E, N, Z, H, W, K, origin, chunk=30000):

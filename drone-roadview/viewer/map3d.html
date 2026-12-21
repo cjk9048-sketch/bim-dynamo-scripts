@@ -634,6 +634,8 @@ body.sideOn #phBox { width: min(760px, calc(100% - var(--sideW, 300px) - 24px));
 #ctxMenu .ci:hover, #ctxMenu .ci:focus-visible { background: var(--dhDim); outline: none; }
 #ctxMenu .ci.warn:hover { background: rgba(239, 68, 68, .16); }
 #ctxMenu .ci.warn:hover svg { color: var(--red); }
+#ctxDot { position: fixed; z-index: 10; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #ff2d2d; box-shadow: 0 0 0 2px #fff, 0 0 8px rgba(0,0,0,.6); pointer-events: none; }
+#ctxDot[hidden] { display: none; }
 #ctxMenu .sep { height: 1px; margin: 4px 6px; background: var(--line); }
 #ctxMenu .sub { display: flex; gap: 4px; padding: 2px 6px 6px 33px; }
 #ctxMenu .sub button { flex: 1; height: 24px; padding: 0 6px; border: 0; border-radius: 5px; background: var(--wall); box-shadow: inset 0 0 0 1px var(--line); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
@@ -867,6 +869,7 @@ html.pcForced #mBack { display: inline-block; }
           <button id="tgLbl" class="tg" type="button" title="이름표 (관경 · 토피)">이름표</button>
           <button id="tgBldg" class="tg on" type="button" title="건물 (수치지도 · 층수 × 3.5 m)" hidden>건물</button>
           <button id="tgTree" class="tg on" type="button" title="나무 (임상도)" hidden>나무</button>
+          <button id="tgFurn" class="tg on" type="button" title="교량 · 터널 갱구 · 표지판" hidden>도로 시설</button>
         </div>
       </div>
     </div>
@@ -1102,6 +1105,7 @@ html.pcForced #mBack { display: inline-block; }
 </div>
 <div id="dtLeg" hidden><i class="sw ramp"></i><span id="dtMt"><span>땅으로 잰 곳</span><i class="sw fill"></i><span>메운 곳</span></span><span id="dtTx"></span></div>
 <div id="ctxMenu" role="menu" hidden></div>
+<div id="ctxDot" hidden></div>
 <section id="phBox" class="dlg" role="dialog" aria-label="원본 사진" hidden>
   <div class="dlgHead"><b>원본 사진</b><span id="phName"></span><span id="phNum"></span>
     <button id="phPrev" class="ib s" type="button" title="이전 (←)" aria-label="이전"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>

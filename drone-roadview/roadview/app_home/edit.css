@@ -564,6 +564,9 @@ pre#mLog { flex:1; margin:0; padding:10px 14px; color:#a8a8a8; font:11px/1.5 Con
 .dztools .mt svg { width:17px; height:17px; fill:none; }
 .dztools .mt.on { background:var(--accSoft); color:var(--acc); box-shadow:inset 0 0 0 1px var(--accLine); }
 .dztools .mt:disabled { opacity:.4; }
+.dzbuf { display:inline-flex; align-items:center; gap:5px; padding:0 8px 0 4px; color:#bdbdbd; font-size:12.5px; white-space:nowrap; } .dzbuf.hide { display:none; }
+.dzbuf input { width:62px; height:26px; padding:0 6px; border-radius:7px; border:1px solid #3a3a3a; background:#151515; color:#e6e6e6; font:600 13px var(--num); text-align:right; }
+.dzRt { fill:none; stroke:#ffd24a; stroke-width:2.2; stroke-linejoin:round; }
 .dzbase { position:absolute; right:14px; top:14px; z-index:3; display:flex; padding:3px; border-radius:11px; background:rgba(24,24,24,.94); box-shadow:inset 0 0 0 1px #333; }
 .dzbase button { height:30px; padding:0 12px; border:0; border-radius:8px; background:transparent; color:#bdbdbd; font-size:12.5px; font-weight:600; }
 .dzbase button.on { background:#3a3a3a; color:#fff; }
@@ -576,7 +579,8 @@ pre#mLog { flex:1; margin:0; padding:10px 14px; color:#a8a8a8; font:11px/1.5 Con
 .dzrun { display:none; position:absolute; left:50%; bottom:22px; transform:translateX(-50%); z-index:4; width:min(520px, calc(100% - 40px)); padding:14px 18px; border-radius:14px; background:rgba(24,24,24,.95); box-shadow:0 10px 30px rgba(0,0,0,.5), inset 0 0 0 1px #333; }
 .dzp.running .dzrun { display:block; }
 .dzrun .bar { height:8px; border-radius:99px; background:#2c2c2c; overflow:hidden; } .dzrun .bar i { display:block; height:100%; width:0; background:var(--acc); border-radius:99px; transition:width .4s ease; }
-#dzRunLine { margin-top:9px; font-size:13px; color:#d6d6d6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.dzrl { display:flex; gap:14px; align-items:baseline; margin-top:9px; } #dzRunLine { flex:1; min-width:0; font-size:13px; color:#d6d6d6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#dzRunEta { flex:none; font:700 13px var(--num); color:var(--acc); white-space:nowrap; }
 .dzp .tcard:not(.off) { background:linear-gradient(170deg, rgba(74,222,128,.13), rgba(74,222,128,.02) 55%), var(--card); box-shadow:inset 0 0 0 1px rgba(74,222,128,.18); }
 .dzp .tcard:not(.off) .cic { background:rgba(74,222,128,.16); } .dzp .tcard:not(.off) .cn .cx { color:#a7e9bf; }
 .dzp .tcard { height:112px; cursor:pointer; } .dzp .tcard[data-sec=terrain] { cursor:default; }

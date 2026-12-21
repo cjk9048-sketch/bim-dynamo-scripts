@@ -12,7 +12,7 @@
   const TILE_MAX = 19, ZOOM_MAX = 20, LSK = 'rv.dz';
   const S = { key: '', base: 'Satellite', z: 7, cx: 0, cy: 0, imgs: new Map(), poly: null, draft: [], mode: '', hov: null, pin: null, job: null, info: null, parent: '', miss: 0, hits: [] };
   // 3D 에 넣을 것 (JACK 1221 «3D 매핑 하단처럼 버튼과 옵션으로») — 카드 스위치 + 세부 옵션 · 다음에 열어도 그대로
-  const OKEY = 'rv.dz.opts', O = { sat: true, roads: true, bldg: true, trees: true, cell: '0', sigma: '20', zoom: '19', smooth: '20', margin: '6', crossfall: '2', floorH: '3.5', noFloor: '0', treeDen: '100' };
+  const OKEY = 'rv.dz.opts', O = { sat: true, roads: true, bldg: true, trees: true, furn: true, fBridge: '1', fSign: '1', fMark: '1', bldgAi: '1', satAi: '1', grass: '1', fPortal: '0', cell: '0', sigma: '20', zoom: '19', smooth: '20', margin: '6', crossfall: '2', floorH: '3.5', noFloor: '0', treeDen: '100' };
   try { const v = JSON.parse(localStorage.getItem(OKEY) || 'null'); if (v) Object.keys(O).forEach((k) => { if (typeof v[k] === typeof O[k]) O[k] = v[k]; }); } catch (e) { /* 저장소 없음 */ }
   const optSave = () => { try { localStorage.setItem(OKEY, JSON.stringify(O)); } catch (e) { /* 저장소 없음 */ } };
   function optPaint() {
@@ -88,6 +88,7 @@
     tiles();
     const f = (p) => p[0].toFixed(1) + ',' + p[1].toFixed(1);
     let s = '';
+    if (S.route) s += S.route.lines.map((L) => '<polyline class="dzRt" points="' + L.map(scr).map(f).join(' ') + '"/>').join('');      // 가져온 노선
     if (S.poly) {
       const P = S.poly.map(scr);
       s += '<polygon class="dzR" points="' + P.map(f).join(' ') + '"/>' + P.map((p) => '<circle class="dzV" cx="' + p[0].toFixed(1) + '" cy="' + p[1].toFixed(1) + '" r="4"/>').join('');
@@ -125,23 +126,46 @@
     ['dzRect', 'dzPoly', 'dzQ', 'dzGo', 'dzTitle', 'dzCrs', 'dzOutB'].forEach((id) => { $(id).disabled = run; });
     $('dzSize').textContent = m ? fmtLen(m.w) + ' × ' + fmtLen(m.h) + ' · ' + fmtArea(m.area) : '';
     $('dzSize').classList.toggle('bad', !!st.bad);
-    const sec = m ? Math.max(10, Math.round(m.area / (512 * 512) * 9 + 6)) : 0;
-    $('dzEstBig').textContent = run ? '' : m && !st.bad ? (sec < 90 ? '약 ' + sec + '초' : '약 ' + Math.round(sec / 60) + '분') : '–';
-    $('dzEstSub').innerHTML = run ? '' : st.bad ? '<b class="bad">' + esc(st.bad) + '</b>' : m ? esc(['지형', O.sat ? '위성지도' : '음영 지형', O.roads ? '도로 다듬기' : '', O.bldg ? '건물' : '', O.trees ? '나무' : ''].filter(Boolean).join(' · ')) + '<br>끝나면 설계 화면이 열림' : '지도에서 범위를 그리면 나옴';
+    const sec = m ? Math.max(10, Math.round(estSec(m))) : 0;
+    if (!run) $('dzEstBig').textContent = m && !st.bad ? (sec < 90 ? '약 ' + sec + '초' : '약 ' + Math.round(sec / 60) + '분') : '–';
+    if (!run) $('dzEstSub').innerHTML = st.bad ? '<b class="bad">' + esc(st.bad) + '</b>' : m ? esc(['지형', O.sat ? '위성지도' : '음영 지형', O.roads ? '도로 다듬기' : '', O.furn ? '도로 시설' : '', O.bldg ? '건물' : '', O.trees ? '나무' : ''].filter(Boolean).join(' · ')) + '<br>끝나면 설계 화면이 열림' : '지도에서 범위를 그리면 나옴';
     $('dzBuild').disabled = run || !st.ok;
-    $('dzHint').textContent = S.mode === 'rect' ? '지도에서 끌어 네모 그리기' : S.mode === 'poly' ? (S.draft.length ? '점 ' + S.draft.length + '개 · 두 번 누르기 · Enter = 닫기 · Backspace = 한 점 빼기' : '지도를 눌러 점 찍기') : S.poly ? '범위 다시 그리기 = [네모] · [다각형]' : '주소로 찾아간 뒤 [네모] 나 [다각형] 으로 범위 그리기';
+    $('dzHint').textContent = S.mode === 'rect' ? '지도에서 끌어 사각형 그리기' : S.mode === 'poly' ? (S.draft.length ? '점 ' + S.draft.length + '개 · 두 번 누르기 · Enter = 닫기 · Backspace = 한 점 빼기' : '지도를 눌러 점 찍기') : S.poly ? '범위 다시 그리기 = [네모] · [다각형]' : '주소로 찾아간 뒤 [네모] 나 [다각형] 으로 범위 그리기';
     // 단계 띠: 위치 → 범위 → 만들기
     const done = { pos: !!S.pin || !!S.poly, area: st.ok, go: false };
     document.querySelectorAll('#dzSteps .mstep').forEach((b) => {
       const k = b.dataset.step; b.classList.toggle('done', !!done[k]); b.classList.toggle('cur', (k === 'pos' && !done.pos) || (k === 'area' && done.pos && !done.area) || (k === 'go' && done.area));
-      b.querySelector('em').textContent = k === 'pos' ? (S.pinName || (done.pos ? '지도에서 고름' : '주소 · 지번')) : k === 'area' ? (m ? fmtArea(m.area) : '네모 · 다각형') : run ? '만드는 중' : '';
+      b.querySelector('em').textContent = k === 'pos' ? (S.pinName || (done.pos ? '지도에서 고름' : '주소 · 지번')) : k === 'area' ? (m ? fmtArea(m.area) : '사각형 · 다각형 · 노선') : run ? '만드는 중' : '';
       b.querySelector('.wp').textContent = done[k] ? '✓' : { pos: '1', area: '2', go: '3' }[k];
     });
     $('dzDb').classList.toggle('hide', !I.ok || I.db !== false);
     $('dzOut').value = S.parent || ''; $('dzOut').title = S.parent || '';
   }
+  // 예상 시간 = roadview/mapdesign.estimate 와 같은 식 (이 PC 에서 잰 빠르기 · AI 건물 맞춤 · AI 초해상화 포함 — JACK 1221 «초해상화가 오래 걸려 예상과 차이»)
+  function estSec(m) {
+    const I = S.info || {}, sp = I.speed || { base: 6, tile: 5, furn: 10, bldg_load: 14, bldg: 0.03, bldg_plain: 0.004, trees: 3, sr_load: 8, sr: 9, sr_cpu: 150 };
+    const T = I.tile_m || 512, ai = I.ai !== false, cuda = I.cuda !== false;
+    const nt = Math.max(1, (m.w / T + 0.6) * (m.h / T + 0.6) * Math.min(1, m.area / Math.max(1, m.w * m.h) + 0.15)), nb = m.area / 1e6 * 500;
+    let s = sp.base + (O.roads ? 4 : 0) + nt * sp.tile * (O.sat ? 1 : 0.35) + 1;
+    if (O.furn) s += sp.furn;
+    if (O.bldg) s += (+O.bldgAi && ai) ? sp.bldg_load + nb * sp.bldg : 2 + nb * sp.bldg_plain;
+    if (O.trees) s += sp.trees;
+    if (O.sat && +O.satAi && ai) s += sp.sr_load + nt * (cuda ? sp.sr : sp.sr_cpu);
+    return s;
+  }
+  function dropRoute() { S.route = null; $('dzBufBox').classList.add('hide'); $('dzRoute').classList.remove('on'); }
+  // ★[JACK 1221 «노선으로 가져오기 — SHP 를 고르고 그 노선 기준으로 버퍼 거리를 주고 가져오기»] path 없으면 파일 창 · 버퍼 값을 바꾸면 같은 노선으로 다시
+  async function route(path) {
+    if (S.job) return;
+    const r = await call('design_route', { path: path || '', buffer: Number($('dzBuf').value) || 50, crs: $('dzCrs').value });
+    if (!r || !r.ok) { if (r && r.msg) toast(r.msg); return; }
+    S.route = { path: r.path, lines: r.lines };
+    setPoly(r.poly, true); fitPoly();
+    $('dzBufBox').classList.remove('hide'); $('dzRoute').classList.add('on');
+    toast(r.name + ' · ' + fmtLen(r.len_m) + (r.parts > 1 ? ' · 떨어진 ' + r.parts + '덩어리 중 가장 큰 것' : ''));
+  }
   function setMode(m) { S.mode = S.mode === m ? '' : m; S.draft = []; S.hov = null; paint(); draw(); }
-  function setPoly(P) { S.poly = P; S.draft = []; S.mode = ''; S.hov = null; paint(); draw(); }
+  function setPoly(P, keep) { if (!keep) dropRoute(); S.poly = P; S.draft = []; S.mode = ''; S.hov = null; paint(); draw(); }
 
   // ---- 검색
   async function search() {
@@ -175,7 +199,7 @@
     const t = $('dzTitle');
     if (!t.value.trim()) { toast('프로젝트 이름 넣기'); t.focus(); t.classList.add('need'); setTimeout(() => t.classList.remove('need'), 3000); return; }
     $('dzBuild').disabled = true;
-    const r = await call('start_design', { poly: S.poly, title: t.value.trim(), parent: S.parent, crs: $('dzCrs').value, tex: O.sat ? 'sat' : 'shade', roads: O.roads, bldg: O.bldg, trees: O.trees, opts: { cell: +O.cell, sigma: +O.sigma, zoom: +O.zoom, smooth: +O.smooth, margin: +O.margin, crossfall: +O.crossfall / 100, floor_h: +O.floorH, no_floor: +O.noFloor, tree_den: +O.treeDen / 100 } });
+    const r = await call('start_design', { poly: S.poly, title: t.value.trim(), parent: S.parent, crs: $('dzCrs').value, tex: O.sat ? 'sat' : 'shade', roads: O.roads, bldg: O.bldg, trees: O.trees, furn: O.furn, opts: { sat_ai: +O.satAi, grass: +O.grass, f_portal: +O.fPortal, f_bridge: +O.fBridge, f_sign: +O.fSign, f_mark: +O.fMark, bldg_ai: +O.bldgAi, cell: +O.cell, sigma: +O.sigma, zoom: +O.zoom, smooth: +O.smooth, margin: +O.margin, crossfall: +O.crossfall / 100, floor_h: +O.floorH, no_floor: +O.noFloor, tree_den: +O.treeDen / 100 } });
     if (!r || !r.ok) { toast((r && r.msg) || '시작 못 함'); paint(); return; }
     S.job = r.job; S.out = r.out; S.miss = 0;
     try { localStorage.setItem(LSK, JSON.stringify({ parent: S.parent, crs: $('dzCrs').value })); } catch (e) { /* 저장소 없음 */ }
@@ -189,6 +213,12 @@
     S.miss = 0;
     $('dzBar').style.width = (j.pct || 0) + '%';
     $('dzRunLine').textContent = j.state === 'run' ? (j.label || j.line || '만드는 중') : (j.line || '');
+    if (j.state === 'run') {                               // 만드는 동안 = 남은 시간 · 끝나는 시각 (JACK 1221 «수행 시에는 예상 시간이 아예 안 떠»)
+      const L = j.left;
+      $('dzEstBig').textContent = L >= 0 ? (L < 50 ? '곧 끝' : L < 90 ? '남은 1분' : '남은 ' + Math.ceil(L / 60) + '분') : '재는 중';
+      $('dzEstSub').innerHTML = (L >= 0 && j.eta ? '<b>' + esc(j.eta) + '</b> 끝 예정 · ' : '') + '지난 ' + (j.elapsed >= 60 ? Math.floor(j.elapsed / 60) + '분 ' : '') + (j.elapsed % 60) + '초';
+      $('dzRunEta').textContent = L >= 0 ? (L < 50 ? '곧 끝' : '남은 약 ' + (L < 90 ? '1분' : Math.ceil(L / 60) + '분') + (j.eta ? ' · ' + j.eta + ' 끝' : '')) : '';
+    }
     if (j.state === 'run') { setTimeout(poll, 600); return; }
     const out = j.out || S.out; S.job = null; paint();
     if (j.state === 'done') {
@@ -272,7 +302,10 @@
     $('dzBack').addEventListener('click', close);
     $('dzRect').addEventListener('click', () => setMode('rect'));
     $('dzPoly').addEventListener('click', () => setMode('poly'));
-    $('dzClear').addEventListener('click', () => { S.poly = null; S.draft = []; S.hov = null; paint(); draw(); });
+    $('dzRoute').addEventListener('click', () => route(''));
+    $('dzBuf').addEventListener('change', () => { if (S.route) route(S.route.path); });
+    $('dzBuf').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') e.target.blur(); });
+    $('dzClear').addEventListener('click', () => { dropRoute(); S.poly = null; S.draft = []; S.hov = null; paint(); draw(); });
     $('dzFit').addEventListener('click', fitPoly);
     $('dzQ').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
     $('dzGo').addEventListener('click', search);

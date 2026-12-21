@@ -26,8 +26,9 @@ MAX_LINES = 60000
 
 
 def width_of(w, lanes):
-    v = w if w > 0.5 else lanes * 3.25 + 1.0 if lanes > 0 else 6.0
-    return min(60.0, max(1.5, v))
+    """도로폭 (m) — 자료 폭과 차로 수로 셈한 폭 가운데 큰 쪽 + 길어깨 3 m (자료 폭이 차도만이거나 모자란 길이 많음 · 1221 스샷: 가장자리 차로가 안 펴짐)"""
+    v = max(w if w > 0.5 else 0.0, lanes * 3.5 + 1.0 if lanes > 0 else 0.0) or 6.0
+    return min(60.0, max(1.5, v + 3.0))
 
 
 def _num(v):
@@ -39,7 +40,7 @@ def _num(v):
 
 
 def fetch(key, crs, box, log=lambda s: None):
-    """box (E0, N0, E1, N1 · crs) → (중심선 [{pts (n,2), w}], 입체 링크 선 [(n,2)]). 실패 = CadError."""
+    """box (E0, N0, E1, N1 · crs) → (중심선 [{pts (n,2), w}], 입체 링크 선 [(n,2)], 그 종류 [교량 · 고가도로 · 터널 · 지하도로 …]). 실패 = CadError."""
     if not key:
         raise CadError('지도 키 없음')
     k = urllib.parse.quote(key, safe='')
@@ -77,7 +78,7 @@ def fetch(key, crs, box, log=lambda s: None):
     log('도로 받는 중')
     with ThreadPoolExecutor(4) as ex:
         got = list(ex.map(one, jobs))
-    seen, centers, links = set(), [], []
+    seen, centers, links, ltypes = set(), [], [], []
     for layer, L in got:
         for code, typ, w, lanes, q in L:
             sig = (layer, code, typ, w, lanes, tuple((round(x, 2), round(y, 2)) for x, y in q))    # 두 칸에 걸친 선 = 두 번 옴
@@ -88,8 +89,8 @@ def fetch(key, crs, box, log=lambda s: None):
                 if not code or (code.startswith('A0023') and code != 'A0023119'):               # A0023119 = 도로 아닌 선
                     centers.append({'pts': np.array(q, float), 'w': width_of(w, lanes)})
             elif typ and typ != '일반도로':                                                       # 교량 · 터널 · 고가 · 지하
-                links.append(np.array(q, float))
-    return centers, links
+                links.append(np.array(q, float)); ltypes.append(typ)
+    return centers, links, ltypes
 
 
 def _resample(P, step):
@@ -194,17 +195,55 @@ def apply(Z, gx0, gy0, cell, centers, links, margin=MARGIN, smooth_len=SMOOTH_LE
             D[sy, sx][m] = d[m]; ZC[sy, sx][m] = z; HW[sy, sx][m] = hw
     hit = np.isfinite(D)
     inside = hit & (D <= HW)
-    band = hit & ~inside
+    # ★[JACK 1221 스샷 «아직도 도로가 울퉁불퉁»] 넓은 도로 = 상 · 하행 중심선이 따로 → 그 사이 (중앙분리대) 와 차로 사이에 턱 · 줄무늬.
+    #   ① 도로 면의 좁은 틈 (8 m 안) 을 메워 한 면으로 ② 면 전체를 가로 · 세로로 고르게 (면 안에서만 평균 — 바깥 땅은 안 섞임) ③ 바깥 띠는 그 면에서 비탈로 이음
+
+    def nb(A, fill):                                      # 여덟 이웃 + 자기 (9장) 쌓기
+        P = np.pad(A, 1, constant_values=fill)
+        return [P[1 + dy:1 + dy + ny, 1 + dx:1 + dx + nx] for dy in (-1, 0, 1) for dx in (-1, 0, 1)]
+
+    def dilate(M):
+        return np.any(nb(M, False), 0)
+
+    def erode(M):
+        return np.all(nb(M, True), 0)
+    gap = max(1, int(round(4.0 / cell)))
+    road = inside.copy()
+    for _ in range(gap):
+        road = dilate(road)
+    for _ in range(gap):
+        road = erode(road)
+    road |= inside
+    road &= ~excl
+    T = np.where(inside, ZC - crossfall * np.minimum(D, HW), 0.0)
+    Wt = inside.astype(float)
+    def box(A, r):                                        # 네모 평균의 합 (반경 r 칸 · 누적합으로 빠르게)
+        C = np.cumsum(np.cumsum(np.pad(A, ((r + 1, r), (r + 1, r))), 0), 1)
+        return C[2 * r + 1:, 2 * r + 1:] - C[:-2 * r - 1, 2 * r + 1:] - C[2 * r + 1:, :-2 * r - 1] + C[:-2 * r - 1, :-2 * r - 1]
+    rb = max(1, int(round(8.0 / cell)))
+    for _ in range(3):                                    # 면 안 평균 세 번 (약 ±9 m 퍼짐 — 넓은 도로도 가로로 한 높이) · 메운 틈도 여기서 채워짐
+        num = box(T * Wt, rb); den = box(Wt, rb)
+        T = np.where(road & (den > 0.5), num / np.maximum(den, 1e-9), T)
+        Wt = (road & (den > 0.5)).astype(float)
+    okr = road & (Wt > 0)
     out = Z.copy()
-    out[inside] = ZC[inside] - crossfall * D[inside]
-    if margin > 0:
-        t = np.clip((D[band] - HW[band]) / margin, 0.0, 1.0)
-        t = t * t * (3 - 2 * t)                           # 부드럽게 이음
-        out[band] = (1 - t) * (ZC[band] - crossfall * HW[band]) + t * Z[band]
+    out[okr] = T[okr]
+    # 바깥 띠: 한 칸씩 넓히며 도로 면 높이를 밖으로 늘이고 원래 땅과 섞음
+    nband = max(1, int(round(margin / cell))) if margin > 0 else 0
+    cur, Tc = okr.copy(), np.where(okr, T, 0.0)
+    for k in range(1, nband + 1):
+        ring = dilate(cur) & ~cur & ~excl
+        if not ring.any():
+            break
+        num = np.sum(nb(Tc * cur, 0.0), 0); den = np.sum(nb(cur.astype(float), 0.0), 0)
+        ext = num / np.maximum(den, 1e-9)
+        t = k / float(nband + 1); t = t * t * (3 - 2 * t)
+        out[ring] = (1 - t) * ext[ring] + t * Z[ring]
+        Tc = np.where(ring, ext, Tc); cur = cur | ring
     bad = ~np.isfinite(out) | excl
     out[bad] = Z[bad]
-    ch = (hit & ~bad) & (np.abs(out - Z) > 1e-3)
+    ch = ~bad & (np.abs(out - Z) > 1e-3)
     info['cells'] = int(ch.sum())
     info['max_shift'] = float(np.abs(out - Z)[ch].max()) if ch.any() else 0.0
-    info['mask'] = inside & ~bad
+    info['mask'] = okr & ~bad
     return out, info

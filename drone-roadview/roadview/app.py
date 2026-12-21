@@ -773,6 +773,9 @@ class Api:
         for name, fn in (('vworld', keys.vworld_key), ('kakao', keys.kakao_key)):
             k, src = fn()
             out[name] = {'own': src == keys.OWN_SRC, 'have': bool(k)}
+        from . import bti
+        out['gemini'] = {'own': bool(keys.own_key('gemini')), 'have': bool(keys.gemini_key()[0])}
+        out['datago'] = {'own': bool(keys.own_key('datago')), 'have': bool(bti.key())}
         return out
 
     def keys_set(self, p):
@@ -780,7 +783,7 @@ class Api:
         from . import keys
         done = []
         try:
-            for name, label in (('vworld', '지도 키'), ('kakao', '로드뷰 키')):
+            for name, label in (('vworld', '지도 키'), ('kakao', '로드뷰 키'), ('gemini', 'Gemini 키'), ('datago', '공공데이터 키')):
                 v = str((p or {}).get(name) or '').strip()
                 if not v:
                     continue
@@ -789,6 +792,11 @@ class Api:
                     return {'ok': False, 'msg': why}
                 if name == 'vworld':
                     why = _vworld_try(v)
+                    if why:
+                        return {'ok': False, 'msg': why}
+                if name == 'gemini':                      # 실제로 구글에 물어 봄 (키는 구글 서버로만)
+                    from . import ai_gemini
+                    why = ai_gemini.check(v)
                     if why:
                         return {'ok': False, 'msg': why}
                 keys.set_own_key(name, v)
@@ -1389,7 +1397,14 @@ class Api:
             db = bool(db_available())
         except Exception:                                # noqa: BLE001
             db = False
-        return {'ok': True, 'parent': self._design_home(), 'db': db, 'max_km2': mapdesign.MAX_KM2, 'min_m': mapdesign.MIN_M}
+        ai, cuda = False, False
+        try:
+            from . import ai_budae
+            st = ai_budae.status(); ai, cuda = bool(st.get('ready')), bool(st.get('cuda'))
+        except Exception:                                # noqa: BLE001
+            pass
+        return {'ok': True, 'parent': self._design_home(), 'db': db, 'max_km2': mapdesign.MAX_KM2, 'min_m': mapdesign.MIN_M,
+                'speed': mapdesign.speed(), 'ai': ai, 'cuda': cuda, 'tile_m': mapdesign.TILE_M}       # 예상 시간 = 이 PC 에서 잰 빠르기로 (design.js est)
 
     def design_search(self, q):
         """주소 · 지번 · 행정구역 · 장소 → {ok, items: [{title, sub, lat, lon}]}"""
@@ -1398,6 +1413,40 @@ class Api:
             return {'ok': True, 'items': mapdesign.search(q)}
         except Exception as ex:                          # noqa: BLE001
             return {'ok': False, 'msg': str(ex)[:120], 'items': []}
+
+    def mcp_get(self):
+        """홈 «AI 연결 (MCP)» 창: 띄우는 명령 · Claude Code / 데스크톱에 연결돼 있는지"""
+        from . import mcp_server
+        try:
+            return mcp_server.setup_status()
+        except Exception as ex:                          # noqa: BLE001
+            return {'cmd': '', 'code': {'have': False, 'on': False}, 'desktop': {'have': False, 'on': False}, 'msg': str(ex)[:80]}
+
+    def mcp_set(self, p):
+        from . import mcp_server
+        p = p or {}
+        try:
+            return mcp_server.setup_set(str(p.get('target') or ''), bool(p.get('on')))
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:80] or '연결 못 함'}
+
+    def design_route(self, p):
+        """노선 SHP 고르기 (path 없으면 파일 창) + 버퍼 → {ok, path, name, poly, lines, len_m, parts}"""
+        from . import mapdesign
+        p = p or {}
+        path = p.get('path')
+        if not path:
+            import webview
+            r = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=('노선 SHP (*.shp;*.SHP)', '모든 파일 (*.*)'))
+            if not r:
+                return {'ok': False, 'msg': ''}
+            path = r[0] if isinstance(r, (list, tuple)) else r
+        try:
+            d = mapdesign.route_range(path, float(p.get('buffer') or 50.0), p.get('crs') or 'EPSG:5186')
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': str(ex)[:80] or '노선 못 읽음', 'path': path}
+        d.update(ok=True, path=path, name=os.path.basename(path))
+        return d
 
     def start_design(self, p):
         """범위 (위경도 다각형) → 지도 기반 3D 프로젝트 만들기 작업 → {ok, job, out}."""
@@ -1425,7 +1474,7 @@ class Api:
             rf.write_text(';'.join('%.8f,%.8f' % (q[0], q[1]) for q in poly), encoding='utf-8')
         except OSError as ex:
             return {'ok': False, 'msg': '저장 위치에 쓸 수 없음 (%s)' % (getattr(ex, 'strerror', '') or type(ex).__name__)}
-        cmd, cwd = _cli('design', ['--out', str(out), '--poly', str(rf), '--title', title, '--crs', crs, '--tex', 'shade' if p.get('tex') == 'shade' else 'sat'] + ([] if p.get('roads', True) else ['--no-roads']) + ([] if p.get('bldg', True) else ['--no-bldg']) + ([] if p.get('trees', True) else ['--no-trees'])
+        cmd, cwd = _cli('design', ['--out', str(out), '--poly', str(rf), '--title', title, '--crs', crs, '--tex', 'shade' if p.get('tex') == 'shade' else 'sat'] + ([] if p.get('roads', True) else ['--no-roads']) + ([] if p.get('bldg', True) else ['--no-bldg']) + ([] if p.get('trees', True) else ['--no-trees']) + ([] if p.get('furn', True) else ['--no-furn'])
                         + (['--opts', json.dumps({k: float(v) for k, v in p['opts'].items() if isinstance(v, (int, float))})] if isinstance(p.get('opts'), dict) else []))
         j = Job('design', cmd, cwd, out=str(out), src=str(out))
         self._jobs[j.id] = j

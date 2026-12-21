@@ -1084,11 +1084,11 @@
   }
 
   // 3D 설계 (지도 기반) 의 건물 · 나무 조각 켜고 끄기 (JACK 1221 · mesh.json tiles[].kind 'bldg' | 'tree' · roadview/mapextras.py)
-  const MX_HIDE = { bldg: false, tree: false }, MX_KEY = 'rv.mx.' + (location.pathname || '');
+  const MX_HIDE = { bldg: false, tree: false, furn: false }, MX_KEY = 'rv.mx.' + (location.pathname || '');
   function mxApply() { if (mesh && mesh.all) { mesh.parts = mesh.all.filter((p) => !MX_HIDE[p.kind]); redraw(); } }
   function mxInit() {
-    try { const v = JSON.parse(localStorage.getItem(MX_KEY) || 'null'); if (v) { MX_HIDE.bldg = !!v.bldg; MX_HIDE.tree = !!v.tree; } } catch (e) { /* 저장소 못 씀 */ }
-    [['tgBldg', 'bldg'], ['tgTree', 'tree']].forEach(([id, k]) => {
+    try { const v = JSON.parse(localStorage.getItem(MX_KEY) || 'null'); if (v) { MX_HIDE.bldg = !!v.bldg; MX_HIDE.tree = !!v.tree; MX_HIDE.furn = !!v.furn; } } catch (e) { /* 저장소 못 씀 */ }
+    [['tgBldg', 'bldg'], ['tgTree', 'tree'], ['tgFurn', 'furn']].forEach(([id, k]) => {
       const b = $(id); if (!b) return;
       b.hidden = !mesh.all.some((p) => p.kind === k);
       b.classList.toggle('on', !MX_HIDE[k]);
@@ -10651,6 +10651,7 @@
     if (!CTX.open) return;
     CTX.open = false; CTX.items = []; CTX.at = null;
     ctxEl.hidden = true; ctxEl.textContent = '';
+    $('ctxDot').hidden = true;
   }
   function ctxPlace(cx, cy) {
     const mw = ctxEl.offsetWidth, mh = Math.min(ctxEl.scrollHeight, innerHeight - 16);
@@ -10779,6 +10780,7 @@
           ctxEl.appendChild(sub);
           b.addEventListener('click', (e) => { e.stopPropagation(); sub.hidden = !sub.hidden; ctxPlace(cx, cy); });
         } else b.addEventListener('click', (e) => { e.stopPropagation(); ctxClose(); r.fn(); });
+    { const d = $('ctxDot'); d.style.left = cx + 'px'; d.style.top = cy + 'px'; d.hidden = false; }      // ★[JACK 1221] 오른쪽 메뉴가 열린 동안 누른 자리에 빨간 점 (어디를 찍고 열었는지) · 닫히면 사라짐
       }
     });
     CTX.open = true; CTX.at = w ? { x: x, y: y, E: E, N: N, Z: Z, src: L ? L.src : -1 } : { x: x, y: y, src: L ? L.src : -1 };

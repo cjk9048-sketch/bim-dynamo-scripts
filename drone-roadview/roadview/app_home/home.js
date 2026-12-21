@@ -606,19 +606,19 @@
   // 칸은 늘 비어 있음 (기본 키 · 넣은 키 모두 화면에 안 보냄) · 칸 안 글 = «기본 키 사용 중» / «넣은 키 사용 중» · 넣고 [저장] = 그 키로 · [기본값] = 넣은 키 지움
   function keysInit() {
     const msg = (t, k) => { const m = $('keysMsg'); m.textContent = t || ''; m.className = 'nasMsg' + (k ? ' ' + k : ''); };
-    const rows = [['vworld', 'keyVworld', 'keyVworldX'], ['kakao', 'keyKakao', 'keyKakaoX']];
+    const rows = [['vworld', 'keyVworld', 'keyVworldX'], ['kakao', 'keyKakao', 'keyKakaoX'], ['gemini', 'keyGemini', 'keyGeminiX'], ['datago', 'keyDatago', 'keyDatagoX']];
     const fill = async () => {
       const r = (await call('keys_get')) || {};
       rows.forEach(([n, i, x]) => { const s = r[n] || {}; $(i).value = ''; $(i).placeholder = s.own ? '넣은 키 사용 중 · 바꿀 때만 입력' : s.have ? '기본 키 사용 중' : '키 없음'; $(x).disabled = !s.own; });
     };
-    const busy = (on) => ['keysSave', 'keyVworldX', 'keyKakaoX'].forEach((id) => { if (on) $(id).disabled = true; else if (id === 'keysSave') $(id).disabled = false; });
+    const busy = (on) => ['keysSave', 'keyVworldX', 'keyKakaoX', 'keyGeminiX', 'keyDatagoX'].forEach((id) => { if (on) $(id).disabled = true; else if (id === 'keysSave') $(id).disabled = false; });
     $('bKeys').addEventListener('click', async () => { msg(''); await fill(); $('keys').classList.remove('hide'); });
     $('keysClose').addEventListener('click', () => $('keys').classList.add('hide'));
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('keys').classList.contains('hide')) $('keys').classList.add('hide'); });
     $('keysSave').addEventListener('click', async () => {
       busy(true); msg('확인 중');
       let r;
-      try { r = (await call('keys_set', { vworld: $('keyVworld').value, kakao: $('keyKakao').value })) || { ok: false, msg: '응답 없음' }; } catch (e) { r = { ok: false, msg: String((e && e.message) || e) }; }
+      try { r = (await call('keys_set', { vworld: $('keyVworld').value, kakao: $('keyKakao').value, gemini: $('keyGemini').value, datago: $('keyDatago').value })) || { ok: false, msg: '응답 없음' }; } catch (e) { r = { ok: false, msg: String((e && e.message) || e) }; }
       if (r.ok) await fill();
       busy(false); if (!r.ok) await fill().catch(() => {});
       msg(r.msg || (r.ok ? '저장' : '실패'), r.ok ? 'ok' : 'bad');
@@ -640,6 +640,28 @@
     $('oss').addEventListener('pointerdown', (e) => { if (e.target === $('oss')) $('oss').classList.add('hide'); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('oss').classList.contains('hide')) $('oss').classList.add('hide'); });
   }
+  // ------------------------------------------------------------ AI 연결 (MCP) (JACK 1221 «MCP 관련 설정은 홈 설정에서») — Claude 가 말로 3D 설계를 만들게 연결 · 해제
+  function mcpInit() {
+    const msg = (t, k) => { const m = $('mcpMsg'); m.textContent = t || ''; m.className = 'nasMsg' + (k ? ' ' + k : ''); };
+    const rows = [['code', 'mcpCode', 'mcpCodeB'], ['desktop', 'mcpDesk', 'mcpDeskB']];
+    let st = {};
+    const fill = async () => {
+      st = (await call('mcp_get')) || {};
+      rows.forEach(([n, i, b]) => { const s = st[n] || {}; $(i).value = !s.have ? '설치 안 됨' : s.on ? '연결됨' : '연결 안 됨'; $(b).textContent = s.on ? '해제' : '연결'; $(b).disabled = !s.have; });
+      $('mcpCmd').value = st.cmd || '';
+    };
+    $('bMcp').addEventListener('click', async () => { msg(''); await fill(); $('mcp').classList.remove('hide'); });
+    $('mcpClose').addEventListener('click', () => $('mcp').classList.add('hide'));
+    $('mcp').addEventListener('pointerdown', (e) => { if (e.target === $('mcp')) $('mcp').classList.add('hide'); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('mcp').classList.contains('hide')) $('mcp').classList.add('hide'); });
+    rows.forEach(([n, i, b]) => $(b).addEventListener('click', async () => {
+      rows.forEach((q) => { $(q[2]).disabled = true; }); msg('확인 중');
+      const r = (await call('mcp_set', { target: n, on: !((st[n] || {}).on) })) || { ok: false, msg: '응답 없음' };
+      await fill(); msg(r.msg || (r.ok ? '됨' : '실패'), r.ok ? 'ok' : 'bad');
+    }));
+    $('mcpCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('mcpCmd').value); msg('복사', 'ok'); } catch (e) { $('mcpCmd').select(); msg('Ctrl+C 로 복사'); } });
+  }
+  ready(mcpInit);
   ready(ossInit);
   ready(keysInit);
   ready(nasInit);

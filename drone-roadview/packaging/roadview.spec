@@ -39,12 +39,16 @@ datas = [
     (os.path.join(SNAP, 'textures'), os.path.join('viewer', 'textures')),
     (os.path.join(ROOT, 'roadview', 'app_home'), 'app_home'),
     (os.path.join(ROOT, 'roadview', 'rig_avata360.json'), 'roadview'),
-    (os.path.join(ROOT, 'roadview', 'ai_worker.py'), 'roadview'),      # AI 부대공 인식 작업 (AI 엔진 python 이 파일로 돌림 · 앱에 import 안 함)
+    (os.path.join(ROOT, 'roadview', 'ai_worker.py'), 'roadview'),
+    (os.path.join(ROOT, 'roadview', 'ai_bldg.py'), 'roadview'),
+    (os.path.join(ROOT, 'roadview', 'ai_scene.py'), 'roadview'),
+    (os.path.join(ROOT, 'roadview', 'ai_sr.py'), 'roadview'),
+    (os.path.join(ROOT, 'roadview', 'ai_fill.py'), 'roadview'),        # 다리 아래 땅 그림 AI 채우기 (3D 설계)          # 위성지도 AI 초해상화 (3D 설계)       # AI 가 위성사진에서 건물 자리 · 색 · 종류 (3D 설계)        # AI 건물 종류 판정 (3D 설계 · 같은 방식)      # AI 부대공 인식 작업 (AI 엔진 python 이 파일로 돌림 · 앱에 import 안 함)
     (FF, 'ffmpeg'),
 ]
 hidden = ['roadview.build', 'roadview.share', 'roadview.pipes_update', 'roadview.terrain', 'roadview.photos',
           'roadview.keys', 'roadview.media', 'roadview.mapping', 'roadview.ortho', 'roadview.photo_at', 'roadview.shp', 'roadview.pipeload', 'roadview.pipes', 'roadview.height',
-          'roadview.cluster', 'roadview.gsplat', 'roadview.ai_budae', 'roadview.ai_photo', 'roadview.package', 'roadview.webpack', 'roadview.weblock', 'roadview.cadastral', 'roadview.mapdesign', 'roadview.roadsmooth', 'roadview.mapextras', 'openpyxl', 'roadview.trace', 'roadview.check', 'matplotlib.tri', 'pg8000', 'pg8000.native', 'ezdxf', 'pyproj', 'webview', 'clr', 'cv2']
+          'roadview.cluster', 'roadview.gsplat', 'roadview.ai_budae', 'roadview.ai_photo', 'roadview.package', 'roadview.webpack', 'roadview.weblock', 'roadview.cadastral', 'roadview.mapdesign', 'roadview.roadsmooth', 'roadview.mapextras', 'roadview.roadfurn', 'roadview.bti', 'roadview.ai_gemini', 'roadview.mcp_server', 'openpyxl', 'roadview.trace', 'roadview.check', 'matplotlib.tri', 'pg8000', 'pg8000.native', 'ezdxf', 'pyproj', 'webview', 'clr', 'cv2']
 excludes = ['tkinter', 'roadview.gui', 'IPython', 'pytest']
 
 a = Analysis([os.path.join(ROOT, 'rv_app.py'), os.path.join(ROOT, 'rv_cli.py')],

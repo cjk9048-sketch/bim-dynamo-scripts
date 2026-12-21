@@ -6,6 +6,7 @@
     rv_cli map 사진폴더 --out 결과폴더 --quality normal   (3D 매핑 · --cluster 공유폴더 = 옆 PC 와 함께 처리)
     rv_cli helper --board 공유폴더                          (함께 처리 도우미 · 앱 «도우미 모드»)
     rv_cli design --out 결과폴더 --poly "위도,경도;…" --title 이름       (3D 설계 · 지도 기반 3D)
+    rv_cli mcp                                               (3D 설계 MCP 서버 · 홈 «AI 연결 (MCP)» 에서 Claude 에 연결)
     rv_cli ai setup | ai run 매핑폴더 [--p360 360폴더] | ai status   (AI 부대공 인식 · 엔진은 처음 쓸 때 내려받기)
 """
 import multiprocessing
@@ -30,6 +31,8 @@ def main():
         from roadview.check import main as m
     elif cmd == 'ai':
         from roadview.ai_budae import main as m
+    elif cmd == 'mcp':                        # 3D 설계 MCP 서버 (Claude 같은 AI 가 말로 3D 설계를 부림 · 표준입출력 · 1221)
+        from roadview.mcp_server import main as m
     elif cmd == 'design':                     # 3D 설계 = 지도 기반 3D 프로젝트 만들기 (1221)
         from roadview.mapdesign import main as m
     else:
