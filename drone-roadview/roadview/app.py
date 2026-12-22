@@ -1456,7 +1456,7 @@ class Api:
                             rq = json.loads(txt)
                         except ValueError:
                             rq = None
-                        if isinstance(rq, dict) and str(rq.get('cmd') or '') in ('bridges.list', 'bridge.set', 'bridge.end', 'bridge.pier.move', 'bridge.pier.add', 'bridge.pier.delete', 'bridge.reset'):
+                        if isinstance(rq, dict) and str(rq.get('cmd') or '') in ('bridges.list', 'bridge.set', 'bridge.end', 'bridge.ext', 'bridge.prof', 'bridge.pier.move', 'bridge.pier.add', 'bridge.pier.delete', 'bridge.reset', 'bridge.add', 'bridge.delete', 'bridge.copy', 'bridge.undo'):
                             try:
                                 from . import bridge_edit
                                 if not self._project:
@@ -1494,6 +1494,19 @@ class Api:
                 time.sleep(0.1)
         threading.Thread(target=loop, daemon=True).start()
         return d
+
+    def bridge_cmd(self, req):
+        """3D 화면의 다리 편집 창 (JACK 1222 · 단면 · 미세보정 · 종단 · 교각) → 다리 고치기 명령 하나 → {ok, msg?, data: {bridge, tiles?, ground?}} (화면이 조각을 다시 읽음)"""
+        from . import bridge_edit
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        try:
+            req = req if isinstance(req, dict) else {}
+            if str(req.get('cmd') or '') not in bridge_edit.CMDS:
+                return {'ok': False, 'msg': '모르는 명령'}
+            return bridge_edit.command(str(self._project), req)
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': '다리 고치기 실패 (%s)' % (str(ex)[:60] or type(ex).__name__)}
 
     def bridge_ends(self, p):
         """3D 화면에서 다리 끝점을 끌어 놓음 (JACK 1222) → 다리 · 그 도로 구간 · 땅을 다시 맞춤 → {ok, bridge, tiles, dem} (화면이 조각을 다시 읽음)"""

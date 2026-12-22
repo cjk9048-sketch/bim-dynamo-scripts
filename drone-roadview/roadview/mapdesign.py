@@ -454,7 +454,7 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
     X, area = poly_to_crs(poly_ll, crs)
     check_range(X, area)
     b = (float(X[:, 0].min()), float(X[:, 1].min()), float(X[:, 0].max()), float(X[:, 1].max()))
-    o = dict(cell=0, sigma=20, zoom=19, smooth=20, margin=6, crossfall=0.02, floor_h=3.5, no_floor=0, tree_den=1.0, bldg_ai=1, f_bridge=1, f_sign=1, f_mark=1, grass=1, sat_ai=1, f_portal=0, river=1, river_depth=2.5, lots=1, fine_prof=1, lay_polys=0, membrane=1)   # 세부 옵션 (처음 화면 카드 «⋯»)
+    o = dict(cell=0, sigma=20, zoom=19, smooth=20, margin=6, crossfall=0.02, floor_h=3.5, no_floor=0, tree_den=1.0, bldg_ai=1, f_bridge=1, f_sign=1, f_mark=1, grass=1, sat_ai=1, f_portal=0, river=1, river_depth=2.5, lots=1, fine_prof=1, lay_polys=0, membrane=1, channels=1)   # 세부 옵션 (처음 화면 카드 «⋯»)
     o.update({k: float(v) for k, v in (opts or {}).items() if k in o})
     cell = float(o['cell']) if o['cell'] in (1, 2, 5, 10) and area / o['cell'] ** 2 <= 2.5e6 else grid_cell(area)
     say('3D 설계 · 지도 기반 · 범위 %.0f × %.0f m (%.2f km²) · 격자 %.0f m · %s' % (b[2] - b[0], b[3] - b[1], area / 1e6, cell, crs))
@@ -484,11 +484,29 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
         raise RuntimeError('지형 높이를 못 구함')
     # 하천 (JACK 1221 «하천이 있는데 전부 평평해 — 하천 경계도 가져와 3D 지표면에») — 하천 면 자료로 물길을 새김 (도로 다듬기 앞: 하천을 건너는 길은 그 뒤에 다시 다듬어짐)
     vinfo, rv, rv_rings = None, [], []
-    lot = {'n': 0, 'M': None, 'C': None, 'X': None, 'R': None, 'br': 0, 'mb': [], 'small': [], 'rp': [], 'st': [], 'tn': []}      # 지적 물길 (구거 · 하천 필지) · M = 필지 칸 · C = 도로 밑 틈을 이은 칸 · X = 다리 밑으로 이어 깎을 칸
+    lot = {'n': 0, 'M': None, 'C': None, 'X': None, 'R': None, 'br': 0, 'mb': [], 'small': [], 'rp': [], 'st': [], 'tn': [], 'brs': [], 'BR': None, 'chans': [], 'CH': None}      # 지적 물길 (구거 · 하천 필지) · M = 필지 칸 · C = 도로 밑 틈을 이은 칸 · X = 다리 밑으로 이어 깎을 칸
 
     def carve(Z_, keep=None):                             # 하천 물길 새기기 (keep = 깎지 않을 칸 — 다리를 안 세우는 설정일 때 도로 자리)
         from . import mapextras as MXr2
-        Zn, ra, rd = MXr2.carve_rivers(Z_, gx0, gy0, cell, rv_rings, depth=min(6.0, max(0.5, float(o.get('river_depth', 2.5)))))
+        Zc, rings_ = Z_, rv_rings
+        if lot['st'] and lot['brs'] and o.get('channels', 1):      # ★[JACK 1222 «1번 2번 같이 만들어 줘»] 다리가 걸린 물길 = 하천중심선 + 다리 폭으로 먼저 새김 (mapextras.stream_channels)
+            try:
+                chans = MXr2.stream_channels(lot['st'], lot['brs'])
+                if chans:
+                    ko = None if lot['R'] is None else (lot['R'] if lot['BR'] is None else (lot['R'] & ~lot['BR']))      # 도로 자리는 안 깎음 (다리 자리는 깎음)
+                    if keep is not None:
+                        ko = keep if ko is None else (ko | keep)
+                    Zc, CHm = MXr2.carve_channels(Z_, gx0, gy0, cell, chans, ko)
+                    lot['chans'], lot['CH'] = chans, CHm
+                    # 그 물길이 지나는 하천 면 (하천망) 은 따로 새기지 않음 — 넓고 치우친 면이 다리에서 벗어난 자리에 또 하나의 물길을 만들던 것
+                    rings_ = [R_ for R_ in rv_rings if not (MXr2.raster_polys([R_], gx0, gy0, cell, Z_.shape) & CHm).any()]
+                    say('  물길 (하천중심선 + 다리 %d곳) = %d줄 · %.0f ㎡ · 깊이 %.1f ~ %.1f m (어림 · 다리 편집의 형하고로 고침)%s' % (
+                        sum(len(c_['at']) for c_ in chans), len(chans), CHm.sum() * cell * cell, min(float(c_['D'].max()) for c_ in chans), max(float(c_['D'].max()) for c_ in chans),
+                        (' · 하천망 면 %d개는 뺌' % (len(rv_rings) - len(rings_))) if len(rings_) < len(rv_rings) else ''))
+            except Exception as exc:                     # noqa: BLE001
+                say('  ⚠ 물길 (하천중심선) 못 새김 (%s)' % (str(exc)[:70] or type(exc).__name__))
+                Zc, rings_ = Z_, rv_rings
+        Zn, ra, rd = MXr2.carve_rivers(Zc, gx0, gy0, cell, rings_, depth=min(6.0, max(0.5, float(o.get('river_depth', 2.5)))))
         if keep is not None:
             Zn = np.where(keep, Z_, Zn)
         if rv_rings:
@@ -501,6 +519,10 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
             if keep is not None:
                 LM = LM & ~keep
             rm = MXr2.raster_polys(rv_rings, gx0, gy0, cell, Z_.shape) if rv_rings else None
+            if lot['CH'] is not None:                     # 물길 (하천중심선 + 다리) 로 이미 새긴 칸은 또 깎지 않음 (재 본 것 1222: 다리 밑만 1.4 m 더 파임 = 두 번 깎임)
+                import cv2 as _cv
+                chg_ = _cv.dilate(lot['CH'].astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+                LM = LM & ~chg_; rm = chg_ if rm is None else (rm | chg_)
             Zn, la, ld = MXr2.carve_rivers(Zn, gx0, gy0, cell, [], depth=min(1.5, max(0.5, float(o.get('river_depth', 2.5)) / 2)), mask=LM, skip=rm)
             say('  작은 물길 (지적 구거 · 하천 %d필지) = %.0f ㎡ · 가장 깊이 %.1f m 낮춤' % (lot['n'], la, ld))
             vi.update({'lots': lot['n'], 'lots_m2': round(la), 'lots_depth': round(ld, 2)})
@@ -648,6 +670,9 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
                             continue
                         lot['small'].append({'a': a_, 'b': b_, 'w': float(m_['w']), 'name': m_['name']})
                         br.append(RFx._resample(np.array([a_, b_]), 3.0)[0])
+                    lot['brs'] = [(B_, float(np.hypot(*np.diff(B_, axis=0).T).sum())) for B_ in br if len(B_) >= 2]      # 다리 전부 (자료 링크 · 하천 건넘 · 수치지형도 작은 다리) = 물길 폭 · 자리의 기준
+                    if lot['brs']:
+                        lot['BR'] = MX0.raster_polys([np.vstack([B_ + RFx_n(B_) * 8.0, (B_ - RFx_n(B_) * 8.0)[::-1]]) for B_, _ in lot['brs']], gx0, gy0, cell, Z.shape, grow=1.0)
                     if (lot['M'] is not None or lot['st']) and cen:
                         lot['R'] = MX0.raster_polys([np.vstack([q_ + RFx_n(q_) * (c_['w'] / 2 + 2), (q_ - RFx_n(q_) * (c_['w'] / 2 + 2))[::-1]]) for c_ in cen if len(c_['pts']) >= 2 for q_ in [np.asarray(c_['pts'], float)]], gx0, gy0, cell, Z.shape, grow=1.0)
                     if lot['C'] is not None and lot['small'] and furn and o['f_bridge']:
@@ -774,19 +799,23 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
                     if host is None or hov < max(3, len(Bp_) // 3):
                         return float(zat(*(q_ + u_ * 2.0)))
                     j_ = int(np.hypot(host[:, 0] - q_[0], host[:, 1] - q_[1]).argmin())
-                    sg_ = 1 if (j_ + 1 < len(host) and float((host[min(j_ + 1, len(host) - 1)] - host[j_]) @ u_) > 0) or j_ == 0 else -1
-                    if j_ == 0 and len(host) > 1 and float((host[1] - host[0]) @ u_) <= 0:
-                        sg_ = 0                           # 길이 이 끝에서 끝남 = 그 끝점 높이
-                    k_ = int(np.clip(j_ + 3 * sg_, 0, len(host) - 1))
-                    return float(zat(host[k_][0], host[k_][1]))
+                    # 다리 «밖» 3 m 의 중심선 점 (재 본 것 1222: 중심선이 다리 끝에서 끝나면 안쪽 3 m = 물길 바닥을 읽어 상판 한쪽이 71.5 · 그 끝 밖 땅은 76.3)
+                    for k_ in (min(j_ + 3, len(host) - 1), max(j_ - 3, 0)):
+                        if float((host[k_] - q_) @ u_) > 1.0:
+                            return float(zat(host[k_][0], host[k_][1]))
+                    return float(zat(*(q_ + u_ * 2.0)))
                 za_, zb_ = road_z(a_, -d_), road_z(b_, d_)
                 pb_['z'] = np.linspace(za_, zb_, len(pb_['path']))
                 hw_ = float(pb_['w']) / 2 + 1.5
                 P0, P1 = a_ + d_ * 1.2, b_ - d_ * 1.2
                 Mb = MXz.raster_polys([np.array([P0 + n_ * hw_, P1 + n_ * hw_, P1 - n_ * hw_, P0 - n_ * hw_])], gx0, gy0, cell, Z.shape)
                 if Mb.any():
+                    # ★[JACK 1222 스샷 «다리 부분 아래만 쑥 파이게 — 하천 부분 높이가 제대로 반영이 안 된 것 같아» · 재 본 것: 물길 방향 75.5 → 다리 밑 73.3 → 75.1] 상판 밑을 무조건 1.7 m 낮추던 것 → 양옆 (상류 · 하류 · 상판 가장자리 밖 1.5 m) 의 땅 높이를 가로로 이어 줌 (옆 물길이 얕으면 얕게 · 깊으면 깊게) · 상판에 묻히지만 않게 (상판 − 0.3 아래)
                     al_ = np.clip(((GE - a_[0]) * d_[0] + (GN - a_[1]) * d_[1]) / L_, 0, 1)
-                    Z[:] = np.where(Mb, np.minimum(Z, za_ + (zb_ - za_) * al_ - 1.7), Z)
+                    lt_ = np.clip(((GE - a_[0]) * n_[0] + (GN - a_[1]) * n_[1] + hw_) / (2 * hw_), 0, 1)
+                    cx_, cy_ = a_[0] + d_[0] * al_ * L_, a_[1] + d_[1] * al_ * L_
+                    zl_ = zat(cx_ - n_[0] * (hw_ + 1.5), cy_ - n_[1] * (hw_ + 1.5)); zr_ = zat(cx_ + n_[0] * (hw_ + 1.5), cy_ + n_[1] * (hw_ + 1.5))
+                    Z[:] = np.where(Mb, np.minimum(np.minimum(Z, zl_ + (zr_ - zl_) * lt_), za_ + (zb_ - za_) * al_ - 0.3), Z)
     except Exception as ex:                              # noqa: BLE001
         say('  ⚠ 도로 마무리 못 함 (%s)' % (str(ex)[:70] or type(ex).__name__))
     keep = in_poly(X, GE[:-1, :-1] + cell / 2, GN[:-1, :-1] + cell / 2)     # 칸 가운데가 범위 안
@@ -931,6 +960,11 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
                 B = [q for q in B if bool(inside(np.array([q['ring'][:, 0].mean()]), np.array([q['ring'][:, 1].mean()]))[0])]
                 prog.set('bldg', (sp0['bldg_load'] + len(B) * sp0['bldg']) if (satf and o['bldg_ai'] and ai_ok) else 2.0 + len(B) * sp0['bldg_plain'])
                 skins, cache, bk = None, {}, None
+                if not satf:                              # 사진이 없으면 넓은 쪽을 남김
+                    dinf = {}
+                    B, ndup = MX.dedupe_buildings(B, info=dinf)
+                    if dinf.get('groups'):
+                        say('  겹친 건물 %d묶음 → %d동 뺌 (사진 없음 · 넓은 쪽)' % (dinf['groups'], ndup))
                 if satf:                                  # 건물 겉 = 위성지도 색 (지붕은 그 자리 그림 그대로 · 벽은 그 색에 맞춤)
                     def sample(e0, n0, e1, n1, w, h):
                         outp = np.full((h, w, 3), 128, np.uint8); hit = False
@@ -950,6 +984,10 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
                             piece = T.crop((int((a0 - te) * s), int((tn + ts - b1) * s), max(int((a0 - te) * s) + 1, int((a1 - te) * s)), max(int((tn + ts - b1) * s) + 1, int((tn + ts - b0) * s))))
                             outp[py0:py1, px0:px1] = np.asarray(piece.resize((px1 - px0, py1 - py0), Image.BILINEAR)); hit = True
                         return outp if hit else None
+                    dinf = {}
+                    B, ndup = MX.dedupe_buildings(B, sample, info=dinf)      # 같은 건물이 두 번 든 것 = 위성사진과 맞는 쪽만 남김
+                    if dinf.get('groups'):
+                        say('  겹친 건물 %d묶음 → %d동 뺌 (사진 대조) · 애매 %d' % (dinf['groups'], ndup, dinf.get('ambig', 0)))
                     kinds, how, snap = None, '어림', 0
                     if o['bldg_ai']:                      # ★ AI 가 위성사진을 직접 봄 (JACK 1221 «로컬형 AI 가 적극적으로 개입해 실사와 비슷하게») — 사진 속 지붕 자리 · 색 · 종류
                         step(93.2, 'AI 가 건물 자리 맞추는 중')
@@ -1069,7 +1107,10 @@ def build(out, poly_ll, title, crs='EPSG:5186', tex='sat', roads=True, bldg=True
     kn[:-1, :-1] |= keep; kn[1:, :-1] |= keep; kn[:-1, 1:] |= keep; kn[1:, 1:] |= keep
     try:                                                  # 다리 끝점을 나중에 고칠 때 (JACK 1222) 땅을 다시 다듬는 바탕 = 처음 만든 땅 격자
         os.makedirs(work, exist_ok=True)
-        np.savez_compressed(os.path.join(work, 'terrain0.npz'), Z=Z.astype('<f4'), g=np.array([gx0, gy0, cell], float), kn=kn)
+        np.savez_compressed(os.path.join(work, 'terrain0.npz'), Z=Z.astype('<f4'), g=np.array([gx0, gy0, cell], float), kn=kn,
+                            ch=(lot['CH'] if lot['CH'] is not None else np.zeros(Z.shape, bool)))
+        with open(os.path.join(work, 'channels.json'), 'w', encoding='utf-8') as fp:      # 물길 (다리의 형하고를 고치면 이 길을 따라 바닥을 올리고 내림 · bridge_edit.regrade)
+            json.dump([{'Q': np.round(c_['Q'], 2).tolist(), 'W': np.round(c_['W'], 2).tolist(), 'D': np.round(c_['D'], 2).tolist(), 'at': [[int(k_), m_] for k_, m_ in c_['at']]} for c_ in lot['chans']], fp)
         if os.path.exists(os.path.join(work, 'terrain_cur.npz')):
             os.remove(os.path.join(work, 'terrain_cur.npz'))
     except Exception:                                    # noqa: BLE001

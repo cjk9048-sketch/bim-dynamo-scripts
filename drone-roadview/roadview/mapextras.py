@@ -327,6 +327,127 @@ def fetch_buildings(key, crs, box, no_floor=0):
     return out
 
 
+def bldg_photo_fit(R, pix):
+    """외곽선 R (n,2) 이 위성사진 속 지붕과 맞는 정도 (클수록 맞음) · 못 재면 None.
+    = 바로 바깥 띠 (0 ~ 1.5 m) 색이 안쪽 지붕 색 (가운데값) 과 다른 정도 − 안쪽 (1 m 들여) 색의 흩어짐.
+    지붕을 딱 감싼 외곽선 = 안은 고르고 바깥은 다름 → 큼 · 마당 · 옆 건물 · 땅에 걸친 외곽선 = 안이 섞이고 바깥과 비슷 → 작음.
+    (JACK 1222 계측: 안팎 1.2 m 한 점 색 차이 · 변 위 밝기 기울기는 마당 · 그늘 경계에 걸린 옛 기록을 더 높게 쳐서 틀림 — scratchpad bldg 표)"""
+    from PIL import Image, ImageDraw, ImageFilter
+    R = np.asarray(R, float)
+    e0, n0, e1, n1 = R[:, 0].min() - 4, R[:, 1].min() - 4, R[:, 0].max() + 4, R[:, 1].max() + 4
+    ppm = 4.0 if max(e1 - e0, n1 - n0) < 120 else 2.0
+    w, h = int((e1 - e0) * ppm), int((n1 - n0) * ppm)
+    if pix is None or w < 9 or h < 9:
+        return None
+    im = pix(e0, n0, e1, n1, w, h)
+    if im is None:
+        return None
+    im = np.asarray(im, np.float32)
+    m = Image.new('L', (w, h), 0)
+    ImageDraw.Draw(m).polygon([((x - e0) * ppm, (n1 - y) * ppm) for x, y in R], fill=255)
+    r_in, r_out = max(1, int(round(1.0 * ppm))), max(1, int(round(1.5 * ppm)))
+    P0 = np.asarray(m) > 0
+    I = np.asarray(m.filter(ImageFilter.MinFilter(2 * r_in + 1))) > 0
+    if I.sum() < 20:
+        I = P0
+    if I.sum() < 8:
+        return None
+    band = (np.asarray(m.filter(ImageFilter.MaxFilter(2 * r_out + 1))) > 0) & ~P0
+    if band.sum() < 8:
+        return None
+    med = np.median(im[I], 0)
+    sd_in = float(np.sqrt(((im[I] - med) ** 2).sum(-1)).mean())
+    d_out = float(np.sqrt(((im[band] - med) ** 2).sum(-1)).mean())
+    return d_out - sd_in
+
+
+def dedupe_buildings(B, pix=None, over=0.3, info=None):
+    """같은 건물이 두 번 든 것 (건물 자료에 옛 · 새 기록이 함께 있음 — 하나가 옮겨지거나 돌아간 채 겹쳐 보임 · JACK 1222 스샷) 을 하나만 남김 → (남긴 목록, 뺀 수)
+    두 건물이 작은 쪽 넓이의 over (30 %) 넘게 겹치면 겹친 짝. 짝마다:
+      · 넓이가 비슷함 (작은 쪽 / 큰 쪽 ≥ 0.5) = 같은 건물의 두 기록 → **위성사진과 더 맞는 쪽** (bldg_photo_fit) 을 남김.
+        셋 이상 얽혀도 사진 점수 높은 것부터 차례로 남기고 이미 남긴 것과 겹친 짝은 뺌. 점수 차가 작으면 (8 아래 · 또는 15 % 아래) 그래도 점수 높은 쪽 · info['ambig'] 로 셈.
+      · 작은 것이 큰 것에 걸침 (넓이 비 < 0.5) = 큰 건물의 한 조각 (지붕 위 · 증축부 · 옛 일부 기록) → 큰 쪽이 남아 있으면 작은 것을 뺌
+        (3D 에서 큰 건물 속에 묻히거나 비뚤게 삐져나옴 · 작은 조각 점수가 높게 나와도 큰 건물 전체 외곽선이 맞는 경우가 많음 — 계측 묶음 G19 · G7 · G13).
+        먼저 같은 크기 짝을 정리하고 (그때 빠진 큰 기록 안의 조각은 살림 — 가 현장 G0 #5) 그다음에 조각을 봄.
+    pix = 사진 읽기 f(e0, n0, e1, n1, w, h) · 없으면 점수 = 넓이 (같으면 층수 많은 쪽).
+    info (dict · 선택) ← groups (겹친 묶음 수) · ambig (애매 판정 수) · dropped.  못 셈 (도형 오류 · shapely 없음) = 그대로."""
+    if info is not None:
+        info.update(groups=0, ambig=0, dropped=0)
+    try:
+        from shapely.geometry import Polygon
+    except Exception:                                    # noqa: BLE001
+        return B, 0
+    G = []
+    for q in B:
+        try:
+            g = Polygon(np.asarray(q['ring'], float)).buffer(0)
+            G.append(g if g.area > 1.0 else None)
+        except Exception:                                # noqa: BLE001
+            G.append(None)
+    ok = [i for i in range(len(B)) if G[i] is not None]
+    if len(ok) < 2:
+        return B, 0
+    bx = np.array([G[i].bounds for i in ok])             # 경계 네모로 먼저 거름 (shapely 판과 상관없이)
+    dup, part = [], []                                    # dup = (i, j) 같은 건물 두 기록 · part = (작은, 큰)
+    for a_, i in enumerate(ok):
+        hit = np.nonzero((bx[a_ + 1:, 0] < bx[a_, 2]) & (bx[a_ + 1:, 2] > bx[a_, 0]) & (bx[a_ + 1:, 1] < bx[a_, 3]) & (bx[a_ + 1:, 3] > bx[a_, 1]))[0]
+        for b_ in hit:
+            j = ok[a_ + 1 + int(b_)]
+            try:
+                x = G[i].intersection(G[j]).area
+            except Exception:                            # noqa: BLE001
+                continue
+            s, l = (i, j) if G[i].area <= G[j].area else (j, i)
+            if x <= over * G[s].area:
+                continue
+            if G[s].area < 0.5 * G[l].area:               # 넓이가 절반도 안 되는 것이 30 % 넘게 걸침 = 큰 건물의 조각 (계측 G13: 31 m² 조각이 점수 0.1 차로 121 m² 본체를 이김)
+                part.append((s, l))
+            else:
+                dup.append((i, j))
+    if not dup and not part:
+        return B, 0
+    par = {}
+
+    def root(i):
+        while par.get(i, i) != i:
+            i = par[i]
+        return i
+    for i, j in dup + part:
+        par[root(i)] = root(j)
+    memo = {}
+
+    def score(i):
+        if i not in memo:
+            v = None
+            if pix is not None:
+                try:
+                    v = bldg_photo_fit(B[i]['ring'], pix)
+                except Exception:                        # noqa: BLE001
+                    v = None
+            memo[i] = (v if v is not None else -1e3, G[i].area, int(B[i].get('floors') or 0)) if pix is not None else (G[i].area, int(B[i].get('floors') or 0), 0)
+        return memo[i]
+    drop, ambig = set(), 0
+    nb = {}
+    for i, j in dup:
+        nb.setdefault(i, []).append(j); nb.setdefault(j, []).append(i)
+    kept = set()
+    for i in sorted(nb, key=lambda i: score(i), reverse=True):     # 사진 점수 높은 것부터
+        win = [j for j in nb[i] if j in kept]
+        if not win:
+            kept.add(i); continue
+        drop.add(i)
+        if pix is not None:
+            a, b = score(win[0])[0], score(i)[0]
+            if a - b < max(8.0, 0.15 * abs(a)):
+                ambig += 1
+    for s, l in part:                                     # 큰 건물 안의 조각 = 큰 쪽이 남아 있으면 뺌
+        if l not in drop:
+            drop.add(s)
+    if info is not None:
+        info.update(groups=len({root(i) for p in dup + part for i in p}), ambig=ambig, dropped=len(drop))
+    return [q for i, q in enumerate(B) if i not in drop], len(drop)
+
+
 def earclip(P):
     """단순 다각형 (반시계 · (n,2)) → 세모 [(i, j, k)] · 꼬인 꼴이면 되는 데까지."""
     n = len(P)
@@ -1018,6 +1139,125 @@ def carve_rivers(Z, gx0, gy0, cell, rings, depth=2.5, mask=None, skip=None):
     Zn = np.where(M, np.minimum(Z, bank - d), Z)
     low = (Z - Zn)[M]
     return Zn, float(M.sum() * cell * cell), float(low.max()) if len(low) else 0.0
+
+
+def stream_channels(streams, bridges, tol=1.5):
+    """다리를 기준으로 물길을 잡음 → [{Q (n,2 · 1 m 마다), W (n · 폭 m), D (n · 둑에서 바닥까지 m), at [(자리, 다리 가운데 [E, N])]}]
+    ★[JACK 1222 스샷 «실제 로드뷰에서는 하천이라 아래로 깊은데 우리는 땅하고 다리가 붙었어 — 고칠 방법» → «1번 2번 같이 만들어 줘»]
+      재 본 것: 하천망 면 (LT_C_WKMSTRM) 은 길이 17 m 다리 자리에서 폭 53.5 m 로 넓고 옆으로 치우쳐, 물길이 다리에서 벗어난 자리에 새겨짐 · 수치지형도 하천중심선은 다리에서 0.7 ~ 4 m.
+      → 물길의 «길» = 수치지형도 하천중심선 (이어지는 선끼리 묶음) · «폭» = 그 물길을 건너는 다리의 길이 − 3 m (3 ~ 30 m · 60 m 넘는 긴 다리는 골짜기를 건너는 것이라 폭으로 안 씀) ·
+        «깊이» = 폭 ÷ 4 (1.2 ~ 3.0 m · 자료에 깊이가 없어 어림 — 다리 편집의 «형하고» 로 사람이 고침). 다리 사이는 곧게 잇고 · 다리 밖은 가까운 다리 값 그대로 · 물길 끝 20 m 는 0.8 m 로 얕아짐.
+    bridges = [(다리 선 (n,2), 길이 m)…] · 다리가 하나도 안 걸리는 물길은 안 돌려줌 (얕은 도랑으로 남음)."""
+    from .roadfurn import _resample
+    segs = [np.asarray(q, float) for q in (streams or []) if len(q) >= 2]
+    if not segs or not bridges:
+        return []
+    ends = np.array([p_ for q in segs for p_ in (q[0], q[-1])], float)
+    deg = lambda p_: int((np.hypot(ends[:, 0] - p_[0], ends[:, 1] - p_[1]) < tol).sum())      # noqa: E731
+    used = [False] * len(segs); chains = []
+    for i in range(len(segs)):
+        if used[i]:
+            continue
+        used[i] = True; P = segs[i]
+        for head in (False, True):                        # 끝 · 머리 쪽으로 이어 붙임 (그 이음점에 선 끝이 둘뿐일 때 = 갈라지지 않는 곳)
+            while True:
+                e_ = P[0] if head else P[-1]
+                if deg(e_) != 2:
+                    break
+                nx_ = None
+                for j in range(len(segs)):
+                    if used[j]:
+                        continue
+                    if np.hypot(*(segs[j][0] - e_)) < tol:
+                        nx_ = (j, segs[j]); break
+                    if np.hypot(*(segs[j][-1] - e_)) < tol:
+                        nx_ = (j, segs[j][::-1]); break
+                if nx_ is None:
+                    break
+                used[nx_[0]] = True
+                P = np.vstack([nx_[1][::-1], P[1:]]) if head else np.vstack([P, nx_[1][1:]])
+        chains.append(P)
+    out = []
+    for P in chains:
+        Q = _resample(P, 1.0)[0]
+        if len(Q) < 8:
+            continue
+        an = []; ends_ = []
+        for B, Lb in bridges:
+            B = np.asarray(B, float); mid = B[len(B) // 2]
+            if len(B) < 2:
+                continue
+            # 물길이 그 다리 밑을 «실제로 건너야» 함 (재 본 것 1222: 가운데에서 10 m 안이면 받던 때는 합류점 곁에서 끝나는 다른 물길 둘이 같은 다리에 걸려 접속 도로를 깎음 → 상판이 둑보다 1 ~ 2 m 낮게 앉음)
+            Bp = _resample(np.vstack([B[0] - (B[1] - B[0]) / max(float(np.hypot(*(B[1] - B[0]))), 1e-9) * 3.0, B, B[-1] + (B[-1] - B[-2]) / max(float(np.hypot(*(B[-1] - B[-2]))), 1e-9) * 3.0]), 1.0)[0]
+            if (Bp[:, 0].max() < Q[:, 0].min() - 2) or (Bp[:, 0].min() > Q[:, 0].max() + 2) or (Bp[:, 1].max() < Q[:, 1].min() - 2) or (Bp[:, 1].min() > Q[:, 1].max() + 2):
+                continue
+            dd_ = np.hypot(Q[:, None, 0] - Bp[None, :, 0], Q[:, None, 1] - Bp[None, :, 1])
+            k = int(dd_.min(1).argmin())
+            if dd_[k].min() < 1.0:
+                an.append((k, float(np.clip(Lb - 3.0, 3.0, 30.0)) if Lb <= 60.0 else None, [float(mid[0]), float(mid[1])]))
+                if Lb <= 60.0:
+                    ends_.append((k, Bp[1].tolist(), Bp[-2].tolist()))      # 다리 양 끝 2 m 밖 = 그 자리의 진짜 둑 (도로)
+        if not an:
+            continue
+        known = [w_ for _, w_, _ in an if w_ is not None]
+        if not known:                                          # 긴 고가 (60 m 넘음) 만 지나는 물길 = 폭을 알 길이 없음 → 얕은 도랑으로 둠
+            continue
+        w0 = float(np.median(known))
+        an = sorted((k, w_ if w_ is not None else w0, m_) for k, w_, m_ in an)
+        ks = [k for k, _, _ in an]; st = np.arange(len(Q), dtype=float)
+        W = np.interp(st, ks, [w_ for _, w_, _ in an]); D = np.clip(W / 4.0, 1.2, 3.0)
+        ta = np.clip(st / 20.0, 0, 1) if deg(P[0]) <= 1 else np.ones(len(Q)); tb = np.clip((st[-1] - st) / 20.0, 0, 1) if deg(P[-1]) <= 1 else np.ones(len(Q))
+        tp = np.minimum(ta, tb)                                                    # 물길이 «끊기는» 끝 20 m 만 얕은 도랑 (0.8 m) 으로 (다른 물길과 만나는 끝 = 깊이 그대로)
+        D = 0.8 + (D - 0.8) * tp
+        out.append({'Q': Q, 'W': W, 'D': D, 'at': [(k, m_) for k, _, m_ in an], 'ends': ends_})
+    return out
+
+
+def carve_channels(Z, gx0, gy0, cell, chans, keep_out=None):
+    """물길 (stream_channels) 을 땅에 새김: 바닥 = 양쪽 둑 중 낮은 쪽 − 깊이 · 바닥 폭 = 폭 − 2 × 깊이 × 1.5 (1 m 는 넘게) · 둑까지 1:1.5 비탈 → (새 Z, 새긴 칸 bool) · chans 에 bed (바닥 EL) 를 적음"""
+    import cv2
+    ny, nx = Z.shape
+    Z = Z.copy(); CH = np.zeros(Z.shape, bool)
+
+    def zat(E, N):
+        fx, fy = (np.asarray(E, float) - gx0) / cell, (np.asarray(N, float) - gy0) / cell
+        ix = np.clip(np.floor(fx).astype(int), 0, nx - 2); iy = np.clip(np.floor(fy).astype(int), 0, ny - 2)
+        tx, ty = np.clip(fx - ix, 0, 1), np.clip(fy - iy, 0, 1)
+        return (Z[iy, ix] * (1 - tx) + Z[iy, ix + 1] * tx) * (1 - ty) + (Z[iy + 1, ix] * (1 - tx) + Z[iy + 1, ix + 1] * tx) * ty
+    for c in chans:
+        Q, W, D = c['Q'], c['W'], c['D']
+        t_ = np.gradient(Q, axis=0); t_ = t_ / np.maximum(np.hypot(t_[:, 0], t_[:, 1]), 1e-9)[:, None]; n_ = np.stack([-t_[:, 1], t_[:, 0]], 1)
+        off = (W / 2 + 2.0)[:, None]
+        bank = np.minimum(zat(Q[:, 0] + n_[:, 0] * off[:, 0], Q[:, 1] + n_[:, 1] * off[:, 0]), zat(Q[:, 0] - n_[:, 0] * off[:, 0], Q[:, 1] - n_[:, 1] * off[:, 0]))
+        kk = min(15, max(1, (len(Q) // 2) * 2 - 1)) | 1
+        bank = np.convolve(np.pad(bank, kk // 2, mode='edge'), np.ones(kk) / kk, mode='valid')
+        bed = bank - D
+        for k_, ea_, eb_ in c.get('ends') or []:              # 다리 자리 = 바닥이 «다리 양 끝 도로 높이 − 깊이» 보다 더 내려가지 않게 (재 본 것 1222: 합류점 곁 다리 밑만 3 m 더 파임 — 물길과 직각인 쪽이 다른 골짜기라 둑을 낮게 읽음)
+            lim_ = float(min(zat(ea_[0], ea_[1]), zat(eb_[0], eb_[1]))) - float(D[k_])
+            ii_ = np.arange(len(bed)); w_ = np.clip(1.0 - (np.abs(ii_ - k_) - 6.0) / 12.0, 0, 1)
+            bed = np.where(w_ > 0, np.maximum(bed, lim_ - (1.0 - w_) * 6.0), bed)
+        # 바닥이 물길을 따라 오르내리지 않게 (재 본 것 1222: 67.3 → 66.2 → 67.7 · 둑 높이의 잔물결이 그대로 옮겨 옴): 낮은 끝 쪽으로 내려가기만 · 더 깎는 양은 1.5 m 까지
+        if len(bed) > 10:
+            rv_ = float(np.nanmean(bed[:5])) < float(np.nanmean(bed[-5:]))      # 앞쪽이 낮음 = 하류가 앞
+            b2 = bed[::-1] if rv_ else bed
+            b2 = np.maximum(np.minimum.accumulate(b2), b2 - 1.5)
+            bed = b2[::-1] if rv_ else b2
+        c['bed'] = bed
+        ix = np.round((Q[:, 0] - gx0) / cell).astype(int); iy = np.round((Q[:, 1] - gy0) / cell).astype(int)
+        ok = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+        if not ok.any():
+            continue
+        src = np.ones(Z.shape, np.uint8); src[iy[ok], ix[ok]] = 0
+        dist, lab = cv2.distanceTransformWithLabels(src, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+        lut = np.zeros(int(lab.max()) + 1, np.int32); lut[lab[iy[ok], ix[ok]]] = np.nonzero(ok)[0]
+        k = lut[lab]; dm = dist * cell
+        hb = np.maximum(1.0, W[k] / 2 - D[k] * 1.5)
+        zt = bed[k] + np.maximum(0.0, dm - hb) / 1.5
+        m = (dm <= W[k] / 2 + 0.5) & (zt < Z)
+        if keep_out is not None:
+            m &= ~keep_out
+        Z = np.where(m, zt, Z); CH |= m
+    return Z, CH
 
 
 def raster_polys(rings, gx0, gy0, cell, shape, grow=0.0):

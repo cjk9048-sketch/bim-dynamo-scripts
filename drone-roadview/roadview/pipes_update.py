@@ -627,6 +627,50 @@ def _mapping_clip_ground(out, M, lines, pad=30.0):
 # 가시설 (RV_PIPES.lines[i].shore = [{a: 시작 측점 m, b: 끝 측점 m, t: 종류}] · 측점 = 줄 첫 점부터 평면 길이)
 SHORE_NAMES = {'panel': '조립식간이흙막이', 'hpile': '토류벽흙막이', 'sheet': '시트파일'}
 MAT_NAMES = {'ci': '주철관', 'steel': '강관', 'plastic': '비금속관'}      # RV_PIPES.lines[i].mat (보기 화면에서 고름)
+# 관 매달기 (RV_PIPES.lines[i].hang[j] · 보기 화면 map3d.js HG_TYPE · HG_KIND 와 같은 이름 · 값이 없으면 기본 = 측면 브래킷 · 강관)
+HANG_TYPES = {'frame': 'ㄱ형강 틀(TYPE-A)', 'bracket': '측면 브래킷', 'hanger': '거더 사이 행거', 'anchor': '바닥판 밑 앵커', 'shelf': '방호벽 바깥 받침대'}
+HANG_KINDS = {'steel': '강관(도복장)', 'sus': '스테인리스 강관', 'dcip': '덕타일주철관', 'pe': 'PE관', 'dual': '이중보온관'}
+HANG_DUAL = [(80, 250), (100, 250), (150, 350), (200, 450), (300, 560)]   # 단열이중관 외경 표 (관경 → 외경 mm · 상세도 · 표 밖 = 어림) — map3d.js HG_DUAL 과 같음
+
+
+def _hang_dual_a(mm):
+    i = 0
+    while i + 2 < len(HANG_DUAL) and mm > HANG_DUAL[i + 1][0]:
+        i += 1
+    (d0, a0), (d1, a1) = HANG_DUAL[i], HANG_DUAL[i + 1]
+    return max(mm + 20, a0 + (a1 - a0) * (mm - d0) / (d1 - d0))
+
+
+def _hang_qty(h, dia, length):
+    """매달기 수량 (map3d.js hgQty 와 같은 셈 · 근거 = 2019 관망정비 관매달기 상세도 · 강구조공 수량산출서 (사용자 제공 1222)):
+    개소 = 올림(길이 ÷ 지지 간격 · 기본 4 m) · TYPE-A 개소당 ㄱ형강 11.47 kg (틀 안 250 = 도면값 · 그 밖 = 1.68 + 4 × (안치수 − 0.25) m 비례 어림 × 6.85 kg/m)
+    · 할증 5 % 올림 · 앵커 2 · 페인트 0.3 × ㄱ형강 길이 ㎡ · 강관비계 = 길이 × 3.0 ㎡ · ㄱ형강 틀이 아니면 철골 = None."""
+    import math
+    num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)   # noqa: E731
+    sup = min(max(float(h['support']), 1.0), 6.0) if num(h.get('support')) else 4.0
+    mm = (dia or 0.2) * 1000
+    ins = float(h['insul']) if num(h.get('insul')) else ((_hang_dual_a(mm) - mm) / 2 if h.get('kind') == 'dual' else 0.0)
+    fi = float(h['frame_in']) if num(h.get('frame_in')) else min(max(round(mm + 2 * ins), 150), 800)
+    n = max(1, math.ceil(length / sup - 1e-9))
+    q = {'HANG_N': n, 'SCAF_M2': round(length * 3.0, 2)}
+    if (h.get('type') or 'frame') == 'frame':
+        dl = 4 * (fi / 1000 - 0.25)
+        kg1 = 11.47 + dl * 6.85
+        q.update({'ANGLE_KG': round(math.ceil(kg1 * 1.05 * 100 - 1e-6) / 100 * n, 2), 'ANCHOR_N': 2 * n, 'PAINT_M2': round(round(0.3 * (1.68 + dl), 2) * n, 2)})
+    return q
+
+
+def _hang_pipe(h, dia=None):
+    """매달기 구간의 관 종류 글 (이중보온관 = 내관 · 외피 · 보온 두께 함께 · 보온 값이 없으면 외경 표에서)."""
+    k = h.get('kind') if h.get('kind') in HANG_KINDS else 'steel'
+    if k != 'dual':
+        ins = h.get('insul')
+        return HANG_KINDS[k] + (' 보온%dmm' % round(ins) if isinstance(ins, (int, float)) and ins > 0 else '')
+    inner = {'steel': '강관', 'dcip': '덕타일', 'pe': 'PE'}.get(h.get('inner'), '강관')
+    jacket = {'pe': 'PE', 'al': '알루미늄'}.get(h.get('jacket'), 'PE')
+    mm = (dia or 0.2) * 1000
+    ins = h.get('insul') if isinstance(h.get('insul'), (int, float)) else (_hang_dual_a(mm) - mm) / 2
+    return '이중보온관(%s/%s %dmm)' % (inner, jacket, round(ins))
 
 
 def guess_mat(text):
@@ -695,10 +739,13 @@ def export_pipes_shp(out, shp_path):
         dia = ln.get('dia')
         shore = [q for q in (ln.get('shore') or [])
                  if isinstance(q, dict) and isinstance(q.get('a'), (int, float)) and isinstance(q.get('b'), (int, float))]
-        marks = [v for q in shore for v in (q['a'], q['b'])]
+        hang = [h for h in (ln.get('hang') or [])                        # 관 매달기 구간 (1222 · 보기 화면 hangFix 가 적음 · s0 ~ s1 = 들어가는 ~ 나오는 절점 측점)
+                if isinstance(h, dict) and isinstance(h.get('s0'), (int, float)) and isinstance(h.get('s1'), (int, float))]
+        marks = [v for q in shore for v in (q['a'], q['b'])] + [v for h in hang for v in (h['s0'], h['s1'])]
         for s0, s1, part in _cut_at(xy, marks):
             mid = 0.5 * (s0 + s1)
             q = next((q for q in shore if min(q['a'], q['b']) - 1e-6 <= mid <= max(q['a'], q['b']) + 1e-6), None)
+            hq = next((h for h in hang if min(h['s0'], h['s1']) - 1e-6 <= mid <= max(h['s0'], h['s1']) + 1e-6), None)
             lines.append({'pts': part, 'rec': {
                 'DIA_MM': round(dia * 1000) if dia else None,
                 'NAME': ln.get('label') or '',
@@ -707,9 +754,13 @@ def export_pipes_shp(out, shp_path):
                 'PIPE_MAT': MAT_NAMES[ln['mat'] if ln.get('mat') in MAT_NAMES else guess_mat(
                     '%s %s' % (ln.get('label') or '',
                                names[ln['layer']] if isinstance(ln.get('layer'), int) and ln['layer'] < len(names) else ''))],
-                'SHORING': SHORE_NAMES.get(q.get('t'), str(q.get('t') or '')) if q else ''}})
+                'SHORING': SHORE_NAMES.get(q.get('t'), str(q.get('t') or '')) if q else '',
+                'HANG': HANG_TYPES.get(hq.get('type'), HANG_TYPES['frame']) if hq else '',
+                'HANG_PIPE': _hang_pipe(hq, dia) if hq else '',
+                **(_hang_qty(hq, dia, float(hq['hl']) if isinstance(hq.get('hl'), (int, float)) else s1 - s0) if hq else {})}})   # hl = 매단 길이 (보기 화면이 적음 · 없으면 구간 길이)
     fields = [('DIA_MM', 'N', 6, 0), ('NAME', 'C', 60, 0), ('GROUP', 'C', 30, 0), ('LEN_M', 'N', 12, 2),
-              ('PIPE_MAT', 'C', 20, 0), ('SHORING', 'C', 30, 0)]
+              ('PIPE_MAT', 'C', 20, 0), ('SHORING', 'C', 30, 0), ('HANG', 'C', 30, 0), ('HANG_PIPE', 'C', 40, 0),
+              ('HANG_N', 'N', 6, 0), ('ANGLE_KG', 'N', 12, 2), ('ANCHOR_N', 'N', 6, 0), ('PAINT_M2', 'N', 12, 2), ('SCAF_M2', 'N', 12, 2)]   # 매달기 수량 (개소 · ㄱ형강 kg 할증 포함 · 앵커 · 페인트 · 강관비계)
     wkt = CRS.from_user_input(P.get('crs', 'EPSG:5186')).to_wkt('WKT1_ESRI')
     return write_lines(shp_path, lines, fields, wkt, 'cp949')
 

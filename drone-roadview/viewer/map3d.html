@@ -584,6 +584,8 @@ html.mob #vcAdd, html.mob #vcSet { display: none !important; }
 #pipeCard .pcDia:hover, #pipeCard .pcDia:focus { box-shadow: inset 0 0 0 1px var(--dh); outline: none; }
 #pipeCard .pcDia i { margin-left: 4px; color: var(--sub); font-style: normal; }
 #pipeCard .pcDiaIn { width: 58px; height: 20px; padding: 0 4px; text-align: right; font: inherit; }
+#pipeCard .pcHang { justify-self: end; }
+#pipeCard .pcHang i { margin-left: 4px; color: var(--sub); font-style: normal; }
 /* 관로 속성표 (JACK 1221): 엑셀 꼴 표 · 열 머리 ▾ = 필터 칸 (DH 관로 DBF 편집기 꼴) · 크기 = 오른쪽 아래 끌기 */
 #ptDlg { position: fixed; left: 12px; top: calc(var(--topH) + 10px); z-index: 8; width: min(860px, calc(100% - 24px)); height: clamp(260px, 44vh, 480px); max-height: calc(100% - var(--topH) - 20px);
   min-width: 360px; min-height: 180px; display: flex; flex-direction: column; overflow: hidden; resize: both; }
@@ -666,6 +668,91 @@ body.sideOn #pfDlg { right: calc(var(--sideW, 300px) + 12px); }
 #pfName { flex: none; color: var(--ink); font-size: 12.5px; }
 #pfTx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 #pfCv { flex: 1; min-height: 0; width: 100%; touch-action: none; background: #11161d; border-radius: 0 0 var(--r) var(--r); }
+/* 다리 편집 (JACK 1222 · map3d.js BE = 작은 창 · BP = 다리 종단 창 · 꼴 = 밸브실 창 · 관 종단 창과 같음) */
+#beBtn { position: fixed; z-index: 7; height: 26px; padding: 0 13px; border: 0; border-radius: 999px; background: #f97316; color: #fff; font-size: 12px; font-weight: 700; box-shadow: 0 2px 8px rgba(0, 0, 0, .55), inset 0 0 0 1px rgba(8, 10, 14, .5); cursor: pointer; }
+#beBtn[hidden] { display: none; }
+#beBtn.on { background: var(--panel-3); box-shadow: 0 2px 8px rgba(0, 0, 0, .55), inset 0 0 0 1.5px #f97316; }
+html.mob #beBtn, html.mob #beDlg, html.mob #bpDlg { display: none !important; }
+#beDlg { position: fixed; left: 14px; top: calc(var(--topH) + 50px); z-index: 9; width: 520px; min-width: 380px; min-height: 420px; max-width: calc(100% - 16px); max-height: calc(100% - var(--topH) - 64px); display: flex; flex-direction: column; overflow: hidden; resize: both; }
+#beDlg.big { left: 3vw !important; top: calc(var(--topH) + 8px) !important; width: 94vw !important; height: calc(100% - var(--topH) - 20px) !important; max-height: none; }
+#beDlg[hidden] { display: none; }
+#beDlg .dlgHead { flex: none; height: 38px; cursor: move; user-select: none; touch-action: none; }
+#beDlg .dlgHead b { flex: none; }
+#beName { flex: 1; min-width: 0; color: var(--sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#beDlg .dlgBody { flex: 1; min-height: 0; gap: 8px; padding: 10px 12px 8px; }
+#beTypes { flex: none; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+#beDlg #beTypes button { display: flex; flex-direction: column; align-items: center; gap: 2px; height: auto; padding: 5px 2px 4px; color: var(--sub); font-size: 11px; }
+#beDlg #beTypes button.on { box-shadow: inset 0 0 0 2px var(--dh); color: var(--ink); }
+#beTypes canvas { width: 56px; height: 34px; pointer-events: none; }
+#beCv { flex: 1 0 280px; min-height: 220px; display: block; width: 100%; height: 280px; background: #11161d; border-radius: 6px; cursor: pointer; }
+@media (max-height: 800px) { #beCv { flex-basis: 220px; height: 220px; } }
+#beDlg.big #beTypes, #beDlg.big #beRows, #beDlg.big .dlgFoot { display: none; }   /* 큰 보기 = 그림만 */
+#beRows { flex: 0 1 auto; min-height: 76px; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; scrollbar-width: thin; }
+.beG { flex: none; border-radius: 7px; background: var(--wall); box-shadow: inset 0 0 0 1px var(--line); }
+#beDlg .beGH { display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; padding: 0 10px; background: transparent; box-shadow: none; color: var(--sub); font-size: 12px; text-align: left; }
+#beDlg .beGH:hover { background: transparent; color: var(--ink); }
+.beGH::before { content: '▸'; font-size: 10px; transition: transform .12s; }
+.beG.on .beGH { color: var(--ink); }
+.beG.on .beGH::before { transform: rotate(90deg); color: var(--dh); }
+.beGB { display: none; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px 8px; padding: 0 10px 10px; }
+.beG.on .beGB { display: grid; }
+.beCell { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.beCell > span { color: var(--sub); font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+.beCell.wide { grid-column: 1 / -1; }
+.beCell.off { opacity: .38; }
+.beCell.hi > span { color: #fdba74; }
+.beCell.hi select, .beCell.hi input { border-color: #f97316; }
+.beCtl { width: 100%; height: 28px; box-sizing: border-box; font: inherit; font-size: 12px; }
+select.beCtl, input.beCtl { padding: 0 6px; }
+.beNum { position: relative; }
+.beNum input[type=number] { width: 100%; height: 100%; box-sizing: border-box; padding: 0 24px 0 6px; font: inherit; font-size: 12px; text-align: right; }
+.beNum input.bad { border-color: var(--red); }
+#beDlg .beNum button { position: absolute; right: 2px; width: 18px; height: 12px; padding: 0; border: 0; border-radius: 3px; background: transparent; box-shadow: none; color: var(--sub); font-size: 7px; line-height: 12px; }
+#beDlg .beNum button.beUp { top: 2px; }
+#beDlg .beNum button.beDn { bottom: 2px; }
+#beDlg .beNum button:hover { background: var(--dhDim); color: var(--ink); }
+#beDlg .dlgFoot { flex: none; flex-wrap: wrap; gap: 6px; padding: 4px 12px 12px; }
+.beBrk { flex-basis: 100%; height: 0; }
+#beDlg .dlgFoot button { flex: 1; padding: 0 6px; }
+#beDlg .dlgFoot button.on { background: #f97316; color: #fff; box-shadow: none; }
+#beDlg .dlgFoot #beDel { color: var(--red); }
+/* 관 매달기 설계 창 (JACK 1222) = 다리 편집 창과 같은 모양 (그룹 · 칸 · ▲▼ = .beG · .beCell · .beNum 그대로) */
+html.mob #hgDlg { display: none !important; }
+#hgDlg { position: fixed; right: 14px; top: calc(var(--topH) + 50px); z-index: 9; width: 470px; min-width: 360px; min-height: 380px; max-width: calc(100% - 16px); max-height: calc(100% - var(--topH) - 64px); display: flex; flex-direction: column; overflow: hidden; resize: both; }
+#hgDlg[hidden] { display: none; }
+#hgDlg .dlgHead { flex: none; height: 38px; cursor: move; user-select: none; touch-action: none; }
+#hgDlg .dlgHead b { flex: none; }
+#hgName { flex: 1; min-width: 0; color: var(--sub); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#hgDlg .dlgBody { flex: 1; min-height: 0; gap: 8px; padding: 10px 12px 8px; overflow-y: auto; scrollbar-width: thin; }
+#hgCv { flex: 1 0 220px; min-height: 200px; display: block; width: 100%; height: 240px; background: #11161d; border-radius: 6px; }
+#hgSide { flex: none; display: block; width: 100%; height: 84px; background: #11161d; border-radius: 6px; }
+#hgRows { flex: none; display: flex; flex-direction: column; gap: 4px; }
+#hgDlg .beGH { display: flex; align-items: center; gap: 7px; width: 100%; height: 30px; padding: 0 10px; background: transparent; box-shadow: none; color: var(--sub); font-size: 12px; text-align: left; }
+#hgDlg .beGH:hover { background: transparent; color: var(--ink); }
+#hgDlg .beNum button { position: absolute; right: 2px; width: 18px; height: 12px; padding: 0; border: 0; border-radius: 3px; background: transparent; box-shadow: none; color: var(--sub); font-size: 7px; line-height: 12px; }
+#hgDlg .beNum button.beUp { top: 2px; }
+#hgDlg .beNum button.beDn { bottom: 2px; }
+#hgDlg .beNum button:hover { background: var(--dhDim); color: var(--ink); }
+#hgDlg .beCell.bad > span { color: var(--red); }
+#hgDlg .beCell.warn > span { color: #fdba74; }
+#hgDlg .beNum input.warn:not(.bad) { border-color: #f97316; }
+#hgQty { flex: none; display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 3px 10px; padding: 7px 10px; border-radius: 7px; background: var(--wall); box-shadow: inset 0 0 0 1px var(--line); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+#hgQty span { color: var(--sub); white-space: nowrap; }
+#hgQty b { color: var(--ink); font-weight: 600; text-align: right; white-space: nowrap; }
+#hgDlg .dlgFoot { flex: none; gap: 6px; padding: 4px 12px 12px; }
+#hgDlg .dlgFoot button { flex: 1; padding: 0 6px; }
+#hgDlg .dlgFoot #hgOff { color: var(--red); }
+@media (min-width: 1000px) { body.beOn #bpDlg { left: min(var(--beR, 546px), calc(100% - 560px)); } }   /* 편집 창이 떠 있으면 종단 창은 그 오른쪽부터 (안 겹치게) */
+#bpDlg { position: fixed; left: 12px; right: 12px; bottom: 12px; z-index: 9; width: auto; max-width: none; height: clamp(280px, 40vh, 400px); display: flex; flex-direction: column; }
+#bpDlg[hidden] { display: none; }
+body.sideOn #bpDlg { right: calc(var(--sideW, 300px) + 12px); }
+#bpDlg .dlgHead { flex: none; gap: 12px; }
+#bpDlg .dlgHead b { flex: none; }
+#bpName { flex: none; color: var(--ink); font-size: 12.5px; }
+#bpTx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#bpDlg .dlgHead #bpPier { height: 26px; padding: 0 10px; }
+#bpDlg .dlgHead #bpPier.on { background: #f97316; color: #fff; box-shadow: none; }
+#bpCv { flex: 1; min-height: 0; width: 100%; touch-action: none; background: #11161d; border-radius: 0 0 var(--r) var(--r); }
 body.sideOn #secDlg, body.sideOn #phBox { right: calc(var(--sideW, 300px) + 12px); }
 body.sideOn #phBox { width: min(760px, calc(100% - var(--sideW, 300px) - 24px)); }
 #phBox .dlgHead { gap: 6px; }
@@ -1334,6 +1421,32 @@ html.pcForced #mBack { display: inline-block; }
 <section id="pfDlg" class="dlg" role="dialog" aria-label="종단 보기" hidden>
   <div class="dlgHead"><b>종단</b><span id="pfName"></span><span id="pfTx" class="dimTxt"></span><button id="pfX" class="dlgX" type="button" title="닫기 (Esc)">×</button></div>
   <canvas id="pfCv"></canvas>
+</section>
+<!-- 다리 편집 (JACK 1222 · 다리를 고르면 곁에 [편집] → 작은 창 · [종단] = 아래 길게 · map3d.js BE · BP) -->
+<button id="beBtn" type="button" hidden>편집</button>
+<section id="beDlg" class="dlg" role="dialog" aria-label="다리 편집" hidden>
+  <div class="dlgHead"><b>다리 편집</b><span id="beName"></span><button id="beX" class="dlgX" type="button" title="닫기 (Esc)">×</button></div>
+  <div class="dlgBody">
+    <div id="beTypes"></div>
+    <canvas id="beCv"></canvas>
+    <div id="beRows"></div>
+  </div>
+  <div class="dlgFoot"><button id="beFine" type="button">미세보정</button><button id="beProf" type="button">종단</button><button id="beCopy" type="button">같은 단면 모두에</button><i class="beBrk"></i><button id="beUndo" type="button">되돌리기</button><button id="beReset" type="button">처음대로</button><button id="beDel" type="button">지우기</button><button id="beGo" class="primary" type="button">적용</button></div>
+</section>
+<!-- 관 매달기 설계 (JACK 1222 · 매단 관 오른쪽 메뉴 «관 매달기» → 이 창 · map3d.js HGD) -->
+<section id="hgDlg" class="dlg" role="dialog" aria-label="관 매달기" hidden>
+  <div class="dlgHead"><b>관 매달기</b><span id="hgName"></span><button id="hgX" class="dlgX" type="button" title="닫기 (Esc)">×</button></div>
+  <div class="dlgBody">
+    <canvas id="hgCv"></canvas>
+    <canvas id="hgSide"></canvas>
+    <div id="hgRows"></div>
+    <div id="hgQty" aria-label="관 매달기 수량"></div>
+  </div>
+  <div class="dlgFoot"><button id="hgOff" type="button">매달기 풀기</button><button id="hgGo" class="primary" type="button">적용</button></div>
+</section>
+<section id="bpDlg" class="dlg" role="dialog" aria-label="다리 종단" hidden>
+  <div class="dlgHead"><b>다리 종단</b><span id="bpName"></span><span id="bpTx" class="dimTxt"></span><button id="bpPier" type="button">교각 +</button><button id="bpX" class="dlgX" type="button" title="닫기 (Esc)">×</button></div>
+  <canvas id="bpCv"></canvas>
 </section>
 <section id="rvDlg" class="dlg" role="dialog" aria-label="하천 종단" hidden>
   <div class="dlgHead"><b>하천 종단</b><span id="rvDTag" class="tag user"></span><button id="rvX" class="dlgX" type="button" title="닫기 (Esc)">×</button></div>
