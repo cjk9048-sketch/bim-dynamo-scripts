@@ -198,6 +198,114 @@ class GridDem:
         return np.where(ok, v, np.nan)
 
 
+def map_bridges_from_db(bbox, crs_epsg=5186, timeout=20):
+    """bbox 안 수치지형도 교량 (1:5,000 · vworld.n3a_a0070000 · 면 · leng 연장 · widt 폭 · name · rvnm 하천) → [{a, b (긴 축 양 끝 · 프로젝트 좌표), len, w, name, river}]
+    JACK 1222 «수치지도에서도 교량인지 확인이 안 되나» — 농로 · 마을길의 작은 다리는 교통링크 · BTI · 브이월드 API 에 없고 수치지형도에만 있음. 못 읽으면 RuntimeError."""
+    import math
+    import pg8000.native
+    g = _keys()
+    if not g:
+        raise RuntimeError('사내 GIS DB 접속 정보 없음')
+    try:
+        con = pg8000.native.Connection(user=g['user'], password=g.get('password', ''), host=g['host'],
+                                       port=int(g.get('port', 5432)), database=g.get('database', 'postgres'),
+                                       timeout=timeout, ssl_context=None)
+    except Exception as ex:
+        raise RuntimeError('사내 GIS DB 에 못 붙음 (회사 망 · VPN 확인) — %s' % type(ex).__name__) from None
+    try:
+        dbsrid = int(con.run('SELECT ST_SRID(geom) FROM vworld.n3a_a0070000 LIMIT 1')[0][0])
+        rows = con.run("""
+WITH b AS (SELECT ST_Transform(ST_MakeEnvelope(CAST(:x0 AS float8), CAST(:y0 AS float8), CAST(:x1 AS float8),
+                                               CAST(:y1 AS float8), CAST(:srid AS integer)), CAST(:dbsrid AS integer)) AS g6)
+SELECT p.name, p.leng, p.widt, p.rvnm, ST_AsText(ST_OrientedEnvelope(ST_Transform(p.geom, CAST(:srid AS integer)))),
+       ST_AsText(ST_SimplifyPreserveTopology(ST_Transform(p.geom, CAST(:srid AS integer)), 0.2))
+FROM vworld.n3a_a0070000 p, b WHERE p.geom && b.g6 LIMIT 3000""",
+                       x0=float(bbox[0]), y0=float(bbox[1]), x1=float(bbox[2]), y1=float(bbox[3]), srid=int(crs_epsg), dbsrid=dbsrid)
+    except Exception as ex:
+        raise RuntimeError('수치지형도 교량 못 읽음 — %s' % type(ex).__name__) from None
+    finally:
+        con.close()
+    out = []
+    import re
+    import numpy as np
+    for name, leng, widt, rvnm, wkt, wkt2 in rows:
+        try:
+            rg = [np.array([[float(v) for v in t.split()[:2]] for t in m_.split(',')], float) for m_ in re.findall(r'\(\(([^()]+)\)', wkt2 or '')]
+            body = wkt[wkt.index('((') + 2:wkt.index('))')]
+            P = [tuple(float(v) for v in q.split()[:2]) for q in body.split(',')][:4]
+            if len(P) < 4:
+                continue
+            e01 = math.hypot(P[1][0] - P[0][0], P[1][1] - P[0][1]); e12 = math.hypot(P[2][0] - P[1][0], P[2][1] - P[1][1])
+            if e01 >= e12:                                # 긴 변 방향 = 다리 축 · 양 끝 = 짧은 변 가운데
+                a = ((P[0][0] + P[3][0]) / 2, (P[0][1] + P[3][1]) / 2); b2 = ((P[1][0] + P[2][0]) / 2, (P[1][1] + P[2][1]) / 2); L, W = e01, e12
+            else:
+                a = ((P[0][0] + P[1][0]) / 2, (P[0][1] + P[1][1]) / 2); b2 = ((P[2][0] + P[3][0]) / 2, (P[2][1] + P[3][1]) / 2); L, W = e12, e01
+            ln = float(leng) if leng not in (None, '') and float(leng) > 0 else L
+            wd = float(widt) if widt not in (None, '') and float(widt) > 0 else W
+            out.append({'a': a, 'b': b2, 'len': ln, 'w': wd, 'box': (L, W), 'name': str(name or ''), 'river': str(rvnm or ''), 'rings': [r_ for r_ in rg if len(r_) >= 4]})
+        except Exception:                                # noqa: BLE001
+            continue
+    return out
+
+
+def map_extras_from_db(bbox, crs_epsg=5186, timeout=25):
+    """bbox 안 수치지형도 (1:5,000) 의 도로경계 · 하천중심선 · 터널 → {'roads': [(n,2) 고리…], 'streams': [(n,2) 선…], 'tunnels': [{ring, name, len, w, h}]}
+    JACK 1222 «수치지형도 도로경계랑 하천중심선, 터널도 써 줘» · vworld.n3a_a0010000 (도로경계 면) · n3l_e0020000 (하천중심선) · n3a_a0110020 (터널 면 · widt 폭 · heig 높이)
+    층마다 따로 읽음 (하나가 없어도 나머지는 줌) · 접속을 못 하면 RuntimeError."""
+    import re
+    import numpy as np
+    import pg8000.native
+    g = _keys()
+    if not g:
+        raise RuntimeError('사내 GIS DB 접속 정보 없음')
+    try:
+        con = pg8000.native.Connection(user=g['user'], password=g.get('password', ''), host=g['host'],
+                                       port=int(g.get('port', 5432)), database=g.get('database', 'postgres'),
+                                       timeout=timeout, ssl_context=None)
+    except Exception as ex:
+        raise RuntimeError('사내 GIS DB 에 못 붙음 (회사 망 · VPN 확인) — %s' % type(ex).__name__) from None
+    kw = dict(x0=float(bbox[0]), y0=float(bbox[1]), x1=float(bbox[2]), y1=float(bbox[3]), srid=int(crs_epsg))
+
+    def q(table, cols, limit):
+        dbsrid = int(con.run('SELECT ST_SRID(geom) FROM vworld.%s LIMIT 1' % table)[0][0])
+        return con.run("""
+WITH b AS (SELECT ST_Transform(ST_MakeEnvelope(CAST(:x0 AS float8), CAST(:y0 AS float8), CAST(:x1 AS float8),
+                                               CAST(:y1 AS float8), CAST(:srid AS integer)), CAST(:dbsrid AS integer)) AS g6)
+SELECT %s ST_AsText(ST_SimplifyPreserveTopology(ST_Transform(p.geom, CAST(:srid AS integer)), 0.3))
+FROM vworld.%s p, b WHERE p.geom && b.g6 LIMIT %d""" % (cols, table, limit), dbsrid=dbsrid, **kw)
+
+    def pts(txt):
+        return np.array([[float(v) for v in t.split()[:2]] for t in txt.split(',')], float)
+
+    def rings(wkt):                                      # 다각형마다 바깥 고리
+        return [R[:-1] if len(R) > 3 and np.allclose(R[0], R[-1]) else R for R in (pts(m) for m in re.findall(r'\(\(([^()]+)\)', wkt or '')) if len(R) >= 4]
+
+    def lines(wkt):
+        return [L for L in (pts(m) for m in re.findall(r'\(([^()]+)\)', wkt or '')) if len(L) >= 2]
+    out = {'roads': [], 'streams': [], 'tunnels': []}
+    try:
+        try:
+            for (w,) in q('n3a_a0010000', '', 20000):
+                out['roads'] += rings(w)
+        except Exception:                                # noqa: BLE001
+            pass
+        try:
+            for (w,) in q('n3l_e0020000', '', 20000):
+                out['streams'] += lines(w)
+        except Exception:                                # noqa: BLE001
+            pass
+        try:
+            for name, leng, widt, heig, w in q('n3a_a0110020', 'p.name, p.leng, p.widt, p.heig,', 2000):
+                f = lambda v: float(v) if v not in (None, '') else 0.0                # noqa: E731
+                for R in rings(w):
+                    out['tunnels'].append({'ring': R, 'name': str(name or ''), 'len': f(leng), 'w': f(widt), 'h': f(heig)})
+        except Exception:                                # noqa: BLE001
+            pass
+    finally:
+        con.close()
+    return out
+
+
 def spot_heights_from_db(bbox, crs_epsg=5186, timeout=20):
     """bbox 안 표고점 (수치지형도 1:5,000 · vworld.n3p_f0020000 · nume = 표고) → (N,3). 없거나 못 읽으면 빈 배열."""
     import pg8000.native

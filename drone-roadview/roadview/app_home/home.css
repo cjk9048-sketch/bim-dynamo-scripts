@@ -197,6 +197,13 @@ pre#log { background:#141414; border-radius:6px; padding:8px 10px; color:#9a9a9a
 .ossBox { width:min(980px, 94vw); height:min(820px, 86vh); }
 .ossText { flex:1; margin:0; padding:14px 18px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.55 Consolas, 'Malgun Gothic', monospace; color:#c9d1d9; user-select:text; }
 .nasBox { width:min(520px, 92vw); }
+.connTabs { display:flex; gap:2px; padding:8px 12px 0; border-bottom:1px solid #30363d; }
+.connTabs button { padding:8px 16px; border:0; border-bottom:2px solid transparent; background:transparent; color:#9aa4b2; font:inherit; font-size:13px; cursor:pointer; }
+.connTabs button:hover { color:var(--ink); }
+.connTabs button.on { color:var(--ink); border-bottom-color:var(--pri); font-weight:600; }
+.connPane { min-height:322px; display:flex; flex-direction:column; } .connPane.hide { display:none; }
+.connPane .nasMsg { flex:1; }
+.nasSrc { color:#9aa4b2; font-size:12px; }
 .nasForm { display:grid; grid-template-columns:86px 1fr; gap:9px 12px; align-items:center; padding:16px 16px 6px; }
 .nasForm label { color:#9aa4b2; font-size:12px; }
 .nasForm input { width:100%; background:#0d1117; color:var(--ink); border:1px solid #30363d; border-radius:6px; padding:7px 10px; font:inherit; }

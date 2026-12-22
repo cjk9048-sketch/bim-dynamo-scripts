@@ -574,6 +574,27 @@
     window.RVSites = { open: stOpen, close: stClose, draw: stDraw, _S: ST };
   }
 
+  // ------------------------------------------------------------ 연결 설정 (JACK 1222 «API 키 · AI 연결 · NAS 설정을 하나로 · 팝업에서 탭으로»)
+  // 왼쪽 설정 → [연결 설정] 하나 · 창 안 탭 셋 (API 키 · AI 연결 · NAS) · 탭을 열 때마다 그 탭 값을 다시 읽음 · 마지막에 본 탭을 기억
+  const CONN = {};
+  function connInit() {
+    const tab = async (t) => {
+      if (!CONN[t]) t = 'keys';
+      document.querySelectorAll('#connTabs button').forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+      ['keys', 'mcp', 'nas'].forEach((k) => $(k).classList.toggle('hide', k !== t));
+      try { localStorage.setItem('dh.conn.tab', t); } catch (e) { /* 무시 */ }
+      try { await CONN[t](); } catch (e) { /* 탭마다 제 알림 줄에 적음 */ }
+    };
+    const close = () => $('conn').classList.add('hide');
+    $('bConn').addEventListener('click', async () => {
+      let t = ''; try { t = localStorage.getItem('dh.conn.tab') || ''; } catch (e) { /* 무시 */ }
+      $('conn').classList.remove('hide'); await tab(t || 'keys');
+    });
+    $('connTabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) tab(b.dataset.tab); });
+    $('connClose').addEventListener('click', close);
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('conn').classList.contains('hide')) close(); });
+    window.RVConn = { open: (t) => { $('conn').classList.remove('hide'); return tab(t || 'keys'); }, close };
+  }
   // ------------------------------------------------------------ NAS 설정 (JACK 1215 «회사 NAS 로 전환할 수 있게 사용자가 설정»)
   // 왼쪽 설정 → [NAS 설정] : 주소 · 웹 주소 · 올릴 폴더 · 계정 · 비밀번호 → [연결 시험] · [저장] (연결이 될 때만 저장) · [기본값] = 이 설정 지움
   function nasInit() {
@@ -589,9 +610,7 @@
       $('nasSrc').textContent = r.src ? '' : '설정 없음';
       $('nasReset').disabled = !r.own;
     };
-    $('bNas').addEventListener('click', async () => { msg(''); await fill(); $('nas').classList.remove('hide'); });
-    $('nasClose').addEventListener('click', () => $('nas').classList.add('hide'));
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('nas').classList.contains('hide')) $('nas').classList.add('hide'); });
+    CONN.nas = async () => { msg(''); await fill(); };
     const run = async (name, wait) => {
       busy(true); msg(wait);
       try { const r = (await call(name, vals())) || { ok: false, msg: '응답 없음' }; msg(r.msg || (r.ok ? '완료' : '실패'), r.ok ? 'ok' : 'bad'); return !!r.ok; }
@@ -612,9 +631,7 @@
       rows.forEach(([n, i, x]) => { const s = r[n] || {}; $(i).value = ''; $(i).placeholder = s.own ? '넣은 키 사용 중 · 바꿀 때만 입력' : s.have ? '기본 키 사용 중' : '키 없음'; $(x).disabled = !s.own; });
     };
     const busy = (on) => ['keysSave', 'keyVworldX', 'keyKakaoX', 'keyDatagoX'].forEach((id) => { if (on) $(id).disabled = true; else if (id === 'keysSave') $(id).disabled = false; });
-    $('bKeys').addEventListener('click', async () => { msg(''); await fill(); $('keys').classList.remove('hide'); });
-    $('keysClose').addEventListener('click', () => $('keys').classList.add('hide'));
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('keys').classList.contains('hide')) $('keys').classList.add('hide'); });
+    CONN.keys = async () => { msg(''); await fill(); };
     $('keysSave').addEventListener('click', async () => {
       busy(true); msg('확인 중');
       let r;
@@ -653,16 +670,12 @@
     };
     const fill = async () => { st = (await call('mcp_get')) || {}; show(); };
     $('mcpSel').addEventListener('change', () => { try { localStorage.setItem('dh.mcp.ai', $('mcpSel').value); } catch (e) { /* 무시 */ } msg(''); show(); });
-    $('bMcp').addEventListener('click', async () => {
+    CONN.mcp = async () => {
       msg(''); adv(true); await fill();
       let v = ''; try { v = localStorage.getItem('dh.mcp.ai') || ''; } catch (e) { /* 무시 */ }
       if (!st[v]) v = ['code', 'desktop', 'codex', 'gemini'].find((k) => (st[k] || {}).on) || 'code';      // 고른 적 없으면 이미 연결된 것 · 없으면 Claude Code
       $('mcpSel').value = v; show();
-      $('mcp').classList.remove('hide');
-    });
-    $('mcpClose').addEventListener('click', () => $('mcp').classList.add('hide'));
-    $('mcp').addEventListener('pointerdown', (e) => { if (e.target === $('mcp')) $('mcp').classList.add('hide'); });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('mcp').classList.contains('hide')) $('mcp').classList.add('hide'); });
+    };
     $('mcpB1').addEventListener('click', async () => {
       const t = $('mcpSel').value;
       $('mcpB1').disabled = true; msg('확인 중');
@@ -673,6 +686,7 @@
     $('mcpCopy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('mcpCmd').value); msg('복사', 'ok'); } catch (e) { $('mcpCmd').select(); msg('Ctrl+C 로 복사'); } });
   }
   ready(mcpInit);
+  ready(connInit);
   ready(ossInit);
   ready(keysInit);
   ready(nasInit);

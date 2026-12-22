@@ -1452,6 +1452,29 @@ class Api:
                             continue
                         if old:
                             continue
+                        try:                             # 다리 고치기 (JACK 1222) = 화면이 아니라 여기서: 그물을 다시 구워 조각을 바꿔 쓰고 화면에 그 조각만 다시 읽게 함
+                            rq = json.loads(txt)
+                        except ValueError:
+                            rq = None
+                        if isinstance(rq, dict) and str(rq.get('cmd') or '') in ('bridges.list', 'bridge.set', 'bridge.end', 'bridge.pier.move', 'bridge.pier.add', 'bridge.pier.delete', 'bridge.reset'):
+                            try:
+                                from . import bridge_edit
+                                if not self._project:
+                                    rb = {'ok': False, 'msg': '3D 설계 화면이 열려 있지 않음'}
+                                else:
+                                    rb = bridge_edit.command(str(self._project), rq)
+                                    if rb.get('ok') and (rb.get('data') or {}).get('reload'):
+                                        try:
+                                            self._window.evaluate_js('window.__dhFurnReload && window.__dhFurnReload(); window.__dhGroundReload && window.__dhGroundReload(%s); window.__dhBridgesReload && window.__dhBridgesReload()' % json.dumps((rb.get('data') or {}).get('tiles') or []))
+                                        except Exception:  # noqa: BLE001
+                                            rb['data']['note'] = '화면을 다시 열어야 보임'
+                            except Exception as ex:      # noqa: BLE001
+                                rb = {'ok': False, 'msg': '다리 고치기 실패 (%s)' % (str(ex)[:60] or type(ex).__name__)}
+                            tmp = os.path.join(d, fn.replace('req_', 'res_') + '.tmp')
+                            with open(tmp, 'w', encoding='utf-8') as wf:
+                                wf.write(json.dumps(rb, ensure_ascii=False))
+                            os.replace(tmp, tmp[:-4])
+                            continue
                         try:
                             js = ('(function () { try { return window.__dhMcp ? window.__dhMcp(%s) : JSON.stringify({ ok: false, msg: "3D 설계 화면이 열려 있지 않음" }); }'
                                   ' catch (e) { return JSON.stringify({ ok: false, msg: String(e && e.message || e).slice(0, 120) }); } })()' % json.dumps(txt))
@@ -1471,6 +1494,17 @@ class Api:
                 time.sleep(0.1)
         threading.Thread(target=loop, daemon=True).start()
         return d
+
+    def bridge_ends(self, p):
+        """3D 화면에서 다리 끝점을 끌어 놓음 (JACK 1222) → 다리 · 그 도로 구간 · 땅을 다시 맞춤 → {ok, bridge, tiles, dem} (화면이 조각을 다시 읽음)"""
+        from . import bridge_edit
+        if not self._project:
+            return {'ok': False, 'msg': '열린 프로젝트 없음'}
+        try:
+            p = p or {}
+            return bridge_edit.set_ends(str(self._project), p.get('id'), a=p.get('a'), b=p.get('b'))
+        except Exception as ex:                          # noqa: BLE001
+            return {'ok': False, 'msg': '다리 맞추기 실패 (%s)' % (str(ex)[:60] or type(ex).__name__)}
 
     def mcp_chat(self, p):
         """3D 화면 아래 «MCP» 창의 대화: 글 → 이 PC 의 Claude Code 가 3D 설계 도구로 답 → {ok, id}"""

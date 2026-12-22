@@ -394,6 +394,279 @@ def road_profiles(centers, links, types, spots, say=lambda s: None, ground=None)
     return out
 
 
+def max_grade(w):
+    """도로 폭 → 최대 종단경사 (JACK 1222 «도로 종단 먼저 방식으로 좁은 길까지» · 추천값 그대로): 넓은 길 (고속도로 · 4차로) 5 % · 2차로 8 % · 농로 · 마을길 12 %"""
+    return 0.05 if w >= 14.0 else 0.08 if w >= 9.0 else 0.12
+
+
+def fine_profiles(centers, prof, zfun, spots, road_polys, bridges, tunnels, pins=None):
+    """도로망 종단 — 표고점 종단이 없는 길 전부의 종단을 «교차로 높이부터» 정함 → ({중심선 번호: {Q (1 m), z, lo, hi, w, portals: []}}, 통계) · grade_profiles 로 땅을 거기에 맞춤
+
+    ★[JACK 1222 «도로 종단 먼저 방식으로 좁은 길까지» · 스샷 «길들이 다듬어지지 않아 울퉁불퉁하고 푹 꺼진 게 많아 — 소하천 다리도 시종점이 주저앉아 이상하게»]
+      자리마다 덧칠 (홈 메우기 · 다리 끝 올림) 하던 것은 길끼리 따로 놀아 둔덕을 만듦 → 도로망을 한 번에:
+        ① 길마다 바탕 = 지금 땅을 중심선 따라 읽음 (5 m) · 다리 구간은 양 끝을 곧게 (작은 다리 = 높은 둑 높이로 평평) · 꺼진 곳 닫기 (앞뒤 15 m)
+        ② 교차로 = 길 끝들이 6 m 안에 모인 자리 (+ 그 자리를 지나는 다른 길) → 높이 하나: 표고점 종단이 있는 넓은 길이 지나면 그 높이 · 아니면 모인 길들 바탕의 가운데 값
+        ③ 길마다 = 양 끝 · 가운데 교차 자리를 교차로 높이에 맞추고, 도로 위 표고점 (도로경계 면 안 · 폭/2 + 1.5 m 안 · 5 m 넘게 다르면 안 믿음) 을 보탬 → 차이를 사이에 곧게 나눔
+        ④ 최대 경사 (max_grade) 넘는 곳 = 깎기 · 쌓기 반씩 · 고치는 양은 지형 오차 ±2.5 m 안 · 꺾임을 둥글게 · 양 끝은 교차로 높이 그대로
+      터널에 닿는 길 · 표고점 종단이 있는 넓은 길 (prof) 은 건드리지 않음. 결과는 1 m 마다 (땅에 깔 때 계단이 안 지게)."""
+    from .mapdesign import in_poly
+    prof = prof or {}
+    out, stat = {}, {'roads': 0, 'spots': 0, 'len': 0.0, 'nodes': 0}
+    S = np.asarray(spots, float).reshape(-1, 3) if spots is not None and len(spots) else np.zeros((0, 3))
+    if len(S) and road_polys:                                 # 도로 위 표고점만
+        onr = np.zeros(len(S), bool)
+        for R_ in road_polys:
+            R_ = np.asarray(R_, float)
+            if len(R_) < 3:
+                continue
+            m = (~onr) & (S[:, 0] >= R_[:, 0].min()) & (S[:, 0] <= R_[:, 0].max()) & (S[:, 1] >= R_[:, 1].min()) & (S[:, 1] <= R_[:, 1].max())
+            if m.any():
+                onr[m] = in_poly(R_, S[m, 0], S[m, 1])
+        S = S[onr]
+    else:
+        S = np.zeros((0, 3))
+    T = np.vstack([_resample(np.asarray(t_, float), 5.0)[0] for t_ in tunnels if len(t_) >= 2]) if tunnels else np.zeros((0, 2))
+    BR = [(_resample(np.asarray(b_, float), 3.0)[0], bool(sm_)) for b_, sm_ in bridges if len(b_) >= 2]
+    PF = [(pf['Q'][pf['lo']:pf['hi'] + 1], pf['z'][pf['lo']:pf['hi'] + 1]) for pf in prof.values() if pf['hi'] > pf['lo']]
+    L = {}                                                    # 다룰 길: ci → {Q, z0, zb (다리 곧게), zc (닫기), span, spans, n}
+    for ci, c in enumerate(centers):
+        if ci in prof or len(c['pts']) < 2:
+            continue
+        Qc = _resample(c['pts'], 5.0)[0]
+        n = len(Qc)
+        if n < 3:
+            continue
+        if len(T) and np.hypot(Qc[:, None, 0] - T[None, :, 0], Qc[:, None, 1] - T[None, :, 1]).min() < 12.0:
+            continue
+        z0 = np.asarray(zfun(Qc[:, 0], Qc[:, 1]), float)
+        if not np.isfinite(z0).all():
+            continue
+        zb = z0.copy(); span = np.zeros(n, bool); spans = []
+        for Bp, sm_ in BR:
+            ii = np.nonzero(np.hypot(Qc[:, None, 0] - Bp[None, :, 0], Qc[:, None, 1] - Bp[None, :, 1]).min(1) < 5.0)[0]
+            if len(ii) < 1:
+                continue
+            i0, i1 = max(0, int(ii[0]) - 1), min(n - 1, int(ii[-1]) + 1)
+            if i1 > i0:
+                spans.append((i0, i1, sm_))
+        for i0, i1, sm_ in spans:
+            zb[i0:i1 + 1] = np.linspace(zb[i0], zb[i1], i1 - i0 + 1); span[i0:i1 + 1] = True       # 다리 구간 = 양 끝 도로 높이를 곧게 (1222: 높은 쪽으로 평평하게 하면 낮은 쪽이 도로에서 뜸)
+        K = min(3, max(1, (n - 1) // 2))
+        pd_ = np.pad(zb, K, mode='edge'); dl_ = np.array([pd_[i:i + 2 * K + 1].max() for i in range(n)])
+        pd_ = np.pad(dl_, K, mode='edge'); zc = np.array([pd_[i:i + 2 * K + 1].min() for i in range(n)])
+        L[ci] = {'Q': Qc, 'z0': z0, 'zb': zb, 'zc': zc, 'span': span, 'spans': spans, 'n': n}
+    if not L:
+        return out, stat
+    # 교차로: 끝점 모으기 (6 m)
+    EP = [(ci, e, d['Q'][e]) for ci, d in L.items() for e in (0, d['n'] - 1)]
+    XY = np.array([q for _, _, q in EP], float)
+    lab = -np.ones(len(EP), int); nn = 0
+    for i in range(len(EP)):
+        if lab[i] >= 0:
+            continue
+        lab[i] = nn; stack = [i]
+        while stack:
+            j = stack.pop()
+            for k in np.nonzero((lab < 0) & (np.hypot(XY[:, 0] - XY[j, 0], XY[:, 1] - XY[j, 1]) < 6.0))[0]:
+                lab[k] = nn; stack.append(int(k))
+        nn += 1
+    A = {ci: {} for ci in L}                                  # 길마다 기준점 {자리: 목표 높이}
+    PA = {ci: {} for ci in L}                                 # 고정점이 붙은 교차로 (다리 끝이 교차로 12 m 안) = 그 교차로를 지나는 길 모두 그 높이로 (만나는 길 전체가 따라옴)
+    for g_ in range(nn):
+        mem = [EP[i] for i in np.nonzero(lab == g_)[0]]
+        c0 = np.mean([q for _, _, q in mem], 0)
+        zs = [L[ci]['zc'][e] for ci, e, _ in mem]; mids = []
+        for cj, d in L.items():                               # 이 자리를 지나는 다른 길 (가운데)
+            if any(cj == ci for ci, _, _ in mem):
+                continue
+            dd = np.hypot(d['Q'][:, 0] - c0[0], d['Q'][:, 1] - c0[1]); j = int(dd.argmin())
+            if dd[j] < 6.0 and 0 < j < d['n'] - 1:
+                mids.append((cj, j)); zs.append(d['zc'][j])
+        zn = None
+        for Qp, zp in PF:                                     # 표고점 종단이 있는 넓은 길이 지나면 그 높이
+            dd = np.hypot(Qp[:, 0] - c0[0], Qp[:, 1] - c0[1]); j = int(dd.argmin())
+            if dd[j] < 9.0:
+                zn = float(zp[j]); break
+        if zn is None:
+            if len(zs) < 2:
+                continue                                      # 혼자 끝나는 길 끝 = 그대로
+            zn = float(np.median(zs))
+        pz = [float(p_[2]) for p_ in (pins or []) if float(np.hypot(c0[0] - p_[0], c0[1] - p_[1])) < 12.0]
+        if pz:
+            zn = float(np.mean(pz))
+        stat['nodes'] += 1
+        for ci, e, _ in mem:
+            A[ci][e] = zn
+            if pz:
+                PA[ci][e] = zn
+        for cj, j in mids:
+            A[cj][j] = zn
+            if pz:
+                PA[cj][j] = zn
+    best = {}                                                 # 표고점 → 가장 가까운 길 하나
+    for x, y, z in S:
+        bd, bc, bi = 1e9, None, 0
+        for ci, d in L.items():
+            dd = np.hypot(d['Q'][:, 0] - x, d['Q'][:, 1] - y); j = int(dd.argmin())
+            if dd[j] < bd:
+                bd, bc, bi = float(dd[j]), ci, j
+        if bc is not None and bd <= float(centers[bc]['w']) / 2 + 1.5:
+            best.setdefault(bc, []).append((bi, float(z)))
+    for ci, d in L.items():
+        n, zc, zb, span = d['n'], d['zc'], d['zb'], d['span']
+        st = np.arange(n) * 5.0
+        D = {0: 0.0, n - 1: 0.0}
+        for i_, zn in A[ci].items():
+            D[i_] = float(np.clip(zn - zc[i_], -2.5, 2.5))
+        ns = 0
+        for bi, z in best.get(ci, []):
+            if abs(z - zc[bi]) <= 5.0 and not span[bi] and bi not in A[ci]:
+                D[bi] = float(z - zc[bi]); ns += 1
+        ks = sorted(D)
+        zt = zc + np.interp(st, st[ks], [D[k_] for k_ in ks])
+        e0v, e1v = float(zt[0]), float(zt[-1])
+        g = max_grade(float(centers[ci]['w']))
+        Dm = np.abs(st[:, None] - st[None, :])
+        zt = (np.min(zt[None, :] + g * Dm, 1) + np.max(zt[None, :] - g * Dm, 1)) / 2.0      # 위 · 아래 한계의 가운데 = 경사 g 안
+        zt = np.clip(zt, zb - 2.5, zb + 2.5)                  # 고치는 양 = 지형 오차 (±2.5 m) 안으로만 (안 묶으면 원래 가파른 산길을 누르느라 20 m 넘게 깎고 쌓음)
+        zt[0], zt[-1] = e0v, e1v                              # 양 끝 = 교차로 높이 그대로
+        for _ in range(4 if n >= 5 else 0):
+            zt[1:-1] = (zt[:-2] + 2 * zt[1:-1] + zt[2:]) / 4.0
+        pk = dict(PA[ci])                                     # 고정점 (JACK 1222 다리 끝점을 사람이 정함): 그 자리는 그 높이 · 길 전체가 경사 안에서 따라옴 (그 자리만 뾰족하지 않게)
+        for px_, py_, pz_ in (pins or []):
+            dd = np.hypot(d['Q'][:, 0] - px_, d['Q'][:, 1] - py_); j = int(dd.argmin())
+            if dd[j] < 8.0:
+                pk[j] = float(pz_)
+        if pk:
+            for _ in range(3):
+                ks2 = sorted(set([0, n - 1]) | set(pk))
+                zt = zt + np.interp(st, st[ks2], [pk[k_] - zt[k_] if k_ in pk else 0.0 for k_ in ks2])
+                zt = (np.min(zt[None, :] + g * Dm, 1) + np.max(zt[None, :] - g * Dm, 1)) / 2.0
+            for k_, v_ in pk.items():
+                zt[k_] = v_
+            for _ in range(2 if n >= 5 else 0):
+                zs_ = zt.copy(); zs_[1:-1] = (zt[:-2] + 2 * zt[1:-1] + zt[2:]) / 4.0
+                for k_, v_ in pk.items():
+                    zs_[k_] = v_
+                zt = zs_
+        for i0, i1, sm_ in d['spans']:                        # 다리 구간 = 양 끝을 다시 곧게 (작은 다리 = 평평 · 고정점이 있으면 그 두 높이를 곧게)
+            haspin = any(i0 <= k_ <= i1 for k_ in pk)
+            za, ze = zt[i0], zt[i1]
+            if haspin:
+                ka = [k_ for k_ in sorted(pk) if i0 <= k_ <= i1]
+                za, ze = pk[ka[0]] if abs(ka[0] - i0) <= 2 else za, pk[ka[-1]] if abs(ka[-1] - i1) <= 2 else ze
+            zt[i0:i1 + 1] = np.linspace(za, ze, i1 - i0 + 1)
+        Q1 = _resample(d['Q'], 1.0)[0]                        # 1 m 마다 (땅에 깔 때 계단이 안 지게)
+        s1 = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(Q1, axis=0).T))])
+        z1 = np.interp(s1, st * (s1[-1] / max(st[-1], 1e-9)), zt)
+        out[ci] = {'Q': Q1, 'z': z1, 'lo': 0, 'hi': len(Q1) - 1, 'w': float(centers[ci]['w']), 'portals': [], 'pinned': bool(pk)}
+        stat['roads'] += 1; stat['spots'] += ns; stat['len'] += float(st[-1])
+    return out, stat
+
+
+def membrane(Z, gx0, gy0, cell, profs, road_polys, bridge_paths, tunnel_paths, lim=2.5):
+    """도로경계 면 안을 «팽팽한 막» 으로 고름 → (새 Z, 고른 넓이 ㎡, 그중 0.1 m 넘게 바뀐 넓이 ㎡, 가장 크게 바뀐 m)
+    ★[JACK 1222 «도로 (길) 경계가 있는데 왜 다듬기가 안 된 부분이 · 13 % 문제 모두 해결»] 다듬기는 중심선 ± 폭/2 띠로만 들어가 교차로 · 넓어지는 곳 · 중심선 없는 길이 빠짐.
+      전에 «가장 가까운 종단 높이를 그대로» 깔아 본 것은 길과 길의 경계에 턱이 생겨 버림 (턱 5.0 → 5.3 %). 이번에는:
+        고정 = 종단이 있는 중심선 자리 (그 높이) · 풀 곳 = 도로경계 면 안의 나머지 칸 → 면 안에서만 이웃 평균을 되풀이 (면 밖 땅은 안 섞임) = 길 사이가 계단 없이 이어짐.
+        중심선이 없는 면 = 고정이 없으므로 면 안에서 고르게만 (큰 기울기는 남고 울퉁불퉁만 빠짐).
+      다리 (8 m) · 터널 (20 m) 곁은 그대로 · 한 칸을 lim (지형 오차 2.5 m) 넘게는 안 고침 · 면 밖 3 m 는 완만히 이음."""
+    import cv2
+    from .mapextras import raster_polys
+    ny, nx = Z.shape
+    PM = raster_polys([np.asarray(R_, float) for R_ in (road_polys or []) if len(R_) >= 3], gx0, gy0, cell, Z.shape)
+    if not PM.any():
+        return Z, 0.0, 0.0, 0.0
+
+    def near(paths, r):
+        bm = np.ones(Z.shape, np.uint8)
+        for B_ in paths or []:
+            B_ = _resample(np.asarray(B_, float), max(1.0, cell))[0]
+            ix = np.round((B_[:, 0] - gx0) / cell).astype(int); iy = np.round((B_[:, 1] - gy0) / cell).astype(int)
+            okb = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+            bm[iy[okb], ix[okb]] = 0
+        return cv2.distanceTransform(bm, cv2.DIST_L2, 5) * cell <= r if (bm == 0).any() else np.zeros(Z.shape, bool)
+    PM &= ~near(bridge_paths, 8.0) & ~near(tunnel_paths, 20.0)
+    FX = np.zeros(Z.shape, bool); ZF = Z.astype(np.float32).copy()
+    for pf in profs:                                          # 고정 = 종단 자리 (1 m 마다 · 5 m 간격 종단은 사이도)
+        Q, zr = pf['Q'], pf['z']
+        for i in range(pf['lo'], pf['hi']):
+            d_ = float(np.hypot(*(Q[i + 1] - Q[i])))
+            for k in range(0, max(1, int(d_ / cell)) + 1):
+                t_ = min(1.0, k * cell / max(d_, 1e-9)); q_ = Q[i] + (Q[i + 1] - Q[i]) * t_
+                ix, iy = int(round((q_[0] - gx0) / cell)), int(round((q_[1] - gy0) / cell))
+                if 0 <= ix < nx and 0 <= iy < ny and PM[iy, ix]:
+                    FX[iy, ix] = True; ZF[iy, ix] = zr[i] + (zr[i + 1] - zr[i]) * t_
+    free = PM & ~FX
+    if not free.any():
+        return Z, 0.0, 0.0, 0.0
+    W = PM.astype(np.float32); U = ZF.copy()
+    k = 3
+    for it in range(400):                                     # 면 안에서만 이웃 평균 (면 밖 칸은 무게 0) · 고정 칸은 그대로
+        num = cv2.blur(U * W, (k, k), borderType=cv2.BORDER_REPLICATE); den = cv2.blur(W, (k, k), borderType=cv2.BORDER_REPLICATE)
+        Un = np.where(den > 1e-6, num / np.maximum(den, 1e-6), U)
+        U = np.where(free, Un, U)
+    U = np.where(PM, np.clip(U, Z - lim, Z + lim), Z).astype(np.float64)
+    out = np.where(PM, U, Z)
+    # 면 밖 3 m = 막을 바깥으로 늘인 값과 원래 땅을 완만히 섞음 (면 가장자리에 턱이 안 지게)
+    dout = cv2.distanceTransform((~PM).astype(np.uint8), cv2.DIST_L2, 5) * cell
+    ring = (~PM) & (dout <= 3.0)
+    if ring.any():
+        kk = int(round(6.0 / cell)) | 1
+        num = cv2.blur((U * PM).astype(np.float32), (kk, kk)); den = cv2.blur(PM.astype(np.float32), (kk, kk))
+        ext = np.where(den > 1e-3, num / np.maximum(den, 1e-3), Z)
+        w_ = np.clip(1.0 - dout / 3.0, 0, 1)
+        blend = w_ * ext + (1 - w_) * Z
+        out = np.where(ring & (den > 1e-3), np.clip(blend, Z - lim, Z + lim), out)
+    dif = np.abs(out - Z)
+    return out, float(PM.sum() * cell * cell), float((dif[PM] > 0.1).sum() * cell * cell), float(dif.max())
+
+
+def lay_polys(Z, gx0, gy0, cell, profs, road_polys, bridge_paths, maxd=15.0):
+    """도로경계 면 전체를 도로 종단 높이로 깖 → (새 Z, 깐 넓이 ㎡ · 그중 띠 밖이던 넓이 ㎡)
+    ★[JACK 1222 «도로 (길) 경계가 있는데 왜 다듬기가 안 된 부분이 있는지» · 재 본 현장: 다듬기가 중심선 ± 폭/2 띠로만 들어가 도로 면의 13 % (교차로 · 넓어지는 곳) 가 빠짐 · 자료 폭은 실제보다 3 m 넓음]
+      면 안의 칸마다 가장 가까운 종단 자리 (maxd m 안) 의 높이 — 다리 곁 (6 m) 은 뺌 (상판 밑 땅은 그대로) · 종단이 없는 면 (중심선 없는 길) 은 그대로."""
+    import cv2
+    from .mapextras import raster_polys
+    ny, nx = Z.shape
+    PM = raster_polys([np.asarray(R_, float) for R_ in (road_polys or []) if len(R_) >= 3], gx0, gy0, cell, Z.shape)
+    if not PM.any():
+        return Z, 0.0, 0.0
+    src = np.ones(Z.shape, np.uint8); zs = np.full(Z.shape, np.nan, np.float32)
+    for pf in profs:
+        Q, zr = pf['Q'], pf['z']
+        for i in range(pf['lo'], pf['hi'] + 1):
+            ix, iy = int(round((Q[i][0] - gx0) / cell)), int(round((Q[i][1] - gy0) / cell))
+            if 0 <= ix < nx and 0 <= iy < ny:
+                src[iy, ix] = 0; zs[iy, ix] = zr[i]
+        for i in range(pf['lo'], pf['hi']):                   # 5 m 간격 종단 = 사이도 찍음
+            d_ = float(np.hypot(*(Q[i + 1] - Q[i])))
+            for k in range(1, int(d_ / cell)):
+                t_ = k * cell / d_; q_ = Q[i] + (Q[i + 1] - Q[i]) * t_
+                ix, iy = int(round((q_[0] - gx0) / cell)), int(round((q_[1] - gy0) / cell))
+                if 0 <= ix < nx and 0 <= iy < ny and src[iy, ix]:
+                    src[iy, ix] = 0; zs[iy, ix] = zr[i] + (zr[i + 1] - zr[i]) * t_
+    if not (src == 0).any():
+        return Z, 0.0, 0.0
+    dist, lab = cv2.distanceTransformWithLabels(src, cv2.DIST_L2, 5, labelType=cv2.DIST_LABEL_PIXEL)
+    ys0, xs0 = np.nonzero(src == 0)
+    lut = np.full(int(lab.max()) + 1, np.nan, np.float32); lut[lab[ys0, xs0]] = zs[ys0, xs0]
+    zn = lut[lab]
+    m = PM & (dist * cell <= maxd) & np.isfinite(zn)
+    m &= np.abs(np.where(np.isfinite(zn), zn, Z) - Z) <= 1.5     # 1.5 m 넘게 다르면 다른 높이의 길 (고속도로 옆 측도 · 입체 교차) 로 보고 그대로
+    if bridge_paths:
+        bm = np.ones(Z.shape, np.uint8)
+        for B_ in bridge_paths:
+            B_ = _resample(np.asarray(B_, float), max(1.0, cell))[0]
+            ix = np.round((B_[:, 0] - gx0) / cell).astype(int); iy = np.round((B_[:, 1] - gy0) / cell).astype(int)
+            okb = (ix >= 0) & (ix < nx) & (iy >= 0) & (iy < ny)
+            bm[iy[okb], ix[okb]] = 0
+        m &= cv2.distanceTransform(bm, cv2.DIST_L2, 5) * cell > 6.0
+    was = np.abs(Z - np.where(m, zn, Z)) > 0.05
+    out = np.where(m, zn, Z)
+    return out, float(m.sum() * cell * cell), float(was.sum() * cell * cell)
+
+
 def grade_profiles(Z, gx0, gy0, cell, prof, bridge_paths, slope=1.5):
     """도로 종단대로 땅을 깎고 쌓음 (절토 · 성토 · 비탈 1:1.5) — 다리 구간은 빼고 터널 입구까지 → (새 Z, 깎은 · 쌓은 가장 큰 높이, 고친 길이 m)"""
     ny, nx = Z.shape
@@ -458,6 +731,64 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
                 return fn, [(min(1.0, max(0.0, (q[0] - e0) / ts)), min(1.0, max(0.0, (n0 + ts - q[1]) / ts))) for q in pts]
         return None
     o.update(opts or {})
+    # 수치지형도 (JACK 1222 «도로경계 · 터널도 써 줘»): 도로경계 면 = 교각이 서면 안 되는 자리를 실제 도로 폭으로 · 터널 면 = 갱구 폭 · 높이 (제원 짝이 없을 때)
+    RPOLY = [(np.asarray(R_, float), float(np.min(R_[:, 0])), float(np.min(R_[:, 1])), float(np.max(R_[:, 0])), float(np.max(R_[:, 1]))) for R_ in (o.get('road_polys') or []) if len(R_) >= 3]
+    MTUN = [t_ for t_ in (o.get('map_tunnels') or []) if len(t_.get('ring', ())) >= 3]
+
+    MBR = [np.asarray(r_, float) for m_ in (o.get('map_bridges') or []) for r_ in (m_.get('rings') or []) if len(r_) >= 4]
+
+    def fit_deck(Q, nrm, w):
+        """상판을 사진 (= 수치지형도 교량 면 · 없으면 도로경계 면) 에 맞춤 → (옮긴 Q, 폭, 맞췄는가)
+        ★[JACK 1222 스샷 «교량의 폭도 위성사진에 맞춰서 · 폭이 안 맞아»] 전에는 중심선 + 폭 + 여유 3 m → 사진 속 도로보다 넓고 옆으로 어긋남.
+        자리마다 다리와 직각으로 ±20 m 를 0.25 m 씩 재서 면 안에 든 구간의 가운데 · 길이를 읽고, 폭 = 가운데 값 · 자리 = 매끈하게 한 가운데 줄."""
+        from .mapdesign import in_poly as _inp
+        offs = np.arange(-20.0, 20.01, 0.25)
+        for rings, lim in ((MBR, 60.0), ([r_[0] for r_ in RPOLY], 40.0)):
+            best, bn = None, 0
+            for R_ in rings:
+                if R_[:, 0].max() < Q[:, 0].min() - 5 or R_[:, 0].min() > Q[:, 0].max() + 5 or R_[:, 1].max() < Q[:, 1].min() - 5 or R_[:, 1].min() > Q[:, 1].max() + 5:
+                    continue
+                c_ = int(_inp(R_, Q[:, 0], Q[:, 1]).sum())
+                if c_ > bn:
+                    best, bn = R_, c_
+            if best is None or bn < max(2, len(Q) // 3):
+                continue
+            PX = Q[:, None, 0] + nrm[:, None, 0] * offs[None, :]; PY = Q[:, None, 1] + nrm[:, None, 1] * offs[None, :]
+            IN = _inp(best, PX.ravel(), PY.ravel()).reshape(PX.shape)
+            wd, ct, ok = np.zeros(len(Q)), np.zeros(len(Q)), np.zeros(len(Q), bool)
+            k0 = len(offs) // 2
+            for i in range(len(Q)):
+                if not IN[i, k0]:
+                    continue
+                a = k0
+                while a > 0 and IN[i, a - 1]:
+                    a -= 1
+                b = k0
+                while b < len(offs) - 1 and IN[i, b + 1]:
+                    b += 1
+                if 0 < a and b < len(offs) - 1:               # 양쪽 끝이 다 잡힌 자리만
+                    wd[i], ct[i], ok[i] = offs[b] - offs[a] + 0.25, (offs[a] + offs[b]) / 2, True
+            if ok.sum() < max(2, len(Q) // 3):
+                continue
+            w2 = float(np.median(wd[ok]))
+            if not (2.5 <= w2 <= lim) or abs(float(np.median(ct[ok]))) > 8.0:
+                continue
+            ct2 = np.interp(np.arange(len(Q)), np.nonzero(ok)[0], ct[ok])
+            if len(Q) >= 7:
+                ct2 = np.convolve(np.pad(ct2, 3, mode='edge'), np.ones(7) / 7.0, mode='valid')
+            return Q + nrm * ct2[:, None], w2, True
+        return Q, w, False
+
+    def _mtun(c):                                            # 이 점에서 40 m 안의 수치지형도 터널 (가장 가까운 것) → {w, h, name} | None
+        best, bd = None, 40.0
+        for t_ in MTUN:
+            R_ = np.asarray(t_['ring'], float); A_, B_ = R_, np.roll(R_, -1, 0)
+            d_ = B_ - A_; l2 = np.maximum((d_ ** 2).sum(1), 1e-9)
+            u_ = np.clip(((c[0] - A_[:, 0]) * d_[:, 0] + (c[1] - A_[:, 1]) * d_[:, 1]) / l2, 0, 1)
+            dd = float(np.hypot(A_[:, 0] + u_ * d_[:, 0] - c[0], A_[:, 1] + u_ * d_[:, 1] - c[1]).min())
+            if dd < bd:
+                best, bd = t_, dd
+        return best
     tf = pyproj.Transformer.from_crs('EPSG:4326', crs, always_xy=True)
     tb = pyproj.Transformer.from_crs(crs, 'EPSG:4326', always_xy=True)
     lon, lat = tb.transform([bbox[0], bbox[2], bbox[2], bbox[0]], [bbox[1], bbox[1], bbox[3], bbox[3]])
@@ -512,12 +843,36 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
 
         def end_z(p, d):
             """다리 끝 높이 = 끝점과 그 바깥 15 m 안에서 가장 높은 땅 (끝점 좌표가 비탈 중간에 찍혀도 다리가 처지지 않게)"""
+            z3, z6 = g1(*(p + d * 3.0)), g1(*(p + d * 6.0))
+            if z3 is not None and z6 is not None and abs(z3 - z6) < 0.5:
+                return z3                                  # 끝 밖 도로가 고르게 다듬어져 있음 (도로망 종단) = 그 높이 그대로 (1222: 15 m 안 가장 높은 땅을 쓰면 상판이 도로에서 2 m 뜸)
             zs = [g1(*(p + d * k)) for k in (0.0, 5.0, 10.0, 15.0)]
             zs = [z for z in zs if z is not None]
             return max(zs) if zs else None
 
-        def deck(Q, t, L, tan, nrm, ins, w, za=None, zb=None, zprof=None, twin=False):
+        EDIT = o.get('bridge_edit') or {}                    # 다리마다 고친 값 (JACK 1222 «다리는 MCP 로 고쳐지게» · roadview/bridge_edit.py) {id: {lanes, w, dz, hidden, piers}}
+        info['decks_meta'] = []
+        nseq = [0]
+
+        def deck(Q, t, L, tan, nrm, ins, w, za=None, zb=None, zprof=None, twin=False, pad=3.0, name='', small=False):
             """선 Q (5 m 간격) 를 따라 상판 · 난간 · 교각 → 만들었으면 True"""
+            bid = 'b%d' % nseq[0]; nseq[0] += 1               # 차례 = 같은 입력이면 늘 같음 (고친 값은 차례를 안 바꿈)
+            ov = EDIT.get(bid) or {}
+            Q0a, Q0b = Q[0].copy(), Q[-1].copy()               # 처음 (자료) 끝점
+            en = ov.get('ends') or {}
+            ea, eb = en.get('a') or [None, None, None], en.get('b') or [None, None, None]
+            if ea[0] is not None or eb[0] is not None:         # 끝점 자리를 사람이 옮김 (JACK 1222): 그 두 점에 다시 놓음 (가운데 굽은 점은 두 끝 사이에 드는 것만 남김)
+                a2 = np.array(ea[:2], float) if ea[0] is not None else Q[0]; b2 = np.array(eb[:2], float) if eb[0] is not None else Q[-1]
+                ch = b2 - a2; l2 = float(ch @ ch) or 1e-9
+                mid = [q_ for q_ in Q[1:-1] if 0.08 < float((q_ - a2) @ ch) / l2 < 0.92] if len(Q) > 6 else []
+                Q, t, L, tan, nrm, ins = frame(np.array([a2] + mid + [b2], float))
+                if zprof is not None:
+                    zprof = np.interp(np.linspace(0, 1, len(Q)), np.linspace(0, 1, len(zprof)), np.asarray(zprof, float))
+            Q, w, fit_ = fit_deck(Q, nrm, w)                   # 사진 속 다리 (수치지형도 교량 면) 에 폭 · 자리를 맞춤
+            if fit_:
+                pad = 0.0
+            if ov.get('w'):
+                w = float(ov['w'])
             if zprof is not None:
                 za, zb = float(zprof[0]), float(zprof[-1])
             za = end_z(Q[0], -tan[0]) if za is None else za
@@ -527,9 +882,20 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
             zt = za + (zb - za) * t / L + 0.15                 # 상판 윗면 = 양 끝 땅을 곧게 이음
             if zprof is not None:                              # 표고점으로 잡은 도로 종단이 있으면 그 높이 (plan_bridges)
                 zt = np.interp(t / L, np.linspace(0, 1, len(zprof)), zprof)
+            zt = zt + float(ov.get('dz') or 0.0)
+            if ea[2] is not None or eb[2] is not None:         # 끝점 높이를 사람이 정함 = 그 두 높이를 곧게 (준 쪽만 바뀜)
+                da_ = (float(ea[2]) - float(zt[0])) if ea[2] is not None else 0.0; db_ = (float(eb[2]) - float(zt[-1])) if eb[2] is not None else 0.0
+                zt = zt + da_ + (db_ - da_) * (t / max(L, 1e-9))
             dep = 1.2 if L < 30 else 1.8                       # 거더 높이
-            deck_tex = A.cell(8) if twin else (A.cell(9) if w >= 14 else asph)      # 한 방향 2차로 (흰 점선) · 왕복 4차로 · 왕복 2차로 (노란 중앙선)
-            w = w + 3.0                                        # 선과 사진이 조금 어긋나도 사진 속 다리가 다 들어오게
+            lanes = ov.get('lanes') or ('one' if twin else ('four' if w >= 14 else 'two'))
+            deck_tex = {'one': A.cell(8), 'four': A.cell(9), 'two': asph}.get(lanes, conc)      # 한 방향 2차로 (흰 점선) · 왕복 4차로 · 왕복 2차로 (노란 중앙선) · none = 무늬 없음
+            mrec = {'id': bid, 'name': name, 'len': round(float(L), 1), 'w': round(float(w), 2), 'lanes': lanes, 'dz': float(ov.get('dz') or 0.0), 'hidden': bool(ov.get('hidden')), 'small': bool(small),
+                    'z0': round(float(zt[0]), 2), 'z1': round(float(zt[-1]), 2), 'a': [round(float(Q[0][0]), 2), round(float(Q[0][1]), 2)], 'b': [round(float(Q[-1][0]), 2), round(float(Q[-1][1]), 2)], 'piers': [], 'path': [[round(float(q_[0]), 2), round(float(q_[1]), 2)] for q_ in Q[:: max(1, len(Q) // 40)]] + [[round(float(Q[-1][0]), 2), round(float(Q[-1][1]), 2)]]}
+            info['decks_meta'].append(mrec)
+            if mrec['hidden']:                                 # 숨김 = 그물 없이 자리만 (번호는 그대로)
+                done_pts.append(Q)
+                return True
+            w = w + pad                                        # 선과 사진이 조금 어긋나도 사진 속 다리가 다 들어오게 (수치지도 작은 다리 = 1 m)
             Lp, Rp = Q + nrm * w / 2, Q - nrm * w / 2
             for i in range(len(Q) - 1):
                 if not (ins[i] or ins[i + 1]):
@@ -545,14 +911,23 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
                     M.quad([(e0[0], e0[1], zt[i] - dep), (e1[0], e1[1], zt[i + 1] - dep), (e1[0], e1[1], zt[i + 1] + 0.9), (e0[0], e0[1], zt[i] + 0.9)], conc)
                 M.quad([(a0[0], a0[1], zt[i] - dep), (a1[0], a1[1], zt[i] - dep), (b1[0], b1[1], zt[i + 1] - dep), (b0[0], b0[1], zt[i + 1] - dep)], conc)
             nsp = max(1, int(math.ceil(L / 35.0)))             # 교각 = 약 35 m 마다 (자료에 자리 없음)
-            for k in range(1, nsp):
-                i = int(round(k * (len(Q) - 1) / nsp))
-                i = clear_at(i, tan, len(Q), Q, [nrm[i] * o_ for o_ in ((-w * 0.22, 0.0, w * 0.22) if w > 16 else (0.0,))])
-                if i is None:
-                    continue                                  # 아랫길을 피할 자리가 없음 = 이 교각은 뺌
+            man = ov.get('piers') if isinstance(ov.get('piers'), list) else None      # 사람 (AI) 이 정한 교각 자리 [s…] = 그대로 세움 (피하기 · 높이 검사 안 함)
+            for k in (range(len(man)) if man is not None else range(1, 1 if (small and L < 30) else nsp)):
+                if man is not None:
+                    i = int(np.clip(round(float(man[k]) / max(L, 1e-9) * (len(Q) - 1)), 1, len(Q) - 2)) if len(Q) > 2 else None
+                    if i is None:
+                        continue
+                else:
+                    i = int(round(k * (len(Q) - 1) / nsp))
+                    i = clear_at(i, tan, len(Q), Q, [nrm[i] * o_ for o_ in ((-w * 0.22, 0.0, w * 0.22) if w > 16 else (0.0,))])
+                    if i is None:
+                        continue                              # 아랫길을 피할 자리가 없음 = 이 교각은 뺌
                 zg = g1(*Q[i])
-                if zg is None or not ins[i] or zt[i] - dep - zg < 2.0:
+                if zg is None or not ins[i] or zt[i] - dep - zg < (0.5 if man is not None else 2.0):
                     continue
+                dd_ = np.hypot(CP[:, 0] - Q[i][0], CP[:, 1] - Q[i][1]) if len(CP) else None
+                mrec['piers'].append({'s': round(float(t[i]), 1), 'E': round(float(Q[i][0]), 2), 'N': round(float(Q[i][1]), 2),
+                                      'on_road': bool(dd_ is not None and ((dd_ < CP[:, 3] / 2 + 1.0) & CPG).any())})      # 아랫길 (땅 위 도로 경계) 위에 섰는지
                 # 교각 = 가는 기둥 + 위쪽 받침 (코핑) — 넓은 판으로 세우면 벽처럼 보임 (JACK 1221 영상) · 폭 16 m 넘는 다리는 기둥 둘
                 zb2 = zt[i] - dep
                 cap = min(1.6, max(0.8, (zb2 - zg) * 0.15))
@@ -561,6 +936,8 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
                     M.box(Q[i] + nrm[i] * off, tan[i], nrm[i], 0.9, min(1.5, w * 0.12), zg - 0.5, zb2 - cap, conc)
             for i in range(len(Q) - 1):                        # 교대 날개벽: 상판 밑이 땅에서 3.5 m 안인 구간 = 옆을 땅까지 막음 (다리 끝 밑이 들여다보이지 않게 · 1221 스샷)
                 if not (ins[i] or ins[i + 1]):
+                    continue
+                if min(float(t[i + 1]), float(L - t[i])) > min(6.0, 0.2 * L):   # 양 끝 6 m (교대 자리) 만 — 낮은 다리 전체를 막으면 하천을 막은 댐처럼 보임 (JACK 1222 스샷)
                     continue
                 ga, gb = g1(*Q[i]), g1(*Q[i + 1])
                 if ga is None or gb is None or (zt[i] - dep - ga) > 3.5 or (zt[i + 1] - dep - gb) > 3.5:
@@ -595,6 +972,11 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
                     near = (d < CP[:, 3] / 2 + 1.0) & CPG          # 도로 경계 (중심선 ± 폭/2 · 폭에는 길어깨 포함) 안 + 1 m
                     if near.any():
                         return True                           # 땅 위 도로 경계 안 — 방향과 상관없이 (나란한 길도)
+                    if RPOLY and ((d < 15.0) & CPG).any():    # 수치지형도 도로경계 면 안 + 땅 위 길 중심선이 15 m 안 = 그 길 위 (중심선 폭보다 넓은 길 · 교차로)
+                        from .mapdesign import in_poly as _inp
+                        for R_, e0_, n0_, e1_, n1_ in RPOLY:
+                            if e0_ <= q[0] <= e1_ and n0_ <= q[1] <= n1_ and bool(_inp(R_, np.array([q[0]]), np.array([q[1]]))[0]):
+                                return True
                 return False
             for off in (0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8):
                 j = i + off
@@ -614,12 +996,16 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
             Q, t, L, tan, nrm, ins = frame(pb['path'])
             if L < 6 or not ins.any():
                 continue
+            if pb.get('small'):                              # 수치지형도의 작은 다리 (JACK 1222): 폭 = 수치지도 값 · 높이 = 양 끝 땅 그대로 (도로와 같은 높이 · 교각 없음)
+                if deck(Q, t, L, tan, nrm, ins, max(2.5, float(pb['w'])), zprof=np.asarray(pb['z'], float) + 0.15, pad=1.0, name=str(pb.get('name') or ''), small=True):
+                    info['bridges'] += 1; info['small'] = info.get('small', 0) + 1
+                continue
             it = _match(BR, Q[0], Q[-1], to_xy)
             ra = road_at(*Q[len(Q) // 2], far=30.0)
             w = it['w'] if it and 3 <= it['w'] <= 60 else (pb['w'] if pb.get('w') else (ra[3] - 3.0 if ra is not None else 10.0))
             mid = Q[len(Q) // 2]                               # 나란한 다리가 곁 (60 m 안) 에 또 있으면 상 · 하행 분리 = 한 방향 차로 그림
             twin = any(q is not pb and np.hypot(q['path'][:, 0] - mid[0], q['path'][:, 1] - mid[1]).min() < 60 for q in (planned or []))
-            if deck(Q, t, L, tan, nrm, ins, max(4.0, w), zprof=pb['z'], twin=twin):
+            if deck(Q, t, L, tan, nrm, ins, max(4.0, w), zprof=pb['z'], twin=twin, name=(it['name'] if it else '')):
                 info['bridges'] += 1
                 if it:
                     used.add(id(it)); info['matched'] += 1; info['names'].append(it['name'])
@@ -638,14 +1024,15 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
                 it = _match(BR, Q[0], Q[-1], to_xy)
                 ra = road_at(*Q[len(Q) // 2], far=30.0)
                 w = it['w'] if it and 3 <= it['w'] <= 60 else (ra[3] if ra is not None else 10.0)
-                if deck(Q, t, L, tan, nrm, ins, w):
+                if deck(Q, t, L, tan, nrm, ins, w, name=(it['name'] if it else '')):
                     info['bridges'] += 1
                     if it:
                         used.add(id(it)); info['matched'] += 1; info['names'].append(it['name'])
             elif o['portal']:                                 # 터널 · 지하도로 = 양 끝 갱구
                 it = _match(TN, Q[0], Q[-1], to_xy)
-                w = it['w'] if it and 4 <= it['w'] <= 40 else 10.0
-                h = it['h'] if it and 3.5 <= it['h'] <= 12 else 6.5
+                mt = None if it else _mtun(Q[len(Q) // 2])      # 제원 짝이 없으면 수치지형도 터널의 폭 · 높이
+                w = it['w'] if it and 4 <= it['w'] <= 40 else (mt['w'] if mt and 4 <= mt['w'] <= 40 else 10.0)
+                h = it['h'] if it and 3.5 <= it['h'] <= 12 else (mt['h'] if mt and 3.5 <= mt['h'] <= 12 else 6.5)
                 made = False
                 for i, sgn in ((0, -1.0), (len(Q) - 1, 1.0)):   # sgn = 갱구 밖 쪽 (선의 바깥)
                     if not ins[i]:
@@ -683,8 +1070,11 @@ def build(links, types, centers, ground, inside, origin, crs, bbox, opts=None, s
                 ax = Qp[i] - Qp[j]; ax = ax / (np.hypot(*ax) or 1.0)       # 터널 안쪽을 보는 방향
                 nn = np.array((-ax[1], ax[0]))
                 it = _match(TN2, c, c, to_xy)
-                w = it['w'] if it and 4 <= it['w'] <= 40 else max(8.0, pf['w'] - 3.0)
-                h = it['h'] if it and 3.5 <= it['h'] <= 12 else 6.5
+                mt = None if it else _mtun(c + ax * 15.0) or _mtun(c)
+                w = it['w'] if it and 4 <= it['w'] <= 40 else (mt['w'] if mt and 4 <= mt['w'] <= 40 else max(8.0, pf['w'] - 3.0))
+                h = it['h'] if it and 3.5 <= it['h'] <= 12 else (mt['h'] if mt and 3.5 <= mt['h'] <= 12 else 6.5)
+                if mt:
+                    info['map_tunnels'] = info.get('map_tunnels', 0) + 1
                 zg = float(pf['z'][i])
                 # ★[JACK 1221 스샷 «터널은 납작한 판만 수직으로 세워져 있는데 정말 구멍이 뚫린 것처럼 입구가 모델링되어야 해»]
                 #   벽에 아치 구멍을 실제로 뚫고 (구멍 둘레만 벽) · 그 안으로 터널 통 (옆벽 · 천장 · 바닥 · 막힌 끝) 이 산속으로 40 m 이어짐

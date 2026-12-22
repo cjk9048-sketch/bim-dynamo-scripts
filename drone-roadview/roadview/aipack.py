@@ -122,7 +122,7 @@ def _crop(T, e0, n1, size_m, px, hi):
     return out, have
 
 
-def export(out, satf, fills, roads=None, blds=None, say=lambda s: None):
+def export(out, satf, fills, roads=None, blds=None, say=lambda s: None, road_polys=None):
     """다리 자리 자료 묶음 → 결과물/다리자리_AI보정 · → 조각 수.  fills = {조각 파일: [상판 네모 (E, N) 넷…]} · roads = [(중심선 (n,2), 폭 m)…] · blds = [건물 바닥 고리 (n,2)…]"""
     import cv2
     quads = [np.asarray(q, float) for qs in (fills or {}).values() for q in qs]
@@ -207,11 +207,36 @@ def export(out, satf, fills, roads=None, blds=None, say=lambda s: None):
                         if inm.sum() >= 3 and float(np.abs(t_[inm, 0] * axm[0] - t_[inm, 1] * axm[1]).mean()) > 0.85:      # 화소 y 는 아래로
                             continue
                     nrm = np.stack([-t_[:, 1], t_[:, 0]], 1)
-                    for sgn in (1.0, -1.0):
+                    for sgn in ((1.0, -1.0) if not road_polys else ()):       # 수치지형도 도로경계가 있으면 경계는 그것으로 (아래) · 중심선만 그림
                         cv2.polylines(guide, [wp(P + nrm * sgn * float(w) / 2.0)], False, (0, 230, 255), 3, cv2.LINE_AA)
                     q = wp(P)
                     for i in range(0, len(q) - 1, 2):
                         cv2.line(guide, tuple(int(v) for v in q[i]), tuple(int(v) for v in q[i + 1]), (0, 140, 255), 2, cv2.LINE_AA)
+                for R in (road_polys or []):                  # 수치지형도 도로경계 (JACK 1222) = 노랑 · 지울 자리 안에서 다리와 나란한 변 (= 다리가 올라탄 본선의 경계) 은 뺌
+                    R = np.asarray(R, float)
+                    if len(R) < 3 or R[:, 0].max() < e0 - 5 or R[:, 0].min() > e0 + size_m + 5 or R[:, 1].max() < n1 - size_m - 5 or R[:, 1].min() > n1 + 5:
+                        continue
+                    C_ = np.vstack([R, R[:1]]); sl = np.hypot(*np.diff(C_, axis=0).T); cs = np.concatenate([[0.0], np.cumsum(sl)])
+                    if cs[-1] < 2.0:
+                        continue
+                    ss = np.arange(0.0, cs[-1], 2.0)
+                    D_ = np.stack([np.interp(ss, cs, C_[:, 0]), np.interp(ss, cs, C_[:, 1])], 1)
+                    t2 = np.gradient(D_, axis=0); t2 /= np.maximum(np.hypot(t2[:, 0], t2[:, 1]), 1e-9)[:, None]
+                    q2 = wp(D_); okb = (q2[:, 0] >= 0) & (q2[:, 0] < PIECE_PX) & (q2[:, 1] >= 0) & (q2[:, 1] < PIECE_PX)
+                    bad = np.zeros(len(D_), bool)
+                    if axm is not None:
+                        inm2 = np.zeros(len(D_), bool); inm2[okb] = mk[q2[okb, 1], q2[okb, 0]] > 0
+                        bad = inm2 & (np.abs(t2[:, 0] * axm[0] - t2[:, 1] * axm[1]) > 0.85)
+                    i2 = 0
+                    while i2 < len(D_):
+                        if bad[i2]:
+                            i2 += 1; continue
+                        j2 = i2
+                        while j2 + 1 < len(D_) and not bad[j2 + 1]:
+                            j2 += 1
+                        if j2 > i2:
+                            cv2.polylines(guide, [q2[i2:j2 + 1]], False, (0, 230, 255), 3, cv2.LINE_AA)
+                        i2 = j2 + 1
                 nb = 0
                 for R in (blds or []):                        # 건물 경계 = 빨강
                     R = np.asarray(R, float)

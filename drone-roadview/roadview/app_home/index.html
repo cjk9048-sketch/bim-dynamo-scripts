@@ -40,9 +40,7 @@
         <div id="cEmpty" class="cnote hide">참여 PC 없음</div>
       </div>
       <button id="bCheck" class="nav" title="위성지도 · 지형 DB · 엔진 · 웹 공유가 이 PC 에서 되는지 시험"><svg viewBox="0 0 24 24"><path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5zm-1.2 14.2-3.5-3.5 1.400-1.400 2.100 2.100 4.5-4.5 1.400 1.400z"/></svg><span>연결 점검</span></button>
-        <button id="bKeys" class="nav" title="지도 · 로드뷰 API 키 바꾸기"><svg viewBox="0 0 24 24"><path d="M14.5 3a6.5 6.5 0 0 0-6.2 8.5L2 17.8V22h4.2l1.3-1.3V19h1.7l1.3-1.3V16h1.3l.7-.7A6.5 6.5 0 1 0 14.5 3zm2 3.5a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg><span>API 키</span></button>
-        <button id="bMcp" class="nav" title="Claude 가 말로 3D 설계를 만들게 연결 (MCP)"><svg viewBox="0 0 24 24"><path d="M9 3v5H7a1 1 0 0 0-1 1v3a6 6 0 0 0 5 5.9V21h2v-3.1A6 6 0 0 0 18 12V9a1 1 0 0 0-1-1h-2V3h-2v5h-2V3z"/></svg><span>AI 연결 (MCP)</span></button>
-        <button id="bNas" class="nav" title="웹 공유 · 촬영 이력에 쓰는 NAS 바꾸기"><svg viewBox="0 0 24 24"><path d="M4 4h16a1 1 0 0 1 1 1v5H3V5a1 1 0 0 1 1-1zm-1 8h18v7a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zm3-5.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm0 8a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg><span>NAS 설정</span></button>
+        <button id="bConn" class="nav" title="API 키 · AI 연결 · NAS"><svg viewBox="0 0 24 24"><path d="M9 3v5H7a1 1 0 0 0-1 1v3a6 6 0 0 0 5 5.9V21h2v-3.1A6 6 0 0 0 18 12V9a1 1 0 0 0-1-1h-2V3h-2v5h-2V3z"/></svg><span>연결 설정</span></button>
       </div>
     </div>
   <div class="appcard">
@@ -99,18 +97,11 @@
   <pre id="ossText" class="ossText"></pre>
 </div></div>
 <!-- API 키 (JACK 1215 «설정 안에서 관리 · 기본은 안 나타나게 · 추가하면 그걸로») -->
-<div id="mcp" class="chk hide" role="dialog" aria-label="AI 연결 (MCP)"><div class="chkBox nasBox">
-  <div class="chkHead"><b>AI 연결 (MCP)</b><span>3D 설계</span><button id="mcpClose" class="mini">닫기</button></div>
-  <div class="nasForm keysForm">
-    <label>쓰는 AI</label><select id="mcpSel" class="mcpSel"><option value="code">Claude Code</option><option value="desktop">Claude 데스크톱</option><option value="codex">ChatGPT (Codex)</option><option value="gemini">Gemini (Gemini CLI)</option></select><span></span>
-    <label>상태</label><input id="mcpS1" type="text" readonly tabindex="-1"><button id="mcpB1" class="mini">연결</button>
-    <label class="mcpAdv hide">직접 등록 명령</label><input id="mcpCmd" class="mcpAdv hide" type="text" readonly spellcheck="false" title="다른 AI 프로그램에 직접 등록할 때 쓰는 명령"><button id="mcpCopy" class="mini mcpAdv hide">복사</button>
-  </div>
-  <div id="mcpMsg" class="nasMsg"></div>
-  <div class="nasFoot"><button id="mcpMore" class="mini" title="다른 AI 프로그램에 손으로 등록할 때 쓰는 명령">다른 프로그램 (직접 등록)</button><span class="sp"></span></div>
-</div></div>
-<div id="keys" class="chk hide" role="dialog" aria-label="API 키"><div class="chkBox nasBox">
-  <div class="chkHead"><b>API 키</b><span></span><button id="keysClose" class="mini">닫기</button></div>
+<!-- 연결 설정 (JACK 1222 «API 키 · AI 연결 · NAS 설정을 하나로 · 팝업에서 탭으로») -->
+<div id="conn" class="chk hide" role="dialog" aria-label="연결 설정"><div class="chkBox nasBox">
+  <div class="chkHead"><b>연결 설정</b><span></span><button id="connClose" class="mini">닫기</button></div>
+  <div id="connTabs" class="connTabs" role="tablist"><button data-tab="keys" class="on" role="tab">API 키</button><button data-tab="mcp" role="tab">AI 연결</button><button data-tab="nas" role="tab">NAS</button></div>
+<div id="keys" class="connPane">
   <div class="nasForm keysForm">
     <label>지도 (VWorld)</label><input id="keyVworld" type="password" spellcheck="false" autocomplete="off" title="위성지도 · 일반지도 · 지적도"><button id="keyVworldX" class="mini" title="넣은 키를 지우고 기본 키로">기본값</button>
     <label>공공데이터 (data.go.kr)</label><input id="keyDatago" type="password" spellcheck="false" autocomplete="off" title="공공데이터포털 인증키 · 교량 · 터널 제원 · 도로 표지"><button id="keyDatagoX" class="mini" title="넣은 키를 지우고 기본 키로">기본값</button>
@@ -118,10 +109,17 @@
   </div>
   <div id="keysMsg" class="nasMsg"></div>
   <div class="nasFoot"><span class="sp"></span><button id="keysSave" class="pri">저장</button></div>
-</div></div>
-<!-- NAS 설정 (JACK 1215 «회사 NAS 로 전환 · 사용자가 설정») -->
-<div id="nas" class="chk hide" role="dialog" aria-label="NAS 설정"><div class="chkBox nasBox">
-  <div class="chkHead"><b>NAS 설정</b><span id="nasSrc"></span><button id="nasClose" class="mini">닫기</button></div>
+</div>
+<div id="mcp" class="connPane hide">
+  <div class="nasForm keysForm">
+    <label>쓰는 AI</label><select id="mcpSel" class="mcpSel"><option value="code">Claude Code</option><option value="desktop">Claude 데스크톱</option><option value="codex">ChatGPT (Codex)</option><option value="gemini">Gemini (Gemini CLI)</option></select><span></span>
+    <label>상태</label><input id="mcpS1" type="text" readonly tabindex="-1"><button id="mcpB1" class="mini">연결</button>
+    <label class="mcpAdv hide">직접 등록 명령</label><input id="mcpCmd" class="mcpAdv hide" type="text" readonly spellcheck="false" title="다른 AI 프로그램에 직접 등록할 때 쓰는 명령"><button id="mcpCopy" class="mini mcpAdv hide">복사</button>
+  </div>
+  <div id="mcpMsg" class="nasMsg"></div>
+  <div class="nasFoot"><button id="mcpMore" class="mini" title="다른 AI 프로그램에 손으로 등록할 때 쓰는 명령">다른 프로그램 (직접 등록)</button><span class="sp"></span></div>
+</div>
+<div id="nas" class="connPane hide">
   <div class="nasForm">
     <label>NAS 주소</label><input id="nasDsm" type="text" spellcheck="false" placeholder="https://이름:5001" title="DSM 접속 주소 (https)">
     <label>웹 주소</label><input id="nasWeb" type="text" spellcheck="false" placeholder="https://이름/3d" title="올린 것을 브라우저로 여는 주소 (Web Station)">
@@ -130,7 +128,8 @@
     <label>비밀번호</label><input id="nasPass" type="password" autocomplete="new-password" placeholder="">
   </div>
   <div id="nasMsg" class="nasMsg"></div>
-  <div class="nasFoot"><button id="nasReset" class="mini" title="이 설정을 지우고 기본 설정으로">기본값</button><span class="sp"></span><button id="nasTest" class="mini">연결 시험</button><button id="nasSave" class="pri">저장</button></div>
+  <div class="nasFoot"><button id="nasReset" class="mini" title="이 설정을 지우고 기본 설정으로">기본값</button><span id="nasSrc" class="nasSrc"></span><span class="sp"></span><button id="nasTest" class="mini">연결 시험</button><button id="nasSave" class="pri">저장</button></div>
+</div>
 </div></div>
 <!-- 전국 촬영 지도 (JACK 1214 · 웹 공유를 한 번이라도 올린 3D 매핑 현장 · NAS 등록부 · home.js «전국 촬영 지도») -->
 <div id="st" class="st hide" role="dialog" aria-label="촬영 이력"><div class="stBox">

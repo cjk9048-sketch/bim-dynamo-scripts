@@ -646,34 +646,82 @@ class BuildingSkins:
             self.cols[i] = roof_color(im)
 
     @staticmethod
-    def _wall_cell(kind, base, cw, ch, rng):
-        """벽 무늬 한 칸 (가로 4칸 × 8층) — 종류마다 다름"""
+    def _wall_cell(kind, base, cw, ch, rng, var=0):
+        """벽 무늬 한 칸 (가로 4칸 × 8층) — 종류마다 다름 · var = 같은 종류 안의 꼴 (JACK 1222 «옆면 창문이 너무 일관적 — 다양한 텍스처로»)
+        공장 = 골판 + 띠 / 높은 띠창 / 큰 문 · 집 · 건물 = 격자 창 / 띠창 / 좁고 긴 창 둘 / 드문드문 · 창마다 밝기 · 가림막 · 틀이 조금씩 다름"""
         base = np.asarray(base, np.float32)
         cell = np.ones((ch, cw, 3), np.float32) * base + rng.normal(0, 3.0, (ch, cw, 1))
-        glass = np.array((70, 92, 112.0)) * 0.72 + base * 0.16
         fh, bw = ch / WALL_FLOORS, cw / WALL_BAYS
-        if kind in ('factory', 'green'):                  # 판 벽: 세로 골 · 창 없음 (공장은 위에 띠)
-            for x in range(0, cw, 4 if kind == 'factory' else 8):
+        tint = (np.array((70, 92, 112.0)), np.array((58, 70, 84.0)), np.array((92, 110, 118.0)), np.array((84, 88, 96.0)))[var % 4]      # 유리 색 (푸름 · 어두움 · 밝음 · 잿빛)
+        glass = tint * 0.72 + base * 0.16
+
+        def pane(y0, y1, x0, x1, frame=True):
+            if y1 - y0 < 2 or x1 - x0 < 2:
+                return
+            g = glass * (0.8 + 0.4 * rng.random())
+            r = rng.random()
+            if r < 0.14:                                  # 가림막 (밝은 천)
+                g = base * 0.55 + np.array((205, 200, 188.0)) * 0.45
+            elif r < 0.24:                                # 어두운 방
+                g = glass * 0.62
+            cell[y0:y1, x0:x1] = g
+            if r >= 0.24 and rng.random() < 0.35:         # 반쯤 내린 가림막
+                cell[y0:y0 + max(1, (y1 - y0) // 3), x0:x1] = base * 0.5 + np.array((200, 196, 186.0)) * 0.5
+            if frame:
+                cell[y0, x0:x1] = base * 0.78; cell[y1 - 1, x0:x1] = base * 1.08
+                cell[y0:y1, x0] = base * 0.8; cell[y0:y1, x1 - 1] = base * 0.8
+
+        if kind in ('factory', 'green'):                  # 판 벽
+            step = (4, 6, 3)[var % 3] if kind == 'factory' else 8
+            for x in range(0, cw, step):
                 cell[:, x] *= 0.9 if kind == 'factory' else 0.95
-            if kind == 'factory':
-                for f in range(WALL_FLOORS):
-                    y = int(f * fh)
+            if kind == 'green':
+                return cell * 0.9 + 26
+            for f in range(WALL_FLOORS):
+                y = int(f * fh)
+                if var % 3 == 1:                          # 높은 띠창 (층 위쪽 좁은 창 줄)
+                    for bb in range(WALL_BAYS):
+                        pane(y + int(fh * 0.14), y + int(fh * 0.36), int(bb * bw + bw * 0.12), int(bb * bw + bw * 0.88))
+                elif var % 3 == 2 and f % 2 == 1:         # 한 층 걸러 색 띠
+                    cell[y:y + max(2, int(fh * 0.3))] = base * 0.8 + np.array((40, 60, 90.0)) * 0.2
+                else:
                     cell[y:y + max(2, int(fh * 0.12))] = base * 0.72
-            else:
-                cell = cell * 0.9 + 26
             return cell
+        style = var % (3 if kind == 'house' else 4)
         for f in range(WALL_FLOORS):
             y0, y1 = int(f * fh + fh * 0.22), int(f * fh + fh * 0.72)
-            for bb in range(WALL_BAYS):
-                if kind == 'house' and bb % 2 == 1:       # 집 = 창이 드문드문
-                    continue
-                m = 0.1 if kind == 'apt' else 0.2 if kind == 'flat' else 0.26
-                x0, x1 = int(bb * bw + bw * m), int(bb * bw + bw * (1 - m))
-                cell[y0:y1, x0:x1] = glass * (0.85 + 0.3 * rng.random())
-                if kind == 'apt':                         # 아파트 = 넓은 창 + 난간 줄
-                    cell[y1 - 1:y1 + max(1, int(fh * 0.08)), int(bb * bw):int((bb + 1) * bw)] = base * 0.7
+            if kind == 'apt':
+                for bb in range(WALL_BAYS):
+                    x0, x1 = int(bb * bw + bw * 0.1), int(bb * bw + bw * 0.9)
+                    if style == 1 and bb % 2 == 1:        # 넓은 창 + 좁은 창 번갈아
+                        x0, x1 = int(bb * bw + bw * 0.3), int(bb * bw + bw * 0.7)
+                    pane(y0, y1, x0, x1, frame=style != 2)
                     cell[y0:y1, (x0 + x1) // 2] = base * 0.85
-            cell[int(f * fh)] = base * 0.8
+                    if style != 3:                        # 난간 줄
+                        cell[y1 - 1:y1 + max(1, int(fh * 0.08)), int(bb * bw):int((bb + 1) * bw)] = base * (0.7 if style != 2 else 0.6)
+            elif style == 1 and kind == 'flat':           # 띠창 (층마다 길게)
+                pane(y0 + 1, y1 - 1, int(cw * 0.05), int(cw * 0.95))
+                for bb in range(1, WALL_BAYS):
+                    cell[y0 + 1:y1 - 1, int(bb * bw) - 1:int(bb * bw) + 1] = base * 0.75
+            else:
+                for bb in range(WALL_BAYS):
+                    if kind == 'house' and (bb + (f if style == 2 else 0)) % 2 == 1:      # 집 = 창이 드문드문 (꼴 2 = 층마다 엇갈림)
+                        continue
+                    if style == 3 and rng.random() < 0.3:  # 드문드문 빈 칸
+                        continue
+                    m = 0.2 if kind == 'flat' else 0.26
+                    x0, x1 = int(bb * bw + bw * m), int(bb * bw + bw * (1 - m))
+                    if style == 2 and kind == 'flat':     # 좁고 긴 창 둘
+                        w3 = max(2, int(bw * 0.2))
+                        pane(y0 - 1, y1 + 1, int(bb * bw + bw * 0.16), int(bb * bw + bw * 0.16) + w3)
+                        pane(y0 - 1, y1 + 1, int(bb * bw + bw * 0.62), int(bb * bw + bw * 0.62) + w3)
+                    elif style == 1 and kind == 'house':  # 집 = 작은 정사각 창
+                        pane(y0, y0 + max(3, int(fh * 0.34)), int(bb * bw + bw * 0.3), int(bb * bw + bw * 0.7))
+                    else:
+                        pane(y0, y1, x0, x1)
+                        if rng.random() < 0.5:            # 창 가운데 살
+                            cell[y0:y1, (x0 + x1) // 2] = base * 0.8
+            cell[int(f * fh)] = base * (0.8 if style != 3 else 0.88)
         return cell
 
     def pack(self, blds, kinds=None):
@@ -715,7 +763,7 @@ class BuildingSkins:
             lab = np.argmin(((Wk[:, None] - cen[None]) ** 2).sum(-1), 1)
             for q in range(K):
                 c, r = (slot + q) % self.COLS, (slot + q) // self.COLS
-                cell = self._wall_cell(k, cen[q], cw, ch, rng)
+                cell = self._wall_cell(k, cen[q], cw, ch, rng, var=slot + q)
                 head[r * 2 * ch:r * 2 * ch + ch, c * cw:(c + 1) * cw] = cell
                 head[r * 2 * ch + ch:(r + 1) * 2 * ch, c * cw:(c + 1) * cw] = cell * 0.66
             for n, q in zip(idx, lab):
@@ -896,15 +944,66 @@ def fetch_rivers(key, crs, box):
     return out
 
 
-def carve_rivers(Z, gx0, gy0, cell, rings, depth=2.5):
+def fetch_waterlots(key, crs, box):
+    """작은 물길 = 지적도에서 지목이 구거 (구) · 하천 (천) 인 필지의 바깥 고리 → [(고리 (n,2), '구' | '천')…]
+    JACK 1222 «작은 다리나 하천 둑에 있는 다리들이 안 만들어졌어» — 하천망 자료 (LT_C_WKMSTRM) 에는 큰 하천만 있음 (재 본 현장: 하천망 1면 · 지적 구거 32필지 · 하천 7필지)"""
+    import json as _json
+    import urllib.parse
+    from . import cadastral as C
+    k = urllib.parse.quote(key or '', safe='')
+    out, seen = [], set()
+    for bb in C.split_box(tuple(float(v) for v in box)):
+        pg = 1
+        while pg <= 30:
+            u = ('https://api.vworld.kr/req/data?service=data&version=2.0&request=GetFeature&format=json&size=%d&page=%d&data=LP_PA_CBND_BUBUN&crs=%s&geomFilter=BOX(%s)'
+                 '&geometry=true&attribute=true&key=%s&domain=https://dh.map' % (C.PAGE, pg, crs, C._btxt(bb), k))
+            r = (_json.loads(C._get(u, '지적 자료')).get('response') or {})
+            if r.get('status') != 'OK':
+                if r.get('status') != 'NOT_FOUND':
+                    raise RuntimeError('지적 자료 오류 — %s' % str((r.get('error') or {}).get('text') or r.get('status'))[:60])
+                break
+            for f in ((r.get('result') or {}).get('featureCollection') or {}).get('features') or []:
+                pr = f.get('properties') or {}
+                jb = str(pr.get('jibun') or '').strip()
+                if not jb or jb[-1] not in '구천':
+                    continue
+                pnu = str(pr.get('pnu') or jb)
+                if pnu in seen:
+                    continue
+                seen.add(pnu)
+                g = f.get('geometry') or {}
+                polys = g.get('coordinates') or []
+                if g.get('type') == 'Polygon':
+                    polys = [polys]
+                for poly in polys:                       # 바깥 고리만 (구멍은 안 씀)
+                    if poly and len(poly[0]) >= 4:
+                        R = np.array([(float(v[0]), float(v[1])) for v in poly[0]], float)
+                        out.append((R[:-1] if np.allclose(R[0], R[-1]) else R, jb[-1]))
+            if pg >= int((r.get('page') or {}).get('total') or 1):
+                break
+            pg += 1
+    return out
+
+
+def close_mask(M, cell, r=9.0):
+    """끊긴 물길 잇기: 도로 밑은 지목이 «도» 라 물길 필지가 도로 양쪽에서 끊김 → 반지름 r m 닫기 (벌어진 틈 2r 까지 메움 · 바깥 모양은 그대로)"""
+    import cv2
+    k = max(1, int(round(r / cell)))
+    return cv2.morphologyEx(M.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k + 1, 2 * k + 1))).astype(bool)
+
+
+def carve_rivers(Z, gx0, gy0, cell, rings, depth=2.5, mask=None, skip=None):
     """하천 면 안의 땅을 물길 꼴로 낮춤: 둑 (가장 가까운 하천 밖 땅) 높이에서 안쪽으로 1:2 비탈로 내려가 깊이 depth 까지 → (새 Z, 낮춘 넓이 ㎡, 가장 깊이 m)
     등고선 5 m 간격 지형은 폭 좁은 하천을 평평하게 뭉갬 → 자료의 하천 면으로 물길을 새김 (깊이는 어림 — 측량값 아님)"""
     import cv2
-    M = raster_polys(rings, gx0, gy0, cell, Z.shape)
+    M = raster_polys(rings, gx0, gy0, cell, Z.shape) if mask is None else mask.copy()      # mask = 칸을 바로 줌 (지적 물길) · skip = 이미 새긴 칸 (다시 안 깎고 둑 높이에도 안 씀)
+    if skip is not None:
+        M &= ~skip
     if not M.any():
         return Z, 0.0, 0.0
     dist = cv2.distanceTransform(M.astype(np.uint8), cv2.DIST_L2, 5)          # 하천 안 칸에서 둑까지 (칸)
-    w0 = (~M).astype(np.float32); z0 = np.where(M, 0.0, Z).astype(np.float32)
+    land = ~M if skip is None else ~(M | skip)
+    w0 = land.astype(np.float32); z0 = np.where(land, Z, 0.0).astype(np.float32)
     bank = np.full(Z.shape, np.nan, np.float32)
     sg = max(1.5, 5.0 / cell)
     for _ in range(8):                                    # 둑 높이 = 하천 밖 땅의 가중 평균 (좁은 하천은 가까운 둑 · 넓으면 반경을 키워 가며)
