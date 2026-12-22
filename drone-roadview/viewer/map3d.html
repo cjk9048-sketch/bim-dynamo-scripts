@@ -750,6 +750,28 @@ body.sideOn #bpDlg { right: calc(var(--sideW, 300px) + 12px); }
 #bpDlg .dlgHead b { flex: none; }
 #bpName { flex: none; color: var(--ink); font-size: 12.5px; }
 #bpTx { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+/* 종단 축척 · 3D 따라가기 (JACK 1222 · map3d.js psBuild · 관 · 도로 · 다리 종단 머리 줄 · 다리 편집 창 ▲▼ 칸과 같은 꼴) */
+.psBar { flex: none; display: flex; align-items: center; gap: 4px; }
+.psBar i { font-style: normal; font-size: 10.5px; font-weight: 600; color: var(--sub); white-space: nowrap; margin-left: 2px; }
+.psBar .beNum { width: 62px; height: 26px; }
+#pfDlg .dlgHead > button, #bpDlg .dlgHead > button { flex: none; }   /* 좁은 창 (편집 창 옆) = 이름 · 글이 먼저 줄고 단추는 안 줄어듦 */
+#pfName, #bpName { flex: 0 1 auto !important; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#pfDlg, #bpDlg { container-type: inline-size; }
+@container (max-width: 640px) {                                         /* 좁은 종단 창 (편집 창 옆 · 작은 화면) = 축척 줄은 머리 둘째 줄 (단추가 창 밖으로 안 밀려남) */
+  #pfDlg .dlgHead, #bpDlg .dlgHead { flex-wrap: wrap; height: auto; min-height: 46px; row-gap: 4px; padding-top: 6px; padding-bottom: 6px; }
+  .psBar { order: 9; flex: 1 0 100%; justify-content: flex-end; }
+}
+.psBar .beNum.fix input { border-color: rgba(249,115,22,0.7); }
+.psBar .beNum input[type=number] { -moz-appearance: textfield; }
+.psBar .beNum input::-webkit-outer-spin-button, .psBar .beNum input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+#pfDlg .psBar .beNum button, #bpDlg .psBar .beNum button { position: absolute; right: 2px; width: 18px; height: 11px; padding: 0; border: 0; border-radius: 3px; background: transparent; box-shadow: none; color: var(--sub); font-size: 7px; line-height: 11px; }
+#pfDlg .psBar .beNum button.beUp, #bpDlg .psBar .beNum button.beUp { top: 2px; }
+#pfDlg .psBar .beNum button.beDn, #bpDlg .psBar .beNum button.beDn { bottom: 2px; }
+#pfDlg .psBar .beNum button:hover, #bpDlg .psBar .beNum button:hover { background: var(--dhDim); color: var(--ink); }
+#pfDlg .psBar .psFit, #bpDlg .psBar .psFit { height: 26px; padding: 0 9px; font-size: 12px; }
+#pfDlg .psBar .psFol, #bpDlg .psBar .psFol { width: 30px; height: 26px; padding: 0; display: grid; place-items: center; }
+#pfDlg .psBar .psFol svg, #bpDlg .psBar .psFol svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+#pfDlg .psBar .psFol.on, #bpDlg .psBar .psFol.on { color: #f97316; box-shadow: inset 0 0 0 1.5px #f97316; background: rgba(249,115,22,0.12); }
 #bpDlg .dlgHead #bpPier { height: 26px; padding: 0 10px; }
 #bpDlg .dlgHead #bpPier.on { background: #f97316; color: #fff; box-shadow: none; }
 #bpCv { flex: 1; min-height: 0; width: 100%; touch-action: none; background: #11161d; border-radius: 0 0 var(--r) var(--r); }
@@ -1274,7 +1296,7 @@ html.pcForced #mBack { display: inline-block; }
 </aside>
 <div id="wkBar" hidden><b>관측뷰</b><span>방향키 이동 · 마우스 시점 · Shift 빠르게</span><button id="wkClose" type="button" title="관측뷰 끝 (Esc)">모드 닫기</button></div>
     <div id="wkDot" hidden></div>
-    <div id="edChip"><span id="edTip">관로 고치기 · 점 끌기 · 화살표 = 높이 · 두 번 누르기 = 점 추가 · Delete = 삭제 · Shift 끌기 = 통째로</span><button id="edCut" type="button" title="관 위를 누르면 그 자리에서 자름 · 두 곳 자르면 그 사이 구간을 고름 (Delete = 지우기)">자르기</button><button id="edZ0" type="button" hidden title="고른 관 높이를 지우고 평균매설깊이로">토피로 되돌리기</button><button id="edShp" type="button" hidden>SHP로 내보내기</button><button id="edDrop" type="button" hidden>고친 것 버리기</button><button id="edEnd" type="button">끝</button></div>
+    <div id="edChip"><span id="edTip">관로 고치기 · 점 끌기 · 한 번 더 = 높이 · 두 번 누르기 = 점 추가 · Delete = 삭제 · Shift 끌기 = 통째로</span><button id="edCut" type="button" title="관 위를 누르면 그 자리에서 자름 · 두 곳 자르면 그 사이 구간을 고름 (Delete = 지우기)">자르기</button><button id="edZ0" type="button" hidden title="고른 관 높이를 지우고 평균매설깊이로">토피로 되돌리기</button><button id="edShp" type="button" hidden>SHP로 내보내기</button><button id="edDrop" type="button" hidden>고친 것 버리기</button><button id="edEnd" type="button">끝</button></div>
 <div id="shChip"><b id="shTip">시작점</b><span id="shName"></span><button id="shCancel" type="button" title="취소 (Esc)">취소</button></div>
 <div id="msChip"><span id="msSeg" hidden><button id="msRect" type="button" title="두 구석 끌기">네모</button><button id="msPoly" type="button" title="점 찍기">다각형</button></span><span id="msTip"></span><button id="msEnd" type="button">끝</button><button id="msX" type="button" title="취소 (Esc)">취소</button></div>
 <div id="msBox" class="card" hidden>

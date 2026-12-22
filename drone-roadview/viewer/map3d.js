@@ -4144,12 +4144,14 @@
         });
         for (const hd of S.hnd) {
           ov.beginPath(); ov.arc(hd.sx, hd.sy, hd.r, 0, 2 * Math.PI);
-          ov.fillStyle = hd.i === ED.hi ? PIN : PIN2; ov.fill();
-          ov.strokeStyle = PIN_DARK; ov.lineWidth = hd.i === ED.hov ? 2.5 : 1.5; ov.stroke();
+          const zm = hd.i === ED.hi && edZOn();                          // 높이 모드 (JACK 1222 «선택하고 한 번 더 누르면 기즈모 · 그때 절점 색은 바뀌어야») = 흰 채움 + 주황 테 + 바깥 가는 고리
+          ov.fillStyle = zm ? '#ffffff' : hd.i === ED.hi ? PIN : PIN2; ov.fill();
+          ov.strokeStyle = zm ? Z_MODE : PIN_DARK; ov.lineWidth = zm ? 2.4 : hd.i === ED.hov ? 2.5 : 1.5; ov.stroke();
+          if (zm) { ov.beginPath(); ov.arc(hd.sx, hd.sy, hd.r + 5, 0, 2 * Math.PI); ov.strokeStyle = 'rgba(245, 158, 11, 0.75)'; ov.lineWidth = 1; ov.stroke(); }
         }
         edSegOv();                                                       // 직관부 막대 그립 (나란히 옮기기)
         if (ED.snap && ED.down) { ov.beginPath(); ov.arc(ED.snap.x, ED.snap.y, 11, 0, 2 * Math.PI); ov.strokeStyle = 'rgba(8, 10, 14, 0.8)'; ov.lineWidth = 4.5; ov.stroke(); ov.strokeStyle = '#22d3ee'; ov.lineWidth = 2.2; ov.stroke(); }   // 달라붙은 끝점 고리
-        if (!ED.cut && ED.hi >= 0 && ED.hi < EL.ctrl.length) zgDraw(EL);   // 고른 점 = 관 중심에 위아래 화살표 (높이)
+        if (!ED.cut && ED.hi >= 0 && ED.hi < EL.ctrl.length && edZOn()) zgDraw(EL);   // 고른 점 = 관 중심에 위아래 화살표 (높이)
       }
     }
     // ---- 가시설 시작점 (찍는 중): 노란 고리
@@ -4163,7 +4165,7 @@
     }
     brOv();                                       // 고른 다리 = 시점 · 종점 손잡이 · 높이 화살표
     beOv();                                       // 다리 편집: [편집] 단추 자리 · 미세보정 마름모
-    pfOv();
+    pfOv(); bpOv();
     flashOv();                                    // 방금 불러온 것 깜박
     ptOv();                                       // 속성표에서 고른 관 (노란 덧그림)
     mkOv();                                       // 마커 (번호 핀)
@@ -5890,6 +5892,8 @@
   //   0.05 m 단위 (Shift = 0.01 m) · PageUp / PageDown (Alt + ↑ / ↓) = 0.1 m · 한계 = 관 윗면 ≤ 땅 − 0.3 m · 토피 ≤ 20 m
   //   처음 바꿀 때 모든 점 높이 (zcAt) 를 pts z 에 적고 hasZ = true → 고른 점만 움직이고, 이웃 꼭짓점까지 사이 점은 바뀐 만큼을 직선으로 나눔 (지표를 따라가던 모양 그대로)
   const ZG = { on: false, s0: null, u: null, hov: 0, warn: '', wt: 0, off: false }, ZG_LEN = 40, Z_TOP = 0.3, Z_MAX = 20, ZG_SIDE = 48;
+  // 두 단계 고르기 (JACK 1222 «절점 누르면 바로 기즈모가 나오는데 선택하고 한 번 더 누르면 뜨게»): ED.zm = {src, i} 높이 모드 절점 · 고른 것이 바뀌면 저절로 풀림 · Z_DBL = 두 번 누르기로 보는 시간 (그 안의 둘째 누름 = 두 번 누르기 몫)
+  const Z_MODE = '#f59e0b', Z_DBL = 350, edZOn = () => !!ED.zm && ED.zm.src === ED.sel && ED.zm.i === ED.hi && ED.hi >= 0;
   function zgAt(x, y) {                                                  // → 1 위 화살표 · −1 아래 · 2 가운데 점 · 0 아님
     if (!ZG.on || !ED.on || ED.cut) return 0;
     const a = ZG.s0, u = ZG.u, dx = x - a[0], dy = y - a[1];
@@ -5897,35 +5901,35 @@
     const t = dx * u[0] + dy * u[1], dl = Math.abs(-dx * u[1] + dy * u[0]);
     return dl < 9 && Math.abs(t) >= 5 && Math.abs(t) <= ZG_LEN + 3 ? (t > 0 ? 1 : -1) : 0;
   }
-  // 높이 기즈모 그림 (관 절점 · 다리 끝점 공통 · JACK 1222 «늘 화면 위아래라 위아래 느낌이 없어 — 3차원으로»):
-  //   a = 화면 자리 · u = 세로축 (z +) 을 화면에 투영한 방향 · 수평 고리 (눕는 만큼 납작) + 원기둥 몸 (밝은 쪽 · 어두운 쪽) + 원뿔 머리 (밑면 타원)
-  //   아래 화살표 = 살짝 흐리게 (땅 · 관에 가려진 듯) · o.off (위에서 내려다봄) = 둥근 손잡이 (↕) · o.hov = 1 위 · −1 아래 · 2 가운데 · o.mid = 가운데 흰 점
+  // 높이 기즈모 그림 (관 절점 · 다리 끝점 공통 · JACK 1222 «상하단 기즈모 너무 만화 같으니 세련된 걸로» → 3D 설계 도구 조작기 느낌):
+  //   a = 화면 자리 · u = 세로축 (z +) 을 화면에 투영한 방향 · 가는 축선 (1.5 px) + 날렵한 화살촉 (길이 9 · 위 = 호박 · 아래 = 청회 · 채도 낮춤) + 은은한 그림자 (흰 테 없음)
+  //   절점 자리 = 가는 수평 타원 (1 px · 반투명 · 눕는 만큼 납작) · o.hov = 1 위 · −1 아래 · 2 가운데 (그 촉만 밝게 · 1.15 배) · o.drag = 축이 길어짐
+  //   o.off (위에서 내려다봄) = 가는 고리 + 작은 위아래 촉 · o.mid = 가운데 작은 점 (누르면 높이 입력) · 보이는 축 길이 ZG_VIS · 누르는 판정은 그대로 (ZG_LEN · 9 px 폭)
+  const ZG_VIS = 34, ZG_UP = ['#d9a24a', '#ffd58a'], ZG_DN = ['#8199b6', '#c3d4e8'], ZG_AX = 'rgba(236, 240, 245, 0.95)';
   function zGizmo(a, u, o) {
-    const fl = clamp(Math.sin(V.el * Math.PI / 180), 0.12, 1), ux = u[0], uy = u[1], px = -uy, py = ux, ang = Math.atan2(py, px), sd = px < 0 ? 1 : -1;
+    const fl = clamp(Math.sin(V.el * Math.PI / 180), 0.12, 1), ux = u[0], uy = u[1], px = -uy, py = ux;
+    ov.save(); ov.lineCap = 'round'; ov.lineJoin = 'miter'; ov.shadowColor = 'rgba(0, 0, 0, 0.65)'; ov.shadowBlur = 4; ov.shadowOffsetY = 0.5;
+    const tip = (tx, ty, dx, dy, hl, hw, col) => { const bx = tx - dx * hl, by = ty - dy * hl, qx = -dy, qy = dx; ov.beginPath(); ov.moveTo(tx, ty); ov.lineTo(bx + qx * hw, by + qy * hw); ov.lineTo(bx - qx * hw, by - qy * hw); ov.closePath(); ov.fillStyle = col; ov.fill(); };
     if (o.off) {
       const hv = !!o.hov || o.drag;
-      ov.beginPath(); ov.arc(a[0], a[1], 12, 0, 6.2832); ov.fillStyle = 'rgba(17, 22, 29, 0.92)'; ov.fill(); ov.strokeStyle = hv ? '#ffffff' : 'rgba(255, 255, 255, 0.7)'; ov.lineWidth = hv ? 2.4 : 1.6; ov.stroke();
-      [[-1, PIN], [1, PIN2]].forEach(([sg, col]) => { ov.beginPath(); ov.moveTo(a[0], a[1] + sg * 9.5); ov.lineTo(a[0] - 5, a[1] + sg * 3); ov.lineTo(a[0] + 5, a[1] + sg * 3); ov.closePath(); ov.fillStyle = col; ov.fill(); });
-      return;
+      ov.beginPath(); ov.arc(a[0], a[1], 10, 0, 6.2832); ov.fillStyle = 'rgba(14, 18, 24, 0.72)'; ov.fill();
+      ov.strokeStyle = hv ? '#ffffff' : 'rgba(236, 240, 245, 0.8)'; ov.lineWidth = hv ? 1.5 : 1.1; ov.stroke();
+      [[-1, ZG_UP], [1, ZG_DN]].forEach(([sg, C]) => { const on = o.drag || o.hov === -sg || o.hov === 2 || o.hov === true, k = on ? 1.15 : 1; tip(a[0], a[1] + sg * 7.2 * k, 0, sg, 5 * k, 3 * k, C[on ? 1 : 0]); });
+      ov.restore(); return;
     }
-    ov.beginPath(); ov.ellipse(a[0], a[1], 17, 17 * fl, 0, 0, 6.2832); ov.fillStyle = 'rgba(255, 255, 255, 0.10)'; ov.fill(); ov.strokeStyle = 'rgba(255, 255, 255, 0.6)'; ov.lineWidth = 1.3; ov.stroke();   // 수평 고리
-    ov.lineCap = 'butt';
-    [[-1, PIN2], [1, PIN]].forEach(([sg, col]) => {
-      const hv = o.drag || o.hov === sg || o.hov === 2, hl = 13, hw = hv ? 8 : 7, g0 = o.gap || 8;
-      const x0 = a[0] + sg * ux * g0, y0 = a[1] + sg * uy * g0, bx = a[0] + sg * ux * (ZG_LEN - hl), by = a[1] + sg * uy * (ZG_LEN - hl), tx = a[0] + sg * ux * ZG_LEN, ty = a[1] + sg * uy * ZG_LEN;
-      const seg = (ox, oy, st, lw) => { ov.beginPath(); ov.moveTo(x0 + ox, y0 + oy); ov.lineTo(bx + ox, by + oy); ov.strokeStyle = st; ov.lineWidth = lw; ov.stroke(); };
-      const base = (shade) => { ov.beginPath(); ov.ellipse(bx, by, hw, Math.max(1.2, hw * fl), ang, 0, 6.2832); ov.fillStyle = col; ov.fill(); ov.strokeStyle = PIN_DARK; ov.lineWidth = 1.4; ov.stroke(); ov.fillStyle = shade; ov.fill(); };
-      ov.globalAlpha = sg < 0 ? 0.8 : 1;
-      seg(0, 0, PIN_DARK, hv ? 8 : 7); seg(0, 0, col, hv ? 4.6 : 3.8);                                  // 원기둥 몸
-      seg(px * sd * 1.2, py * sd * 1.2, 'rgba(255, 255, 255, 0.6)', 1); seg(-px * sd * 1.3, -py * sd * 1.3, 'rgba(0, 0, 0, 0.3)', 1);
-      if (sg > 0) base('rgba(0, 0, 0, 0.3)');                                                          // 위 화살표 = 밑면이 아래쪽 (어둡게)
-      ov.beginPath(); ov.moveTo(tx, ty); ov.lineTo(bx + px * hw, by + py * hw); ov.lineTo(bx - px * hw, by - py * hw); ov.closePath(); ov.fillStyle = col; ov.fill(); ov.strokeStyle = PIN_DARK; ov.lineWidth = 1.4; ov.stroke();
-      ov.beginPath(); ov.moveTo(tx, ty); ov.lineTo(bx, by); ov.lineTo(bx - px * sd * hw, by - py * sd * hw); ov.closePath(); ov.fillStyle = 'rgba(0, 0, 0, 0.22)'; ov.fill();   // 원뿔 어두운 쪽
-      if (sg < 0) base('rgba(255, 255, 255, 0.3)');                                                    // 아래 화살표 = 밑면이 보임 (밝게)
-      ov.globalAlpha = 1;
+    ov.shadowBlur = 0; ov.beginPath(); ov.ellipse(a[0], a[1], 13, Math.max(1.5, 13 * fl), 0, 0, 6.2832); ov.strokeStyle = 'rgba(236, 240, 245, 0.42)'; ov.lineWidth = 1; ov.stroke();   // 수평 고리 (가는 타원)
+    ov.shadowBlur = 4;
+    const len = o.drag ? ZG_VIS + 10 : ZG_VIS, g0 = Math.max(5, (o.gap || 8) * 0.75);
+    [[1, ZG_UP], [-1, ZG_DN]].forEach(([sg, C]) => {
+      const on = o.drag || o.hov === sg || o.hov === 2, k = on ? 1.15 : 1, hl = 9 * k, hw = 3.1 * k, dx = sg * ux, dy = sg * uy;
+      const tx = a[0] + dx * len, ty = a[1] + dy * len;
+      ov.beginPath(); ov.moveTo(a[0] + dx * g0, a[1] + dy * g0); ov.lineTo(tx - dx * hl * 0.6, ty - dy * hl * 0.6); ov.strokeStyle = ZG_AX; ov.lineWidth = on ? 1.8 : 1.5; ov.stroke();   // 축선
+      tip(tx, ty, dx, dy, hl, hw, C[on ? 1 : 0]);                                                                                                         // 날렵한 화살촉
     });
-    if (o.mid) { ov.beginPath(); ov.arc(a[0], a[1], 5, 0, 6.2832); ov.fillStyle = '#ffffff'; ov.fill(); ov.strokeStyle = PIN_DARK; ov.lineWidth = 1.6; ov.stroke(); }
+    if (o.mid) { ov.beginPath(); ov.arc(a[0], a[1], 3, 0, 6.2832); ov.fillStyle = '#ffffff'; ov.fill(); ov.shadowBlur = 0; ov.strokeStyle = 'rgba(8, 10, 14, 0.8)'; ov.lineWidth = 1; ov.stroke(); }
+    ov.restore();
   }
+  const zgDelta = (dz) => (dz >= 0 ? '+' : '−') + Math.abs(dz).toFixed(2) + ' m';   // 끄는 중 Δ 이름표 글
   function zgDraw(L) {
     const k = L.ctrl[ED.hi], e = L.pts[k * 3], n = L.pts[k * 3 + 1], zc = zcAt(L, k), g = gAt(L, k);
     let a = toScr(e, n, zc);
@@ -5943,11 +5947,11 @@
     }
     ZG.on = true; ZG.s0 = a; ZG.u = [ux, uy]; ZG.off = off;
     if (sg && !off) {                                                    // 땅 위 손잡이 → 관 중심 (점선)
-      ov.setLineDash([4, 4]); ov.beginPath(); ov.moveTo(sg[0], sg[1]); ov.lineTo(a[0], a[1]);
-      ov.strokeStyle = 'rgba(255, 255, 255, 0.55)'; ov.lineWidth = 1.4; ov.stroke(); ov.setLineDash([]);
+      ov.setLineDash([2, 3]); ov.beginPath(); ov.moveTo(sg[0], sg[1]); ov.lineTo(a[0], a[1]);
+      ov.strokeStyle = 'rgba(236, 240, 245, 0.5)'; ov.lineWidth = 1; ov.stroke(); ov.setLineDash([]);
     }
     zGizmo(a, [ux, uy], { hov: ZG.hov, drag: !!(ED.down && ED.down.kind === 'z'), off: off, mid: !off, gap: 8 });
-    if (ED.down && ED.down.kind === 'z' && ED.down.started) msTag(zTipTxt(L, k), a[0], a[1] - ZG_LEN - 20, PIN);
+    if (ED.down && ED.down.kind === 'z' && ED.down.started) { msTag(zTipTxt(L, k), a[0], a[1] - ZG_LEN - 20, PIN); msTag(zgDelta(zcAt(L, k) - ED.down.z0), a[0] + 44, a[1] - (off ? 0 : ZG_VIS * 0.5), null); }   // 끄는 중 = Δ 이름표 (작은 알약)
   }
   const zTipTxt = (L, k) => '토피 ' + (gAt(L, k) - zcAt(L, k) - L.dia / 2).toFixed(2) + ' m · 표고 EL. ' + zcAt(L, k).toFixed(2);
   // 끌기 · 키 준비: d.i = 고른 점 (ctrl 차례) → 점마다 지금 높이 · 몫 (고른 점 1 · 이웃 꼭짓점 0 · 사이 직선) · 바꿀 수 있는 범위
@@ -6104,7 +6108,7 @@
     if (ED.cut) { cutTap(view, x, y); return; }
     if (zgAt(x, y)) return;                                              // 높이 화살표 누르기 (끌지 않음) = 그대로
     const hi = handleAt(view, x, y);
-    if (hi >= 0) { ED.hi = hi; redraw(); return; }
+    if (hi >= 0) { const now = Date.now(), same = hi === ED.hi; if (same && now - (ED.tapT || 0) > Z_DBL) ED.zm = edZOn() ? null : { src: ED.sel, i: hi }; else if (!same) ED.zm = null; ED.tapT = now; ED.hi = hi; redraw(); return; }   // 한 번 = 고름 · 고른 점 한 번 더 = 높이 모드 (또 = 풀기)
     const v = vtxAt(view, x, y);
     if (v) { ED.sel = v.src; ED.hi = v.i; ED.hov = -1; ptFromView(v.src); redraw(); return; }
     const src = lineAt(view, x, y);
@@ -12136,6 +12140,104 @@
   //   절점 위아래 끌기 = 3D 의 높이 조정과 같은 셈 (관 = zPrep/zPut 한계 · 되돌리기 Ctrl+Z / 도로 = gdRoadNodeZ «점마다 높이»)
   const PF = { on: false, kind: '', src: -1, id: 0, a: 0, b: 1, sel: -1, hs: null, d: null, sig: '', map: null };
   const pfCv = $('pfCv');
+  // ---------------------------------------------------------------- 종단 축척 · 3D 따라가기 (JACK 1222 «관로나 도로나 교량이나 모든 종단엔 축척 조절 · 상단 바에 V H 로» ·
+  //   «축척 옆에 단추 하나 · 종단에서 가리키는 위치가 뷰에서 항상 중심에 따라서 뷰 이동을 고정»)
+  //   세 종단 (관 = pf · 도로 = rd · 다리 = bp) 같은 함수 · 머리 줄 = H 1:[ ] V 1:[ ] [맞춤] [따라가기] · 값 = 화면 96 dpi 기준 도면 축척 어림 (1 m = 3779.5 ÷ 값 px)
+  //   정한 값 = 그 배율로 고정 (가로 = 보는 구간 폭 · 가운데 그대로 / 세로 = 보이는 자료 가운데 기준) · 비움 (null) = 자동 맞춤 · 휠 = 가로 확대 (칸 값도 따라감) · Ctrl + 휠 = 세로
+  //   창 종류별 기억 (localStorage dh.pf.scale · dh.rd.scale · dh.bp.scale · …follow) · [맞춤] = 기억 지우고 자동 · 화면에서 보는 배율 (Civil 3D 내보내기와 따로)
+  //   따라가기 = 종단에서 가리킨 측점 (끄는 절점 · 교각) 이 3D 의 «종단 창에 안 가린 영역» 가운데에 오게 시점 중심 (V.tgt) 만 옮김 (거리 · 각 그대로 · 120 ms 따라붙기)
+  const PS_PX = 3779.5, PS_H = [100, 200, 500, 1000, 2000, 5000, 10000, 20000], PS_V = [20, 50, 100, 200, 500, 1000, 2000], PSC = {}, PSE = {}, FOL = { p: null, from: null, to: null, t0: 0, raf: 0 };
+  const psKey = (win) => (win === 'bp' ? 'bp' : PF.kind === 'road' ? 'rd' : 'pf');
+  function psGet(key) {
+    if (!PSC[key]) {
+      let q = null, f = false;
+      try { q = JSON.parse(localStorage.getItem('dh.' + key + '.scale') || 'null'); f = localStorage.getItem('dh.' + key + '.follow') === '1'; } catch (e) { q = null; }
+      PSC[key] = { h: q && q.h > 0 ? q.h : null, v: q && q.v > 0 ? q.v : null, follow: f };
+    }
+    return PSC[key];
+  }
+  function psSave(key) {
+    const p = psGet(key);
+    try { if (p.h || p.v) localStorage.setItem('dh.' + key + '.scale', JSON.stringify({ h: p.h, v: p.v })); else localStorage.removeItem('dh.' + key + '.scale'); localStorage.setItem('dh.' + key + '.follow', p.follow ? '1' : '0'); } catch (e) { /* 기억 못 해도 됨 */ }
+  }
+  function psH(S, win, len, x0, x1) {                                    // 가로 축척을 정했으면 보는 구간 폭 = 그 배율 (가운데 그대로 · 다리보다 넓으면 왼쪽부터)
+    const p = psGet(psKey(win));
+    if (!p.h || !(len > 0) || !(x1 > x0)) return;
+    const w = Math.max(Math.min(1, 5 / len), (x1 - x0) * p.h / PS_PX / len), c = (S.a + S.b) / 2;
+    if (w >= 1) { S.a = 0; S.b = w; return; }
+    S.a = clamp(c - w / 2, 0, 1 - w); S.b = S.a + w;
+  }
+  function psV(win, lo, hi, y0, y1) {                                    // 세로 축척을 정했으면 높이 폭 = 그 배율 (보이는 자료 가운데 기준)
+    const p = psGet(psKey(win));
+    if (!p.v || !(y1 > y0)) return [lo, hi];
+    const r = (y1 - y0) * p.v / PS_PX, m = (lo + hi) / 2;
+    return [m - r / 2, m + r / 2];
+  }
+  function psShow(win, m) {                                              // 그릴 때마다: 칸에 지금 배율 (자동 맞춤이어도 그때 값) · 따라가기 단추 켜짐
+    const H = PS_PX * (m.s1 - m.s0) / (m.x1 - m.x0), Vv = PS_PX * (m.hi - m.lo) / (m.y1 - m.y0), p = psGet(psKey(win)), id = win === 'bp' ? 'bp' : 'pf';
+    PSE[win] = { h: H, v: Vv };
+    [['H', H, p.h], ['V', Vv, p.v]].forEach(([k, x, fx]) => { const el = $(id + 'Sc' + k); if (!el) return; if (document.activeElement !== el) el.value = String(Math.round(x)); el.parentNode.classList.toggle('fix', !!fx); });
+    const fb = $(id + 'Fol'); if (fb) setOn(fb, p.follow);
+  }
+  const psDirty = (win) => { if (win === 'bp') BP.sig = ''; else PF.sig = ''; redraw(); };
+  function psSet(win, hv, x) { const key = psKey(win), p = psGet(key); p[hv] = x > 0 ? Math.round(x) : null; psSave(key); psDirty(win); }
+  function psStep(win, hv, dir) {                                        // ▲ = 다음 큰 값 (더 넓게 봄) · ▼ = 다음 작은 값 · 흔한 값 목록 사이 (밖 = 두 배 / 반)
+    const cur = (PSE[win] || {})[hv] || 1000, L = hv === 'h' ? PS_H : PS_V;
+    const nx = dir > 0 ? L.find((x) => x > cur * 1.001) || cur * 2 : L.slice().reverse().find((x) => x < cur * 0.999) || cur / 2;
+    psSet(win, hv, Math.max(5, nx));
+  }
+  function psFit(win) { const key = psKey(win), p = psGet(key), S = win === 'bp' ? BP : PF; p.h = null; p.v = null; S.a = 0; S.b = 1; psSave(key); psDirty(win); }
+  function psWheel(win, e, S, len) {                                     // 휠: Ctrl = 세로 배율 · 그 밖 = 가로 확대 → 가로 축척을 정해 두었으면 칸 값도 따라감 · → true = 처리함
+    if (e.ctrlKey) { psStep(win, 'v', e.deltaY > 0 ? 1 : -1); return true; }
+    const p = psGet(psKey(win)), m = S.map;
+    if (p.h && m) { p.h = Math.max(5, Math.round(PS_PX * (S.b - S.a) * len / (m.x1 - m.x0))); psSave(psKey(win)); }
+    return false;
+  }
+  function psPt(win, s) {                                                // 종단 측점 → 3D 자리 (toScr 좌표 · 관 = 관 중심 · 도로 = 계획고 · 다리 = 상판 윗면)
+    if (win === 'bp') { const O = bpObj(); if (!O) return null; const p = bePathAt(O.b, s); return [p[0] - PO.E, p[1] - PO.N, bpLin(O.zs, s)]; }
+    const O = pfObj(); if (!O) return null;
+    const q = pfAt(O, s);
+    return O.L ? [q.e, q.n, q.z] : [q.e - TX, q.n - TY, q.z - H0 - TZ];
+  }
+  function psAim(p) {                                                    // 점 p 가 3D 의 «종단 창에 안 가린 영역» 가운데에 오는 V.tgt (거리 · 각 그대로 · 원근이라 두 번 맞춤)
+    const r = cv.getBoundingClientRect(), dl = [$('pfDlg'), $('bpDlg')].find((d) => !d.hidden), dr = dl ? dl.getBoundingClientRect() : null;
+    const yB = dr && dr.top > r.top + 60 && dr.top < r.bottom ? dr.top : r.bottom, tx = cv.clientWidth / 2, ty = (yB - r.top) / 2, keep = V.tgt;
+    let t = [p[0] + TX, p[1] + TY, p[2] + TZ];
+    const at = (g) => { V.tgt = g; vwNow(); return toScr(p[0], p[1], p[2]); };
+    for (let it = 0; it < 3; it++) {
+      const a0 = at(t), a1 = at([t[0] + 1, t[1], t[2]]), a2 = at([t[0], t[1] + 1, t[2]]);
+      if (!a0 || !a1 || !a2) break;
+      const j11 = a1[0] - a0[0], j12 = a2[0] - a0[0], j21 = a1[1] - a0[1], j22 = a2[1] - a0[1], det = j11 * j22 - j12 * j21, ex = tx - a0[0], ey = ty - a0[1];
+      if (Math.abs(det) < 1e-9 || Math.hypot(ex, ey) < 0.3) break;
+      t = [t[0] + (j22 * ex - j12 * ey) / det, t[1] + (-j21 * ex + j11 * ey) / det, t[2]];
+    }
+    V.tgt = keep; vwNow();
+    return { tgt: t, scr: [tx, ty] };
+  }
+  function psFol(win, s) {                                               // 따라가기 켜짐 = 그 측점으로 시점 중심을 부드럽게 (120 ms · 마우스가 움직일 때마다 새 목표)
+    if (s == null || !Number.isFinite(s) || !psGet(psKey(win)).follow) return;
+    const p = psPt(win, s); if (!p || !p.every(Number.isFinite)) return;
+    const A = psAim(p);
+    FOL.p = p; FOL.s = s; FOL.win = win; FOL.scr = A.scr; FOL.from = V.tgt.slice(); FOL.to = A.tgt; FOL.t0 = performance.now();
+    if (!FOL.raf) { const step = () => { const t = Math.min(1, (performance.now() - FOL.t0) / 120), k = 1 - (1 - t) * (1 - t); V.tgt = FOL.from.map((v, i) => v + (FOL.to[i] - v) * k); redraw(); FOL.raf = t < 1 ? requestAnimationFrame(step) : 0; }; FOL.raf = requestAnimationFrame(step); }
+  }
+  function psBuild(dlgId, win) {                                         // 머리 줄: H 1:[ ] V 1:[ ] (다리 편집 창 ▲▼ 칸과 같은 꼴) · [맞춤] · [따라가기]
+    const hd = $(dlgId).querySelector('.dlgHead'), id = win === 'bp' ? 'bp' : 'pf', mk = (t, cls) => { const e = document.createElement(t); if (cls) e.className = cls; return e; }, bar = mk('span', 'psBar');
+    [['h', 'H'], ['v', 'V']].forEach(([hv, K]) => {
+      const lb = mk('i'); lb.textContent = K + ' 1:'; const box = mk('div', 'beCtl beNum'), el = mk('input'); el.type = 'number'; el.min = 5; el.step = 1; el.id = id + 'Sc' + K; el.inputMode = 'numeric'; el.title = K === 'H' ? '가로 축척' : '세로 축척'; box.appendChild(el);
+      [['beUp', 1, '▲'], ['beDn', -1, '▼']].forEach(([cls, dir, ch]) => { const bt = mk('button', cls); bt.type = 'button'; bt.tabIndex = -1; bt.textContent = ch; bt.addEventListener('click', () => psStep(win, hv, dir)); box.appendChild(bt); });
+      el.addEventListener('change', () => { const x = Math.round(Number(el.value)); if (el.value !== '' && x >= 5 && x <= 200000) psSet(win, hv, x); else psDirty(win); });
+      el.addEventListener('keydown', (e) => { if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); psStep(win, hv, e.key === 'ArrowUp' ? 1 : -1); } else if (e.key === 'Enter') el.blur(); if (e.key !== 'Escape') e.stopPropagation(); });
+      bar.append(lb, box);
+    });
+    const fit = mk('button', 'psFit'); fit.type = 'button'; fit.id = id + 'Fit'; fit.textContent = '맞춤'; fit.title = '창에 꽉 차게'; fit.addEventListener('click', () => psFit(win));
+    const fol = mk('button', 'psFol'); fol.type = 'button'; fol.id = id + 'Fol'; fol.title = '3D 따라가기';
+    fol.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>';
+    fol.addEventListener('click', () => { const key = psKey(win), p = psGet(key); p.follow = !p.follow; psSave(key); setOn(fol, p.follow); });
+    bar.append(fit, fol);
+    hd.insertBefore(bar, hd.querySelector('#bpPier') || hd.querySelector('.dlgX'));
+  }
+  psBuild('pfDlg', 'pf'); psBuild('bpDlg', 'bp');
   function pfObj() {                                                     // → {len, at(s) → {e, n, z, g}, nd: [{s, z}], r, name} · 없으면 null
     if (PF.kind === 'pipe') {
       const L = lines.find((q) => q.src === PF.src);
@@ -12206,7 +12308,8 @@
     if (!O) { pfClose(); return; }
     const w = pfCv.clientWidth, h = pfCv.clientHeight, dp = window.devicePixelRatio || 1;
     const VS = O.L ? pfValves(O.L) : [];                                 // 이 관의 밸브실
-    const sig = [VS.length ? vcVer() + VS.map((q) => q.name).join() : '', O.L ? O.L.mat + O.L.dia + JSON.stringify(O.L.shore) + JSON.stringify(O.L.hang || []) + JSON.stringify(HG.st[O.L.src + ':' + ((O.L.hang || [])[0] || {}).bridge] || null) : '', w, h, dp, PF.a, PF.b, PF.sel, PF.hs, PF.d ? 1 : 0, O.name, O.len, O.nd.map((q) => q.s.toFixed(2) + ',' + q.z.toFixed(3)).join(';'), O.P.length, O.L ? O.P.reduce((v, q) => v + q.g, 0).toFixed(2) : O.P.reduce((v, q) => v + q.z, 0).toFixed(2)].join('|');
+    psH(PF, 'pf', O.len, 72, w - 26);                                    // 가로 축척 (정했으면)
+    const sig = [VS.length ? vcVer() + VS.map((q) => q.name).join() : '', O.L ? O.L.mat + O.L.dia + JSON.stringify(O.L.shore) + JSON.stringify(O.L.hang || []) + JSON.stringify(HG.st[O.L.src + ':' + ((O.L.hang || [])[0] || {}).bridge] || null) : '', w, h, dp, PF.a, PF.b, JSON.stringify(psGet(psKey('pf'))), PF.sel, PF.hs, PF.d ? 1 : 0, O.name, O.len, O.nd.map((q) => q.s.toFixed(2) + ',' + q.z.toFixed(3)).join(';'), O.P.length, O.L ? O.P.reduce((v, q) => v + q.g, 0).toFixed(2) : O.P.reduce((v, q) => v + q.z, 0).toFixed(2)].join('|');
     if (sig === PF.sig || w < 50) return;
     PF.sig = sig;
     pfCv.width = Math.round(w * dp); pfCv.height = Math.round(h * dp);
@@ -12220,9 +12323,11 @@
     see.forEach((q) => { lo = Math.min(lo, q.z - O.r); hi = Math.max(hi, q.z + O.r); if (Number.isFinite(q.g)) { lo = Math.min(lo, q.g); hi = Math.max(hi, q.g); } });
     VS.forEach(({ G }) => { if (G.s + G.b1 >= s0 && G.s - G.b1 <= s1) { lo = Math.min(lo, G.zx); hi = Math.max(hi, G.g); } });
     const mid = (lo + hi) / 2, sp = Math.max(hi - lo, 2) * 1.25; lo = mid - sp / 2; hi = mid + sp / 2;
+    [lo, hi] = psV('pf', lo, hi, y0, yb);                                // 세로 축척 (정했으면)
     if (PF.d && PF.d.rng) [lo, hi] = PF.d.rng;                           // 끄는 동안 눈금은 그대로 (손 따라 정확히)
     const Z = (z) => yb - (z - lo) / (hi - lo) * (yb - y0);
     PF.map = { x0: x0, x1: x1, y0: y0, y1: yb, s0: s0, s1: s1, lo: lo, hi: hi, X: X, Z: Z };
+    psShow('pf', PF.map);
     c.font = '11px "맑은 고딕", sans-serif';
     const nice = (v) => { const e = Math.pow(10, Math.floor(Math.log10(v))), m = v / e; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * e; };
     const zs = nice((hi - lo) / 4), ss = nice((s1 - s0) / Math.max(3, (x1 - x0) / 110));
@@ -12376,13 +12481,14 @@
       PF.a = clamp(t - f * w, 0, 1 - w); PF.b = PF.a + w; redraw(); return;
     }
     const [x, y] = pfXY(e), d = PF.d;
-    if (!d) { const O = pfObj(); if (!O) return; pfCv.style.cursor = pfHit(O, x, y) >= 0 ? 'ns-resize' : 'crosshair'; PF.hs = x >= PF.map.x0 && x <= PF.map.x1 ? pfS(x) : null; redraw(); return; }
+    if (!d) { const O = pfObj(); if (!O) return; pfCv.style.cursor = pfHit(O, x, y) >= 0 ? 'ns-resize' : 'crosshair'; PF.hs = x >= PF.map.x0 && x <= PF.map.x1 ? pfS(x) : null; psFol('pf', PF.hs); redraw(); return; }
     if (d.k === 'pan') { const w = d.b - d.a, t = clamp(d.a - (x - d.x) / (PF.map.x1 - PF.map.x0) * w, 0, 1 - w); PF.a = t; PF.b = t + w; redraw(); return; }
     if (!d.moved && Math.abs(y - d.y) < 3) return;
     d.moved = true;
     const z = Math.round((pfZ(y) + d.off) / 0.05) * 0.05;                // 5 cm 단위
     if (d.k === 'pipe') zPut(d.z, window.RV_PIPES.lines[PF.src], z - d.z.z0, true);
     else { const s = GD.sites.find((q) => q.id === PF.id); if (s) { GD.rdrag = d.i; GD.rz = { i: d.i }; if (gdRoadNodeZ(s, d.i, z)) GD.rmoved = true; redraw(); } }
+    { const O = pfObj(), q = O && O.nd[d.k === 'pipe' ? d.z.i : d.i]; if (q) psFol('pf', q.s); }   // 끄는 절점도 따라감
   });
   pfCv.addEventListener('pointerup', (e) => { pfGone(e); pfUp(); });
   pfCv.addEventListener('pointercancel', (e) => { pfGone(e); pfUp(); });
@@ -12391,8 +12497,9 @@
     if (!PF.on || !PF.map) return;
     e.preventDefault();
     const O = pfObj(); if (!O) return;
+    if (e.ctrlKey) { psWheel('pf', e, PF, O.len); return; }              // Ctrl + 휠 = 세로 배율
     const t = pfS(pfXY(e)[0]) / O.len, w = clamp((PF.b - PF.a) * (e.deltaY > 0 ? 1.25 : 0.8), Math.min(1, 5 / O.len), 1), a = clamp(t - (t - PF.a) * w / (PF.b - PF.a), 0, 1 - w);
-    PF.a = a; PF.b = a + w; redraw();
+    PF.a = a; PF.b = a + w; psWheel('pf', e, PF, O.len); redraw();
   }, { passive: false });
   pfCv.addEventListener('dblclick', (e) => {                             // 두 번 누르기 = 그 측점에 절점 (객체에도)
     const O = PF.on && PF.map ? pfObj() : null;
@@ -12420,6 +12527,16 @@
     const a = O.L ? toScr(q.e, q.n, q.g) : wScr([q.e, q.n, q.z - H0]);
     if (!a) return;
     ov.beginPath(); ov.arc(a[0], a[1], 9, 0, 6.2832); ov.strokeStyle = PIN_DARK; ov.lineWidth = 5; ov.stroke(); ov.strokeStyle = '#ffffff'; ov.lineWidth = 2.4; ov.stroke();
+  }
+  function bpOv() {                                                      // 3D 화면: 다리 종단에서 가리킨 (고른) 자리 = 땅 ↔ 상판 세로 선 + 점 (JACK 1222 따라가기 · 관 종단과 같은 뜻)
+    if (!BP.on) return;
+    const O = bpObj(); if (!O) return;
+    const sl = BP.sel, s = sl ? (sl.k === 'n' ? (O.nd[sl.i] || {}).s : (O.piers.find((p) => p.i === sl.i) || {}).s) : BP.hs;
+    if (s == null || !Number.isFinite(s)) return;
+    const p = bePathAt(O.b, s), e = p[0] - PO.E, n = p[1] - PO.N, z = bpLin(O.zs, s), g = bpLin(O.gs, s), a = toScr(e, n, z), b = Number.isFinite(g) ? toScr(e, n, g) : null;
+    if (!a) return;
+    if (b) { ov.setLineDash([4, 3]); ov.beginPath(); ov.moveTo(b[0], b[1]); ov.lineTo(a[0], a[1]); ov.strokeStyle = PIN_DARK; ov.lineWidth = 4; ov.stroke(); ov.strokeStyle = '#ffffff'; ov.lineWidth = 1.6; ov.stroke(); ov.setLineDash([]); }
+    ov.beginPath(); ov.arc(a[0], a[1], 6, 0, 6.2832); ov.fillStyle = BR_COL; ov.fill(); ov.strokeStyle = '#ffffff'; ov.lineWidth = 2; ov.stroke();
   }
 
   // ---------------------------------------------------------------- 다리 끝점 고치기 (JACK 1222 «주저앉은 교량을 선택하면 시점 종점 절점이 뜨고 · 절점은 그 도로의 경계 안에서만 ·
@@ -12499,14 +12616,14 @@
     }
     return best;
   }
-  function brDrop() { clearTimeout(BR.t); BR.t = 0; BR.sel = ''; BR.hi = ''; BR.hov = ''; BR.zhov = 0; BR.d = null; BR.pend = null; BR.live = null; BR.zg = null; BR.hnd = []; }
+  function brDrop() { clearTimeout(BR.t); BR.t = 0; BR.sel = ''; BR.hi = ''; BR.zm = ''; BR.hov = ''; BR.zhov = 0; BR.d = null; BR.pend = null; BR.live = null; BR.zg = null; BR.hnd = []; }
   function brPick(id, hi) {                                              // 고르기 · '' = 풀기 (보낼 것이 남았으면 먼저 보냄)
     id = id ? String(id) : '';
     BR.gen++;
     if (id && id === BR.sel) { if (hi) BR.hi = hi; redraw(); return; }
     if (BR.sel && BR.pend && !BR.busy) brSend();
     brDrop();
-    if (id) { BR.sel = id; const b = brCur(); if (b) { BR.live = brEnds(b); BR.hi = hi || 'a'; } else BR.sel = ''; }
+    if (id) { BR.sel = id; BR.zm = ''; const b = brCur(); if (b) { BR.live = brEnds(b); BR.hi = hi || 'a'; } else BR.sel = ''; }
     cv.classList.remove('move', 'zmove');
     redraw();
   }
@@ -12556,12 +12673,13 @@
     if (!BR.sel || !BR.live || !brCan()) return false;
     const z = brZgAt(x, y), h = z ? BR.hi : brHndAt(x, y);
     if (!z && !h) return false;
+    const prev = BR.hi;
     BR.hi = h; BR.d = null; BR.gen++;
     redraw();
     if (BR.busy || BE.busy) { toast('다리 · 도로 맞추는 중'); return true; }
     if (!brHost()) { toast('프로그램 안에서만'); return true; }
     clearTimeout(BR.t); BR.t = 0;
-    const e = BR.live[h], d = { kind: z ? 'z' : 'p', end: h, x0: x, y0: y, from: { E: e.E, N: e.N, z: e.z }, started: false, ok: null, off: [0, 0], flat: false, c0: 0, warned: false };
+    const e = BR.live[h], d = { prev: prev, kind: z ? 'z' : 'p', end: h, x0: x, y0: y, from: { E: e.E, N: e.N, z: e.z }, started: false, ok: null, off: [0, 0], flat: false, c0: 0, warned: false };
     if (z) { const c = brZRay(e, x, y); d.flat = BR.zg.off || c == null; d.c0 = d.flat ? 0 : c; }
     else {
       const p = brPlane(x, y, e.z);
@@ -12603,6 +12721,9 @@
   }
   function brUp() {
     const d = BR.d; BR.d = null;
+    if (d && !d.started && d.kind === 'p') {                             // 끌지 않고 뗌 = 누름: 고른 끝을 한 번 더 = 높이 모드 켜고 끔 · 다른 끝 = 고름 (두 번 누르기 시간 안 = 그대로)
+      const now = Date.now(); if (d.prev === d.end && now - (BR.tapT || 0) > Z_DBL) BR.zm = BR.zm === d.end ? '' : d.end; else if (d.prev !== d.end) BR.zm = ''; BR.tapT = now;
+    }
     cv.classList.remove('move', 'zmove');
     if (d && d.started && BR.live) {
       const e = BR.live[d.end], f = d.from, ch = {};
@@ -12706,12 +12827,14 @@
       const r = k === BR.hov ? 8 : 6.5;
       BR.hnd.push({ k: k, sx: s[0], sy: s[1], r: r });
       ov.beginPath(); ov.arc(s[0], s[1], r, 0, 2 * Math.PI);
-      ov.fillStyle = k === BR.hi ? BR_COL : BR_COL2; ov.fill();
-      ov.strokeStyle = PIN_DARK; ov.lineWidth = k === BR.hov ? 2.5 : 1.5; ov.stroke();
+      const zm = k === BR.hi && BR.zm === k;                             // 높이 모드 = 흰 채움 + 주황 테 + 바깥 가는 고리 (관 절점과 같은 규칙)
+      ov.fillStyle = zm ? '#ffffff' : k === BR.hi ? BR_COL : BR_COL2; ov.fill();
+      ov.strokeStyle = zm ? Z_MODE : PIN_DARK; ov.lineWidth = zm ? 2.4 : k === BR.hov ? 2.5 : 1.5; ov.stroke();
+      if (zm) { ov.beginPath(); ov.arc(s[0], s[1], r + 5, 0, 2 * Math.PI); ov.strokeStyle = 'rgba(245, 158, 11, 0.75)'; ov.lineWidth = 1; ov.stroke(); }
       if (k !== BR.hi) msTag(nm, s[0], s[1] - 20, null);
     });
     const hd = BR.hnd.find((q) => q.k === BR.hi);
-    if (!hd) return;
+    if (!hd || BR.zm !== BR.hi) return;                                   // 기즈모 = 높이 모드 (고른 끝을 한 번 더 누름) 일 때만
     // 고른 절점 = 위아래 화살표 (관 절점 zgDraw 와 같은 꼴 · 위 노랑 · 아래 청록)
     const en = L[BR.hi], g = groundAt(en.E - PO.E, en.N - PO.N);
     let a = [hd.sx, hd.sy];
@@ -12728,10 +12851,11 @@
     BR.zg = { s0: a, u: [ux, uy], off: off };
     const sg0 = Number.isFinite(g) && !off ? toScr(en.E - PO.E, en.N - PO.N, g) : null;
     if (sg0) {                                                           // 땅 ↔ 상판 (점선)
-      ov.setLineDash([4, 4]); ov.beginPath(); ov.moveTo(sg0[0], sg0[1]); ov.lineTo(a[0], a[1]);
-      ov.strokeStyle = 'rgba(255, 255, 255, 0.55)'; ov.lineWidth = 1.4; ov.stroke(); ov.setLineDash([]);
+      ov.setLineDash([2, 3]); ov.beginPath(); ov.moveTo(sg0[0], sg0[1]); ov.lineTo(a[0], a[1]);
+      ov.strokeStyle = 'rgba(236, 240, 245, 0.5)'; ov.lineWidth = 1; ov.stroke(); ov.setLineDash([]);
     }
     zGizmo(a, [ux, uy], { hov: BR.zhov, drag: !!BR.d && BR.d.kind === 'z', off: off, gap: 10 });
+    if (BR.d && BR.d.kind === 'z' && BR.d.started) msTag(zgDelta(en.z - BR.d.from.z), a[0] + 44, a[1] - (off ? 0 : ZG_VIS * 0.5), null);   // 끄는 중 = Δ 이름표
     if ((BR.d && BR.d.started) || (BR.pend && BR.pend[BR.hi]) || BR.busy) {
       const dg = Number.isFinite(g) ? en.z - g : NaN;
       msTag('EL ' + en.z.toFixed(2) + (Number.isFinite(dg) ? ' · 땅에서 ' + (dg >= 0 ? '+' : '−') + Math.abs(dg).toFixed(1) + ' m' : ''), a[0], a[1] - ZG_LEN - 20, BR_COL);
@@ -12809,7 +12933,8 @@
     const gx = []; for (let i = 0; i < gn; i++) gx.push(gn === 1 ? 0 : -(W / 2 - 0.5 - g / 2) + (W - 1 - g) * i / (gn - 1));           // 맨 바깥 거더의 바깥 면 = 가장자리에서 0.5 m 안
     const px = []; for (let i = 0; i < n; i++) { const m = v.pier === 'T' ? 0.22 * W : W / 2 - 0.6 - v.pier_w / 2; px.push(n === 1 ? 0 : -m + 2 * m * i / (n - 1)); }
     const out = wall ? Math.max(1, W - 1.2) / 2 : Math.max(...px.map((x) => Math.abs(x))) + v.pier_w / 2;                               // 기둥 (벽) 바깥 끝
-    const capT = wall ? W - 0.6 : v.pier === 'T' ? Math.max(1, 0.84 * (W - 2)) : Math.max(1, W - 1.2);                                  // 코핑 윗너비
+    const G2 = gn >= 2 ? W - 1 : gn === 1 ? g : 0;                                                                                    // 거더 바깥 면 사이 (2G · 박스 = 박스 폭 · 거더 하나 = 그 폭 · 거더 없음 = 0)
+    const capT = Math.max(wall ? W - 0.6 : v.pier === 'T' ? Math.max(1, 0.84 * (W - 2)) : Math.max(1, W - 1.2), G2 > 0 ? G2 + 0.3 : 0);   // 코핑 윗너비 = 모든 거더를 덮게 (bridge-python 1222 식 · 3D 와 같음)
     const capB = v.pier === 'T' ? Math.min(capT, Math.max(2 * (out + 0.3), capT * 0.5)) : capT;                                        // 코핑 밑너비 (T형 = 사다리꼴)
     const gw = v.rail === 'wall' || v.rail === 'both' ? 0.35 : v.rail === 'rail' ? 0.2 : 0;                                            // 방호 폭 (연석이 시작하는 자리)
     const rTop = v.rail === 'both' ? Math.max(v.rail_h, 0.8) : v.rail === 'rail' ? Math.max(v.rail_h, 0.3) : v.rail === 'wall' ? v.rail_h : 0;   // 울타리 꼭대기
@@ -13544,7 +13669,7 @@
     };
     { col('drop'); const xd = sg > 0 ? Xp(sg * (offc + R)) + 14 : Xp(sg * (offc + R)) - 14, y1 = Yp(0); tick(xd, y1, xd, cy); tick(xd - 4, y1, xd + 4, y1); tick(xd - 4, cy, xd + 4, cy); put('drop', String(v.drop), xd + (sg > 0 ? 6 : -6), (y1 + cy) / 2, sg > 0 ? 'left' : 'right', 'middle'); }
     if (!hgdOff(v, 'gap')) { col('gap'); const xa = edge, xb2 = Xp(sg * (offc - R)), yy = cy - R * k - 10; tick(xa, yy, xb2, yy); tick(xa, yy - 4, xa, yy + 4); tick(xb2, yy - 4, xb2, yy + 4); put('gap', String(v.gap), (xa + xb2) / 2, yy - 2, 'center', 'bottom'); }
-    if (v.insul > 0) { col('insul'); put('insul', String(v.insul), cx, cy + R * k + 8, 'center', 'top'); }
+    if (v.insul > 0) { col('insul'); const ro = Math.max(R, v.type === 'frame' ? dd.frame_in / 2000 + 0.075 : R); put('insul', String(v.insul), Xp(sg * (offc + ro)) + sg * 6, cy + Math.max(6, R * k * 0.55), sg > 0 ? 'left' : 'right', 'top'); }   // 보온 두께 = 관 (틀) 바깥쪽 아래 (밑 받침 · 사재와 안 겹치게)
     if (v.type === 'frame') {                                            // 틀 안치수 치수선 (틀 위)
       const hf = dd.frame_in / 2000, xa = Xp(sg * offc - hf), xb2 = Xp(sg * offc + hf), yy = Yp(-v.drop + hf + 0.075) - 8; col('frame_in');
       tick(xa, yy, xb2, yy); tick(xa, yy - 4, xa, yy + 4); tick(xb2, yy - 4, xb2, yy + 4); put('frame_in', String(v.frame_in), (xa + xb2) / 2, yy - 2, 'center', 'bottom');
@@ -13928,7 +14053,8 @@
     const O = bpObj();
     if (!O) { bpClose(); return; }
     const w = bpCv.clientWidth, h = bpCv.clientHeight, dp = window.devicePixelRatio || 1;
-    const sig = [w, h, dp, BP.a, BP.b, JSON.stringify(BP.sel), BP.hs, BP.arm, BP.d ? 1 : 0, BP.ver, BE.busy, O.len, O.dd, O.dt, JSON.stringify(O.nd), JSON.stringify(O.piers), O.zs.length, O.zs.reduce((t, q) => t + q[1], 0).toFixed(2), O.gs.reduce((t, q) => t + q[1], 0).toFixed(2)].join('|');
+    psH(BP, 'bp', O.len, 92, w - 26);                                    // 가로 축척 (정했으면)
+    const sig = [w, h, dp, BP.a, BP.b, JSON.stringify(psGet('bp')), JSON.stringify(BP.sel), BP.hs, BP.arm, BP.d ? 1 : 0, BP.ver, BE.busy, O.len, O.dd, O.dt, JSON.stringify(O.nd), JSON.stringify(O.piers), O.zs.length, O.zs.reduce((t, q) => t + q[1], 0).toFixed(2), O.gs.reduce((t, q) => t + q[1], 0).toFixed(2)].join('|');
     if (sig === BP.sig || w < 50) return;
     BP.sig = sig;
     bpCv.width = Math.round(w * dp); bpCv.height = Math.round(h * dp);
@@ -13941,9 +14067,11 @@
     inR(O.zs).forEach((q) => { lo = Math.min(lo, q[1] - O.dd); hi = Math.max(hi, q[1] + 1.2); });
     inR(O.gs).forEach((q) => { if (Number.isFinite(q[1])) { lo = Math.min(lo, q[1]); hi = Math.max(hi, q[1]); } });
     const mid = (lo + hi) / 2, sp = Math.max(hi - lo, 4) * 1.25; lo = mid - sp / 2; hi = mid + sp / 2;
+    [lo, hi] = psV('bp', lo, hi, y0, yb);                                // 세로 축척 (정했으면)
     if (BP.d && BP.d.rng) [lo, hi] = BP.d.rng;                           // 끄는 동안 눈금은 그대로
     const Z = (z) => yb - (z - lo) / (hi - lo) * (yb - y0);
     BP.map = { x0: x0, x1: x1, y0: y0, y1: yb, s0: s0, s1: s1, lo: lo, hi: hi, X: X, Z: Z };
+    psShow('bp', BP.map);
     c.font = '11px "맑은 고딕", sans-serif';
     const nice = (q) => { const e = Math.pow(10, Math.floor(Math.log10(q))), m = q / e; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * e; };
     const zst = nice((hi - lo) / 4), sst = nice((s1 - s0) / Math.max(3, (x1 - x0) / 110));
@@ -14070,7 +14198,7 @@
       const O = bpObj(); if (!O) return;
       const ht = BP.arm ? null : bpHit(O, x, y);
       bpCv.style.cursor = BP.arm ? 'copy' : ht ? (ht.k === 'n' ? 'ns-resize' : 'ew-resize') : 'crosshair';
-      BP.hs = x >= m.x0 && x <= m.x1 ? bpS(x) : null; redraw(); return;
+      BP.hs = x >= m.x0 && x <= m.x1 ? bpS(x) : null; psFol('bp', BP.hs); redraw(); return;
     }
     if (d.k === 'pan') { const w = d.b - d.a, t = clamp(d.a - (x - d.x) / (m.x1 - m.x0) * w, 0, 1 - w); BP.a = t; BP.b = t + w; redraw(); return; }
     const L = BP.live; if (!L) return;
@@ -14085,6 +14213,7 @@
       const O = bpObj(), s = round(clamp(Math.round((d.s0 + (x - d.x) / (m.x1 - m.x0) * (m.s1 - m.s0)) * 10) / 10, Math.min(d.lo, d.hi), Math.max(d.lo, d.hi)), 1);
       L.piers = []; if (O) O.b.R.piers.forEach((p, i) => { L.piers[i] = i === d.i ? s : Number(p && p.s); });
     }
+    psFol('bp', d.k === 'n' ? (bpObj() || { nd: [] }).nd[d.i] && bpObj().nd[d.i].s : L.piers && L.piers[d.i]);   // 끄는 절점 · 교각도 따라감
     BP.sig = ''; redraw();
   });
   bpCv.addEventListener('pointerup', () => bpUp(false));
@@ -14094,8 +14223,9 @@
     if (!BP.on || !BP.map) return;
     e.preventDefault();
     const O = bpObj(); if (!O) return;
+    if (e.ctrlKey) { psWheel('bp', e, BP, O.len); return; }              // Ctrl + 휠 = 세로 배율
     const t = bpS(bpXY(e)[0]) / O.len, w = clamp((BP.b - BP.a) * (e.deltaY > 0 ? 1.25 : 0.8), Math.min(1, 5 / O.len), 1), a = clamp(t - (t - BP.a) * w / (BP.b - BP.a), 0, 1 - w);
-    BP.a = a; BP.b = a + w; redraw();
+    BP.a = a; BP.b = a + w; psWheel('bp', e, BP, O.len); redraw();
   }, { passive: false });
   bpCv.addEventListener('dblclick', (e) => {                             // 빈 상판 선을 두 번 누르기 = 그 자리에 종단 절점
     const O = BP.on && BP.map && !BP.arm ? bpObj() : null;
@@ -14568,6 +14698,7 @@
     cad: { n: () => CAD.P.length, on: () => CAD.on, cnt: () => CAD.cnt, show: cadShow, set: (D) => { cadSet(D); return CAD.P.length; }, calc: landCalc, paints: () => DC.paints },   // 지적도 (시험)
     V, redraw, pickAt, S, ED, TR, SH, SHOW, CK, DC, LOD, PB, HM, hmMax,
     be: beTest,                                                          // 다리 편집 창 · 미세보정 · 다리 종단 (시험)
+    zmode: () => ({ pipe: ED.hi >= 0 ? (edZOn() ? 'z' : 'sel') : '', node: ED.hi, bridge: BR.hi ? (BR.zm === BR.hi ? 'z' : 'sel') : '', end: BR.hi, zg: ZG.on, bzg: !!BR.zg }),   // 두 단계 고르기 상태 (시험)
     br: () => ({ sel: BR.sel, hi: BR.hi, live: BR.live, hnd: BR.hnd, zg: BR.zg, busy: BR.busy, pend: BR.pend, sends: BR.sends, last: BR.last, n: brList().length, can: brCan() }), brPick, brAt,   // 다리 끝점 고치기 (시험)
     dev: () => ({ dev: DEV, mt: document.documentElement.dataset.mt || '', pin: !!pin, touches: TCH.size }),
     tr: () => TR, lines: () => lines, obst: () => obst, obPts: () => obPts, obGroups: () => obGroups, obText, OP, obArm, obm: () => Object.assign({ tris: obM.n / 3 }, OBM), view: vwNow, camc, toScr, gAt, zcAt, groundAt, demAt: demP,
@@ -14605,6 +14736,7 @@
       cover: (v) => { if (v != null) { S.cover = v; redraw(); } return S.cover; },
       deep: (src, dz) => { const raw = window.RV_PIPES.lines[src], L = lines.find((q) => q.src === src); raw.pts.forEach((q, k) => { q[2] = round(zcAt(L, k) + dz, 3); }); raw.hasZ = true; edPut(src); },
     },
+    ps: { st: (win) => Object.assign({ key: psKey(win) }, psGet(psKey(win)), { eff: PSE[win] || null }), set: (win, hv, x) => psSet(win, hv, x), step: psStep, fit: psFit, pt: psPt, fol: () => (FOL.p ? { p: FOL.p, s: FOL.s, win: FOL.win, scr: FOL.scr, tgt: FOL.to } : null), map: (win) => { const m = (win === 'bp' ? BP : PF).map; return m ? { x0: m.x0, x1: m.x1, y0: m.y0, y1: m.y1, s0: m.s0, s1: m.s1, lo: m.lo, hi: m.hi } : null; }, mem: () => Object.keys(localStorage).filter((k) => /^dh\.(pf|rd|bp)\./.test(k)).reduce((o, k) => Object.assign(o, { [k]: localStorage.getItem(k) }), {}) },
     pf: { open: pfOpen, gr: () => pfObj().P.map((q) => [q.s, q.g, q.rd, q.e, q.n]), valves: () => { const O = pfObj(); return O && O.L ? pfValves(O.L).map((q) => [q.name, q.dim, q.G.s, q.G.zx, q.G.g]) : []; }, lineScr: (k) => { vwNow(); const L = lines[0], q = toScr(L.pts[k * 3], L.pts[k * 3 + 1], gAt(L, k)), r = cv.getBoundingClientRect(); return [q[0] + r.left, q[1] + r.top]; }, close: pfClose, st: () => ({ on: PF.on, kind: PF.kind, sel: PF.sel, a: PF.a, b: PF.b }), bends: () => pfBends(pfObj()), nd: () => { const O = pfObj(), r = pfCv.getBoundingClientRect(); return O.nd.map((q) => [r.left + PF.map.X(q.s), r.top + PF.map.Z(q.z), q.s, q.z, q.g == null ? null : q.g]); },
       px: (s) => { const O = pfObj(), r = pfCv.getBoundingClientRect(); return [r.left + PF.map.X(s), r.top + PF.map.Z(pfAt(O, s).z)]; } },
     gd: { solve: gdRoadsSolve, join: (i) => { const r = gdRoadJoin(GD.sites[i]); return r ? r.name : ""; }, joinBack: () => GD.joinBack(), node: (i, k) => { GD.sel = i; GD.rsel = k; redraw(); }, tri: (i) => gdRes(GD.sites[i]).T.map((t) => ({ rk: t.rk, p: t.p })), hit: (i, x, y) => { const s = GD.sites[i]; return !!s && gdRes(s).T.some(({ p }) => { const f = (a, b) => (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]), u = f(p[0], p[1]), v = f(p[1], p[2]), w = f(p[2], p[0]); return (u >= -1e-6 && v >= -1e-6 && w >= -1e-6) || (u <= 1e-6 && v <= 1e-6 && w <= 1e-6); }); }, ground: gdG, join: (i) => { const j = gdRoadJoin(GD.sites[i]); return j ? j.id : null; }, rsel: () => GD.rsel, handle: () => { const s = gdRoadNode(), h = s ? gdRoadHandle(s) : null; return h ? [h.x, h.y] : null; },
